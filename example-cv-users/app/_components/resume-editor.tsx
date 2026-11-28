@@ -23,7 +23,7 @@ import {useUiLocale} from './ui-locale';
 import {FieldFeedbackContext} from './field-feedback';
 import {isTextSection} from '../../lib/editor/resume-text';
 import {reloadInvalidWorkspace,useWorkspaceDraft} from './workspace-draft';
-import {watchPreviewSession} from './preview-session';
+import {watchAccountSession} from '../../lib/account/session-change';
 import {SitePreviewDialog,type PreviewPanel} from './site-preview-dialog';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {DraftDeletionScope} from './confirm-draft-deletion';
@@ -194,7 +194,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   useLayoutEffect(() => mountEditorSections(scope, setModule), [scope]);
   useEffect(()=>{
     previewSessionChanged.current=false;
-    return watchPreviewSession(()=>{previewSessionChanged.current=true;});
+    return watchAccountSession(()=>{previewSessionChanged.current=true;});
   },[scope]);
 
   useLayoutEffect(() => {

@@ -225,11 +225,64 @@ async function scenario(name,engine,launch={}){
   }
 }
 
+async function verifyPasswordSessionExit(engine,launch){
+  const browser=await engine.launch(launch);
+  try {
+    for(const cleanup of [false,true]){
+      const runtime=await fixture();
+      const context=await browser.newContext({ignoreHTTPSErrors:true,locale:'zh-CN',viewport:{width:1480,height:940}});
+      try {
+        const page=await context.newPage();
+        await login(page,runtime.origin,'a');
+        await page.goto(runtime.origin+'/dashboard/editor#profile');
+        await textInput(page,'name').fill(savedName);
+        await page.getByRole('button',{name:labels.save,exact:true}).click();
+        await page.getByRole('status').filter({hasText:'已保存草稿'}).waitFor();
+        await page.getByRole('button',{name:labels.preview,exact:true}).click();
+        await dialog(page).getByLabel('来源',{exact:true}).selectOption('saved');
+        await title(page,savedName);
+        const other=await context.newPage();
+        await other.goto(runtime.origin+'/change-password');
+        assert.equal(await page.evaluate(()=>document.visibilityState),'visible');
+        assert.equal(await other.evaluate(()=>document.visibilityState),'visible');
+        runtime.auth.controls.update='lost';
+        if(cleanup)runtime.auth.controls.logout='unknown';
+        const form=other.locator('form.account-form');
+        await form.locator('[name=currentPassword]').fill(TEST_PASSWORD);
+        await form.locator('[name=newPassword]').fill('SYNTHETIC_S48_REPLACEMENT_PASSWORD');
+        await form.locator('[name=confirmNewPassword]').fill('SYNTHETIC_S48_REPLACEMENT_PASSWORD');
+        const change=other.waitForResponse(response=>new URL(response.url()).pathname==='/api/account/change-password');
+        await form.getByRole('button',{name:'修改密码',exact:true}).click();
+        const response=await change;
+        assert.equal(response.status(),503);
+        const data=await response.json();
+        if(cleanup){
+          assert.equal(data.cleanup,true);
+          assert.equal(data.next,undefined);
+          await title(page,savedName);
+          runtime.auth.controls.logout='ok';
+          await other.getByRole('button',{name:'完成退出'}).click();
+          await other.waitForURL(runtime.origin+'/login');
+        } else {
+          assert.equal(data.next,'/login');
+        }
+        await page.waitForURL(url=>url.pathname==='/login');
+        assert.equal(await page.locator('dialog[open]').count(),0);
+        console.log('PASS cross-window private preview invalidation',cleanup?'completed logout retry':'password change closed session');
+      } finally {
+        await context.close();
+        await runtime.mf.dispose();
+      }
+    }
+  } finally {await browser.close();}
+}
+
 if(evidence)mkdirSync(evidence,{recursive:true,mode:0o700});
 const engines={Chrome:[playwright.chromium,{channel:'chrome'}],Firefox:[playwright.firefox],WebKit:[playwright.webkit]};
 for(const name of process.argv.slice(2)){
   assert.ok(Object.hasOwn(engines,name),name);
   await scenario(name,...engines[name]);
+  if(name==='Chrome')await verifyPasswordSessionExit(...engines[name]);
 }
 if(evidence&&screenshots.length)writeFileSync(join(evidence,'PLAYWRIGHT-SCREENSHOTS.md'),
   '# S4.8 本机合成浏览器截图\n\n'+screenshots.map(([file,title])=>'- ['+title+']('+file+')').join('\n')+'\n',{mode:0o600});

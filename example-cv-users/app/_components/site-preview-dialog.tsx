@@ -10,7 +10,7 @@ import {resumePreviewSource,type PublishedPreview} from '../../lib/editor/resume
 import {parseSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../../lib/editor/saved-preview';
 import {previewSections} from '../../lib/editor/site-text';
 import {FullSitePreview} from './full-site-preview';
-import {watchPreviewSession} from './preview-session';
+import {watchAccountSession} from '../../lib/account/session-change';
 import {useUiLocale} from './ui-locale';
 import {reloadInvalidWorkspace} from './workspace-draft';
 import './site-preview-dialog.css';
@@ -81,7 +81,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       if(origin instanceof HTMLElement&&origin.isConnected)origin.focus({preventScroll:true});
     };
   },[]);
-  useEffect(()=>watchPreviewSession(()=>{
+  useEffect(()=>watchAccountSession(()=>{
     setSaved({state:'loading'});
     setSessionChanged(true);
     reloadInvalidWorkspace();
