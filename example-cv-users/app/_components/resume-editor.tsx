@@ -1,6 +1,6 @@
 'use client';
 
-import {useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useEffect,useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {
   emptyDraft, INTRODUCTION_LIMIT,
   profileLocalized, profileShared, validIntroduction, type ContentLocale,
@@ -22,7 +22,8 @@ import {FullSitePreview} from './full-site-preview';
 import {useUiLocale} from './ui-locale';
 import {FieldFeedbackContext} from './field-feedback';
 import {isTextSection} from '../../lib/editor/resume-text';
-import {useWorkspaceDraft} from './workspace-draft';
+import {reloadInvalidWorkspace,useWorkspaceDraft} from './workspace-draft';
+import {watchPreviewSession} from './preview-session';
 import {SitePreviewDialog,type PreviewPanel} from './site-preview-dialog';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {DraftDeletionScope} from './confirm-draft-deletion';
@@ -102,6 +103,11 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [previewLocale, setPreviewLocale] = useState<ContentLocale>('zh');
   const [showExamples, setShowExamples] = useState(true);
   const [previewPanel,setPreviewPanel]=useState<PreviewPanel|undefined>(initialPreview);
+  const previewSessionChanged=useRef(false);
+  function openPreview(panel:PreviewPanel){
+    if(previewSessionChanged.current)return reloadInvalidWorkspace();
+    setPreviewPanel(panel);
+  }
   const [appearance,setAppearance]=useState<PreviewAppearance>(defaultPreviewAppearance);
   const [choice, setMode] = useState<Exclude<WorkspaceMode, 'split'>>('edit');
   const [wide, setWide] = useState(false);
@@ -186,6 +192,10 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   };
 
   useLayoutEffect(() => mountEditorSections(scope, setModule), [scope]);
+  useEffect(()=>{
+    previewSessionChanged.current=false;
+    return watchPreviewSession(()=>{previewSessionChanged.current=true;});
+  },[scope]);
 
   useLayoutEffect(() => {
     const element = workspace.current;
@@ -196,7 +206,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     return () => observer.disconnect();
   }, []);
 
-  return <DashboardShell section={activeSection} editorDraft={draft} onPreview={setPreviewPanel}>
+  return <DashboardShell section={activeSection} editorDraft={draft} onPreview={openPreview}>
     <div className="resume-editor" ref={workspace}>
       <header className="editor-heading">
         <h1 className={custom ? 'dashboard-custom-label' : undefined} title={custom}>{custom ?? (contactArea ? text('联系与链接', 'Contact & links') : titles[module])}</h1>
@@ -204,7 +214,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
           <div className="editor-view-switch"><EditorModeSwitcher options={[[ 'edit', text('编辑', 'Edit') ], [ 'preview', text('预览', 'Preview') ]]}
             selected={choice} select={value => {setFocused(undefined);setMode(value === 'preview' ? 'preview' : 'edit');}}
             label={text('工作区视图', 'Workspace view')}/></div>
-          <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>setPreviewPanel('preview')}>
+          <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>openPreview('preview')}>
             {text('完整预览','Full preview')}
           </button>
         </div>

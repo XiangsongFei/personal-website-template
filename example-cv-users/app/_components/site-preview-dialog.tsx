@@ -12,6 +12,7 @@ import {previewSections} from '../../lib/editor/site-text';
 import {FullSitePreview} from './full-site-preview';
 import {watchPreviewSession} from './preview-session';
 import {useUiLocale} from './ui-locale';
+import {reloadInvalidWorkspace} from './workspace-draft';
 import './site-preview-dialog.css';
 
 export type PreviewPanel='preview'|'appearance';
@@ -83,6 +84,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   useEffect(()=>watchPreviewSession(()=>{
     setSaved({state:'loading'});
     setSessionChanged(true);
+    reloadInvalidWorkspace();
   }),[]);
   useEffect(()=>{
     const changed=()=>{

@@ -1,7 +1,6 @@
 'use client';
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
-import {watchPreviewSession} from './preview-session';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
 import {cancelModule, editorModules, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
@@ -70,7 +69,7 @@ export function leaveWorkspace() {
   resetWorkspaceHistory();
 }
 
-function reloadInvalidWorkspace() {
+export function reloadInvalidWorkspace() {
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();
@@ -87,11 +86,6 @@ export function WorkspaceDraftScope({scope, path, unavailable, children}: {
     }
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);
   }, [scope, path, unavailable]);
-
-  useEffect(()=>{
-    if(!scope||unavailable)return;
-    return watchPreviewSession(reloadInvalidWorkspace);
-  },[scope,unavailable]);
 
   useLayoutEffect(() => {
     const navigation = (window as Window & {navigation?: EventTarget}).navigation;
