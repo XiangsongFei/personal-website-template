@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {originalWriteObservationSql} from './write-journal.mjs';
+import {committedDiagnosticXids,delegatedPolicyReview} from './delegated-policy-review.mjs';
 
 // Exercise the installed Owner queries over a rollback-only fixture. This
 // checks the PostgreSQL role and predicate, without claiming a signed JWT.
-export function reviewOwnerCatalog(sql){
-  const ids=Array.from({length:20},(_,index)=>'00000000-0000-4000-8300-'+String(index+1).padStart(12,'0'));
+export function reviewOwnerCatalog(sql,{delegated=false}={}){
+  const ids=Array.from({length:25},(_,index)=>'00000000-0000-4000-8300-'+String(index+1).padStart(12,'0'));
   const [owner,ownerSid,worker,workerSid,site,run,grant,proof]=ids;
   const [project,otherProject,method,asset,version,nativeVersion,upload,permit,claim,verify,reference,wrongReference]=ids.slice(8);
   const projectEntry=(id,title,position,methods=[])=>({
@@ -17,7 +18,11 @@ export function reviewOwnerCatalog(sql){
   const projectRevision=(revision,...entries)=>`INSERT INTO site_private.resume_text_revisions
     (site_id,section,revision,content,actor_uid,request_id)
     VALUES ('${site}','projects',${revision},'${JSON.stringify({entries})}'::jsonb,'${owner}',gen_random_uuid());`;
+  const [lease,trace,readLease,readTrace,verifyTrace]=ids.slice(20);
   const actor={siteId:site,uid:owner,sid:ownerSid,grantId:grant};
+  const delegatedReview=delegated?delegatedPolicyReview({owner,ownerSid,worker,workerSid,site,asset,version,nativeVersion,
+    permit,upload,claim,verify,lease,trace,readLease,readTrace,verifyTrace,committed:committedDiagnosticXids(sql),
+  }):'';
   const referenceEvidence=originalWriteObservationSql({operation:'reference',actor,
     intent:{requestId:reference,slot:'project:'+project,assetId:asset,expectedRevision:0,fingerprint:'e'.repeat(64)},
   }).trimEnd().slice(0,-1);
@@ -91,6 +96,7 @@ export function reviewOwnerCatalog(sql){
       prepare_key,claim_key,authorize_verify_key,expires_at)
       VALUES ('${permit}','${run}','${site}','${asset}','${owner}','${ownerSid}','${grant}','${proof}',
         '${upload}','${claim}','${verify}',now()+interval '5 minutes');
+    ${delegatedReview}
     INSERT INTO site_private.s49_ready_files(site_id,asset_id,object_version,native_version,verifier_sha256,upload_request_id)
       VALUES ('${site}','${asset}','${version}','${nativeVersion}',repeat('c',64),'${upload}');
     GRANT EXECUTE ON FUNCTION site_api.s49_file_reference(uuid,text,uuid,bigint,text) TO authenticated;
@@ -164,5 +170,7 @@ export function reviewOwnerCatalog(sql){
   return {validOwner:true,unboundWorkerDenied:true,expiredWorkerDenied:true,revokedGrantDenied:true,fixturesRolledBack:true,
     projectReference:{stableAfterRenameAndReorder:true,methodIdDenied:true,hiddenAfterRemoval:true,historicalReferenceRetained:true},
     originalWrites:{referenceHistoryMatched:true,uploadWithoutNativeObjectUnconfirmed:true},
+    ...(delegated?{delegatedPolicy:{boundCreateAllowed:true,ownerCreateDenied:true,wrongTraceDenied:true,overwriteDenied:true,
+      wrongPathDenied:true,pendingReadDenied:true,missingRegistryDenied:true,expiredWorkerDenied:true,fixturesRolledBack:true}}:{}),
   };
 }

@@ -69,3 +69,6 @@ Chrome 合成回归已覆盖中文 PDF 替换、英文引用保持、刷新后�
 
 
 保存对账现按当前用例记录实际进入适配器的上传和引用操作，包含站点、Owner、会话、Grant、原键和摘要。未确认状态会冻结后续写入。对账只读取同一身份的原键，并用独立 SQL 核对引用历史和审计，或核对上传的原生对象版本、事务和验证摘要。合成断线测试确认引用保存丢失回执时不会使用上一条上传原键。闭态 PostgreSQL 回归确认有历史的引用能匹配，没有原生对象的上传继续未确认。此回归受保护 HTTP 和对象创建均为 0。[对账 SQL 回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r06/receipt.json)
+
+
+`closed-grant-bootstrap-r07` 使用事务内合成身份和 Permit 验证已安装的 Storage 与 Verifier 权限判断。绑定的委托会话通过创建权限判断，Owner 直接创建、错误追踪键、错误对象路径、覆盖写，以及读取待验证对象均被拒绝。Verifier 能定位有效 Permit，在原生对象登记缺失时拒绝授权。委托会话过期后，两条路径均拒绝。事务编号来自独立的空诊断事务，仅充当夹具。没有原生对象、验证授权或 ready 记录产生。夹具已回滚，受保护 HTTP 和对象创建均为 0，退场已核验。[委托权限回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r07/receipt.json)
