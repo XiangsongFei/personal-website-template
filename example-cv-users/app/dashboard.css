@@ -201,3 +201,13 @@ html[data-workspace-verifying] .dashboard { visibility: hidden; }
   border-radius:50%; background:var(--dashboard-brand); vertical-align:middle;
 }
 .dashboard-nav-item .dashboard-dirty-dot { margin-inline-start:auto; }
+
+
+.dashboard-preview-entry { flex: none; border-inline-end: 1px solid var(--dashboard-line); padding-inline-end: var(--dashboard-space-3); }
+.dashboard .dashboard-preview-button { --action-height: 36px; gap: 7px; border: 1px solid #bfcfc6; border-radius: 5px; color: #315844; white-space: nowrap; }
+.dashboard .dashboard-preview-button:hover { background: #eef4f0; border-color: #98b1a3; }
+@media (max-width: 800px) {
+  .dashboard-preview-entry { padding-inline-end: 5px; }
+  .dashboard .dashboard-preview-button { --action-height: 36px; --action-width: 36px; --action-padding: 0px; }
+  .dashboard-preview-button > span { display: none; }
+}

@@ -298,9 +298,6 @@
 .public-preview .public-section[data-empty=true] { padding-block: 16px; }
 
 .public-preview [data-site-section][hidden] { display: none; }
-.public-preview[data-full-site][data-site-scaled] .public-canvas {
-  margin-inline-start: max(0px, calc((100% - var(--public-visible-width)) / 2));
-}
 .public-preview[data-preview-palette=evergreen] { --public-rule: #ccdcd1; color: #203e32; background: #f7faf6; }
 .public-preview[data-preview-palette=evergreen] .site-preview-nav { background: #f7faf6f2; }
 .public-preview[data-preview-palette=evergreen] :is(.public-nav button, .public-section > h2, .public-contact-label, a) { color: #235540; }
@@ -318,3 +315,60 @@
 .public-preview[data-preview-layout=compact] .public-section { padding-block: 18px; }
 .public-preview[data-preview-layout=compact] .public-timeline > article + article { margin-block-start: 26px; }
 .public-preview[data-preview-layout=compact] .public-contact { padding-block-start: 23px; }
+
+.public-preview[data-full-site][data-preview-palette=white] {
+  --public-rule: #d5d5d5;
+  background: #fff;
+  color: #181818;
+}
+.public-preview[data-full-site][data-preview-palette=white] .site-preview-nav { background: #fff; }
+.public-preview[data-full-site][data-preview-palette=white] :is(.public-nav button, a, .public-section > h2) {
+  color: #505050;
+}
+.public-preview[data-full-site][data-preview-palette=white] a { text-decoration: underline; }
+
+.public-preview[data-full-site][data-preview-palette=custom] {
+  --public-rule: color-mix(in srgb, var(--preview-custom-ink) 30%, var(--preview-custom-background));
+  --public-example-ink: var(--preview-custom-muted);
+  color: var(--preview-custom-ink);
+  background: var(--preview-custom-background);
+}
+.public-preview[data-full-site][data-preview-palette=custom] .site-preview-nav,
+.public-preview[data-full-site][data-preview-palette=custom] .public-focus-list li::before {
+  background: var(--preview-custom-background);
+}
+.public-preview[data-full-site][data-preview-palette=custom] :is(
+  .public-intro, .public-intro p, .public-portrait, .public-action-status, .public-contact-guide, .public-section p,
+  .public-graduation > span,
+  .public-section .public-secondary, .public-section .public-course-detail, .public-date, .public-mobile-date,
+  .public-section .public-methods, .public-bullets, .public-skill-grid p, .public-placeholder,
+  .public-contact-links dt, .public-footer-meta, .public-contact-extension h3, .public-contact-extension p,
+  .public-contact-extension div span:not([data-preview-ink]), .public-status
+) { color: var(--preview-custom-muted); }
+.public-preview[data-full-site][data-preview-palette=custom] :is(
+  .public-hero h1, .public-date b, .public-contact, .public-contact h2, .public-section h3, .public-section .public-subtitle
+) {
+  color: var(--preview-custom-ink);
+}
+.public-preview[data-full-site][data-preview-palette=custom] :is(
+  .public-nav button, .public-section > h2, .public-contact-label, .public-action, a,
+  .public-contact-network
+),
+.public-preview[data-full-site][data-preview-palette=custom] .public-bullets li::before { color: var(--preview-custom-accent); }
+.public-preview[data-full-site][data-preview-palette=custom] :is(.public-action, .public-project-link, .public-portrait) {
+  border-color: var(--preview-custom-accent);
+}
+.public-preview[data-full-site][data-preview-palette=custom] .public-action:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.public-preview[data-full-site][data-preview-palette=custom] :is(button, a):focus-visible {
+  outline-color: var(--preview-custom-accent);
+}
+.public-preview[data-full-site][data-preview-palette=custom] [data-preview-ink][data-preview-edit-feedback] {
+  color: #202020;
+  background-color: #f6d88e;
+}
+.public-preview[data-full-site][data-preview-palette=custom] [data-preview-ink][data-preview-edit-feedback=active] {
+  background-color: #f5b742;
+}

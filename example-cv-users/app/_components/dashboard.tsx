@@ -65,6 +65,7 @@ export function DashboardIcon({kind}: {kind: string}) {
     settings: 'M12 3v3 M12 18v3 M3 12h3 M18 12h3 M5.6 5.6l2.1 2.1 M16.3 16.3l2.1 2.1 M5.6 18.4l2.1-2.1 M16.3 7.7l2.1-2.1 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
     account: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 8 0 0 1 16 0v2',
     website: 'M3 4h18v16H3z M3 9h18 M7 6.5h.01 M10 6.5h.01',
+    preview: 'M3 4h18v13H3z M12 17v4 M8 21h8',
     ai: 'M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z',
     chevron: 'M8 10l4 4 4-4',
     'chevron-right': 'M10 6l6 6-6 6',
@@ -171,7 +172,7 @@ export function DashboardShell({children,section='overview',editorDraft,onPrevie
     if(!dashboard)return;
     const pointer=()=>{dashboard.dataset.inputModality='pointer';};
     const escape=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'&&open&&!event.defaultPrevented){event.preventDefault();setOpen(false);toggle.current?.focus();}
+      if(event.key==='Escape'&&open&&!event.defaultPrevented&&!dashboard.querySelector('.site-preview-dialog[open]')){event.preventDefault();setOpen(false);toggle.current?.focus();}
     };
     dashboard.addEventListener('pointerdown',pointer,true);
     dashboard.addEventListener('keydown',escape);
@@ -198,6 +199,13 @@ export function DashboardShell({children,section='overview',editorDraft,onPrevie
           <span className="dashboard-breadcrumb"><span className="dashboard-breadcrumb-prefix">{text('工作台', 'Workspace')}<span aria-hidden="true"> / </span></span>{section === 'password' && <><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')}</WorkspaceLink><span aria-hidden="true"> / </span></>}{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : sectionLabel}</span>
         </div>
         <div className="dashboard-header-actions">
+          {onPreview && <div className="dashboard-preview-entry">
+            <button type="button" className="dashboard-action dashboard-preview-button" aria-haspopup="dialog"
+              aria-label={text('完整预览','Full preview')} title={text('完整预览','Full preview')}
+              onClick={event=>{event.currentTarget.focus();onPreview('preview');}}>
+              <DashboardIcon kind="preview"/><span>{text('完整预览','Full preview')}</span>
+            </button>
+          </div>}
           <div className="ui-locale-switch" role="group" aria-label={text('界面语言', 'Interface language')}>
             <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button><span aria-hidden="true">/</span>
             <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'en'} onClick={() => setLocale('en')}>English</button>

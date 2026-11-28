@@ -54,8 +54,7 @@ async function layout(page,device,width){
   await page.waitForFunction(([device,width])=>{
     const site=document.querySelector('dialog[open] [data-full-site]');
     if(!site||site.dataset.siteLayout!==device)return false;
-    const rect=site.getBoundingClientRect();
-    return (device==='mobile'?rect.width<=width:rect.width>=width)&&site.clientHeight>100&&site.scrollHeight>site.clientHeight;
+    return (device==='mobile'?site.clientWidth<=width:site.clientWidth>=width)&&site.clientHeight>100&&site.scrollHeight>site.clientHeight;
   },[device,width]);
 }
 
@@ -75,6 +74,7 @@ async function scenario(name,engine,launch={}){
     });
     page.on('dialog',event=>event.accept());
     await login(page,origin,'a');
+    assert.equal(await page.getByRole('button',{name:labels.preview,exact:true}).count(),0);
     await page.goto(origin+'/dashboard/editor#profile');
     await textInput(page,'name').fill(savedName);
     await textInput(page,'name','en').fill('Alex Lin · Saved');
@@ -83,6 +83,7 @@ async function scenario(name,engine,launch={}){
     assert.equal(writes.length,1);
     await textInput(page,'name').fill(profileName);
     await textInput(page,'name','en').fill('Alex Lin · Working draft');
+    await textInput(page,'shared:graduationValue','shared').fill('2026');
     await openSection(page,'introduction');
     const description='我设计面向教育和公共服务的数据工具，关注信息可访问性与长期维护。';
     await textInput(page,'introduction').fill(Array(8).fill(description).join('\n'));
@@ -110,8 +111,12 @@ async function scenario(name,engine,launch={}){
       await textInput(current,field).fill(zh);
       await textInput(current,field,'en').fill(en);
       if(section==='projects')await textInput(current,'href').fill('javascript:noop()');
+      if(section==='awards')await textInput(current,'year').fill('2026');
     }
-    await page.getByRole('button',{name:labels.preview,exact:true}).click();
+    const entry=page.locator('.dashboard-header-actions').getByRole('button',{name:labels.preview,exact:true});
+    assert.equal(await page.getByRole('button',{name:labels.preview,exact:true}).count(),1);
+    if(name==='Chrome')await shot('chrome-entry',page,'顶栏完整预览入口及右侧实时预览');
+    await entry.click();
     const overlay=dialog(page);
     await overlay.waitFor();
     await title(page,profileName);
@@ -119,6 +124,57 @@ async function scenario(name,engine,launch={}){
     const site=overlay.locator('[data-full-site]');
     const choose=(label,value)=>overlay.getByLabel(label,{exact:true}).selectOption(value);
     await layout(page,'desktop',660);
+    const checkSize=async(width,height,mode)=>{
+      await page.waitForFunction(([width,height,mode])=>{
+        const frame=document.querySelector('.site-preview-viewport-shell');
+        const site=frame?.querySelector('[data-full-site]');
+        return frame?.offsetWidth===width&&frame.offsetHeight===height&&site?.dataset.siteLayout===mode;
+      },[width,height,mode]);
+    };
+    const resize=async(label,value)=>{
+      const input=overlay.getByRole('textbox',{name:label,exact:true});
+      await input.fill(value);
+      await input.press('Enter');
+    };
+    const introductionHeight=()=>site.locator('.public-intro').evaluate(node=>node.scrollHeight);
+    const desktopIntroductionHeight=await introductionHeight();
+    for(const [preset,width,height,mode] of [
+      ['desktop',1440,900,'desktop'],['laptop',1280,800,'desktop'],
+      ['tablet',768,1024,'desktop'],['mobile',390,844,'mobile'],
+    ]){
+      await choose('设备',preset);
+      await checkSize(width,height,mode);
+      if(name==='Chrome'&&preset==='tablet')await shot('chrome-tablet',page,'平板原始尺寸 768 × 1024 CSS px，适应窗口');
+    }
+    assert.ok(await introductionHeight()>desktopIntroductionHeight,'narrow viewport should wrap the same introduction');
+    await resize('宽度','580');
+    await resize('高度','640');
+    await checkSize(580,640,'mobile');
+    await overlay.getByRole('button',{name:'互换宽高'}).click();
+    await checkSize(640,580,'mobile');
+    await resize('宽度','740');
+    await checkSize(740,580,'desktop');
+    if(name==='Chrome')await shot('chrome-custom-viewport',page,'自定义原始视口 740 × 580 CSS px');
+    for(const invalid of ['','-1','abc','17.5']){
+      await resize('宽度',invalid);
+      await checkSize(740,580,'desktop');
+    }
+    await resize('宽度','1');
+    await resize('高度','9000');
+    await checkSize(240,2560,'mobile');
+    await overlay.getByRole('button',{name:'互换宽高'}).click();
+    await checkSize(2560,240,'desktop');
+    await choose('设备','desktop');
+    for(const zoom of ['100','85','70','fit']){
+      await choose('缩放',zoom);
+      await checkSize(1440,900,'desktop');
+      const frame=await overlay.locator('.site-preview-viewport-shell').evaluate(node=>({
+        effective:node.getBoundingClientRect().width/node.offsetWidth,root:document.documentElement.scrollWidth,window:innerWidth,
+      }));
+      if(zoom==='fit')assert.ok(frame.effective<1&&frame.effective>.2);
+      else assert.ok(Math.abs(frame.effective-Number(zoom)/100)<.01);
+      assert.ok(frame.root<=frame.window+2);
+    }
     for(const section of ['profile','introduction','education','experience','projects','skills','awards','contact'])
       assert.equal(await site.locator('[data-site-section="'+section+'"]').count(),1);
     for(const value of ['学习与研究','任职与实践','交互设计研究','公共服务产品设计','可访问性地图','协作与研究','公共创新奖','欢迎就公共数据与无障碍协作联系。'])
@@ -137,7 +193,7 @@ async function scenario(name,engine,launch={}){
     await choose('缩放','85');
     await site.locator('[data-preview-nav="experience"]').click();
     await page.waitForFunction(()=>document.querySelector('dialog[open] [data-full-site]')?.scrollTop>100);
-    await choose('缩放','100');
+    await choose('缩放','fit');
     if(name==='Chrome'){
       await page.setViewportSize({width:430,height:870});
       await layout(page,'mobile',392);
@@ -146,9 +202,13 @@ async function scenario(name,engine,launch={}){
     }
     await choose('内容语言','zh');
     await overlay.getByRole('button',{name:'网站外观',exact:true}).click();
-    await choose('配色','indigo');
-    await choose('字体','reading');
-    await choose('排版','compact');
+    const pick=(group,option)=>overlay.getByRole('group',{name:group,exact:true}).getByText(option,{exact:true}).click();
+    await pick('配色','常青');
+    assert.equal(await site.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(247, 250, 246)');
+    await pick('配色','靛蓝');
+    assert.equal(await site.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(250, 249, 255)');
+    await pick('字体','阅读衬线');
+    await pick('排版','紧凑');
     await overlay.getByRole('checkbox',{name:'技能',exact:true}).uncheck();
     assert.equal(await site.locator('[data-site-section="skills"]').isVisible(),false);
     assert.equal(await site.locator('[data-preview-nav="skills"]').count(),0);
@@ -159,9 +219,38 @@ async function scenario(name,engine,launch={}){
       await site.locator('[data-preview-nav="profile"]').click();
       await shot('chrome-appearance',page,'Chrome 靛蓝主题、衬线字体、紧凑排版及栏目开关');
     }
+    await pick('配色','纯白');
+    assert.equal(await site.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(255, 255, 255)');
+    if(name==='Chrome')await shot('chrome-white',page,'纯白主题');
+    await pick('配色','自定义');
+    const background=overlay.getByRole('textbox',{name:'背景色 HEX'});
+    const accent=overlay.getByRole('textbox',{name:'强调色 HEX'});
+    await background.fill('#1d2733');
+    await accent.fill('#1c2632');
+    await overlay.getByText('强调色对比度不足，文字使用易读颜色。',{exact:true}).waitFor();
+    assert.equal(await site.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(29, 39, 51)');
+    assert.equal(await hero(overlay).evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-intro p').first().evaluate(node=>getComputedStyle(node).color),'rgb(210, 212, 214)');
+    assert.equal(await site.locator('.public-date b').first().evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-contact h2').evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-section h3').first().evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-graduation > span').first().evaluate(node=>getComputedStyle(node).color),'rgb(210, 212, 214)');
+    assert.equal(await site.evaluate(node=>getComputedStyle(node.querySelector('.public-nav-home')).color),'rgb(255, 255, 255)');
+    await accent.fill('#9de8cb');
+    await accent.press('Enter');
+    assert.equal(await site.evaluate(node=>getComputedStyle(node.querySelector('.public-nav-home')).color),'rgb(157, 232, 203)');
+    await background.fill('invalid');
+    await background.press('Enter');
+    assert.equal(await background.inputValue(),'#1d2733');
+    if(name==='Chrome')await shot('chrome-custom-theme',page,'自定义深色背景、强调色及紧凑外观面板');
     await overlay.getByRole('button',{name:'恢复默认外观'}).click();
     assert.equal(await site.getAttribute('data-preview-palette'),'default');
     assert.equal(await site.locator('[data-site-section="skills"]').isVisible(),true);
+    for(const name of ['个人介绍','教育经历','工作经历','项目经历','技能','荣誉奖项']){
+      const toggle=overlay.getByRole('checkbox',{name,exact:true});
+      await toggle.uncheck();
+      await toggle.check();
+    }
 
     let reached,release;
     const observed=new Promise(resolve=>{reached=resolve;});
@@ -188,8 +277,9 @@ async function scenario(name,engine,launch={}){
     if(name==='Chrome')await shot('chrome-saved',page,'Chrome 已保存私有草稿与每个栏目的版本');
     await choose('来源','local');
     await title(page,profileName);
-    await overlay.getByRole('button',{name:labels.close}).click();
+    await page.keyboard.press('Escape');
     await overlay.waitFor({state:'detached'});
+    await entry.evaluate(node=>{if(node!==document.activeElement)throw Error('preview opener did not regain focus');});
     assert.equal(new URL(page.url()).hash,'#awards');
     assert.equal(await page.locator('.dashboard-sidebar a[href="#awards"] [data-unsaved-dot]').count(),1);
     await openSection(page,'profile');
@@ -197,6 +287,23 @@ async function scenario(name,engine,launch={}){
     assert.equal(await websitePreview(page).locator('h1').textContent(),profileName);
     assert.equal(writes.length,1);
     assert.equal(runtime.textFixture.writes,1);
+    if(name==='Chrome'){
+      await page.setViewportSize({width:390,height:850});
+      await page.getByRole('button',{name:'打开导航',exact:true}).click();
+      await entry.click();
+      await overlay.waitFor();
+      await page.keyboard.press('Escape');
+      await overlay.waitFor({state:'detached'});
+      await page.getByRole('button',{name:'关闭导航',exact:true}).click();
+      await page.setViewportSize({width:1480,height:940});
+      const language=page.getByRole('group',{name:'界面语言'});
+      await language.getByRole('button',{name:'English'}).click();
+      await page.getByRole('button',{name:'Full preview',exact:true}).click();
+      await page.getByRole('dialog',{name:'Full website preview'}).waitFor();
+      await shot('chrome-english-ui',page,'英文工作台与完整预览工具栏');
+      await page.getByRole('button',{name:'Close preview'}).click();
+      await page.getByRole('button',{name:'中文',exact:true}).first().click();
+    }
 
     await page.locator('.dashboard-sidebar a[href="/dashboard/editor?preview=1"]').click();
     await choose('来源','saved');
