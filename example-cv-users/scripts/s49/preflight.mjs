@@ -13,7 +13,7 @@ const sql = [
   'supabase/candidates/s49/01-private-assets-closed.sql',
 ].map(path=>({path,sha256:hash(resolve(root,path))}));
 const reviewedCandidates=['02-native-binding-review','03-native-storage-policy-review','04-owner-repository-review',
-  '05-verifier-seal-review','06-owner-read-reference-review'];
+  '05-verifier-seal-review','06-owner-read-reference-review','07-grant-bootstrap-review'];
 for(const name of reviewedCandidates){
   const path='supabase/candidates/s49/'+name+'.sql';
   sql.push({path,sha256:hash(resolve(root,path)),status:'review-only'});
@@ -41,11 +41,26 @@ const matchedClosedPolicy=closedPolicy?.result==='STORAGE_POLICY_CLOSED_PASS'&&
   closedPolicy.storagePolicyCatalog?.verifierLogin===false&&closedPolicy.storagePolicyCatalog?.witnessLogin===false&&
   closedPolicy.protectedHttp===0&&closedPolicy.objectCreates===0&&!closedPolicy.businessGateOpened&&
   closedPolicy.listenerClosed&&closedPolicy.databaseStopped&&closedPolicy.storageExited&&closedPolicy.temporaryRootRemoved&&
-  sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
+  sql.filter(file=>/^supabase\/candidates\/s49\/0[1-6]-/.test(file.path)).every(file=>
     closedPolicy.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
+const closedServicesPath=resolve(root,'.runtime/s4-9/closed-native-services-r04/receipt.json');
+const closedServices=existsSync(closedServicesPath)?JSON.parse(readFileSync(closedServicesPath,'utf8')):undefined;
+const matchedClosedServices=closedServices?.result==='NATIVE_STACK_CLOSED_PASS'&&
+  closedServices.auth?.version==='v2.198.0'&&closedServices.postgrest?.version==='16.6'&&
+  closedServices.postgrest?.schema==='site_api'&&closedServices.postgrest?.login===true&&
+  closedServices.postgrest?.ownerRpcOpen===false&&closedServices.postgrest?.globalBusinessOpen===false&&
+  closedServices.storagePolicyCatalog?.bootstrapScopes===0&&closedServices.storagePolicyCatalog?.bootstrapContexts===0&&
+  closedServices.storagePolicyCatalog?.browserCanBootstrap===false&&closedServices.storagePolicyCatalog?.authSessions===0&&
+  closedServices.db?.objects===0&&closedServices.db?.buckets===0&&
+  closedServices.protectedHttp===0&&closedServices.objectCreates===0&&!closedServices.businessGateOpened&&
+  closedServices.closedNativeServices?.authClosed&&closedServices.closedNativeServices?.restClosed&&
+  closedServices.closedNativeServices?.temporaryLoginClosed&&closedServices.storageExited&&
+  closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
+  sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
+    closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
 const missing = [
   'Exact formal run target and Storage launch binding',
-  'Verified GoTrue, PostgREST and restricted setup credentials for the exact real launch',
+  'Restricted setup credentials and worker transport for the exact formal launch',
   'Same-run Owner and delegated Worker sessions, real Grant issuance, and one verified native permit scope',
   'One full synthetic rehearsal of the assembled standalone adapter and counted browser flow',
   'Real native request/role/version correlation and independent close for the approved acceptance run',
@@ -61,6 +76,11 @@ const state = {
   gate:'BLOCKED_UNBOUND',
   missing,
   formalRunsStarted:0,
+  closedNativeStack:matchedClosedServices?{
+    status:closedServices.result,receiptSha256:hash(closedServicesPath),
+    authVersion:closedServices.auth.version,restVersion:closedServices.postgrest.version,
+    restFunctions:closedServices.postgrest.functions,
+  }:null,
   closedPolicyCatalog:matchedClosedPolicy?{
     receiptSha256:hash(closedPolicyPath),status:closedPolicy.result,
   }:null,

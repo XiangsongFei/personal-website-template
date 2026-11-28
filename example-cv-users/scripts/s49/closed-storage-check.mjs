@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
-import {createServer,connect} from 'node:net';
-import {once} from 'node:events';
+
 import {existsSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readdirSync,realpathSync,rmSync,closeSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {createS49NativeServices,freeLocalPort,localSocketClosed,stopS49Child} from './native-services.mjs';
 import {prepareClosedPolicyCatalog} from './closed-policy-catalog.mjs';
 
 const runtime = realpathSync('.runtime/s4-9');
@@ -23,18 +23,19 @@ const migrations=readdirSync(migrationDirectory).filter(name=>name.endsWith('.sq
   .map(name=>({name,sha256:sha(join(migrationDirectory,name))}));
 assert.ok(migrations.length>0);
 const mode=process.argv[2];
-assert.ok(mode===undefined||mode==='--policy-review');
-const review=mode==='--policy-review';
+assert.ok(mode===undefined||mode==='--policy-review'||mode==='--services-review');
+const review=mode!==undefined;
+const stack=mode==='--services-review';
 const diagnostic=process.argv[3];
 assert.ok(diagnostic===undefined||(review&&/^r0[2-9]$/.test(diagnostic)));
-const output = join(runtime,review?'closed-storage-policies'+(diagnostic?'-'+diagnostic:''):'closed-storage-component');
+const output = join(runtime,stack?'closed-native-services'+(diagnostic?'-'+diagnostic:''):review?'closed-storage-policies'+(diagnostic?'-'+diagnostic:''):'closed-storage-component');
 mkdirSync(output,{mode:0o700});
 const root = mkdtempSync('/private/tmp/ecv-s49-storage-');
 const socket = join(root,'socket');
 const db = join(root,'pg');
 mkdirSync(socket,{mode:0o700});
 const evidence={
-  mode:review?'closed-policy-review':'closed-component-check', upstream:'91f67257be5624d80e91bb133e6a786f4ceca903',
+  mode:stack?'closed-services-review':review?'closed-policy-review':'closed-component-check', upstream:'91f67257be5624d80e91bb133e6a786f4ceca903',
   storageRelease:'v1.98.0', node:execFileSync(binary,['--version'],{encoding:'utf8'}).trim(),
   postgres:execFileSync(join(pg,'postgres'),['--version'],{encoding:'utf8'}).trim(),
   storageEntrySha256:sha(entry), migrations, protectedHttp:0, objectCreates:0, businessGateOpened:false,
@@ -46,12 +47,9 @@ const run=(command,args,options={})=>execFileSync(join(pg,command),args,{
 function sql(query){
   return run('psql',['-X','-At','-v','ON_ERROR_STOP=1'],{input:query}).trim();
 }
-const listen=createServer().listen(0,'127.0.0.1');
-await once(listen,'listening');
-const port=listen.address().port;
-await new Promise((done,reject)=>listen.close(error=>error?reject(error):done()));
+const port=await freeLocalPort();
 const endpoint='http://127.0.0.1:'+port;
-let server, pgStarted=false;
+let server, native, jwks, pgStarted=false;
 const stop=new AbortController();
 const stopOnSignal=()=>stop.abort(Error('STORAGE_COMPONENT_INTERRUPTED'));
 process.once('SIGINT',stopOnSignal);
@@ -60,7 +58,7 @@ try{
   run('initdb',['-D',db,'-U',observerEnv.PGUSER,'--auth-local=trust','--auth-host=reject','--no-locale','--encoding=UTF8']);
   run('pg_ctl',['-D',db,'-l',join(output,'postgres.log'),'-w','-t','10','start','-o',
     "-c listen_addresses='' -c unix_socket_permissions=0700 -k "+socket+
-    (review?" -c logging_collector=on -c log_destination=jsonlog -c log_min_messages=log":"")]);
+    (review?" -c logging_collector=on -c log_destination=jsonlog -c log_min_messages=log -c log_connections=on":"")]);
   pgStarted=true;
   stop.signal.throwIfAborted();
   assert.equal(sql("SELECT current_setting('listen_addresses')='' AND inet_server_addr() IS NULL;"),'t');
@@ -73,6 +71,10 @@ CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
 CREATE ROLE supabase_storage_admin LOGIN NOINHERIT;
 GRANT anon,authenticated,service_role TO supabase_storage_admin;
 CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
+  if(stack){
+    native=createS49NativeServices({root,output,catalog:policyCatalog,sql,evidence,signal:stop.signal});
+    ({jwks}=await native.start());
+  }
   const out=openSync(join(output,'storage.log'),'wx',0o600);
   const conn='postgresql://supabase_storage_admin@localhost/'+observerEnv.PGDATABASE+'?host='+encodeURIComponent(socket);
   try{
@@ -81,7 +83,7 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
       SERVER_HOST:'127.0.0.1',SERVER_PORT:String(port),TENANT_ID:'s49-closed-probe',
       DATABASE_URL:conn,DATABASE_APPLICATION_NAME:'s49-closed-probe',
       DB_INSTALL_ROLES:'false',DB_SUPER_USER:'supabase_storage_admin',DB_ALLOW_MIGRATION_REFRESH:'false',
-      AUTH_JWT_SECRET:randomBytes(32).toString('hex'),
+      AUTH_JWT_SECRET:randomBytes(32).toString('hex'),...(jwks?{JWT_JWKS:JSON.stringify(jwks)}:{}),
       STORAGE_BACKEND:'file',STORAGE_FILE_BACKEND_PATH:join(root,'objects'),GLOBAL_S3_BUCKET:'s49-closed-probe',
       STORAGE_VERSIONING_ENABLED:'true',FILE_SIZE_LIMIT:'5242880',
       LOGFLARE_ENABLED:'false',PG_QUEUE_ENABLE:'false',S3_PROTOCOL_ENABLED:'false',
@@ -110,18 +112,18 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   assert.ok(evidence.db.noNetwork&&evidence.db.migrations>0&&evidence.db.objectsRls);
   assert.deepEqual([evidence.db.objects,evidence.db.buckets,evidence.db.loginBypassesRls,evidence.db.authenticatorCreated],[0,0,false,review]);
   if(policyCatalog)evidence.storagePolicyCatalog=policyCatalog.installAndObserve();
-  evidence.result=review?'STORAGE_POLICY_CLOSED_PASS':'STORAGE_COMPONENT_CLOSED_PASS';
+  if(native)await native.startPostgrest(jwks);
+  evidence.result=stack?'NATIVE_STACK_CLOSED_PASS':review?'STORAGE_POLICY_CLOSED_PASS':'STORAGE_COMPONENT_CLOSED_PASS';
 }catch(error){
   evidence.result='STORAGE_COMPONENT_CLOSED_STOP';
   evidence.error=error.code??error.message.split('\n')[0];
   if(typeof error.stderr==='string')writeFileSync(join(output,'closed-error.log'),error.stderr,{mode:0o600});
   process.exitCode=1;
 }finally{
-  if(server?.pid&&server.exitCode===null&&server.signalCode===null){
-    const exit=once(server,'exit');
-    server.kill('SIGTERM');
-    if(!(await Promise.race([exit.then(()=>true),wait(3000,false)]))){server.kill('SIGKILL');await exit;}
-  }
+  let nativeClosed=true;
+  try{if(native)nativeClosed=await native.close();}
+  catch{nativeClosed=false;process.exitCode=1;}
+  await stopS49Child(server);
   evidence.storageExited=!server?.pid||server.exitCode!==null||server.signalCode!==null;
   const possiblePostmaster=pgStarted||existsSync(join(db,'postmaster.pid'));
   evidence.databaseStopped=!possiblePostmaster;
@@ -129,12 +131,9 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
     try{run('pg_ctl',['-D',db,'-m','fast','-w','-t','10','stop']);evidence.databaseStopped=true;}
     catch{process.exitCode=1;}
   }
-  evidence.listenerClosed=await new Promise(done=>{
-    const live=connect({host:'127.0.0.1',port});
-    live.once('error',error=>done(error.code==='ECONNREFUSED'));
-    live.once('connect',()=>{live.destroy();done(false);});
-  });
-  if(evidence.databaseStopped&&evidence.storageExited&&evidence.listenerClosed){
+  evidence.listenerClosed=await localSocketClosed({host:'127.0.0.1',port});
+  if(!nativeClosed)evidence.result='STORAGE_COMPONENT_CLOSED_STOP';
+  if(nativeClosed&&evidence.databaseStopped&&evidence.storageExited&&evidence.listenerClosed){
     assert.equal(resolve(root),root);
     assert.ok(lstatSync(root).isDirectory()&&root.startsWith('/private/tmp/ecv-s49-storage-'));
     rmSync(root,{recursive:true});

@@ -32,18 +32,22 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   const gotrue=join(source,'toolchain/gotrue');
   assert.equal(sha(readFileSync(join(gotrue,'auth.tar.gz'))),'c28c3d67476cf1a76b0bff40fe8b839cbb8a68cc81d7b135a18c1081de3c6ba8');
   execFileSync('/usr/bin/tar',['-xzf','auth.tar.gz','migrations'],{cwd:gotrue,timeout:10000});
-  const dsn='postgresql://supabase_auth_admin@localhost/postgres?host='+encodeURIComponent(socket)+'&sslmode=disable';
-  const {privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const dsn=role=>'postgresql://'+role+'@localhost/'+observerEnv.PGDATABASE+'?host='+encodeURIComponent(socket)+'&sslmode=disable';
+  const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const key={...privateKey.export({format:'jwk'}),kid:'s49-policy-review',alg:'ES256',use:'sig',key_ops:['sign']};
-  execFileSync(join(gotrue,'auth'),['migrate'],{cwd:gotrue,timeout:20000,encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{
-    PATH:'/usr/bin:/bin',GOTRUE_JWT_SECRET:randomBytes(32).toString('hex'),
+  const authEnv=()=>({
+    PATH:'/usr/bin:/bin',GOTRUE_JWT_SECRET:jwtSecret,
     GOTRUE_JWT_KEYS:JSON.stringify([key]),GOTRUE_JWT_ISSUER:'https://users.auth.example.invalid/auth/v1',
     GOTRUE_JWT_AUD:'authenticated',GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated',GOTRUE_JWT_ADMIN_ROLES:'service_role',
+    GOTRUE_JWT_EXP:'1800',GOTRUE_SESSIONS_TIMEBOX:'30m',
     API_EXTERNAL_URL:'http://127.0.0.1:1',GOTRUE_SITE_URL:'https://localhost:1',GOTRUE_API_HOST:'127.0.0.1',
-    GOTRUE_DB_DRIVER:'postgres',DB_NAMESPACE:'auth',DATABASE_URL:dsn,
+    GOTRUE_DB_DRIVER:'postgres',DB_NAMESPACE:'auth',DATABASE_URL:dsn('supabase_auth_admin'),
     GOTRUE_EXTERNAL_EMAIL_ENABLED:'true',GOTRUE_DISABLE_SIGNUP:'true',GOTRUE_MAILER_AUTOCONFIRM:'true',
     GOTRUE_SMTP_HOST:'127.0.0.1',GOTRUE_SMTP_PORT:'1',
-  }});
+  });
+  const jwtSecret=randomBytes(32).toString('hex');
+  const binary=join(gotrue,'auth');
+  execFileSync(binary,['migrate'],{cwd:gotrue,timeout:20000,encoding:'utf8',stdio:['ignore','pipe','pipe'],env:authEnv()});
   sql(`SET ROLE supabase_auth_admin;
 GRANT USAGE ON SCHEMA auth TO postgres;
 GRANT SELECT(id,email_confirmed_at,banned_until,is_anonymous), REFERENCES(id) ON auth.users TO postgres;
@@ -80,9 +84,11 @@ RESET ROLE;`);
   sql('ALTER DATABASE postgres RENAME TO ecv_s49_r01;');
   observerEnv.PGDATABASE='ecv_s49_r01';
   return {
+    dsn,
+    auth:{binary,cwd:gotrue,env:authEnv(),publicKey:{...publicKey.export({format:'jwk'}),kid:key.kid}},
     installAndObserve(){
       for(const file of ['01-private-assets-closed','02-native-binding-review','03-native-storage-policy-review','04-owner-repository-review',
-        '05-verifier-seal-review','06-owner-read-reference-review']){
+        '05-verifier-seal-review','06-owner-read-reference-review','07-grant-bootstrap-review']){
         const text=read('supabase/candidates/s49/'+file+'.sql');
         evidence.applicationSql.push({file:'s49/'+file+'.sql',sha256:sha(text)});
         sql(text);
@@ -92,6 +98,10 @@ RESET ROLE;`);
         'businessClosed',(SELECT NOT enabled AND NOT proof_verifier_ready FROM site_private.business_runtime),
         'textPublicOutboxClosed',(SELECT NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled FROM site_private.text_publication_runtime),
         'runs',(SELECT count(*) FROM site_private.s49_native_runs),
+        'bootstrapScopes',(SELECT count(*) FROM s49_bootstrap.scopes),
+        'bootstrapContexts',(SELECT count(*) FROM s49_bootstrap.contexts),
+        'browserCanBootstrap',has_schema_privilege('authenticated','s49_bootstrap','USAGE')
+          OR has_function_privilege('authenticated','s49_bootstrap.enter(text,jsonb)','EXECUTE'),
         'permits',(SELECT count(*) FROM site_private.s49_native_permits),
         'authSessions',(SELECT count(*) FROM auth.sessions),
         'storagePolicies',(SELECT count(*) FROM pg_policy WHERE polrelid='storage.objects'::regclass),
@@ -105,7 +115,7 @@ RESET ROLE;`);
         'anonymousCanRunPolicy',(SELECT has_function_privilege('anon','s49_storage_gate.allow_object(text,text,text,boolean)','EXECUTE'))
       ); COMMIT;`));
       evidence.storagePolicyCatalog=result;
-      assert.deepEqual(result,{assetsClosed:true,businessClosed:true,textPublicOutboxClosed:true,runs:0,permits:0,
+      assert.deepEqual(result,{assetsClosed:true,businessClosed:true,textPublicOutboxClosed:true,runs:0,bootstrapScopes:0,bootstrapContexts:0,browserCanBootstrap:false,permits:0,
         authSessions:0,storagePolicies:4,verifierLogin:false,witnessLogin:false,scopeMemberships:0,ordinaryScopeTable:false,
         browserCanUpdateObjects:false,browserCanDeleteObjects:false,ownerRpcClosed:true,anonymousCanRunPolicy:false});
       return result;

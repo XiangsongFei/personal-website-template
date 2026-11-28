@@ -37,3 +37,6 @@
 闭态目录核验 `closed-storage-policies-r05` 已在新建 PostgreSQL 17.12 与原生 Storage v1.98.0 安装 S4.9 01–06，前置 Auth 使用官方 GoTrue 2.198.0 迁移。独立目录读回确认四条对象策略。普通用户没有对象更新和删除权限，匿名没有策略函数执行权，Owner RPC、Verifier 登录和独立观察登录均关闭。对象、bucket、Session、运行和 Permit 均为 0。所有专用进程、监听和目录已清理。[闭态目录回执](../../../example-cv-users/.runtime/s4-9/closed-storage-policies-r05/receipt.json)
 
 S4.9 本机适配器已经组合 Unix-socket Owner RPC、单次领取、原生上传及版本限定回读、独立 PostgreSQL 证据、Seal 和原键回执。创建对账要求原生策略记录中的事务号与提交对象的 `xmin` 匹配。合成回放走完整适配器，验证了 Seal 后回复丢失、按原键查回、重放不新建对象及 Bob 被拒。正式开窗仍需核对真实 GoTrue/PostgREST 启动绑定、同一运行的 Grant/Session、完整浏览器预演和计数清理。闭态探测累计受保护请求和原生创建均为 0。
+
+
+闭态原生服务核验 `closed-native-services-r04` 在同一 PostgreSQL 17.12 上启动了 GoTrue 2.198.0、PostgREST 16.6、Storage 1.98.0。独立匹配 GoTrue 公布的 ES256 公钥与 Storage、PostgREST 的验证配置。PostgREST 使用权限为 `0600` 的 Unix socket，加载 `site_api` 的 21 个 RPC。PostgreSQL 连接日志确认专用 API 角色通过本地 socket 登录。SQL 01–07 已闭态安装，文件与文本门、公开读取和 Outbox 均关闭。启动辅助表无范围和事务记录，普通用户无法执行辅助命令。业务会话、对象、bucket、受保护请求和原生创建均为 0。退场后 API 临时角色已改回禁止登录，各服务和专用目录均已清理。正式运行仍未计次。[原生服务回执](../../../example-cv-users/.runtime/s4-9/closed-native-services-r04/receipt.json)
