@@ -31,3 +31,5 @@
 在 macOS ARM64 上用 Node 26.13.1、npm 12.2.1 从官方 Storage v1.98.0 源码 `91f67257be5624d80e91bb133e6a786f4ceca903` 构建。使用 PostgreSQL 17.12 独占 Unix socket、Stock Storage API、原生文件后端及回环监听，`GET /status` 返回 200。独立 SQL 查到对象表启用 RLS、Storage 登录角色无 BYPASSRLS、对象与 bucket 均为零。Storage 进程、数据库、专用目录及监听已经退场。组件探测没有开启业务门、分配业务资格或发出任何受保护对象请求，正式运行机会尚未消耗。[官方 Storage 源码](https://github.com/supabase/storage/tree/91f67257be5624d80e91bb133e6a786f4ceca903) · [组件回执](../../../example-cv-users/.runtime/s4-9/closed-storage-component/receipt.json)
 
 独立 Storage 的读取路径已适配上游 `versionId`。在发出请求前将独立追踪 ID 与 Permit 一起绑定。上游请求日志只能证明路由、HTTP 状态和 JWT 角色，实际 SQL 有效角色、资格结果和原生对象版本仍须由独立数据库证据证明。上游上传在同一 HTTP 请求里会进行初次和最终 RLS 校验，不能按每次校验消耗 Permit。须将 Permit 绑定唯一原生请求，并以已提交的对象版本消费。GoTrue 2.198.0 ARM64 官方制品已校验，尚未与本轮数据库和 Storage 的 JWT 来源连接。
+
+候选 `02-native-binding-review.sql` 已把运行窗口、真实签发凭据及两个 SID、三个原键和已提交事务、原生追踪租约及已选版本纳入闭态数据库合同。该候选未安装，无运行授权。下一阶段需要把受限命令、精确 RLS 与数据库证据读取器接线，并核验临时执行角色后才能开门。

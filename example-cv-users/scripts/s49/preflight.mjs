@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync,readdirSync} from 'node:fs';
+import {existsSync,readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -12,6 +12,8 @@ const sql = [
   ...readdirSync(resolve(root,'supabase/candidates/s47')).filter(path=>path.endsWith('.sql')).sort().map(path=>'supabase/candidates/s47/'+path),
   'supabase/candidates/s49/01-private-assets-closed.sql',
 ].map(path=>({path,sha256:hash(resolve(root,path))}));
+const nativeCandidate='supabase/candidates/s49/02-native-binding-review.sql';
+sql.push({path:nativeCandidate,sha256:hash(resolve(root,nativeCandidate)),status:'review-only'});
 sql.splice(7,0,{path:'archived s36-text-only/01-text-publication.sql',sha256:hash(archivalText)});
 
 const git = (...args) => execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
@@ -22,8 +24,14 @@ const budget = {
   originalKeyReads:12, independentSqlObservations:28, passwordLogins:4,
   shortGrants:4, workerPermits:6, generations:1, cloudCostUsd:0,
 };
+const componentPath=resolve(root,'.runtime/s4-9/closed-storage-component/receipt.json');
+const component=existsSync(componentPath)?JSON.parse(readFileSync(componentPath,'utf8')):undefined;
+const componentVerified=component?.result==='STORAGE_COMPONENT_CLOSED_PASS'&&component.health===200&&
+  component.db?.objects===0&&component.db.buckets===0&&component.protectedHttp===0&&
+  component.objectCreates===0&&component.businessGateOpened===false&&
+  component.storageExited&&component.databaseStopped&&component.listenerClosed&&component.temporaryRootRemoved;
 const missing = [
-  'Exact Storage binary or image digest and isolated database/backend identity',
+  'Exact formal run target and Storage launch binding',
   'Exact reviewed S3.5 SQL/role manifest for this target',
   'Same-run Owner, delegated Worker, Grant and Permit binding for all three commands',
   'Native request/role/version correlation for authenticated create, verify and owner read',
@@ -39,6 +47,10 @@ const state = {
   budget,
   gate:'BLOCKED_UNBOUND',
   missing,
-  realResourcesCreated:0,
+  formalRunsStarted:0,
+  closedStorageComponent:componentVerified?{
+    sourceCommit:component.upstream,storageRelease:component.storageRelease,node:component.node,
+    postgres:component.postgres,storageEntrySha256:component.storageEntrySha256,receiptSha256:hash(componentPath),
+  }:null,
 };
 process.stdout.write(JSON.stringify(state,null,2)+'\n');
