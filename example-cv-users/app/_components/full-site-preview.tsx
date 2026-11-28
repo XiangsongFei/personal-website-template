@@ -1,6 +1,6 @@
 'use client';
 
-import {useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {contactDisplay, contactStatusLabels} from '../../lib/editor/contact';
 import {educationCategory, educationDisplay, projectDisplay, skillCategory, skillTitle} from '../../lib/editor/records';
 import type {EditFeedback} from '../../lib/editor/bilingual-review';
@@ -10,6 +10,7 @@ import type {SitePreview} from '../../lib/editor/preview-model';
 import {publicLinksDisplay} from '../../lib/editor/site-links';
 import {customSectionTitle, editableNavigationSections, previewSections, sectionTitleFields, siteNavigationLabel, type PreviewSection} from '../../lib/editor/site-text';
 
+import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {PreviewIcon} from './preview-icons';
 import {PreviewContactNetwork} from './preview-contact-network';
 import './public-preview.css';
@@ -110,7 +111,7 @@ function previewFieldNodes(viewport: HTMLElement, {module, item, locale, field: 
   if (module === 'links' && field === 'linkedInLabel' && locale === 'shared') return nodes(value('linkedInButtonLabel'));
   if (module === 'links' && field === 'linkedInHref') return nodes('[data-preview-public-link="linkedin"], ' + value('linkedInHref'));
   if (module === 'profile' && field === 'avatarLabel') return [];
-  if (module === 'profile' && field === 'name') return nodes('#site-preview-name ' + value('name'));
+  if (module === 'profile' && field === 'name') return nodes('[data-site-section="profile"] h1 ' + value('name'));
   if (module === 'introduction') return nodes('.public-intro:has(' + value('introduction') + ')');
   if (module === 'projects' && field === 'methods') return [];
   if (module === 'contact' && item) {
@@ -146,13 +147,19 @@ function fitTimelineDates(owner: HTMLElement) {
   }
 }
 
-export function FullSitePreview({preview, locale, module, onLocaleChange, modified, focused, showExamples}: {
+export function FullSitePreview({preview, locale, module, onLocaleChange, modified, focused, showExamples,
+  device,zoom=1,appearance=defaultPreviewAppearance}: {
   preview: SitePreview; locale: ContentLocale; module: PreviewSection; onLocaleChange: (locale: ContentLocale) => void;
   modified?: readonly EditFeedback[]; focused?: EditFeedback; showExamples?: boolean;
+  device?:'desktop'|'mobile';zoom?:number;appearance?:PreviewAppearance;
 }) {
+  const previewId=useId();
+  const heroName=device?previewId:'site-preview-name';
+  const hidden=(section:PreviewSection)=>(appearance.hidden as readonly PreviewSection[]).includes(section);
   const draft = preview.content;
-  const [contactOverride, setContactOverride] = useState<{module: PreviewSection; expanded: boolean}>();
-  const contactExpanded = contactOverride?.module === module ? contactOverride.expanded : module === 'contact';
+  const [contactOverride,setContactOverride]=useState({module,expanded:module==='contact'});
+  if(contactOverride.module!==module)setContactOverride({module,expanded:module==='contact'});
+  const contactExpanded=contactOverride.module===module?contactOverride.expanded:module==='contact';
   const viewport = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const anchoredSection = useRef<PreviewSection>(module);
@@ -213,7 +220,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     return name.trim() || year.trim() ? [{clientId: row.clientId, name, year}] : [];
   });
 
-  function align(owner: HTMLElement, target: HTMLElement, offset = 0) {
+  const align=useCallback((owner:HTMLElement,target:HTMLElement,offset=0)=>{
     cancelAnimationFrame(correction.current);
     const update = () => {
       if (!target.isConnected || !owner.clientHeight) return;
@@ -222,12 +229,12 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     };
     update();
     correction.current = requestAnimationFrame(update);
-  }
+  },[]);
 
-  function position(section: PreviewSection, offset = 0) {
+  const position=useCallback((section:PreviewSection,offset=0)=>{
     const owner = viewport.current;
     const target = owner?.querySelector<HTMLElement>(`[data-site-section="${section}"]`);
-    if (!owner || !owner.clientHeight || !target) return false;
+    if (!owner || !owner.clientHeight || !target || target.hidden) return false;
     cancelAnimationFrame(correction.current);
     owner.style.removeProperty('--site-preview-end-space');
     anchoredSection.current = section;
@@ -236,7 +243,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       owner.scrollTop = 0;
     } else align(owner, target, offset);
     return true;
-  }
+  },[align]);
 
   useLayoutEffect(() => {
     const owner = viewport.current;
@@ -250,19 +257,23 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       const height = owner.clientHeight;
       const resized = width !== measuredWidth || height !== measuredHeight;
       if (width > 0 && width !== measuredWidth) {
-        const split = style.getPropertyValue('--editor-split').trim() === '1';
-        const scaled = split && width < splitCanvasWidth;
-        owner.dataset.siteLayout = !split && width <= phoneWidth ? 'mobile' : 'desktop';
-        owner.toggleAttribute('data-site-scaled', scaled);
-        owner.style.setProperty('--public-canvas-width', scaled ? splitCanvasWidth + 'px' : 'min(100%, 1100px)');
-        owner.style.setProperty('--public-canvas-scale', scaled ? String(width / splitCanvasWidth) : '1');
+        const desktop = device==='desktop'||style.getPropertyValue('--editor-split').trim()==='1';
+        const fittedWidth=desktop&&width<splitCanvasWidth?splitCanvasWidth:Math.min(width,1100);
+        const scale=Math.min(1,width/fittedWidth)*zoom;
+        owner.dataset.siteLayout=device==='mobile'||(!desktop&&width<=phoneWidth)?'mobile':'desktop';
+        owner.toggleAttribute('data-site-scaled',scale<1);
+        owner.style.setProperty('--public-canvas-width',scale<1?fittedWidth+'px':'min(100%, 1100px)');
+        owner.style.setProperty('--public-canvas-scale',String(scale));
+        owner.style.setProperty('--public-visible-width',fittedWidth*scale+'px');
         fitTimelineDates(owner);
       }
       measuredWidth = width;
       measuredHeight = height;
       syncCanvasFrames(owner);
       const currentNavHeight = navigation.current?.getBoundingClientRect().height ?? 0;
-      if (followSection.current && (resized || currentNavHeight !== navHeight)) position(anchoredSection.current);
+      if (followSection.current && (resized || currentNavHeight !== navHeight)) {
+        if(!position(anchoredSection.current)) position('profile');
+      }
       navHeight = currentNavHeight;
     };
     measure();
@@ -273,9 +284,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       observer.disconnect();
       cancelAnimationFrame(correction.current);
     };
-  }, []);
-
-  useLayoutEffect(() => { setContactOverride(undefined); }, [module]);
+  }, [device,zoom,appearance.font,appearance.layout,appearance.hidden,position]);
 
   useLayoutEffect(() => {
     const owner = viewport.current;
@@ -288,25 +297,25 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     });
     observer.observe(owner);
     return () => observer.disconnect();
-  }, [module]);
+  }, [module,position]);
 
   useLayoutEffect(() => {
     if (!pendingSection.current) return;
     const section = pendingSection.current;
     pendingSection.current = undefined;
     position(section);
-  }, [contactExpanded]);
+  }, [contactExpanded,position]);
 
   useLayoutEffect(() => {
     if (followSection.current) position(anchoredSection.current);
-  }, [showExamples]);
+  }, [showExamples,position]);
 
   function switchLanguage() {
     const owner = viewport.current;
     if (!owner) return;
     syncCanvasFrames(owner);
     const {top} = previewBounds(owner, navigation.current);
-    const sections = Array.from(owner.querySelectorAll<HTMLElement>('[data-site-section]'));
+    const sections = Array.from(owner.querySelectorAll<HTMLElement>('[data-site-section]')).filter(section=>!section.hidden);
     const profileSection = sections[0];
     const current = sections.reverse().find(section => section.getBoundingClientRect().top <= top + 1.25) ?? profileSection;
     if (current) {
@@ -323,7 +332,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     const {section, offset} = languageAnchor.current;
     languageAnchor.current = null;
     position(section, offset);
-  }, [locale]);
+  }, [locale,position]);
 
   const dateContent = JSON.stringify([
     education.map(entry => entry.period), experience.map(entry => entry.period),
@@ -383,7 +392,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
         align(owner, target);
       }
     }
-  }, [focused, draft, locale, contactExpanded]);
+  }, [focused,draft,locale,contactExpanded,align,module]);
 
   function preserveManualScroll() {
     cancelAnimationFrame(correction.current);
@@ -440,7 +449,10 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     data-preview-example={key === 'profile' ? example('profile', 'navAboutLabel') : example('site-text', 'nav:' + key)}
     onClick={() => goToSection(key)}><PreviewText>{navLabel(key)}</PreviewText></button>;
 
+  // The named scroll region is focusable so keyboard users can scroll the site.
+  // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex
   return <div className="site-preview-viewport public-preview" ref={viewport} tabIndex={0}
+    data-full-site={!!device||undefined} data-preview-palette={appearance.palette} data-preview-font={appearance.font} data-preview-layout={appearance.layout}
     onWheel={preserveManualScroll} onPointerDown={preserveManualScroll} onTouchStart={preserveManualScroll}
     onKeyDown={event => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) preserveManualScroll();
@@ -449,16 +461,16 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     <nav className="site-preview-nav public-canvas-frame" ref={navigation} aria-label={text('预览网站导航', 'Preview website navigation')}>
       <div className="public-nav public-canvas">
         {navButton('profile', 'public-nav-home')}
-        <div className="public-nav-links">{editableNavigationSections.map(key => navButton(key))}</div>
+        <div className="public-nav-links">{editableNavigationSections.filter(key=>!hidden(key)).map(key => navButton(key))}</div>
         <button type="button" className="public-nav-language" aria-label={text('切换预览语言', 'Switch preview language')}
           onClick={switchLanguage}>{locale === 'zh' ? 'EN' : '中文'}</button>
       </div>
     </nav>
     <div className="public-canvas-frame"><article className="site-preview-page public-canvas">
-      <header className="public-hero" data-site-section="profile" aria-labelledby="site-preview-name">
+      <header className="public-hero" data-site-section="profile" aria-labelledby={heroName}>
         <div className="public-hero-copy">
-          <h1 id="site-preview-name"><PreviewText field="name" example={example('profile', 'name')}>{profile.name.trim() ? profile.name : text('你的名字', 'Your name')}</PreviewText></h1>
-          <div className="public-intro" data-site-section="introduction" data-preview-example={example('introduction', 'introduction')}>
+          <h1 id={heroName}><PreviewText field="name" example={example('profile', 'name')}>{profile.name.trim() ? profile.name : text('你的名字', 'Your name')}</PreviewText></h1>
+          <div className="public-intro" data-site-section="introduction" hidden={hidden('introduction')} data-preview-example={example('introduction', 'introduction')}>
             {introduction.length ? introduction.map((line, index) => <p key={index}><PreviewText field="introduction">{line}</PreviewText></p>) : emptyContent}
           </div>
           <div className="public-actions">
@@ -492,7 +504,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
         </div>
       </header>
 
-      <section className="public-section public-education public-timeline" data-site-section="education" data-empty={!education.length}>
+      <section className="public-section public-education public-timeline" data-site-section="education" hidden={hidden('education')} data-empty={!education.length}>
         <h2 data-preview-value={sectionTitleFields.education} data-preview-example={example('site-text', sectionTitleFields.education)}><PreviewText>{sectionTitle('education')}</PreviewText></h2>
         {education.map(({clientId, title, categoryTitle, program, period, grade, courseTitle, courseDescription, summerSchool, custom}) =>
           <article key={clientId} className={summerSchool ? 'public-summer-school' : undefined} data-preview-entry={clientId}
@@ -509,7 +521,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
                 line.trim() && <span key={index}>{recordText('education', clientId, 'grade', line)}</span>)}</div>}</div>
           </article>)}
       </section>
-      <section className="public-section public-work public-timeline" data-site-section="experience" data-empty={!experience.length}>
+      <section className="public-section public-work public-timeline" data-site-section="experience" hidden={hidden('experience')} data-empty={!experience.length}>
         <h2 data-preview-value={sectionTitleFields.experience} data-preview-example={example('site-text', sectionTitleFields.experience)}><PreviewText>{sectionTitle('experience')}</PreviewText></h2>
         {experience.map(({clientId, title, organization, period, location, description}) =>
           <article key={clientId} data-preview-entry={clientId} data-preview-example-record={preview.exampleCollection('experience', 'experience')}>
@@ -523,7 +535,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
             <div className="public-date">{period?.trim() && <b data-preview-value="period">{recordText('experience', clientId, 'period', period)}</b>}</div>
           </article>)}
       </section>
-      <section className="public-section public-work public-projects public-timeline" data-site-section="projects" data-empty={!projects.length}>
+      <section className="public-section public-work public-projects public-timeline" data-site-section="projects" hidden={hidden('projects')} data-empty={!projects.length}>
         <h2 data-preview-value={sectionTitleFields.projects} data-preview-example={example('site-text', sectionTitleFields.projects)}><PreviewText>{sectionTitle('projects')}</PreviewText></h2>
         {projects.map(({clientId, title, subtitle, period, description, destination, methods}) =>
           <article key={clientId} data-preview-entry={clientId} data-preview-example-record={preview.exampleCollection('projects', 'projects')}>
@@ -541,14 +553,14 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
             <div className="public-date">{period.trim() && <b data-preview-value="period">{recordText('projects', clientId, 'period', period)}</b>}</div>
           </article>)}
       </section>
-      <section className="public-section public-skills" data-site-section="skills" data-empty={!skills.length}>
+      <section className="public-section public-skills" data-site-section="skills" hidden={hidden('skills')} data-empty={!skills.length}>
         <h2 data-preview-value={sectionTitleFields.skills} data-preview-example={example('site-text', sectionTitleFields.skills)}><PreviewText>{sectionTitle('skills')}</PreviewText></h2>
         <div className="public-skill-grid">{skills.map(({clientId, title, items, custom}) =>
           <div key={clientId} data-preview-entry={clientId} data-preview-example-record={preview.exampleCollection('skills', 'skills')}>
             {title.trim() && <h3 data-preview-value={custom ? "title" : "category"}>{recordText('skills', clientId, 'title', title)}</h3>}{items.trim() && <p data-preview-value="items">{recordText('skills', clientId, 'items', items)}</p>}
           </div>)}</div>
       </section>
-      <section className="public-section public-awards public-timeline" data-site-section="awards" data-empty={!awards.length}>
+      <section className="public-section public-awards public-timeline" data-site-section="awards" hidden={hidden('awards')} data-empty={!awards.length}>
         <h2 data-preview-value={sectionTitleFields.awards} data-preview-example={example('site-text', sectionTitleFields.awards)}><PreviewText>{sectionTitle('awards')}</PreviewText></h2>
         {awards.map(({clientId, name, year}) =>
           <article key={clientId} data-preview-entry={clientId} data-preview-example-record={preview.exampleCollection('awards', 'awards')}>

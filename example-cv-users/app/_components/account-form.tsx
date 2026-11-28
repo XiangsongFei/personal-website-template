@@ -1,4 +1,5 @@
 'use client';
+import {announcePreviewSessionChange} from './preview-session';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useUiLocale } from './ui-locale';
 import { CodeField, PasswordField } from './form-fields';
@@ -56,6 +57,7 @@ export function AccountForm({mode}: {mode: FormMode}) {
         const returnTo = requested && safeReturn(requested) ? requested : undefined;
         response = await sendAccountAction('login', {email, password, ...(returnTo ? {returnTo} : {})});
         if (response.ok && response.next === '/account') {
+          announcePreviewSessionChange();
           window.location.assign(returnTo ?? '/dashboard');
           return;
         }
@@ -63,7 +65,7 @@ export function AccountForm({mode}: {mode: FormMode}) {
       setResult(response);
       if (response.ok && mode === 'signup' && response.next === '/verify-email')
         window.location.assign('/verify-email?email=' + encodeURIComponent(email));
-      else if (response.ok && response.next === '/account') window.location.assign('/account');
+      else if (response.ok && response.next === '/account') {announcePreviewSessionChange();window.location.assign('/account');}
       else if (!response.ok && response.next === '/verify-email') setVerificationEmail(email);
     } finally {
       for (const name of ['password','confirmPassword','token']) {

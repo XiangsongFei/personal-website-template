@@ -3,6 +3,7 @@ import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
 import {useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
+import type {PreviewPanel} from './site-preview-dialog';
 
 import {moduleFromHash, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
 import {customSectionTitle} from '../../lib/editor/site-text';
@@ -11,7 +12,7 @@ import {siteStatusTitle, type SiteViewModel} from '../../lib/site/model';
 
 export type DashboardSection = 'overview' | 'website' | 'account' | 'password' | EditorModule;
 
-type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | `/dashboard/editor#${EditorModule}`;
+type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/editor?preview=1' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
 type NavLabel = {id: string; zh: string; en: string};
 type NavItem = NavLabel & {href?: NavHref; children?: (NavLabel & {href: NavHref})[]};
 const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
@@ -32,7 +33,7 @@ const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
   {id: 'tools', zh: '工具与发布', en: 'Tools & publishing', items: [
     {id: 'files', zh: '文件与媒体', en: 'Files & media'},
     {id: 'ai', zh: 'AI 助手', en: 'AI assistant'},
-    {id: 'publish', zh: '预览与发布', en: 'Preview & publish'},
+    {id: 'publish', zh: '预览与发布', en: 'Preview & publish', href:'/dashboard/editor?preview=1'},
   ]},
   {id: 'settings', zh: '账户与设置', en: 'Account & settings', items: [
     {id: 'account', zh: '账户与安全', en: 'Account & security', href: '/account', children: [
@@ -41,7 +42,7 @@ const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
     {id: 'privacy', zh: '求职与隐私', en: 'Career & privacy'},
     {id: 'activity', zh: '活动记录', en: 'Activity log'},
     {id: 'history', zh: '版本历史', en: 'Version history'},
-    {id: 'site-settings', zh: '网站设置', en: 'Website settings'},
+    {id: 'site-settings', zh: '网站设置', en: 'Website settings', href:'/dashboard/editor?preview=appearance'},
   ]},
 ];
 const resumeNavigation = navigation.find(group => group.id === 'resume')?.items ?? [];
@@ -91,8 +92,8 @@ export function UnsavedDot() {
   return <span className="dashboard-dirty-dot" data-unsaved-dot title={label}><span className="dashboard-visually-hidden"> · {label}</span></span>;
 }
 
-function DashboardNavigation({onNavigate, section, draft, dirtyModules}: {
-  onNavigate?: () => void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[];
+function DashboardNavigation({onNavigate,onPreview,section,draft,dirtyModules}: {
+  onNavigate?: () => void; onPreview?:(panel:PreviewPanel)=>void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[];
 }) {
   const {locale} = useUiLocale();
   const inEditor = section !== 'overview' && section !== 'website' && section !== 'account' && section !== 'password';
@@ -113,6 +114,11 @@ function DashboardNavigation({onNavigate, section, draft, dirtyModules}: {
               const target = moduleFromHash(event.currentTarget.hash);
               if (target && selectEditorSection(target)) event.preventDefault();
             }
+            if(onPreview&&(item.id==='publish'||item.id==='site-settings')&&!event.defaultPrevented&&event.button===0&&
+              !event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey){
+              event.preventDefault();
+              onPreview(item.id==='publish'?'preview':'appearance');
+            }
             onNavigate?.();
           }}>{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
             : <span className="dashboard-nav-item dashboard-nav-disabled" aria-disabled="true">{item.id === 'ai' && <DashboardIcon kind="ai"/>}{item[locale]}</span>}
@@ -126,8 +132,8 @@ function DashboardNavigation({onNavigate, section, draft, dirtyModules}: {
   </>;
 }
 
-export function DashboardShell({children, section = 'overview', editorDraft}: {
-  children: ReactNode; section?: DashboardSection; editorDraft?: LocalDraft;
+export function DashboardShell({children,section='overview',editorDraft,onPreview}: {
+  children: ReactNode; section?: DashboardSection; editorDraft?: LocalDraft; onPreview?:(panel:PreviewPanel)=>void;
 }) {
   const {locale, setLocale} = useUiLocale();
   const workspace = useWorkspaceSnapshot();
@@ -160,16 +166,26 @@ export function DashboardShell({children, section = 'overview', editorDraft}: {
     document.addEventListener('keydown', keyboardModality, true);
     return () => document.removeEventListener('keydown', keyboardModality, true);
   }, []);
+  useEffect(()=>{
+    const dashboard=root.current;
+    if(!dashboard)return;
+    const pointer=()=>{dashboard.dataset.inputModality='pointer';};
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'&&open&&!event.defaultPrevented){event.preventDefault();setOpen(false);toggle.current?.focus();}
+    };
+    dashboard.addEventListener('pointerdown',pointer,true);
+    dashboard.addEventListener('keydown',escape);
+    return ()=>{
+      dashboard.removeEventListener('pointerdown',pointer,true);
+      dashboard.removeEventListener('keydown',escape);
+    };
+  },[open]);
   const closeNavigation = () => { setOpen(false); main.current?.focus(); };
-  return <div className="dashboard" ref={root} onPointerDownCapture={event => {
-    event.currentTarget.dataset.inputModality = 'pointer';
-  }} onKeyDown={event => {
-    if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(false); toggle.current?.focus(); }
-  }}>
+  return <div className="dashboard" ref={root}>
     <a className="dashboard-skip" href="#dashboard-main">{text('跳至主要内容', 'Skip to main content')}</a>
     <aside className="dashboard-sidebar">
       <WorkspaceLink className="dashboard-brand" href="/dashboard"><strong>EXAMPLE_CV</strong><span>{text('个人工作台', 'Personal workspace')}</span></WorkspaceLink>
-      <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
+      <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation onPreview={onPreview} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
     </aside>
     <div className="dashboard-body">
       <header className="dashboard-header">
@@ -189,7 +205,7 @@ export function DashboardShell({children, section = 'overview', editorDraft}: {
           <WorkspaceLink className="dashboard-account-link dashboard-action dashboard-action-icon" href="/account" aria-label={text('账户与安全', 'Account & security')}><DashboardIcon kind="account"/><span>{text('账户', 'Account')}</span></WorkspaceLink>
         </div>
       </header>
-      <nav className="dashboard-mobile-navigation" id="dashboard-mobile-navigation" hidden={!open} aria-label={text('移动端工作台导航', 'Mobile workspace navigation')}><DashboardNavigation section={section} draft={draft} dirtyModules={dirtyModules} onNavigate={closeNavigation}/></nav>
+      <nav className="dashboard-mobile-navigation" id="dashboard-mobile-navigation" hidden={!open} aria-label={text('移动端工作台导航', 'Mobile workspace navigation')}><DashboardNavigation onPreview={onPreview} section={section} draft={draft} dirtyModules={dirtyModules} onNavigate={closeNavigation}/></nav>
       <main className="dashboard-main" id="dashboard-main" ref={main} tabIndex={-1}>
         {children}
       </main>

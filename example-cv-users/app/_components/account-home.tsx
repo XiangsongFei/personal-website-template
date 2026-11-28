@@ -1,4 +1,5 @@
 'use client';
+import {announcePreviewSessionChange} from './preview-session';
 import {clearWorkspaceDraft, leaveWorkspace} from './workspace-draft';
 import {WorkspaceLink} from './workspace-link';
 import {useRef, useState} from 'react';
@@ -37,6 +38,7 @@ export function AccountHome({email, passwordOpen}: {email: string; passwordOpen:
     try {
       const response = await sendAccountAction(action, {});
       if (action === 'logout' && response.ok) {
+        announcePreviewSessionChange();
         leaveWorkspace();
         window.location.replace('/login');
         return;

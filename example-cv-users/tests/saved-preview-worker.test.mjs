@@ -69,3 +69,27 @@ test('saved preview stays closed without both existing service bindings',async t
   assert.equal((await read(rt,a)).status,404);
   assert.equal((await read(rt,a,savedPreviewPath,'HEAD')).status,404);
 });
+
+test('production-shaped Worker keeps private reads closed and the editor entry authenticated',async t=>{
+  const app='https://admin.example-cv.com';
+  const target='makwjnbubmrmopjhzror';
+  let outbound=0;
+  const denied=()=>{outbound++;throw Error('Production transport is forbidden by this test');};
+  const rt=await setup({runtime:{
+    bindings:{USERS_MODE:'production',USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_PROJECT_REF:target,
+      USERS_SUPABASE_URL:'https://'+target+'.supabase.co',USERS_APP_ORIGIN:app,
+      USERS_PUBLISHABLE_KEY:'sb_publishable_SYNTHETIC_REAL_CONTRACT_ONLY',
+      USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic'},
+    serviceBindings:{USERS_INTRODUCTION_RPC:denied,USERS_RESUME_TEXT_RPC:denied},outboundService:denied,
+  }});
+  t.after(()=>rt.mf.dispose());
+  for(const method of ['GET','HEAD','POST']){
+    const response=await rt.mf.dispatchFetch(app+savedPreviewPath,{method});
+    assert.equal(response.status,404);
+    assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  }
+  const page=await rt.mf.dispatchFetch(app+'/dashboard/editor?preview=1',{redirect:'manual'});
+  assert.equal(page.status,303);
+  assert.equal(page.headers.get('Location'),'/login');
+  assert.equal(outbound,0);
+});
