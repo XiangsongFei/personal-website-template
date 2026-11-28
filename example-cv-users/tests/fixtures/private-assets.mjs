@@ -25,7 +25,7 @@ export function privateAssetsFixture({auth, accounts, siteIds, now = Date.now, p
     projects:new Set([crypto.randomUUID()]),
   }]));
   const objects = new Map();
-  const controls = {lost:false, hold:false, corrupt:false, rollback:false, pdf:true};
+  const controls = {lost:false, hold:false, corrupt:false, rollback:false, pdf:true, changedCatalogRead:0};
   const hits = [];
   function get(actor) {
     const site = sites.get(actor.uid);
@@ -47,7 +47,8 @@ export function privateAssetsFixture({auth, accounts, siteIds, now = Date.now, p
       const projectIds = [...site.projects];
       const references = Object.fromEntries(Object.entries(site.references).filter(([slot]) =>
         slotKind(slot) !== 'image' || site.projects.has(slot.slice(8))));
-      return {siteId:site.siteId, revision:site.revision, projectIds, references,
+      const changed = controls.changedCatalogRead > 0 && --controls.changedCatalogRead === 0;
+      return {siteId:site.siteId, revision:site.revision + Number(changed), projectIds, references,
         files:[...site.files.values()].filter(file => file.state === 'ready'), capabilities:{png:true,pdf:controls.pdf}};
     },
     confirmCurrent: get,

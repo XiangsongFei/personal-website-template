@@ -145,6 +145,10 @@ try {
     field.value='saved';field.dispatchEvent(new Event('change',{bubbles:true}));`);
   await ready('return document.body.textContent.includes("已确认保存的私人草稿")&&[...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===96)');
   await screenshot('saved-preview');
+  fixture.assetFixture.controls.changedCatalogRead=2;
+  await click('.site-preview-retry');
+  await ready('return document.body.textContent.includes("读取期间草稿版本发生变化，请重新读取")');
+  assert.equal(await exec('return document.querySelectorAll("dialog[open] img.private-asset-image").length'),0);
   await native.navigate('/dashboard/editor#projects');
   const addProject='.editor-records > button.record-add';
   await ready('const button=document.querySelector(arguments[0]);return button?.textContent.includes("添加项目")&&!button.matches(":disabled")',addProject);
@@ -192,7 +196,7 @@ try {
   },{writes:0,reads:0});
   assert.equal(counts.writes,10);
   assert.ok(counts.reads>=3);
-  result={browser:native.info,mode:'synthetic',avatar:'PASS',twoIndependentPdfReferences:'PASS',preview:'PASS',stableProjectReference:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
+  result={browser:native.info,mode:'synthetic',avatar:'PASS',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
 } finally {
   try{await close();}finally{await fixture.mf.dispose();}
 }
