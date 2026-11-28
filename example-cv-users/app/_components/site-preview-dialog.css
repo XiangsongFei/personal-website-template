@@ -19,7 +19,8 @@
 }
 .site-preview-dialog[open] { display: flex; flex-direction: column; }
 .site-preview-dialog::backdrop { background: rgb(20 24 22 / 28%); }
-html:has(.site-preview-dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
+html:has(.site-preview-dialog[open]) { overflow: hidden; padding-inline-end: var(--site-preview-scrollbar-gap, 0px); }
+.site-preview-dialog label { margin: 0; }
 
 .site-preview-header, .site-preview-toolbar, .site-preview-status {
   display: flex;

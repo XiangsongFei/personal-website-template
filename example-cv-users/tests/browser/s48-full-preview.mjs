@@ -227,6 +227,8 @@ async function scenario(name,engine,launch={}){
     await accent.fill('#1c2632');
     await overlay.getByText('强调色对比度不足，文字使用易读颜色。',{exact:true}).waitFor();
     assert.equal(await site.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(29, 39, 51)');
+    assert.equal(await hero(overlay).evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-intro p').first().evaluate(node=>getComputedStyle(node).color),'rgb(210, 212, 214)');
     assert.equal(await site.evaluate(node=>getComputedStyle(node.querySelector('.public-nav-home')).color),'rgb(255, 255, 255)');
     await accent.fill('#9de8cb');
     await accent.press('Enter');

@@ -79,9 +79,12 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   useLayoutEffect(()=>{
     const dialog=modal.current;
     const origin=document.activeElement;
+    const root=document.documentElement;
+    root.style.setProperty('--site-preview-scrollbar-gap',Math.max(0,innerWidth-root.clientWidth)+'px');
     dialog?.showModal();
     return ()=>{
       dialog?.close();
+      root.style.removeProperty('--site-preview-scrollbar-gap');
       if(origin instanceof HTMLElement&&origin.isConnected)origin.focus({preventScroll:true});
     };
   },[]);
