@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+
+// Exercise the installed Owner queries over a rollback-only fixture. This
+// checks the PostgreSQL role and predicate, without claiming a signed JWT.
+export function reviewOwnerCatalog(sql){
+  const ids=Array.from({length:8},(_,index)=>'00000000-0000-4000-8300-'+String(index+1).padStart(12,'0'));
+  const [owner,ownerSid,worker,workerSid,site,run,grant,proof]=ids;
+  const generation='s49-catalog-visibility-review';
+  const callAs=(uid,sid)=>`
+    SELECT set_config('request.jwt.claims',jsonb_build_object(
+      'iss','http://127.0.0.1:56321/auth/v1','sub','${uid}','session_id','${sid}',
+      'aud','authenticated','role','authenticated','is_anonymous',false,
+      'exp',floor(extract(epoch FROM clock_timestamp()+interval '10 minutes')),
+      'amr',jsonb_build_array(jsonb_build_object('method','password')))::text,true) IS NOT NULL AS context_set \\gset
+    SET LOCAL SESSION AUTHORIZATION ecv_s3_internal_api_login;
+    SET LOCAL ROLE authenticated;`;
+  const resetSession='RESET ROLE; RESET SESSION AUTHORIZATION;';
+  const mustDeny=`DO $denied$ BEGIN
+    BEGIN
+      PERFORM site_api.s49_file_catalog();
+      RAISE EXCEPTION 'Catalog unexpectedly granted access';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  END $denied$;`;
+
+  const exact=JSON.parse(sql(`BEGIN;
+    DO $fence$ BEGIN
+      IF session_user<>'supabase_admin' OR current_database()<>'ecv_s49_r01'
+        OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+        OR EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM site_private.s49_native_runs)
+        OR EXISTS(SELECT FROM storage.objects)
+        OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE NOT enabled AND NOT proof_verifier_ready)
+      THEN RAISE EXCEPTION 'Owner catalog review requires a disposable empty closed target'; END IF;
+    END $fence$;
+    INSERT INTO auth.users(id,email,email_confirmed_at,is_anonymous)
+    VALUES ('${owner}','owner@s49-review.example.invalid',clock_timestamp(),false),
+           ('${worker}','worker@s49-review.example.invalid',clock_timestamp(),false);
+    INSERT INTO auth.sessions(id,user_id,created_at,not_after)
+    VALUES ('${ownerSid}','${owner}',clock_timestamp(),clock_timestamp()+interval '10 minutes'),
+           ('${workerSid}','${worker}',clock_timestamp(),clock_timestamp()+interval '10 minutes');
+    INSERT INTO site_data.sites(id,owner_auth_user_id) VALUES ('${site}','${owner}');
+    INSERT INTO site_data.site_members(site_id,auth_user_id,role,state) VALUES ('${site}','${owner}','owner','active');
+    INSERT INTO site_data.site_publications(site_id) VALUES ('${site}');
+    INSERT INTO site_private.user_security_state(auth_user_id,business_enabled,security_hold,hold_reason)
+      VALUES ('${owner}',true,false,'none');
+    INSERT INTO site_private.proof_generations(key_id,not_before,sign_until,verify_until)
+      VALUES ('${generation}',now()-interval '1 minute',now()+interval '1 minute',now()+interval '10 minutes');
+    INSERT INTO site_private.business_session_grants(id,auth_user_id,auth_session_id,security_epoch,purpose,issued_at,
+      last_renewed_at,expires_at,absolute_expires_at,issuer_version)
+      VALUES ('${grant}','${owner}','${ownerSid}',0,'business',now(),now(),now()+interval '5 minutes',
+        now()+interval '10 minutes','r3-ticket-v1:${generation}');
+    INSERT INTO site_private.grant_proofs(proof_id,project_ref,auth_user_id,auth_session_id,action,security_epoch,
+      request_digest,issued_at,expires_at,consumed_at,key_id,proof_fingerprint,grant_result)
+      SELECT '${proof}',project_ref,'${owner}','${ownerSid}','issue',0,repeat('a',64),now(),
+        now()+interval '1 minute',now(),'${generation}',repeat('b',64),jsonb_build_object('grant_id','${grant}')
+        FROM site_private.business_runtime;
+    INSERT INTO site_private.s49_native_runs(id,project_ref,auth_issuer,opens_at,expires_at,generation,worker_uid,worker_sid)
+      SELECT '${run}',project_ref,auth_issuer,now(),now()+interval '5 minutes','${generation}','${worker}','${workerSid}'
+        FROM site_private.business_runtime;
+    INSERT INTO site_private.s49_run_owners(run_id,owner_uid,owner_sid,site_id,grant_id,issued_proof_id)
+      VALUES ('${run}','${owner}','${ownerSid}','${site}','${grant}','${proof}');
+
+    GRANT EXECUTE ON FUNCTION site_api.s49_file_authority(),site_api.s49_file_catalog() TO authenticated;
+    ${callAs(owner,ownerSid)}
+    SELECT jsonb_build_object('authority',site_api.s49_file_authority(),'catalog',site_api.s49_file_catalog());
+    ${resetSession}
+    ${callAs(worker,workerSid)}
+    ${mustDeny}
+    ${resetSession}
+    UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id='${workerSid}';
+    ${callAs(owner,ownerSid)}
+    ${mustDeny}
+    ${resetSession}
+    UPDATE auth.sessions SET not_after=clock_timestamp()+interval '10 minutes' WHERE id='${workerSid}';
+    UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout' WHERE id='${grant}';
+    ${callAs(owner,ownerSid)}
+    ${mustDeny}
+    ${resetSession}
+    ROLLBACK;`));
+  assert.deepEqual(exact,{
+    authority:{uid:owner,sid:ownerSid,siteId:site,grantId:grant},
+    catalog:{siteId:site,projectIds:[],capabilities:{png:true,pdf:true},revision:0,files:[],references:{}},
+  });
+  assert.equal(sql(`SELECT NOT EXISTS(SELECT FROM site_private.s49_native_runs)
+    AND NOT EXISTS(SELECT FROM auth.sessions) AND NOT EXISTS(SELECT FROM site_data.sites)
+    AND NOT has_function_privilege('authenticated','site_api.s49_file_catalog()','EXECUTE');`),'t');
+  return {validOwner:true,unboundWorkerDenied:true,expiredWorkerDenied:true,revokedGrantDenied:true,fixturesRolledBack:true};
+}

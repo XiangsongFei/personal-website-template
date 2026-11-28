@@ -52,11 +52,14 @@ const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLO
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r03/receipt.json');
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r04/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
 const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&bootstrap.bootstrap?.stage==='restored'&&
   bootstrap.authVisibility?.active===true&&bootstrap.authVisibility?.expired===false&&
   bootstrap.authVisibility?.wrongAccount===false&&bootstrap.authVisibility?.fixturesRolledBack===true&&
+  bootstrap.ownerCatalog?.validOwner===true&&bootstrap.ownerCatalog?.unboundWorkerDenied===true&&
+  bootstrap.ownerCatalog?.expiredWorkerDenied===true&&bootstrap.ownerCatalog?.revokedGrantDenied===true&&
+  bootstrap.ownerCatalog?.fixturesRolledBack===true&&
   bootstrap.bucketFixture?.private===true&&bootstrap.bucketFixture?.versioning==='ENABLED'&&
   bootstrap.bucketFixture?.objects===0&&bootstrap.revoked?.closed===true&&bootstrap.revoked?.activeConnections===0&&
   bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.cleanupPassed===true&&
@@ -89,6 +92,7 @@ const state = {
   formalReceipt:formalReceipt?{status:formalReceipt.result,sha256:hash(formalReceiptPath),caseResults:formalReceipt.caseResults}:null,
   closedGrantBootstrap:matchedBootstrap?{
     status:bootstrap.result,receiptSha256:hash(bootstrapPath),originalBodiesSha256:bootstrap.bootstrap.originalBodiesSha256,
+    ownerCatalog:bootstrap.ownerCatalog,
   }:null,
   closedNativeStack:matchedClosedServices?{
     status:closedServices.result,receiptSha256:hash(closedServicesPath),

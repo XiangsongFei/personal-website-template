@@ -57,3 +57,6 @@ S4.9 本机适配器已经组合 Unix-socket Owner RPC、单次领取、原生�
 闭态回归 `closed-grant-bootstrap-r03` 在实际 GoTrue 表结构下复现原列授权仍被 RLS 隐藏的情况。修复使用应用私有的会话有效性布尔检查，Owner、Storage 和 Verifier 共用，只为受限角色提供执行权。独立核验有效会话为真、过期及错绑均为假，普通和匿名角色无法调用。回归夹具已回滚，GoTrue 基础角色、权限及 RLS 策略沿用原合同。候选修复未取得正式真实文件证据。[闭态修复回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r03/receipt.json)
 
 正式运行机会已用。后续最小复验须在另行授权的独立运行验证同一真实 Owner/Worker 的目录授权和首个 PNG，核对原生角色、三步 Permit 原键、对象版本、字节摘要和持久回执，再执行剩余跨站、撤权、头像、项目图片及中英文 PDF 用例。当前未达到交付准入。
+
+
+修复后的 `closed-grant-bootstrap-r04` 在 PostgreSQL 中调用了完整的 `s49_file_authority` 和 `s49_file_catalog`，有效 Owner 获得本站目录，未绑定的 Worker、Worker 会话过期和 Grant 撤销均返回 SQLSTATE `42501`。此回归仅使用事务内夹具，回滚后业务会话、站点、运行及目录临时执行权限已清除。保护性 HTTP 和 Storage 对象创建均为 0。正式 r01 证据保留，修复仍待真实 JWT 和 PNG 复验。[Owner 目录回归回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r04/receipt.json)
