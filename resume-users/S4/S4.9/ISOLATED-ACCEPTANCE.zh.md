@@ -46,3 +46,14 @@ S4.9 本机适配器已经组合 Unix-socket Owner RPC、单次领取、原生�
 
 
 `closed-grant-bootstrap-r02` 核验了同一启动与关停入口上的专用私有 bucket、对象版本和 MIME 配置。受保护 HTTP 和对象创建为 0。独立连接在服务关闭后确认会话、刷新令牌、临时连接、执行授权和资格范围归零，专用目录已删除。首个 PNG 阶段现在接入了真实路径的凭据、三个授权请求原键、创建前 pending 拒绝、版本和回执的独立读回，以及按原键处理不确定结果。Chrome 和原生 Safari 用同一浏览器操作入口重跑了合成文件流程。正式业务仍需完成整套用例连同预算的合成预演，并核对实际绑定后才可启动。[闭态资源与退场回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r02/receipt.json)
+
+
+## 正式 r01 结果和定向修复
+
+`s49-private-assets-acceptance-r01` 使用本地提交 `6d72cd86d1c2102dc7066551e5133e83cd9e86d9`。真实 GoTrue 完成三次登录，M4/M7/M5 经 PostgREST 创建两个站点并签发两个 Grant，建立一个短代次。文件目录的 `s49_file_authority` 在原生 PostgREST 返回 HTTP 403，文件上传尚未提交。原始回执中的 PNG `UNKNOWN` 保留。实跑记录没有文件原键、保存入口、Permit、直接 Storage 读写和对象创建，其他文件和真实浏览器功能用例均为 `NOT_RUN`。[正式回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r01/receipt.json) · [运行观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r01/observations.json)
+
+终态为 `STOPPED_AND_CLEANED`。使用 31/240 次受保护 HTTP、3/28 次独立 SQL 观察、3/4 次密码登录、2/4 条 Grant、1/1 个短代次。文件操作入口、Storage 创建与回读、原键查询及 Permit 均为 0，云费 US$0。独立连接确认关闸、撤权、会话和刷新令牌清除，临时登录、连接和 RPC 执行权限归零。专用服务、socket、监听和目录已退场。
+
+闭态回归 `closed-grant-bootstrap-r03` 在实际 GoTrue 表结构下复现原列授权仍被 RLS 隐藏的情况。修复使用应用私有的会话有效性布尔检查，Owner、Storage 和 Verifier 共用，只为受限角色提供执行权。独立核验有效会话为真、过期及错绑均为假，普通和匿名角色无法调用。回归夹具已回滚，GoTrue 基础角色、权限及 RLS 策略沿用原合同。候选修复未取得正式真实文件证据。[闭态修复回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r03/receipt.json)
+
+正式运行机会已用。后续最小复验须在另行授权的独立运行验证同一真实 Owner/Worker 的目录授权和首个 PNG，核对原生角色、三步 Permit 原键、对象版本、字节摘要和持久回执，再执行剩余跨站、撤权、头像、项目图片及中英文 PDF 用例。当前未达到交付准入。

@@ -88,6 +88,32 @@ $deny$;
 -- Exact Storage-side scope. Deliberately not usable by PostgREST, or by a
 -- general authenticated SQL login. Authorization includes the current native
 -- JWT, both current sessions, prepared asset, issued Grant and proof.
+-- GoTrue owns these RLS-enabled relations. Use the existing trusted identity
+-- owner for this boolean probe. No Auth policy, role or ACL is changed.
+CREATE FUNCTION site_private.s49_live_auth_session(actor_uid uuid,actor_sid uuid) RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $auth$
+BEGIN
+  IF current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+    OR actor_uid IS NULL OR actor_sid IS NULL
+    OR NOT coalesce(CASE session_user
+      WHEN 'ecv_s3_internal_api_login' THEN current_setting('role',true)='authenticated'
+      WHEN 'supabase_storage_admin' THEN current_setting('role',true)='authenticated'
+      WHEN 'ecv_s49_verifier_login' THEN current_setting('role',true)='none'
+      ELSE false END,false)
+  THEN RETURN false; END IF;
+  RETURN EXISTS(
+    SELECT FROM auth.sessions s JOIN auth.users u ON u.id=s.user_id
+    WHERE (s.id,s.user_id)=(actor_sid,actor_uid)
+      AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+      AND u.email_confirmed_at IS NOT NULL AND NOT u.is_anonymous
+      AND (u.banned_until IS NULL OR u.banned_until<=clock_timestamp())
+  );
+END;
+$auth$;
+ALTER FUNCTION site_private.s49_live_auth_session(uuid,uuid) OWNER TO postgres;
+REVOKE ALL ON FUNCTION site_private.s49_live_auth_session(uuid,uuid)
+  FROM PUBLIC,anon,authenticated,authenticator,service_role;
+
 CREATE FUNCTION site_private.s49_native_lease_scope(
   storage_bucket text, storage_name text, selected_version text, expected_operation text
 ) RETURNS boolean
@@ -146,10 +172,6 @@ BEGIN
     JOIN site_data.sites site ON (site.id,site.owner_auth_user_id)=(p.site_id,p.owner_uid)
     JOIN site_data.site_members m ON (m.site_id,m.auth_user_id)=(p.site_id,p.owner_uid)
     JOIN site_data.site_publications pub ON pub.site_id=p.site_id AND pub.state='unpublished'
-    JOIN auth.sessions owner_session ON (owner_session.id,owner_session.user_id)=(p.owner_sid,p.owner_uid)
-    JOIN auth.sessions worker_session ON (worker_session.id,worker_session.user_id)=(r.worker_sid,r.worker_uid)
-    JOIN auth.users owner_account ON owner_account.id=p.owner_uid
-    JOIN auth.users worker_account ON worker_account.id=r.worker_uid
     WHERE l.trace_id::text=h->>'sb-request-id' AND l.operation=expected_operation
       AND l.native_version::text IS NOT DISTINCT FROM selected_version
       AND prep.effect_xid<>claim.effect_xid AND pg_xact_status(prep.effect_xid)='committed'
@@ -173,12 +195,8 @@ BEGIN
           (p.owner_uid,p.owner_sid,u.security_epoch,r.project_ref,r.generation)
       AND site.status='active' AND site.deleted_at IS NULL AND m.role='owner' AND m.state='active'
       AND (o.actor_uid,o.actor_sid,o.grant_id,o.kind)=(p.owner_uid,p.owner_sid,p.grant_id,'upload')
-      AND (owner_session.not_after IS NULL OR wall<owner_session.not_after)
-      AND (worker_session.not_after IS NULL OR wall<worker_session.not_after)
-      AND owner_account.email_confirmed_at IS NOT NULL AND NOT owner_account.is_anonymous
-      AND worker_account.email_confirmed_at IS NOT NULL AND NOT worker_account.is_anonymous
-      AND (owner_account.banned_until IS NULL OR wall>=owner_account.banned_until)
-      AND (worker_account.banned_until IS NULL OR wall>=worker_account.banned_until)
+      AND site_private.s49_live_auth_session(p.owner_uid,p.owner_sid)
+      AND site_private.s49_live_auth_session(r.worker_uid,r.worker_sid)
       AND storage_name=p.site_id::text||'/'||p.asset_id::text||'/'||f.object_version::text||
         CASE WHEN f.kind IN ('avatar','image') THEN '.png' ELSE '.pdf' END
       AND (

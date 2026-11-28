@@ -27,9 +27,8 @@ ALTER TABLE site_private.s49_native_creations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON site_private.s49_native_creations FROM PUBLIC,anon,authenticated,authenticator,service_role;
 
 GRANT USAGE ON SCHEMA site_private TO ecv_s49_verifier_login;
-GRANT USAGE ON SCHEMA site_private,site_data,auth,storage TO ecv_s49_verifier_writer;
-GRANT SELECT (id,user_id,not_after) ON auth.sessions TO ecv_s49_verifier_writer;
-GRANT SELECT (id,email_confirmed_at,is_anonymous,banned_until) ON auth.users TO ecv_s49_verifier_writer;
+GRANT USAGE ON SCHEMA site_private,site_data,storage TO ecv_s49_verifier_writer;
+GRANT EXECUTE ON FUNCTION site_private.s49_live_auth_session(uuid,uuid) TO ecv_s49_verifier_writer;
 GRANT SELECT ON storage.objects TO ecv_s49_verifier_writer;
 CREATE POLICY s49_verifier_registry_query ON storage.objects FOR SELECT TO ecv_s49_verifier_writer
   USING(bucket_id='users-site-assets-private' AND session_user='ecv_s49_verifier_login' AND current_setting('role',true)='none');
@@ -92,10 +91,6 @@ BEGIN
   JOIN site_data.sites site ON (site.id,site.owner_auth_user_id)=(o.site_id,o.owner_uid)
   JOIN site_data.site_members m ON (m.site_id,m.auth_user_id)=(o.site_id,o.owner_uid)
   JOIN site_data.site_publications pub ON pub.site_id=o.site_id AND pub.state='unpublished'
-  JOIN auth.sessions a ON (a.id,a.user_id)=(o.owner_sid,o.owner_uid)
-  JOIN auth.sessions w ON (w.id,w.user_id)=(r.worker_sid,r.worker_uid)
-  JOIN auth.users owner ON owner.id=o.owner_uid
-  JOIN auth.users worker ON worker.id=r.worker_uid
   WHERE permit.id=permit_key AND permit.revoked_at IS NULL AND r.closed_at IS NULL AND r.opens_at<=wall
     AND wall<least(permit.expires_at,r.expires_at,g.expires_at,g.absolute_expires_at,gen.verify_until)
     AND r.project_ref=b.project_ref AND r.auth_issuer=b.auth_issuer AND gen.not_before<=wall AND gen.revoked_at IS NULL
@@ -109,9 +104,8 @@ BEGIN
     AND (req.actor_uid,req.actor_sid,req.grant_id,req.kind)=(o.owner_uid,o.owner_sid,o.grant_id,'upload')
     AND r.worker_uid<>o.owner_uid AND r.worker_sid<>o.owner_sid
     AND site.status='active' AND site.deleted_at IS NULL AND m.role='owner' AND m.state='active'
-    AND (a.not_after IS NULL OR a.not_after>wall) AND (w.not_after IS NULL OR w.not_after>wall)
-    AND owner.email_confirmed_at IS NOT NULL AND NOT owner.is_anonymous AND (owner.banned_until IS NULL OR owner.banned_until<=wall)
-    AND worker.email_confirmed_at IS NOT NULL AND NOT worker.is_anonymous AND (worker.banned_until IS NULL OR worker.banned_until<=wall);
+    AND site_private.s49_live_auth_session(o.owner_uid,o.owner_sid)
+    AND site_private.s49_live_auth_session(r.worker_uid,r.worker_sid);
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
   RETURN p;
 END;

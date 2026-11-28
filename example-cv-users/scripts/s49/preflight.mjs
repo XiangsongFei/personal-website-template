@@ -37,9 +37,9 @@ const matchedClosedPolicy=closedPolicy?.result==='STORAGE_POLICY_CLOSED_PASS'&&
   closedPolicy.listenerClosed&&closedPolicy.databaseStopped&&closedPolicy.storageExited&&closedPolicy.temporaryRootRemoved&&
   sql.filter(file=>/^supabase\/candidates\/s49\/0[1-6]-/.test(file.path)).every(file=>
     closedPolicy.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const closedServicesPath=resolve(root,'.runtime/s4-9/closed-native-services-r04/receipt.json');
+const closedServicesPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r03/receipt.json');
 const closedServices=existsSync(closedServicesPath)?JSON.parse(readFileSync(closedServicesPath,'utf8')):undefined;
-const matchedClosedServices=closedServices?.result==='NATIVE_STACK_CLOSED_PASS'&&
+const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&
   closedServices.auth?.version==='v2.198.0'&&closedServices.postgrest?.version==='16.6'&&
   closedServices.postgrest?.schema==='site_api'&&closedServices.postgrest?.login===true&&
   closedServices.postgrest?.ownerRpcOpen===false&&closedServices.postgrest?.globalBusinessOpen===false&&
@@ -52,9 +52,11 @@ const matchedClosedServices=closedServices?.result==='NATIVE_STACK_CLOSED_PASS'&
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r02/receipt.json');
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r03/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
 const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&bootstrap.bootstrap?.stage==='restored'&&
+  bootstrap.authVisibility?.active===true&&bootstrap.authVisibility?.expired===false&&
+  bootstrap.authVisibility?.wrongAccount===false&&bootstrap.authVisibility?.fixturesRolledBack===true&&
   bootstrap.bucketFixture?.private===true&&bootstrap.bucketFixture?.versioning==='ENABLED'&&
   bootstrap.bucketFixture?.objects===0&&bootstrap.revoked?.closed===true&&bootstrap.revoked?.activeConnections===0&&
   bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.cleanupPassed===true&&
@@ -62,12 +64,16 @@ const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&
   bootstrap.closedNativeServices?.temporaryLoginClosed&&bootstrap.databaseStopped&&bootstrap.storageExited&&bootstrap.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     bootstrap.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const missing = [
+const formalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r01');
+const formalReceiptPath=resolve(formalPath,'receipt.json');
+const formalReceipt=existsSync(formalReceiptPath)?JSON.parse(readFileSync(formalReceiptPath,'utf8')):undefined;
+const missing=formalReceipt?[
+  'A separately authorized native recheck of the live-session reader and actual PNG path',
+  'Native object bytes, version, three permit commands, and persistent operation receipts',
+  'Remaining file and delegated browser evidence',
+]:[
   'Exact formal run target and Storage launch binding',
-  'Restricted setup credentials and worker transport for the exact formal launch',
-  'Same-run Owner and delegated Worker sessions, real Grant issuance, and one verified native permit scope',
-  'One full synthetic rehearsal of the assembled standalone adapter and counted browser flow',
-  'Real native request/role/version correlation and independent close for the approved acceptance run',
+  'Bound synthetic rehearsal and independently checked closure',
 ];
 const state = {
   mode:'offline-preflight',
@@ -79,7 +85,8 @@ const state = {
   budget,
   gate:'BLOCKED_UNBOUND',
   missing,
-  formalRunsStarted:Number(existsSync(resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r01'))),
+  formalRunsStarted:Number(existsSync(formalPath)),
+  formalReceipt:formalReceipt?{status:formalReceipt.result,sha256:hash(formalReceiptPath),caseResults:formalReceipt.caseResults}:null,
   closedGrantBootstrap:matchedBootstrap?{
     status:bootstrap.result,receiptSha256:hash(bootstrapPath),originalBodiesSha256:bootstrap.bootstrap.originalBodiesSha256,
   }:null,

@@ -30,9 +30,8 @@ ALTER TABLE site_private.s49_run_owners ENABLE ROW LEVEL SECURITY;
 ALTER TABLE site_private.s49_run_owners FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON site_private.s49_run_owners FROM PUBLIC,anon,authenticated,authenticator,service_role;
 
-GRANT USAGE ON SCHEMA auth,site_data,site_private,site_api TO ecv_s49_owner_repository;
-GRANT SELECT (id,user_id,not_after) ON auth.sessions TO ecv_s49_owner_repository;
-GRANT SELECT (id,email_confirmed_at,banned_until,is_anonymous) ON auth.users TO ecv_s49_owner_repository;
+GRANT USAGE ON SCHEMA site_data,site_private,site_api TO ecv_s49_owner_repository;
+GRANT EXECUTE ON FUNCTION site_private.s49_live_auth_session(uuid,uuid) TO ecv_s49_owner_repository;
 GRANT EXECUTE ON FUNCTION site_private.auth_source_identity() TO ecv_s49_owner_repository;
 GRANT EXECUTE ON FUNCTION site_private.resume_text_ids(text,jsonb) TO ecv_s49_owner_repository;
 GRANT SELECT ON site_private.s49_run_owners,site_private.s49_native_runs,site_private.s49_native_permits,
@@ -92,8 +91,6 @@ BEGIN
   JOIN site_data.sites s ON (s.id,s.owner_auth_user_id)=(o.site_id,o.owner_uid)
   JOIN site_data.site_members m ON (m.site_id,m.auth_user_id)=(o.site_id,o.owner_uid)
   JOIN site_data.site_publications pub ON pub.site_id=o.site_id
-  JOIN auth.sessions w ON (w.id,w.user_id)=(r.worker_sid,r.worker_uid)
-  JOIN auth.users worker ON worker.id=r.worker_uid
   WHERE (o.owner_uid,o.owner_sid)=(who.uid,who.sid) AND r.closed_at IS NULL AND r.opens_at<=wall
     AND r.project_ref=b.project_ref AND r.auth_issuer=b.auth_issuer
     AND NOT b.enabled AND NOT b.proof_verifier_ready AND NOT t.write_enabled AND NOT t.public_read_enabled AND NOT t.outbox_enabled
@@ -107,8 +104,7 @@ BEGIN
         (o.owner_uid,o.owner_sid,u.security_epoch,r.project_ref,gen.key_id)
     AND s.status='active' AND s.deleted_at IS NULL AND m.role='owner' AND m.state='active' AND pub.state='unpublished'
     AND r.worker_uid<>o.owner_uid AND r.worker_sid<>o.owner_sid
-    AND worker.email_confirmed_at IS NOT NULL AND NOT worker.is_anonymous
-    AND (worker.banned_until IS NULL OR worker.banned_until<=wall) AND (w.not_after IS NULL OR w.not_after>wall);
+    AND site_private.s49_live_auth_session(r.worker_uid,r.worker_sid);
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
   RETURN found_owner;
 END;

@@ -95,7 +95,7 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
     },
     get original(){return admitted;},
     async reconcile(request,error){
-      const artifact={request,state:'UNKNOWN',trigger:error.code??error.name};
+      const artifact={request,state:uuid(request)?'UNKNOWN':'NO_UPLOAD_DISPATCH',trigger:error.code??error.name};
       if(uuid(request)){
         try{
           const status=observe(`SELECT json_build_object(

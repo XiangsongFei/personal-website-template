@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {reviewAuthVisibility} from './auth-visibility-review.mjs';
 import {prepareGrantBootstrap,s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {createS49RunControl} from './run-control.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
@@ -35,6 +36,7 @@ const {evidence,failure}=await withS49IsolatedStack({mode:kind,label,perform({sq
       AND (SELECT count(*) FROM site_private.s49_native_permits)=0
       AND NOT has_schema_privilege('authenticated','s49_bootstrap','USAGE');`),'t');
     evidence.bootstrap.stage='restored';
+    if(diagnostic==='r03')evidence.authVisibility=reviewAuthVisibility(sql);
     if(diagnostic){
       controller=createS49RunControl({sql,readOnly,countObservation:()=>{},verifyBeforeDatabaseStop({evidence}){
   if(controller)evidence.revoked=controller.observeRevoked();

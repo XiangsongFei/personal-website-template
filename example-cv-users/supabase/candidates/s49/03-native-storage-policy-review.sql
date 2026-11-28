@@ -27,12 +27,11 @@ CREATE ROLE ecv_s49_witness_login NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCR
 CREATE SCHEMA s49_storage_gate AUTHORIZATION ecv_s49_scope_reader;
 REVOKE ALL ON SCHEMA s49_storage_gate FROM PUBLIC,anon,authenticated,authenticator,service_role;
 GRANT USAGE ON SCHEMA s49_storage_gate TO authenticated;
-GRANT USAGE ON SCHEMA site_private,site_data,auth TO ecv_s49_scope_reader;
+GRANT USAGE ON SCHEMA site_private,site_data TO ecv_s49_scope_reader;
 
 -- Only this unassumable role can read policy inputs. The Storage request
 -- role receives one boolean function and no access to these relations.
-GRANT SELECT (id,user_id,not_after) ON auth.sessions TO ecv_s49_scope_reader;
-GRANT SELECT (id,email_confirmed_at,is_anonymous,banned_until) ON auth.users TO ecv_s49_scope_reader;
+GRANT EXECUTE ON FUNCTION site_private.s49_live_auth_session(uuid,uuid) TO ecv_s49_scope_reader;
 GRANT SELECT ON site_private.s49_native_runs,site_private.s49_native_permits,site_private.s49_native_commands,
   site_private.s49_native_leases,site_private.s49_files,site_private.s49_file_operations,site_private.s49_ready_files,
   site_private.business_runtime,site_private.text_publication_runtime,site_private.business_session_grants,
