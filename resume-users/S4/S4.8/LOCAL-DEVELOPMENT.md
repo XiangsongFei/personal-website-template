@@ -31,7 +31,7 @@ S3.6 现有发布线验证了 Introduction 的版本与公开快照合同。全�
 
 ## 待批准的集中真实验收
 
-Batch D r01 的实际执行、闭态停止原因及清理回执见 [集中隔离验收报告](BATCH-D-ISOLATED-ACCEPTANCE.md)。以下保留原执行方案。
+[Batch D r02](BATCH-D-R02-ACCEPTANCE.md) 已通过真实隔离和浏览器代验收，达到 `S4_8_DELEGATED_USER_ACCEPTANCE_PASS` 与 `S4_8_READY_FOR_GITHUB_DELIVERY`。[Batch D r01](BATCH-D-ISOLATED-ACCEPTANCE.md) 保留原停止结论和清理回执。以下保留原执行方案。
 
 建议在一次独占本机 PostgreSQL、GoTrue、PostgREST 和 Users Worker 隔离环境中执行。使用两个合成 Owner／站点，绑定审查后的候选 HEAD、S4.7 已核验 SQL 摘要、服务版本、角色及资源。先验证闭态和缓存，实际操作窗口最多 20 分钟。Session、JWT、Grant 各 30 分钟，开窗时最少各余 25 分钟。
 
