@@ -1,6 +1,6 @@
 'use client';
 
-import {useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {contactDisplay, contactStatusLabels} from '../../lib/editor/contact';
 import {educationCategory, educationDisplay, projectDisplay, skillCategory, skillTitle} from '../../lib/editor/records';
 import type {EditFeedback} from '../../lib/editor/bilingual-review';
@@ -10,7 +10,7 @@ import type {SitePreview} from '../../lib/editor/preview-model';
 import {publicLinksDisplay} from '../../lib/editor/site-links';
 import {customSectionTitle, editableNavigationSections, previewSections, sectionTitleFields, siteNavigationLabel, type PreviewSection} from '../../lib/editor/site-text';
 
-import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
+import {defaultPreviewAppearance,customPreviewTheme,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {PreviewIcon} from './preview-icons';
 import {PreviewContactNetwork} from './preview-contact-network';
 import './public-preview.css';
@@ -148,13 +148,20 @@ function fitTimelineDates(owner: HTMLElement) {
 }
 
 export function FullSitePreview({preview, locale, module, onLocaleChange, modified, focused, showExamples,
-  device,zoom=1,appearance=defaultPreviewAppearance}: {
+  fullSite=false,appearance=defaultPreviewAppearance}: {
   preview: SitePreview; locale: ContentLocale; module: PreviewSection; onLocaleChange: (locale: ContentLocale) => void;
   modified?: readonly EditFeedback[]; focused?: EditFeedback; showExamples?: boolean;
-  device?:'desktop'|'mobile';zoom?:number;appearance?:PreviewAppearance;
+  fullSite?:boolean;appearance?:PreviewAppearance;
 }) {
   const previewId=useId();
-  const heroName=device?previewId:'site-preview-name';
+  const heroName=fullSite?previewId:'site-preview-name';
+  const theme=fullSite&&appearance.palette==='custom'?customPreviewTheme(appearance.customColors):undefined;
+  const colors=theme?{
+    '--preview-custom-background':theme.background,
+    '--preview-custom-accent':theme.accentText,
+    '--preview-custom-ink':theme.text,
+    '--preview-custom-muted':theme.secondary,
+  } as CSSProperties:undefined;
   const hidden=(section:PreviewSection)=>(appearance.hidden as readonly PreviewSection[]).includes(section);
   const draft = preview.content;
   const [contactOverride,setContactOverride]=useState({module,expanded:module==='contact'});
@@ -257,10 +264,10 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       const height = owner.clientHeight;
       const resized = width !== measuredWidth || height !== measuredHeight;
       if (width > 0 && width !== measuredWidth) {
-        const desktop = device==='desktop'||style.getPropertyValue('--editor-split').trim()==='1';
-        const fittedWidth=desktop&&width<splitCanvasWidth?splitCanvasWidth:Math.min(width,1100);
-        const scale=Math.min(1,width/fittedWidth)*zoom;
-        owner.dataset.siteLayout=device==='mobile'||(!desktop&&width<=phoneWidth)?'mobile':'desktop';
+        const split = !fullSite && style.getPropertyValue('--editor-split').trim()==='1';
+        const fittedWidth=split&&width<splitCanvasWidth?splitCanvasWidth:Math.min(width,1100);
+        const scale=fullSite?1:Math.min(1,width/fittedWidth);
+        owner.dataset.siteLayout=!split&&width<=phoneWidth?'mobile':'desktop';
         owner.toggleAttribute('data-site-scaled',scale<1);
         owner.style.setProperty('--public-canvas-width',scale<1?fittedWidth+'px':'min(100%, 1100px)');
         owner.style.setProperty('--public-canvas-scale',String(scale));
@@ -284,7 +291,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       observer.disconnect();
       cancelAnimationFrame(correction.current);
     };
-  }, [device,zoom,appearance.font,appearance.layout,appearance.hidden,position]);
+  }, [fullSite,appearance.font,appearance.layout,appearance.hidden,position]);
 
   useLayoutEffect(() => {
     const owner = viewport.current;
@@ -452,7 +459,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
   // The named scroll region is focusable so keyboard users can scroll the site.
   // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex
   return <div className="site-preview-viewport public-preview" ref={viewport} tabIndex={0}
-    data-full-site={!!device||undefined} data-preview-palette={appearance.palette} data-preview-font={appearance.font} data-preview-layout={appearance.layout}
+    data-full-site={fullSite||undefined} style={colors} data-preview-palette={appearance.palette} data-preview-font={appearance.font} data-preview-layout={appearance.layout}
     onWheel={preserveManualScroll} onPointerDown={preserveManualScroll} onTouchStart={preserveManualScroll}
     onKeyDown={event => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) preserveManualScroll();

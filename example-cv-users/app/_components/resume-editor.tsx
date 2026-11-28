@@ -210,14 +210,9 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     <div className="resume-editor" ref={workspace}>
       <header className="editor-heading">
         <h1 className={custom ? 'dashboard-custom-label' : undefined} title={custom}>{custom ?? (contactArea ? text('联系与链接', 'Contact & links') : titles[module])}</h1>
-        <div className="editor-heading-actions">
-          <div className="editor-view-switch"><EditorModeSwitcher options={[[ 'edit', text('编辑', 'Edit') ], [ 'preview', text('预览', 'Preview') ]]}
+        <div className="editor-view-switch"><EditorModeSwitcher options={[[ 'edit', text('编辑', 'Edit') ], [ 'preview', text('预览', 'Preview') ]]}
             selected={choice} select={value => {setFocused(undefined);setMode(value === 'preview' ? 'preview' : 'edit');}}
             label={text('工作区视图', 'Workspace view')}/></div>
-          <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>openPreview('preview')}>
-            {text('完整预览','Full preview')}
-          </button>
-        </div>
       </header>
       <div className="editor-columns" data-mode={mode}>
         <FieldFeedbackContext.Provider value={fields}>
