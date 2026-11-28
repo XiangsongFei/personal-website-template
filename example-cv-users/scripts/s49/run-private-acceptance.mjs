@@ -33,7 +33,8 @@ for(const kind of ['chrome','safari']){
   const path=join(runRoot,'development','bound-'+kind,'receipt.json');
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
-    checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
+    checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||
+    checked.projectRenameReorderAndRefresh!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
     JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
 }
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');

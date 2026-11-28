@@ -52,7 +52,7 @@ const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLO
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r04/receipt.json');
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r05/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
 const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&bootstrap.bootstrap?.stage==='restored'&&
   bootstrap.authVisibility?.active===true&&bootstrap.authVisibility?.expired===false&&
@@ -60,6 +60,10 @@ const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&
   bootstrap.ownerCatalog?.validOwner===true&&bootstrap.ownerCatalog?.unboundWorkerDenied===true&&
   bootstrap.ownerCatalog?.expiredWorkerDenied===true&&bootstrap.ownerCatalog?.revokedGrantDenied===true&&
   bootstrap.ownerCatalog?.fixturesRolledBack===true&&
+  bootstrap.ownerCatalog?.projectReference?.stableAfterRenameAndReorder===true&&
+  bootstrap.ownerCatalog?.projectReference?.methodIdDenied===true&&
+  bootstrap.ownerCatalog?.projectReference?.hiddenAfterRemoval===true&&
+  bootstrap.ownerCatalog?.projectReference?.historicalReferenceRetained===true&&
   bootstrap.bucketFixture?.private===true&&bootstrap.bucketFixture?.versioning==='ENABLED'&&
   bootstrap.bucketFixture?.objects===0&&bootstrap.revoked?.closed===true&&bootstrap.revoked?.activeConnections===0&&
   bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.cleanupPassed===true&&

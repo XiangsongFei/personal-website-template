@@ -22,7 +22,7 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
       const page=await context.newPage();
       page.setDefaultTimeout(8500);
       native={
-        navigate:target=>page.goto(origin+target), execute:(script,args)=>page.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
+        navigate:target=>page.goto(origin+target), reload:()=>page.reload(), execute:(script,args)=>page.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
         shot:path=>page.screenshot({path,animations:'disabled'}),
         info:browser.version(),
         cookies:()=>context.cookies(origin),
@@ -57,6 +57,7 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
       await wire(session+'/window/rect','POST',{width:1440,height:940,x:0,y:0});
       native={
         navigate:path=>wire(session+'/url','POST',{url:origin+path}),
+        reload:()=>wire(session+'/refresh','POST',{}),
         execute:(script,args)=>wire(session+'/execute/sync','POST',{script,args}),
         shot:async path=>{
           const root=await wire(session+'/element','POST',{using:'css selector',value:'body'});

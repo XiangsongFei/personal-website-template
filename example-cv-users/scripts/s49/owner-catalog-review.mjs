@@ -3,8 +3,19 @@ import assert from 'node:assert/strict';
 // Exercise the installed Owner queries over a rollback-only fixture. This
 // checks the PostgreSQL role and predicate, without claiming a signed JWT.
 export function reviewOwnerCatalog(sql){
-  const ids=Array.from({length:8},(_,index)=>'00000000-0000-4000-8300-'+String(index+1).padStart(12,'0'));
+  const ids=Array.from({length:20},(_,index)=>'00000000-0000-4000-8300-'+String(index+1).padStart(12,'0'));
   const [owner,ownerSid,worker,workerSid,site,run,grant,proof]=ids;
+  const [project,otherProject,method,asset,version,nativeVersion,upload,permit,claim,verify,reference,wrongReference]=ids.slice(8);
+  const projectEntry=(id,title,position,methods=[])=>({
+    id,position,translations:{zh:{title},en:{title}},methods:{zh:methods,en:[]},
+  });
+  const original=projectEntry(project,'Original map',0,[{id:method,position:0,value:'Mapping'}]);
+  const other=projectEntry(otherProject,'Other work',1);
+  // Fixture revisions stand in for already-saved text. Only the file-reference
+  // operation below is invoked through the installed candidate SQL.
+  const projectRevision=(revision,...entries)=>`INSERT INTO site_private.resume_text_revisions
+    (site_id,section,revision,content,actor_uid,request_id)
+    VALUES ('${site}','projects',${revision},'${JSON.stringify({entries})}'::jsonb,'${owner}',gen_random_uuid());`;
   const generation='s49-catalog-visibility-review';
   const callAs=(uid,sid)=>`
     SELECT set_config('request.jwt.claims',jsonb_build_object(
@@ -63,6 +74,60 @@ export function reviewOwnerCatalog(sql){
     ${callAs(owner,ownerSid)}
     SELECT jsonb_build_object('authority',site_api.s49_file_authority(),'catalog',site_api.s49_file_catalog());
     ${resetSession}
+    ${projectRevision(1,original,other)}
+    INSERT INTO site_private.s49_files(site_id,asset_id,object_version,kind,display_name,byte_size,sha256)
+      VALUES ('${site}','${asset}','${version}','image','map.png',500,repeat('c',64));
+    INSERT INTO site_private.s49_file_operations(site_id,request_id,actor_uid,actor_sid,grant_id,kind,asset_id,fingerprint)
+      VALUES ('${site}','${upload}','${owner}','${ownerSid}','${grant}','upload','${asset}',repeat('d',64));
+    INSERT INTO site_private.s49_native_permits(id,run_id,site_id,asset_id,owner_uid,owner_sid,grant_id,issued_proof_id,
+      prepare_key,claim_key,authorize_verify_key,expires_at)
+      VALUES ('${permit}','${run}','${site}','${asset}','${owner}','${ownerSid}','${grant}','${proof}',
+        '${upload}','${claim}','${verify}',now()+interval '5 minutes');
+    INSERT INTO site_private.s49_ready_files(site_id,asset_id,object_version,native_version,verifier_sha256,upload_request_id)
+      VALUES ('${site}','${asset}','${version}','${nativeVersion}',repeat('c',64),'${upload}');
+    GRANT EXECUTE ON FUNCTION site_api.s49_file_reference(uuid,text,uuid,bigint,text) TO authenticated;
+    ${callAs(owner,ownerSid)}
+    DO $association$
+    DECLARE reply jsonb;
+    BEGIN
+      reply:=site_api.s49_file_reference('${reference}','project:${project}','${asset}',0,repeat('e',64));
+      IF (reply->>'state',reply->>'assetId',reply->>'revision') IS DISTINCT FROM ('ready','${asset}','1')
+      THEN RAISE EXCEPTION 'Current project slot was not associated'; END IF;
+      BEGIN
+        PERFORM site_api.s49_file_reference('${wrongReference}','project:${method}','${asset}',1,repeat('f',64));
+        RAISE EXCEPTION 'Project method UUID accepted as a project UUID';
+      EXCEPTION WHEN SQLSTATE 'PT404' THEN NULL; END;
+    END $association$;
+    ${resetSession}
+    ${projectRevision(2,{...other,position:0},projectEntry(project,'Renamed map',1,original.methods.zh))}
+    ${callAs(owner,ownerSid)}
+    DO $reorder$
+    DECLARE catalog jsonb:=site_api.s49_file_catalog();
+    BEGIN
+      IF catalog->'references' IS DISTINCT FROM jsonb_build_object('project:${project}','${asset}')
+         OR catalog->'projectIds' IS DISTINCT FROM jsonb_build_array('${project}','${otherProject}')
+         OR catalog->>'revision' IS DISTINCT FROM '1'
+      THEN RAISE EXCEPTION 'Project rename or reorder changed an asset reference'; END IF;
+    END $reorder$;
+    ${resetSession}
+    ${projectRevision(3,{...other,position:0})}
+    ${callAs(owner,ownerSid)}
+    DO $removal$
+    DECLARE catalog jsonb:=site_api.s49_file_catalog();
+    BEGIN
+      IF catalog->'references' IS DISTINCT FROM '{}'::jsonb
+         OR catalog->'projectIds' IS DISTINCT FROM jsonb_build_array('${otherProject}')
+         OR catalog->'files'->0->>'id' IS DISTINCT FROM '${asset}'
+      THEN RAISE EXCEPTION 'Removed project disappeared with its stored asset or retained a visible reference'; END IF;
+    END $removal$;
+    ${resetSession}
+    DO $history$ BEGIN
+      IF (SELECT count(*) FROM site_private.s49_file_revisions
+          WHERE (site_id,asset_id,slot,request_id)=('${site}'::uuid,'${asset}'::uuid,'project:${project}','${reference}'::uuid))<>1
+         OR EXISTS(SELECT FROM site_private.s49_file_operations WHERE request_id='${wrongReference}')
+         OR EXISTS(SELECT FROM storage.objects)
+      THEN RAISE EXCEPTION 'Unexpected project reference persistence'; END IF;
+    END $history$;
     ${callAs(worker,workerSid)}
     ${mustDeny}
     ${resetSession}
@@ -82,6 +147,11 @@ export function reviewOwnerCatalog(sql){
   });
   assert.equal(sql(`SELECT NOT EXISTS(SELECT FROM site_private.s49_native_runs)
     AND NOT EXISTS(SELECT FROM auth.sessions) AND NOT EXISTS(SELECT FROM site_data.sites)
-    AND NOT has_function_privilege('authenticated','site_api.s49_file_catalog()','EXECUTE');`),'t');
-  return {validOwner:true,unboundWorkerDenied:true,expiredWorkerDenied:true,revokedGrantDenied:true,fixturesRolledBack:true};
+    AND NOT EXISTS(SELECT FROM site_private.resume_text_revisions)
+    AND NOT EXISTS(SELECT FROM site_private.s49_files)
+    AND NOT has_function_privilege('authenticated','site_api.s49_file_catalog()','EXECUTE')
+    AND NOT has_function_privilege('authenticated','site_api.s49_file_reference(uuid,text,uuid,bigint,text)','EXECUTE');`),'t');
+  return {validOwner:true,unboundWorkerDenied:true,expiredWorkerDenied:true,revokedGrantDenied:true,fixturesRolledBack:true,
+    projectReference:{stableAfterRenameAndReorder:true,methodIdDenied:true,hiddenAfterRemoval:true,historicalReferenceRetained:true},
+  };
 }

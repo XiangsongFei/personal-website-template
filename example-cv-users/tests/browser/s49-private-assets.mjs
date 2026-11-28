@@ -4,6 +4,7 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {createConnection,createServer} from 'node:net';
 import {join} from 'node:path';
 import {introductionRuntime} from '../fixtures/introduction-rpc.mjs';
+import {uuid} from '../../lib/business/protocol.mjs';
 import {fixturePdf,fixturePng,privateAssetsFixture} from '../fixtures/private-assets.mjs';
 import {TEST_PASSWORD} from '../auth-fixture.mjs';
 import {s49BindingManifest} from '../../scripts/s49/binding-manifest.mjs';
@@ -90,12 +91,70 @@ try {
   await ready('return !!document.querySelector(arguments[0])','[data-edit-field="title"][data-edit-locale="zh"]');
   await fill('[data-edit-field="title"][data-edit-locale="zh"]','可访问性地图');
   await fill('[data-edit-field="title"][data-edit-locale="en"]','Accessibility Map');
-  await ready('return [...document.querySelectorAll(".dashboard button")].some(e=>e.textContent.trim()==="保存草稿"&&!e.disabled)');
-  await exec('([...document.querySelectorAll(".dashboard button")].find(e=>e.textContent.trim()==="保存草稿")).click()');
+  async function saveProjects(){
+    await ready('return [...document.querySelectorAll(".dashboard button")].some(e=>e.textContent.trim()==="保存草稿"&&!e.disabled)');
+    await exec('([...document.querySelectorAll(".dashboard button")].find(e=>e.textContent.trim()==="保存草稿")).click()');
+    await ready('return document.body.textContent.includes("已保存草稿。")');
+  }
+  await saveProjects();
   await ready('return [...document.querySelectorAll("input[type=file]")].some(e=>e.getAttribute("aria-label")==="上传 私有图片"&&!e.disabled)');
   await attach('上传 私有图片',fixturePng,'Accessible Map.png','image/png');
   await selectFile('Accessible Map.png');
   await ready(loaded,'Accessible Map.png');
+
+  const ownerAssets=fixture.assetFixture.sites.get(fixture.auth.ids.A);
+  const siteId=ownerAssets.siteId;
+  const [imageProjectId]=fixture.textFixture.projectIds(siteId);
+  const slot='project:'+imageProjectId;
+  const imageId=ownerAssets.references[slot];
+  assert.ok([imageProjectId,imageId].every(uuid));
+  const fileRevision=ownerAssets.revision;
+
+  // Rename the imaged record, then add and move a different record ahead of it.
+  await fill('[data-edit-field="title"][data-edit-locale="zh"]','无障碍城市地图');
+  await fill('[data-edit-field="title"][data-edit-locale="en"]','Accessible City Map');
+  await click(addProject);
+  await ready('return document.querySelectorAll(".editor-records > .record-list > li").length===2');
+  await fill('[data-edit-field="title"][data-edit-locale="zh"]','另一项目');
+  await fill('[data-edit-field="title"][data-edit-locale="en"]','Other Project');
+  const otherEntry=await exec('return [...document.querySelectorAll(".editor-records > .record-list > li")].find(e=>e.dataset.entryId!==arguments[0]).dataset.entryId','local-'+imageProjectId);
+  const otherId=otherEntry.slice('local-'.length);
+  assert.ok(uuid(otherId)&&otherId!==imageProjectId);
+  await exec(`[...document.querySelector('.editor-records > .record-list > li[data-entry-id="'+arguments[0]+'"]').querySelectorAll('.record-actions button')].find(b=>b.textContent==='上移').click()`,otherEntry);
+  await saveProjects();
+  assert.deepEqual(fixture.textFixture.projectIds(siteId),[otherId,imageProjectId]);
+  assert.equal(ownerAssets.references[slot],imageId);
+  assert.equal(ownerAssets.references['project:'+otherId],undefined);
+  assert.equal(ownerAssets.revision,fileRevision);
+
+  await native.reload();
+  await ready('return [...document.querySelectorAll(".editor-records > .record-list > li")].map(r=>r.dataset.entryId).join(",")===arguments[0]',otherEntry+',local-'+imageProjectId);
+  await click('.dashboard-header .dashboard-preview-button');
+  await ready('return document.querySelector("dialog[open] select")?.value==="local"');
+  await exec(`const source=document.querySelector('dialog[open] select');source.value='saved';source.dispatchEvent(new Event('change',{bubbles:true}));`);
+  try {
+    await ready(`
+      const [id,other]=arguments;
+      const list=document.querySelector('dialog[open] [data-site-section="projects"]');
+      const row=list?.querySelector('[data-preview-entry="'+id+'"]');
+      const img=row?.querySelector('img.private-asset-image');
+      return document.body.textContent.includes('已确认保存的私人草稿')&&
+        list?.querySelector('article')?.dataset.previewEntry===other&&
+        list.querySelector('[data-preview-entry="'+other+'"] img.private-asset-image')===null&&
+        row?.querySelector('h3')?.textContent==='无障碍城市地图'&&img?.complete&&img.naturalWidth===96;
+    `,'local-'+imageProjectId,otherEntry);
+  } catch(error){
+    const projectPreview=await exec(`
+      const dialog=document.querySelector('dialog[open]');
+      return {source:dialog?.querySelector('select')?.value,status:dialog?.querySelector('[role=status]')?.textContent,
+        projects:[...document.querySelectorAll('dialog[open] [data-site-section="projects"] article')].map(article=>({
+          id:article.dataset.previewEntry,title:article.querySelector('h3')?.textContent,
+          image:article.querySelector('img.private-asset-image')?.naturalWidth,
+        }))};
+    `);
+    throw Error('Unexpected saved project preview '+JSON.stringify(projectPreview),{cause:error});
+  }
+  await screenshot('saved-project-image-after-reorder');
   await native.navigate('/dashboard/files');
   await ready(loaded,portrait);
   assert.equal(await exec('return document.querySelectorAll("iframe,embed,object").length'),0);
@@ -130,7 +189,7 @@ try {
   },{writes:0,reads:0});
   assert.equal(counts.writes,kind==='chrome'?13:10);
   assert.ok(counts.reads>=3);
-  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
+  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',projectRenameReorderAndRefresh:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
 } finally {
   try{await close();}finally{await fixture.mf.dispose();}
 }
