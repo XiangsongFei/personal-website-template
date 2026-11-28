@@ -109,9 +109,9 @@ export async function openDelegatedBrowser({origin,stageDir,take,witness,checkBu
     await page.waitForURL(origin+'/login');
     assert.equal((await context.cookies(origin)).some(cookie=>cookie.name.startsWith('__Host-ecv-users-session')),false);
   };
-  const save=async(section,{inFlight}={})=>{
+  const save=async(section,{inFlight,target=page}={})=>{
     const path=section==='introduction'?introductionPath:savePath;
-    const reply=page.waitForResponse(response=>new URL(response.url()).pathname===path&&response.request().method()==='POST');
+    const reply=target.waitForResponse(response=>new URL(response.url()).pathname===path&&response.request().method()==='POST');
     // A transport hold forwards the unchanged Worker reply after typing a second edit.
     // PostgreSQL has answered the first save before the input is changed.
     let release;
@@ -121,11 +121,11 @@ export async function openDelegatedBrowser({origin,stageDir,take,witness,checkBu
       const released=new Promise(resolve=>{release=resolve;});
       held={reached,released};
       try{
-        await button(page,'保存草稿').click();
+        await button(target,'保存草稿').click();
         await Promise.race([delivered,wait(7500).then(()=>{throw Error('SAVE_HOLD_TIMEOUT');})]);
         await inFlight();
       } finally {release();}
-    } else await button(page,'保存草稿').click();
+    } else await button(target,'保存草稿').click();
     const response=await reply;
     const command=response.request().postDataJSON(), result=await response.json();
     assert.equal(response.status(),200);
@@ -149,7 +149,7 @@ export async function openDelegatedBrowser({origin,stageDir,take,witness,checkBu
     const receipt={browser:'Chrome',owner:activeOwner.name,section,status:response.status(),requestId,digest:result.digest,
       siteId:activeOwner.site,revision,content:result.snapshot?.content??result.draft.record};
     saves.push(receipt);
-    await status(page,section==='introduction'?'已保存个人介绍':'已保存草稿').waitFor();
+    await status(target,section==='introduction'?'已保存个人介绍':'已保存草稿').waitFor();
     return receipt;
   };
   return {browser,context,page,network,consoleFaults,pageFaults,saves,index,shots,shot,signIn,signOut,save,pending,
@@ -460,9 +460,9 @@ export async function runDelegated({browser:session,a,b,origin,phase,mark,adoptB
   return {gRead:'LOCAL_PASS',gSave:'LOCAL_PASS'};
 }
 
-export function writeScreenshotIndex(stageDir,index){
+export function writeScreenshotIndex(stageDir,index,title='S4.7 委托用户验收截图'){
   writeFileSync(join(stageDir,'SCREENSHOTS.md'),[
-    '# S4.7 委托用户验收截图','',
+    '# '+title,'',
     ...index.map(({file,label})=>'- ['+label+']('+file+')'),'',
   ].join('\n'),{mode:0o600});
 }

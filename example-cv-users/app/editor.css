@@ -20,6 +20,7 @@
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+.editor-heading-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .editor-columns { display: grid; }
 .editor-pane, .editor-preview {
   display: flex;
@@ -58,12 +59,12 @@
 }
 .editor-form-grid { width: 100%; }
 /* Draft-only decoration. It must not influence the public layout or hit testing. */
-.editor-preview [data-preview-ink][data-preview-edit-feedback] {
+:is(.editor-preview,.site-preview-dialog) [data-preview-ink][data-preview-edit-feedback] {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   background-color: rgba(245,183,66,.42);
 }
-.editor-preview [data-preview-ink][data-preview-edit-feedback="active"] { background-color: rgba(245,183,66,.56); }
+:is(.editor-preview,.site-preview-dialog) [data-preview-ink][data-preview-edit-feedback="active"] { background-color: rgba(245,183,66,.56); }
 .site-preview-viewport:focus-visible { outline-offset: -2px; }
 .editor-pane[data-mode=preview], .editor-preview:not([data-mode=preview]) { display: none; }
 

@@ -89,7 +89,10 @@ export default {
         const siteSession = session;
         const readSite = introduction && user && siteSession && workspaceDraftScope && pagePath === '/dashboard/website' && request.method === 'GET'
             ? () => readIntroductionSite(env, siteSession, user.id, workspaceDraftScope) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
+        const previewPanel=previewModes.length===1
+            ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'?'appearance':undefined) : undefined;
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

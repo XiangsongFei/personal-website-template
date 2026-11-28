@@ -36,10 +36,13 @@ export async function authorizeDraft(env: UsersEnv, session: Session) {
   return {identity,handle,uid,scope,project:config.project,authIssuer};
 }
 
+export function introductionService(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>) {
+  return createIntroductionService(createIntroductionRepository({...auth,endpoint,mtls:env.USERS_INTRODUCTION_RPC!}));
+}
+
 async function authorize(env: UsersEnv, session: Session) {
   const auth=await authorizeDraft(env,session);
-  const repository=createIntroductionRepository({...auth,endpoint,mtls:env.USERS_INTRODUCTION_RPC!});
-  return {...auth,service:createIntroductionService(repository)};
+  return {...auth,service:introductionService(env,auth)};
 }
 
 export async function readIntroductionSite(env: UsersEnv, session: Session, uid: string, scope: string): Promise<SiteViewModel> {

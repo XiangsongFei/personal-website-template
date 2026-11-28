@@ -31,7 +31,9 @@ export function WebsiteWorkspace({model}: {model: SiteViewModel}) {
       {model.state === 'unavailable' && !guide && <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>location.reload()}>{text('重新读取状态', 'Reload status')}</button>}
     </section>
     {guide && guideAvailable && <WebsiteGuide onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
-    <section className="website-boundary"><h2>{text('当前可用范围', 'What is available')}</h2><p>{text('本页仅提供状态展示与建站引导。不会创建、保存或发布网站，不预留 Slug，也不生成正式公开网址。', 'This page provides status information and a setup guide. It does not create, save or publish websites, reserve slugs or generate public URLs.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
+    <section className="website-boundary">
+      <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-text">{text('完整网站预览','Full website preview')} →</WorkspaceLink>
+      <h2>{text('当前可用范围', 'What is available')}</h2><p>{text('本页仅提供状态展示与建站引导。不会创建、保存或发布网站，不预留 Slug，也不生成正式公开网址。', 'This page provides status information and a setup guide. It does not create, save or publish websites, reserve slugs or generate public URLs.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
   </div>;
 }
 
@@ -64,7 +66,7 @@ function WebsiteGuide({onClose}: {onClose: () => void}) {
       </>}
       {step===1 && <>
         <fieldset><legend>{text('简历内容语言', 'Resume content language')}</legend><p>{text('与右上角的界面语言独立。后续双语编辑另行开放。', 'Separate from the interface language. Bilingual content editing will be available later.')}</p><div className="website-options">{(['zh','en'] as const).map(l=><label key={l}><input type="radio" name="contentLanguage" checked={intent.contentLanguage===l} onChange={()=>setIntent({...intent,contentLanguage:l})}/>{l==='zh'?'中文':'English'}</label>)}</div></fieldset>
-        <fieldset><legend>{text('初始模板意向', 'Initial template preference')}</legend><label className="website-template"><input type="radio" name="initialTemplate" checked readOnly value="minimal-resume"/><span><strong>{text('简约履历', 'Minimal resume')}</strong><span>{text('清晰文字层次与细线分区。这里只记录页面内的选择，模板应用尚未开放。', 'Clear typography and fine dividers. This is a page-only preference; applying a template is not available.')}</span></span></label></fieldset>
+        <fieldset><legend>{text('初始模板意向', 'Initial template preference')}</legend><label className="website-template" aria-label={text('简约履历', 'Minimal resume')}><input type="radio" name="initialTemplate" checked readOnly value="minimal-resume"/><span><strong>{text('简约履历', 'Minimal resume')}</strong><span>{text('清晰文字层次与细线分区。这里只记录页面内的选择，模板应用尚未开放。', 'Clear typography and fine dividers. This is a page-only preference; applying a template is not available.')}</span></span></label></fieldset>
       </>}
       {step===2 && <>
         <dl className="website-review"><div><dt>{text('网站名称', 'Website name')}</dt><dd>{intent.name.trim()}</dd></div><div><dt>Slug</dt><dd>{intent.slug}</dd></div><div><dt>{text('内容语言', 'Content language')}</dt><dd>{intent.contentLanguage==='zh'?'中文':'English'}</dd></div><div><dt>{text('初始模板意向', 'Initial template preference')}</dt><dd>{text('简约履历', 'Minimal resume')}</dd></div></dl>

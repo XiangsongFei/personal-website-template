@@ -20,29 +20,36 @@ import {runFullText,s47Functions,s47RpcNames} from './full-text.mjs';
 import {runTargeted} from './targeted.mjs';
 import {assertBudgetHeadroom} from './budget.mjs';
 import {nativeSafari,openDelegatedBrowser,runDelegated,writeScreenshotIndex} from './delegated.mjs';
+import {previewBuildSHA} from '../s48/binding.mjs';
+import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
+import {runPreviewAcceptance,previewTransportProbe,nativePreviewSafari,verifyClosedPreview} from '../s48/acceptance.mjs';
 import {textCommand,textCommandDigest} from '../../lib/editor/resume-text.ts';
 
 const mode=process.argv[2];
-assert.ok(mode===undefined||mode==='--all-text'||mode==='--follow-up'||mode==='--follow-up-r02'||mode==='--delegated','UNRECOGNIZED_MODE');
-const delegated=mode==='--delegated';
+assert.ok(mode===undefined||mode==='--all-text'||mode==='--follow-up'||mode==='--follow-up-r02'||mode==='--delegated'||mode==='--preview','UNRECOGNIZED_MODE');
+const preview=mode==='--preview';
+const delegated=mode==='--delegated'||preview;
+const previewRun=preview?(process.argv[3]??'s48-preview-acceptance-r01'):null;
+if(preview)assert.match(previewRun,/^s48-preview-acceptance-r(?:0[1-9]|[1-9][0-9])$/);
 const remainingOnly=mode==='--follow-up-r02';
 const followUp=mode==='--follow-up'||remainingOnly;
 const full=mode==='--all-text'||followUp||delegated;
-const project=delegated?'s47-user-acceptance-r01':remainingOnly?'s47-all-text-acceptance-followup-r02':followUp?'s47-all-text-acceptance-followup-r01':full?'s47-all-text-acceptance':'s47-intro-acceptance-20261128-r02';
+const project=preview?previewRun:delegated?'s47-user-acceptance-r01':remainingOnly?'s47-all-text-acceptance-followup-r02':followUp?'s47-all-text-acceptance-followup-r01':full?'s47-all-text-acceptance':'s47-intro-acceptance-20261128-r02';
 const issuer='https://users.auth.example.invalid/auth/v1';
 const privateOrigin='https://users.draft.example.invalid';
 const oldProject='ecv-s33a-20261109-7dd22a81', oldIssuer='http://127.0.0.1:56321/auth/v1';
-const stageDir=realpathSync('.runtime/s4-7/'+project), build=join(stageDir,'build');
+const runtimeDir=preview?'.runtime/s4-8':'.runtime/s4-7';
+const stageDir=realpathSync(join(runtimeDir,project)), build=join(stageDir,'build');
 assert.ok(!existsSync(join(stageDir,'manifest.json')), 'one shot');
 if(delegated){
-  assert.equal(stageDir,join(realpathSync('.runtime/s4-7'),project));
+  assert.equal(stageDir,join(realpathSync(runtimeDir),project));
   assert.ok(lstatSync(build).isDirectory()&&lstatSync(build).uid===process.getuid());
 }
 const authBin=join(build,'auth');
 const pgBin='/private/var/tmp/ecv-s37-pg-build.mjCv9PFm/installed/bin';
 const restBin=realpathSync('../../s35-hosted-acceptance-20261122-58ae9ac7/example-cv-users/.runtime/s37-b-chain-20261126/postgrest');
 const textSqlPath='/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
-const baseline='c0a9588254fab69e379d66e501b4e434d392e41c';
+const baseline=preview?'16cb3e2836bb348cf80e12e573ed3ebcbf2b77d2':'c0a9588254fab69e379d66e501b4e434d392e41c';
 const sourceHead=full?execFileSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8'}).trim():baseline;
 let root, db, restSock;
 const dbPort=55447;
@@ -54,7 +61,7 @@ const json=v=>literal(JSON.stringify(v))+'::jsonb';
 const beforeMigrations=JSON.parse(read('tests/s3/migration-source-contract.json'));
 const m7=JSON.parse(read('docs/s3/S3.6-HOSTED-TARGET-MANIFEST.PG17.12.json')).m7Adaptation;
 const textDigest='97b2017168b197ba6d006050717207535b6a56d3dcd5f1116b386313575bb175';
-const limits=delegated?{textHTTP:360,workerSaves:30,nativeSaves:30,allSaveEntrances:60,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:followUp?{textHTTP:180,workerSaves:16,nativeSaves:16,allSaveEntrances:16,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:full?{textHTTP:180,workerSaves:36,nativeSaves:36,allSaveEntrances:36,lookups:16,sqlObservation:40,passwordLogins:4,grants:4,generations:1}:{textHTTP:48,workerSaves:10,nativeSaves:10,allSaveEntrances:10,lookups:8,sqlObservation:24,passwordLogins:2,grants:2,generations:1};
+const limits=preview?{textHTTP:360,workerSaves:8,nativeSaves:8,allSaveEntrances:8,lookups:8,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:delegated?{textHTTP:360,workerSaves:30,nativeSaves:30,allSaveEntrances:60,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:followUp?{textHTTP:180,workerSaves:16,nativeSaves:16,allSaveEntrances:16,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:full?{textHTTP:180,workerSaves:36,nativeSaves:36,allSaveEntrances:36,lookups:16,sqlObservation:40,passwordLogins:4,grants:4,generations:1}:{textHTTP:48,workerSaves:10,nativeSaves:10,allSaveEntrances:10,lookups:8,sqlObservation:24,passwordLogins:2,grants:2,generations:1};
 const textCandidates=full?['01-resume-text','02-repeatable-text','03-introduction-receipt'].map(file=>{
   const path='supabase/candidates/s47/'+file+'.sql';
   const source=read(path);
@@ -148,6 +155,8 @@ const users=[];
 const loginReplies=new Map();
 const trustedTokens=new Set();
 const nativeCounts={};
+const transportProbe=preview?previewTransportProbe():null;
+let bobCookies;
 function start(bin,args,localEnv) {
   return spawn(bin,args,{env:{...env,...localEnv},cwd:build,stdio:'ignore'});
 }
@@ -250,7 +259,8 @@ async function rpcProxy(request) {
     witness.deliberatelyLostCommittedReply=true;
     return Response.json({code:'LOCAL_RESPONSE_LOST'},{status:503});
   }
-  return Response.json(r.value,{status:r.status});
+  const response=Response.json(r.value,{status:r.status});
+  return transportProbe?transportProbe.forward(name,args,response):response;
 }
 const path='/api/sites/introduction';
 async function dispatch(actor,{attempt,reconcile=false,anonymous=false}={}) {
@@ -421,7 +431,21 @@ function validateBoundary() {
   for(const [name,source] of Object.entries(migrations)) assert.equal(sha(source),beforeMigrations[name]);
   assert.equal(sha(bound(migrations[m7.file],m7.before,m7.after)),m7.newSha256);
   assert.equal(execute('/usr/bin/git',['rev-parse','origin/main']),baseline);
-  if(delegated){
+  if(preview){
+    const base='53e6a2430f05802970505da6427b3cd76a003491';
+    execute('/usr/bin/git',['merge-base','--is-ancestor',base,'HEAD']);
+    const changed=execute('/usr/bin/git',['diff','--name-only',base,'HEAD']).split('\n').filter(Boolean);
+    assert.ok(changed.every(path=>/^(?:example-cv-users\/(?:scripts\/s48\/|scripts\/s47\/(?:run-introduction|delegated)\.mjs$|tests\/(?:fixtures\/introduction-rpc|resume-preview-source\.test)\.mjs$)|resume-users\/S4\/S4\.8\/)/.test(path)),'PREVIEW_PRODUCT_BASELINE_CHANGED');
+    assert.equal(execute('/usr/bin/git',['branch','--show-current']),'codex/s4-8-full-site-preview-appearance-20261128');
+    const binding=JSON.parse(read(join(stageDir,'binding.json')));
+    assert.deepEqual(textCandidates.map(file=>file.sha256),binding.candidateSql);
+    assert.equal(sourceHead,binding.sourceHead);
+    assert.equal(previewBuildSHA(),binding.buildSHA256);
+    assert.equal(binding.rehearsalBuildSHA256,binding.buildSHA256);
+    assert.equal(binding.rehearsalOutcome,'SYNTHETIC_REHEARSAL_PASS');
+    assert.equal(binding.rehearsalClosedGatePassed,true);
+    assert.equal(binding.runId,project);
+  } else if(delegated){
     const base='c8459d6fe6d112bdcdf7015a4aa539d84e4b770f';
     const changed=execute('/usr/bin/git',['diff','--name-only',base,'HEAD']).split('\n').filter(Boolean);
     assert.ok(changed.every(path=>/^(?:example-cv-users\/(?:scripts\/s47\/|tests\/browser\/)|resume-users\/S4\/S4\.7\/)/.test(path)),'DELEGATED_BASELINE_CHANGED');
@@ -445,7 +469,7 @@ try {
     priorC2={cases:['C2.1','C2.3'],evidenceRun,receiptSHA256,manifestSHA256};
   }
   if(delegated){
-    appPort=await availablePort(19147);
+    appPort=await availablePort(preview?0:19147);
     safariPort=await availablePort();
   }
   root=mkdtempSync('/private/tmp/s47-');
@@ -454,12 +478,19 @@ try {
   assert.equal(lstatSync(root).mode&0o777,0o700);
   authPort=await availablePort(); appPort??=await availablePort();
   assert.notEqual(authPort,appPort);
+  if(preview)assert.ok(safariPort!==appPort&&safariPort!==authPort,'PREVIEW_LISTENER_COLLISION');
   authBase='http://127.0.0.1:'+authPort; origin=(full?'https://localhost:':'http://127.0.0.1:')+appPort;
   const rollbackSource=bound(textSql,'\nCOMMIT;','\nROLLBACK;');
   const manifest={project,sourceHead,instance:sha(root),origin,authBase,pgTcp:false,privateRestUnix:true,
     postgresSocketPort:dbPort,limits,
     ...(delegated?{delegated:{port:appPort,safariPort,operationWindowSeconds:1200,authorityLifetimeSeconds:1800,
       minimumRemainingAtOpenSeconds:1500,chromeChannel:'chrome',harnessSHA256:sha(readFileSync(new URL('./delegated.mjs',import.meta.url)))}}:{}),
+    ...(preview?{previewBinding:JSON.parse(read(join(stageDir,'binding.json'))),
+      roles:{postgrest:primary.api,request:'authenticated',goTrue:primary.auth,independentObserver:'supabase_admin'},
+      previewHarnessSHA256:sha(readFileSync(new URL('../s48/acceptance.mjs',import.meta.url))),
+      productionBaseline:{deployment:'5ae7cc55-9866-4cbc-9c9f-29a34f7372a4',
+        version:'c5e3a7a9-4b39-4835-b9bb-1653db2cda08',percent:100},
+      budgetByGroup:{closedAndEditorSetup:92,fullSuccessfulLoads:108,staleAndChanged:53,partialAndAuthorization:55,reconciliationAndClose:24,spare:28}}:{}),
     ...(full?{baseline,executionOrder:[...Object.keys(migrations),textSqlPath,...textCandidates.map(c=>c.path)],
       budgetAllocation:{workerAndNativeBusiness:limits.textHTTP-(delegated?delegatedHttpReserve:8),reconciliationHttpReserve:delegated?delegatedHttpReserve:8,
         savesIncludingWorkerAndNative:limits.allSaveEntrances,lookups:limits.lookups,
@@ -596,9 +627,12 @@ try {
     sessionBrowser=await openDelegatedBrowser({origin,stageDir,take,witness,checkBudget:browserBudget});
     await sessionBrowser.signIn(b);
     bindNativeLogin(b);
+    if(preview)bobCookies=await sessionBrowser.context.cookies(origin);
     await sessionBrowser.context.clearCookies();
     await sessionBrowser.signIn(a);
     bindNativeLogin(a);
+    if(preview)a.cookie=(await sessionBrowser.context.cookies(origin)).filter(cookie=>cookie.name.startsWith('__Host-ecv-users-session'))
+      .map(({name,value})=>name+'='+value).join('; ');
     safariChild=start('/usr/bin/safaridriver',['-p',String(safariPort)],{});
     const driver='http://127.0.0.1:'+safariPort;
     for(let attempt=0;attempt<30;attempt++){
@@ -761,6 +795,14 @@ try {
       row.grantSeconds>=1500 && row.grantLifetimeSeconds===1800) && jwtSeconds.every(seconds=>seconds>=1500));
     mark('delegated closed preflight with at least 25 minutes of native qualification',{qualification,jwtSeconds});
   }
+  if(preview){
+    assert.ok(a.cookie.startsWith('__Host-ecv-users-session'));
+    take('textHTTP');
+    const response=await mf.dispatchFetch(origin+savedPreviewPath,{method:'HEAD',
+      headers:{Cookie:a.cookie,'X-Workspace-Draft-Scope':a.scope}});
+    mark('Private preview reached loaded native RPC while business remained closed',
+      verifyClosedPreview(response,witness.upstream.at(-1)));
+  }
   gate(true,true);
   if(delegated){
     witness.operationWindow={openedAt:new Date().toISOString(),seconds:1200};
@@ -785,12 +827,17 @@ try {
       await grant(actor);
       return actor;
     }
-    const result=delegated?await runDelegated({a,b,origin,browser:sessionBrowser,phase,mark,adoptBrowserSession,
+    const result=preview?await runPreviewAcceptance({a,b,origin,mf,browser:sessionBrowser,phase,mark,transportProbe,
+      observe:delegatedReadback,verifyLogout:verifyDelegatedLogout,adoptBrowserSession,
+      counts,checkBudget:browserBudget,take,sql,obs,rest,bobCookies,witness,
+      runSafari:options=>nativePreviewSafari({driver:'http://127.0.0.1:'+safariPort,origin,browser:sessionBrowser,...options}),
+    }):delegated?await runDelegated({a,b,origin,browser:sessionBrowser,phase,mark,adoptBrowserSession,
       observe:delegatedReadback,verifyLogout:verifyDelegatedLogout,
       runSafari:(owner,cookies)=>nativeSafari({driver:'http://127.0.0.1:'+safariPort,origin,browser:sessionBrowser,owner,cookies,take,checkBudget:browserBudget,mark}),
     }):await (followUp?runTargeted:runFullText)({a,b,origin,mf,obs,sql,rest,dispatch,mark,phase,take,counts,witness,adoptBrowserSession,checkDenial,deniedRoles,
       followUp,remainingOnly,ensureBudget,journal:note,freeze:()=>{writesFrozen=true;},lostKey:key=>{loseFor=key;},
       resumeAfterProof:()=>{assert.ok(writesFrozen && !stopRequested);writesFrozen=false;}});
+    if(preview&&result.failed)failed=true;
     witness.gRead=result.gRead;
     witness.gSave=result.gSave;
   } else {
@@ -902,7 +949,7 @@ try {
      /^[A-Z_0-9]+$/.test(error?.message??'')?error.message:undefined,
     ...(error?.code==='ERR_ASSERTION' && typeof error.actual==='number' && typeof error.expected==='number'?
       {actual:error.actual,expected:error.expected}:{}),
-    ...(delegated?{browserStep:error?.stack?.match(/(?:run-introduction|delegated)\.mjs:\d+:\d+/)?.[0]}:{}),
+    ...(delegated?{browserStep:error?.stack?.match(/(?:run-introduction|delegated|acceptance)\.mjs:\d+:\d+/)?.[0]}:{}),
     sourceLine:error?.stack?.match(/(?:run-introduction|full-text|targeted)\.mjs:(\d+):/)?.[1]};
   if(delegated&&sessionBrowser?.pending.size)await reconcileDelegated();
   console.error('STOP',JSON.stringify(witness.failure));
@@ -988,7 +1035,7 @@ try {
   if(delegated){
     try {await sessionBrowser?.close();await stop(safariChild);}
     catch {cleanupFailed=true;witness.browserStopError=true;}
-    if(sessionBrowser)writeScreenshotIndex(stageDir,sessionBrowser.index);
+    if(sessionBrowser)writeScreenshotIndex(stageDir,sessionBrowser.index,preview?'S4.8 真实隔离验收截图':undefined);
     if(!safariChild||safariChild.exitCode!==null||safariChild.signalCode!==null)rmSync(build,{recursive:true,force:true});
   }
   if(root&&!started){

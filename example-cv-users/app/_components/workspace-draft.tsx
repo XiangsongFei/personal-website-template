@@ -69,7 +69,7 @@ export function leaveWorkspace() {
   resetWorkspaceHistory();
 }
 
-function reloadInvalidWorkspace() {
+export function reloadInvalidWorkspace() {
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();

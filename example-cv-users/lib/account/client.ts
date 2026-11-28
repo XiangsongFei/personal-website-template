@@ -1,5 +1,6 @@
 import { AUTH_COPY, RECOVERY_COPY } from './recovery-copy';
 import { messages, type MessageCode } from './messages';
+import {announceAccountSessionChange} from './session-change';
 
 type Action = 'login' | 'register' | 'verify-email' | 'resend-confirmation' | 'session' | 'refresh' |
   'logout' | 'change-password' | 'recovery-progress' | 'recovery-otp-send' | 'recovery-otp-verify' |
@@ -29,6 +30,10 @@ export async function sendAccountAction(action: Action, input?: Record<string, s
         (['verify-email','login'].includes(action) && (data.next !== '/account' || !data.user?.id)) ||
         (action === 'recovery-progress' && !['start','verify','reset'].includes(data.step ?? ''))
     )) throw Error('unexpected_account_receipt');
+    const signedIn = response.ok && (action === 'login' || action === 'verify-email');
+    const signedOut = data.next === '/login' && (action === 'logout' || action === 'change-password');
+    const expired = response.status === 401 && data.code === 'expiredSession';
+    if (signedIn || signedOut || expired) announceAccountSessionChange();
     return {...data, ok: response.ok, message: messages[data.code as MessageCode]};
   } catch {
     if (action === 'change-password' || action === 'reset-password') {
