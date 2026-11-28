@@ -40,6 +40,24 @@ test('local, saved and published previews preserve separate content, revisions, 
   assert.equal(resumePreviewSource({kind:'published',publication:{...publication,siteId:crypto.randomUUID()}},'zh'),undefined);
 });
 
+test('published preview requires a complete trusted snapshot and only canonical public links',()=>{
+  const saved=snapshot();
+  const links=saved.sections.find(section=>section.section==='links');
+  links.content.shared.github='https://example.invalid/portfolio';
+  links.content.shared.email='portfolio@example.invalid';
+  const publication={state:'ready',siteId:saved.siteId,publicationRevision:1,snapshot:saved};
+  const view=()=>resumePreviewSource({kind:'published',publication},'zh');
+  assert.equal(view().preview.content.links.shared.github,'https://example.invalid/portfolio');
+  assert.equal(view().preview.content.links.shared.email,'portfolio@example.invalid');
+  links.content.shared.github='ftp://example.invalid/portfolio';
+  assert.equal(view(),undefined);
+  links.content.shared.github='https://example.invalid/portfolio';
+  delete links.content.shared.email;
+  assert.equal(view(),undefined);
+  saved.sections.pop();
+  assert.equal(view(),undefined);
+});
+
 test('saved preview rejects missing, duplicate, mismatched and invalid sections',()=>{
   const snap=snapshot();
   const {sections}=snap;

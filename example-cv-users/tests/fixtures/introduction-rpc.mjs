@@ -12,7 +12,7 @@ const siteIds = ['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000
 const recordIds = ['20000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002'];
 
 export async function introductionRuntime({port, enabled = true, origin = TEST_ORIGIN, receiptRecovery = false,
-  combinedText = false, passwordSession,onRpc} = {}) {
+  combinedText = false, passwordSession,onRpc,filterRpcResponse} = {}) {
   const auth = await realAuthority();
   const accounts = [auth.ids.A, auth.ids.B];
   const sites = new Map(await Promise.all(accounts.map(async (uid, i) => [
@@ -104,13 +104,18 @@ export async function introductionRuntime({port, enabled = true, origin = TEST_O
     return Response.json({state:'saved',requestId:operation_id,digest:request_digest,
       draft:{state:'ready',siteId:target,revision,record:history.payload.entries[0]??null}});
   }
+  const monitored=handler=>filterRpcResponse?async request=>{
+    const name=new URL(request.url).pathname.slice('/rpc/'.length);
+    const args=await request.clone().json();
+    return filterRpcResponse(name,args,await handler(request));
+  }:handler;
   const mf = runtime({
     ...(port === undefined ? {} : {port}), https:origin.startsWith('https:'),
     bindings: {USERS_CURRENT_PASSWORD_POLICY:'ON', USERS_MODE:'isolated', USERS_PROJECT_REF:'isolated-users',
       USERS_SUPABASE_URL:'https://users.auth.example.invalid', USERS_PUBLISHABLE_KEY:TEST_KEY, USERS_APP_ORIGIN:origin,
       ...(enabled ? {USERS_INTRODUCTION_MODE:'synthetic'} : {}),
       ...(receiptRecovery?{USERS_RESUME_TEXT_MODE:'synthetic'}:{})},
-    serviceBindings:{USERS_INTRODUCTION_RPC:rpc,...(receiptRecovery?{USERS_RESUME_TEXT_RPC:receiptRpc}:{})},
+    serviceBindings:{USERS_INTRODUCTION_RPC:monitored(rpc),...(receiptRecovery?{USERS_RESUME_TEXT_RPC:monitored(receiptRpc)}:{})},
     outboundService:async request=>{
       if(!passwordSession||!request.url.endsWith('/token?grant_type=password'))return auth.fetch(request);
       const {email}=await request.clone().json();
