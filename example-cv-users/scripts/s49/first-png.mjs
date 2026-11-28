@@ -94,32 +94,6 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
       saveEvidence('firstPngPendingHttp',{status:pending.status,noStore:true});
     },
     get original(){return admitted;},
-    async reconcile(request,error){
-      const artifact={request,state:uuid(request)?'UNKNOWN':'NO_UPLOAD_DISPATCH',trigger:error.code??error.name};
-      if(uuid(request)){
-        try{
-          const status=observe(`SELECT json_build_object(
-            'prepared',EXISTS(SELECT FROM site_private.s49_file_operations WHERE request_id=${queryId(request)}),
-            'readyReceipt',EXISTS(SELECT FROM site_private.s49_file_receipts WHERE request_id=${queryId(request)} AND state='ready'),
-            'confirmedNative',EXISTS(SELECT FROM site_private.s49_native_permits p
-              JOIN site_private.s49_native_creations n ON n.permit_id=p.id
-              JOIN site_private.s49_ready_files ready ON (ready.site_id,ready.asset_id,ready.native_version)=(p.site_id,p.asset_id,n.native_version)
-              WHERE p.prepare_key=${queryId(request)} AND pg_xact_status(n.registry_xid)='committed'));`);
-          artifact.database=status;
-          if(ownerHeaders){
-            const response=await localWorkerRequest(origin,'/api/files/operations/'+request,{headers:ownerHeaders});
-            artifact.http=response.status;
-            if(response.status===200){
-              const receipt=JSON.parse(response.body.toString('utf8'));
-              if(receipt.requestId===request&&receipt.state==='ready'&&status.readyReceipt&&status.confirmedNative)
-                artifact.state='COMMITTED_ORIGINAL_KEY';
-            }
-          }
-        }catch(failure){artifact.observationError=failure.code??failure.name;}
-      }
-      saveEvidence('firstPngReconciliation',artifact);
-      return artifact;
-    },
     async run(browser){
       assert.ok(ownerHeaders);
       const name='验收头像 · S4.9.png';

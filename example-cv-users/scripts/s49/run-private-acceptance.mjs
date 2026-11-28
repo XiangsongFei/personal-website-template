@@ -89,12 +89,14 @@ if(command==='--check'||failures.length){
         const available=()=>200-budget.snapshot().used.totalProtectedHttp;
         if(available()>=84){
           activeCase='separatePdfs';
+          stage.writeJournal.beginCase();
           ({pdf}=await verifySeparatePdfs({stage,readOnly,saveEvidence}));
           cases.separatePdfs='PASS';
           persist();
         }
         if(available()>=80){
           activeCase='safariAvatar';
+          stage.writeJournal.beginCase();
           await verifySafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver,readOnly});
           cases.safariAvatar='PASS';
           persist();
@@ -104,21 +106,23 @@ if(command==='--check'||failures.length){
         const {used,limits}=budget.snapshot();
         if(pdf&&available()>=100&&limits.operationEntrances-used.operationEntrances>=replacementEntrances+isolationEntrances){
           activeCase='pdfReplacement';
+          stage.writeJournal.beginCase();
           await verifyPdfReplacement({stage,readOnly,saveEvidence,originalBytes:pdf});
           cases.pdfReplacement='PASS';
           persist();
         }
         signal.throwIfAborted();
         activeCase='ownerIsolation';
+        stage.writeJournal.beginCase();
         await verifyOwnerIsolation({stage,sql,readOnly,saveEvidence,storageOrigin:stack.endpoint});
         cases.directNativeDenials='PASS';
         cases.ownerIsolation='PASS';
         persist();
       }catch(error){
-        let recovery=progress.evidence.firstPngReconciliation;
-        if(stage&&['separatePdfs','safariAvatar','pdfReplacement'].includes(activeCase)){
+        let recovery=progress.evidence.writeReconciliation;
+        if(stage){
           budget.reconcile();
-          recovery=await stage.first.reconcile(stage.lastUpload(),error);
+          recovery=await stage.writeJournal.reconcile(error);
         }
         cases[activeCase]=recovery?.state==='UNKNOWN'?'UNKNOWN':'FAIL';
         persist();

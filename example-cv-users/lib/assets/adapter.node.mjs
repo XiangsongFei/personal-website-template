@@ -52,13 +52,24 @@ function receipt(value, requestId) {
 // Private service binding, consumed only by the isolated Users Worker.
 // Authority must resolve an active native Session, site ownership and current
 // Grant. The repository must recheck them in each effect transaction.
-export function createPrivateAssetAdapter({authority, repository, transport}) {
+export function createPrivateAssetAdapter({authority, repository, transport, observeWrite}) {
   return async function handle(request) {
     const target = new URL(request.url);
     if (target.origin !== origin || target.search || !/^\/api\/files(?:\/|$)/.test(target.pathname) || request.headers.has('cookie')) return new Response(null, {status:404});
     const parts = target.pathname.split('/');
     let writeKey;
     let uploadAdmitted = false;
+    let observation;
+    const finish=state=>{
+      const notify=observation;
+      observation=undefined;
+      notify?.(state);
+    };
+    function writeReceipt(value){
+      const response=receipt(value,writeKey);
+      finish(value.state);
+      return response;
+    }
     try {
       const actor = await authority(request);
       if (!actor || ![actor.uid, actor.sid, actor.siteId, actor.grantId].every(assetId)) deny();
@@ -92,7 +103,8 @@ export function createPrivateAssetAdapter({authority, repository, transport}) {
         if (!command) invalid();
         writeKey = command.requestId;
         const digest = await sha256(new TextEncoder().encode(JSON.stringify(['reference', command.slot, command.assetId, command.expectedRevision])));
-        return receipt(await repository.reference(actor, command, digest), writeKey);
+        observation=observeWrite?.({operation:'reference',actor,intent:{...command,fingerprint:digest}});
+        return writeReceipt(await repository.reference(actor, command, digest));
       }
       if (method === 'POST' && target.pathname === '/api/files/upload') {
         const input = await inspectedUpload(request, actor);
@@ -100,16 +112,21 @@ export function createPrivateAssetAdapter({authority, repository, transport}) {
         const {bytes, png, ...intent} = input;
         // A settled receipt can replay. A previously admitted operation is
         // never dispatched again; recovery is an independent original-key read.
+        observation=observeWrite?.({operation:'upload',actor,intent});
         const admission = await repository.admitUpload(actor, intent);
-        if (!admission.claim) return receipt(admission.receipt, writeKey);
+        if (!admission.claim) return writeReceipt(admission.receipt);
         uploadAdmitted = true;
         const proof = await transport.writeAndVerify(actor, admission.claim, {bytes, png}, request.signal);
-        return receipt(await repository.sealReady(actor, admission.claim, proof), writeKey);
+        return writeReceipt(await repository.sealReady(actor, admission.claim, proof));
       }
       return new Response(null, {status:404});
     } catch (error) {
       const status = error instanceof BusinessError && allowed.has(error.status) ? error.status : 503;
-      if (writeKey && (uploadAdmitted || status === 503)) return Response.json({requestId:writeKey, state:'unknown'}, {status:503});
+      if (writeKey && (uploadAdmitted || status === 503)) {
+        finish('unknown');
+        return Response.json({requestId:writeKey, state:'unknown'}, {status:503});
+      }
+      finish('rejected');
       return Response.json({code:status === 503 ? 'ASSET_UNAVAILABLE' : error.code}, {status});
     }
   };

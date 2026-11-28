@@ -8,7 +8,7 @@ import {createVerifierControl} from './verifier-control.node.mjs';
 
 export function createStandaloneAssetAdapter({
   socketPath, storageOrigin, publishableKey, storageLog, postgresLog, tenant,
-  admitPostgrestRequest, sendStorageRequest, readOnlyQuery, executeVerifier, worker, beforeNativeCreate,
+  admitPostgrestRequest, sendStorageRequest, readOnlyQuery, executeVerifier, worker, beforeNativeCreate, observeWrite,
 }){
   if(!worker||!uuid(worker.uid)||!uuid(worker.sid)||typeof worker.withCredential!=='function')
     deny('NATIVE_STORAGE_UNPROVEN',503);
@@ -31,6 +31,6 @@ export function createStandaloneAssetAdapter({
     },
   });
   return createPrivateAssetAdapter({
-    authority:owner.authority,repository:{...owner,sealReady:verifier.sealReady},transport,
+    authority:owner.authority,repository:{...owner,sealReady:verifier.sealReady},transport,observeWrite,
   });
 }

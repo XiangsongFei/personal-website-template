@@ -11,6 +11,7 @@ import {nativeQualification} from './native-qualification.mjs';
 import {createS49AuthWire,createS49BootstrapRpc} from './native-wire.mjs';
 import {createS49RunControl} from './run-control.mjs';
 import {openS49UsersWorker} from './users-worker.mjs';
+import {createWriteJournal} from './write-journal.mjs';
 
 // First priority in the single acceptance window. This stage is shared by the
 // eventual approved entry and is never dispatched by the closed probes.
@@ -83,8 +84,13 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   const ownerHeaders=await browserFileAuth(usersWorker.origin,aliceBrowser);
   const bobHeaders=await browserFileAuth(usersWorker.origin,bobBrowser);
   first.setOwner(alice,ownerHeaders);
+  const writeJournal=createWriteJournal({origin:usersWorker.origin,budget,readOnly,saveEvidence});
+  writeJournal.setCredentials(actor=>{
+    const index=qualification.owners.findIndex(owner=>['siteId','uid','sid','grantId'].every(key=>owner[key]===actor[key]));
+    return [ownerHeaders,bobHeaders][index];
+  });
   const nativePlans=[];
-  bindPrivateFiles({stack,budget,usersWorker,auth:usernameSecrets,qualification,workerToken,
+  bindPrivateFiles({stack,budget,usersWorker,auth:usernameSecrets,qualification,workerToken,observeWrite:writeJournal.observeWrite,
     async beforeNativeCreate(data){
       const {actor,asset,lease}=data;
       nativePlans.push({request:asset.requestId,asset:asset.id,site:actor.siteId,owner:actor.uid,ownerSession:actor.sid,
@@ -98,12 +104,13 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   budget.open(scope.deadline);
   saveEvidence('qualification',{runId,scope,owners:qualification.owners,worker:qualification.worker,
     chrome:aliceBrowser.native.info});
+  writeJournal.beginCase();
   try{
     const png=await first.run(aliceBrowser);
-    return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,runId,budget,rpc,lastUpload:()=>dispatch.at(-1)?.key};
+    return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,runId,budget,rpc,writeJournal};
   }catch(error){
     budget.reconcile();
-    await first.reconcile(first.original?.request??dispatch.at(-1)?.key,error);
+    await writeJournal.reconcile(error);
     throw error;
   }
 }

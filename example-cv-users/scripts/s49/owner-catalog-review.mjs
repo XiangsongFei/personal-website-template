@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {originalWriteObservationSql} from './write-journal.mjs';
 
 // Exercise the installed Owner queries over a rollback-only fixture. This
 // checks the PostgreSQL role and predicate, without claiming a signed JWT.
@@ -16,6 +17,13 @@ export function reviewOwnerCatalog(sql){
   const projectRevision=(revision,...entries)=>`INSERT INTO site_private.resume_text_revisions
     (site_id,section,revision,content,actor_uid,request_id)
     VALUES ('${site}','projects',${revision},'${JSON.stringify({entries})}'::jsonb,'${owner}',gen_random_uuid());`;
+  const actor={siteId:site,uid:owner,sid:ownerSid,grantId:grant};
+  const referenceEvidence=originalWriteObservationSql({operation:'reference',actor,
+    intent:{requestId:reference,slot:'project:'+project,assetId:asset,expectedRevision:0,fingerprint:'e'.repeat(64)},
+  }).trimEnd().slice(0,-1);
+  const uploadEvidence=originalWriteObservationSql({operation:'upload',actor,
+    intent:{requestId:upload,fingerprint:'d'.repeat(64),digest:'c'.repeat(64),size:500},
+  }).trimEnd().slice(0,-1);
   const generation='s49-catalog-visibility-review';
   const callAs=(uid,sid)=>`
     SELECT set_config('request.jwt.claims',jsonb_build_object(
@@ -125,6 +133,8 @@ export function reviewOwnerCatalog(sql){
       IF (SELECT count(*) FROM site_private.s49_file_revisions
           WHERE (site_id,asset_id,slot,request_id)=('${site}'::uuid,'${asset}'::uuid,'project:${project}','${reference}'::uuid))<>1
          OR EXISTS(SELECT FROM site_private.s49_file_operations WHERE request_id='${wrongReference}')
+         OR (${referenceEvidence})::jsonb IS DISTINCT FROM jsonb_build_object('assetId','${asset}','revision',1)
+         OR (${uploadEvidence})::jsonb IS DISTINCT FROM 'null'::jsonb
          OR EXISTS(SELECT FROM storage.objects)
       THEN RAISE EXCEPTION 'Unexpected project reference persistence'; END IF;
     END $history$;
@@ -153,5 +163,6 @@ export function reviewOwnerCatalog(sql){
     AND NOT has_function_privilege('authenticated','site_api.s49_file_reference(uuid,text,uuid,bigint,text)','EXECUTE');`),'t');
   return {validOwner:true,unboundWorkerDenied:true,expiredWorkerDenied:true,revokedGrantDenied:true,fixturesRolledBack:true,
     projectReference:{stableAfterRenameAndReorder:true,methodIdDenied:true,hiddenAfterRemoval:true,historicalReferenceRetained:true},
+    originalWrites:{referenceHistoryMatched:true,uploadWithoutNativeObjectUnconfirmed:true},
   };
 }
