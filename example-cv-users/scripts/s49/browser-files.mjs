@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {fixturePdf,fixturePng} from '../../tests/fixtures/private-assets.mjs';
+import {uuid} from '../../lib/business/protocol.mjs';
 import {openS49Browser} from './browser.mjs';
 import {localWorkerRequest} from './first-png.mjs';
 
@@ -18,9 +19,6 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
     await aliceBrowser.attach('上传 '+row.label,pdf,row.name,'application/pdf');
     await aliceBrowser.selectFile(row.name);
     await aliceBrowser.ready('return [...document.querySelectorAll(".private-assets-slot")].some(s=>s.getAttribute("aria-label")===arguments[0]&&s.querySelector("button")?.textContent==="私有下载")',row.label);
-    const download=await aliceBrowser.native.privateDownload(row.label);
-    assert.equal(download.name,row.name);
-    assert.deepEqual(download.bytes,pdf);
   }
   const catalogResponse=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
   assert.equal(catalogResponse.status,200);
@@ -34,13 +32,15 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
     assert.equal(file.sha256,hash(pdf));
     ids.add(file.id);
     const route='/api/files/'+file.id+'/content';
-    const valid=await localWorkerRequest(origin,route,{headers:ownerHeaders});
+    const label=cases.find(item=>item.kind===kind).label;
+    const valid=await aliceBrowser.native.privateDownload(label,file.id);
+    assert.equal(valid.name,name);
     assert.equal(valid.status,200);
     assert.equal(valid.headers['content-type'],'application/pdf');
     assert.match(valid.headers['content-disposition'],/^attachment/);
     assert.match(valid.headers['content-security-policy'],/^sandbox/);
     assert.match(valid.headers['cache-control'],/no-store/);
-    assert.deepEqual(valid.body,pdf);
+    assert.deepEqual(valid.bytes,Buffer.from(pdf));
     assert.equal((await localWorkerRequest(origin,route,{headers:bobHeaders})).status,404);
     assert.equal((await localWorkerRequest(origin,route)).status,401);
     evidence.push({kind,id:file.id,bytes:pdf.length,sha256:hash(pdf),attachment:true});
@@ -65,6 +65,89 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
   }
   await aliceBrowser.screenshot('real-separate-pdf');
   saveEvidence('pdf',{downloads:evidence,postgres:result});
+  return {pdf};
+}
+
+export async function replacePdfFromBrowser({browser,origin,ownerHeaders,originalBytes}){
+  async function catalog(){
+    const reply=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
+    assert.equal(reply.status,200);
+    return JSON.parse(reply.body.toString('utf8'));
+  }
+  const before=await catalog();
+  const original=before.references['pdf-zh'], english=before.references['pdf-en'];
+  assert.ok([original,english,before.siteId].every(uuid)&&original!==english);
+  const name='更新后的中文简历.pdf';
+  const bytes=Buffer.from(await fixturePdf(false,'S4.9 Revised Chinese résumé'));
+  assert.notEqual(hash(bytes),hash(originalBytes));
+  await browser.attach('上传 中文简历 PDF',bytes,name,'application/pdf');
+  await browser.selectFile(name);
+
+  // Recover the fresh reference from the actual page and verify it again on reload.
+  const chosen='return [...document.querySelectorAll(".private-assets-slot")].some(s=>s.getAttribute("aria-label")==="中文简历 PDF"&&s.querySelector("select")?.selectedOptions[0]?.textContent===arguments[0]&&!s.querySelector("select").disabled)';
+  await browser.ready(chosen,name);
+  const after=await catalog();
+  const replacement=after.references['pdf-zh'];
+  assert.ok(uuid(replacement)&&replacement!==original&&replacement!==english);
+  assert.equal(after.siteId,before.siteId);
+  assert.ok(Number.isSafeInteger(before.revision)&&Number.isSafeInteger(after.revision));
+  assert.equal(after.revision,before.revision+1);
+  assert.deepEqual(after.references,{...before.references,'pdf-zh':replacement});
+  assert.equal(after.files.find(file=>file.id===replacement)?.sha256,hash(bytes));
+
+  const staleKey=randomUUID();
+  const stale=await localWorkerRequest(origin,'/api/files/reference',{method:'POST',headers:{...ownerHeaders,
+    origin,'content-type':'application/json'},body:JSON.stringify({
+      requestId:staleKey,slot:'pdf-zh',assetId:original,expectedRevision:before.revision,
+    })});
+  assert.equal(stale.status,409);
+  assert.equal(JSON.parse(stale.body.toString('utf8')).code,'ASSET_CONFLICT');
+  const persisted=await catalog();
+  assert.equal(persisted.revision,after.revision);
+  assert.deepEqual(persisted.references,after.references);
+  await browser.native.navigate('/dashboard/files');
+  await browser.ready(chosen,name);
+  const download=await browser.native.privateDownload('中文简历 PDF',replacement);
+  assert.equal(download.name,name);
+  assert.equal(download.status,200);
+  assert.match(download.headers['content-disposition'],/^attachment/);
+  assert.match(download.headers['content-security-policy'],/^sandbox/);
+  assert.match(download.headers['cache-control'],/no-store/);
+  assert.deepEqual(download.bytes,bytes);
+
+  const previous=await localWorkerRequest(origin,'/api/files/'+original+'/content',{headers:ownerHeaders});
+  assert.equal(previous.status,200);
+  assert.deepEqual(previous.body,Buffer.from(originalBytes));
+  return {siteId:before.siteId,original,english,replacement,staleKey,revision:after.revision,
+    newHash:hash(bytes),oldHash:hash(originalBytes),staleStatus:stale.status};
+}
+
+export async function verifyPdfReplacement({stage,readOnly,saveEvidence,originalBytes}){
+  const {aliceBrowser,ownerHeaders,usersWorker,budget}=stage;
+  const observed=await replacePdfFromBrowser({browser:aliceBrowser,origin:usersWorker.origin,ownerHeaders,originalBytes});
+  const {siteId,original,replacement,staleKey}=observed;
+  budget.take('independentSqlObservations');
+  const history=JSON.parse(readOnly(`SELECT json_build_object(
+    'references',(SELECT array_agg(asset_id ORDER BY revision) FROM site_private.s49_file_revisions
+      WHERE site_id='${siteId}' AND slot='pdf-zh'),
+    'assets',(SELECT jsonb_object_agg(f.asset_id,jsonb_build_object('hash',ready.verifier_sha256,'version',obj.version))
+      FROM site_private.s49_files f JOIN site_private.s49_ready_files ready USING(site_id,asset_id)
+      JOIN storage.objects obj ON obj.bucket_id='users-site-assets-private'
+        AND obj.name=f.site_id::text||'/'||f.asset_id::text||'/'||f.object_version::text||'.pdf'
+        AND obj.version=ready.native_version::text
+      WHERE f.site_id='${siteId}' AND f.asset_id IN ('${original}','${replacement}')
+        AND obj.archived_at IS NULL AND NOT obj.is_delete_marker),
+    'staleRecorded',EXISTS(SELECT FROM site_private.s49_file_operations WHERE site_id='${siteId}' AND request_id='${staleKey}'),
+    'revisionAudited',EXISTS(SELECT FROM site_private.s49_file_audit WHERE site_id='${siteId}' AND revision=${observed.revision}));`));
+  assert.deepEqual(history.references,[original,replacement]);
+  assert.equal(history.staleRecorded,false);
+  assert.equal(history.revisionAudited,true);
+  assert.equal(history.assets[original]?.hash,observed.oldHash);
+  assert.equal(history.assets[replacement]?.hash,observed.newHash);
+  const versions=[history.assets[original].version,history.assets[replacement].version];
+  assert.ok(versions.every(uuid)&&versions[0]!==versions[1]);
+  await aliceBrowser.screenshot('real-replaced-pdf');
+  saveEvidence('pdfReplacement',{...observed,postgres:history});
 }
 
 export async function verifySafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver,readOnly}){

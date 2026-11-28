@@ -5,7 +5,7 @@ import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {s49BindingManifest} from './binding-manifest.mjs';
-import {verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
+import {verifyPdfReplacement,verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
 import {createS49Budget} from './budget.mjs';
 import {s49Project} from './grant-bootstrap.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
@@ -33,7 +33,7 @@ for(const kind of ['chrome','safari']){
   const path=join(runRoot,'development','bound-'+kind,'receipt.json');
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
-    checked.twoIndependentPdfReferences!=='PASS'||checked.preview!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
+    checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
     JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
 }
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
@@ -78,7 +78,7 @@ if(command==='--check'||failures.length){
         catch{await wait(80);}
       }
       assert.ok(safariReady,'S49_SAFARI_DRIVER_NOT_READY');
-      let stage,activeCase='nativePng';
+      let stage,pdf,activeCase='nativePng';
       try{
         stage=await stageFirstPng({stack,budget,control,saveEvidence});
         cases.nativePng='PASS';
@@ -88,7 +88,7 @@ if(command==='--check'||failures.length){
         const available=()=>200-budget.snapshot().used.totalProtectedHttp;
         if(available()>=84){
           activeCase='separatePdfs';
-          await verifySeparatePdfs({stage,readOnly,saveEvidence});
+          ({pdf}=await verifySeparatePdfs({stage,readOnly,saveEvidence}));
           cases.separatePdfs='PASS';
           persist();
         }
@@ -96,6 +96,15 @@ if(command==='--check'||failures.length){
           activeCase='safariAvatar';
           await verifySafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver,readOnly});
           cases.safariAvatar='PASS';
+          persist();
+        }
+        const replacementEntrances=3;
+        const isolationEntrances=3;
+        const {used,limits}=budget.snapshot();
+        if(pdf&&available()>=100&&limits.operationEntrances-used.operationEntrances>=replacementEntrances+isolationEntrances){
+          activeCase='pdfReplacement';
+          await verifyPdfReplacement({stage,readOnly,saveEvidence,originalBytes:pdf});
+          cases.pdfReplacement='PASS';
           persist();
         }
         signal.throwIfAborted();
@@ -106,7 +115,7 @@ if(command==='--check'||failures.length){
         persist();
       }catch(error){
         let recovery=progress.evidence.firstPngReconciliation;
-        if(stage&&['separatePdfs','safariAvatar'].includes(activeCase)){
+        if(stage&&['separatePdfs','safariAvatar','pdfReplacement'].includes(activeCase)){
           budget.reconcile();
           recovery=await stage.first.reconcile(stage.lastUpload(),error);
         }

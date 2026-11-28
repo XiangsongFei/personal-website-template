@@ -7,6 +7,8 @@ import {introductionRuntime} from '../fixtures/introduction-rpc.mjs';
 import {fixturePdf,fixturePng,privateAssetsFixture} from '../fixtures/private-assets.mjs';
 import {TEST_PASSWORD} from '../auth-fixture.mjs';
 import {s49BindingManifest} from '../../scripts/s49/binding-manifest.mjs';
+import {replacePdfFromBrowser} from '../../scripts/s49/browser-files.mjs';
+import {browserFileAuth} from '../../scripts/s49/first-png.mjs';
 import {openS49Browser} from '../../scripts/s49/browser.mjs';
 
 const kind=process.argv[2];
@@ -47,6 +49,14 @@ try {
     const download=await native.privateDownload('中文简历 PDF');
     assert.equal(download.name,'中文简历.pdf');
     assert.deepEqual(download.bytes,Buffer.from(pdf));
+    const ownerHeaders=await browserFileAuth(origin,{native});
+    const replacement=await replacePdfFromBrowser({browser:{native,attach,selectFile,ready},origin,ownerHeaders,originalBytes:pdf});
+    const owner=fixture.assetFixture.sites.get(fixture.auth.ids.A);
+    assert.equal(owner.operations.has(replacement.staleKey),false);
+    assert.equal(owner.history.at(-2)['pdf-zh'],replacement.original);
+    assert.equal(owner.history.at(-1)['pdf-zh'],replacement.replacement);
+    assert.equal(owner.history.at(-1)['pdf-en'],replacement.english);
+    await screenshot('replacement-pdf');
   }else{
     await exec(`
       const original=HTMLAnchorElement.prototype.click;
@@ -118,9 +128,9 @@ try {
     if(method==='GET'&&path.endsWith('/content'))out.reads++;
     return out;
   },{writes:0,reads:0});
-  assert.equal(counts.writes,10);
+  assert.equal(counts.writes,kind==='chrome'?13:10);
   assert.ok(counts.reads>=3);
-  result={browser:native.info,mode:'synthetic',avatar:'PASS',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
+  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
 } finally {
   try{await close();}finally{await fixture.mf.dispose();}
 }

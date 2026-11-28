@@ -27,14 +27,17 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         info:browser.version(),
         cookies:()=>context.cookies(origin),
         setCookies:cookies=>context.addCookies(cookies),
-        async privateDownload(section){
+        async privateDownload(section,assetId){
           const identity=page.locator('section.private-assets-slot').filter({has:page.getByRole('heading',{name:section,exact:true})});
-          const [download]=await Promise.all([page.waitForEvent('download',{timeout:10000}),
+          const [download,response]=await Promise.all([page.waitForEvent('download',{timeout:10000}),
+            assetId?page.waitForResponse(r=>r.url()===origin+'/api/files/'+assetId+'/content'&&r.request().method()==='GET'):null,
             identity.getByRole('button',{name:'私有下载',exact:true}).click()]);
           const bytes=await download.createReadStream();
           const chunks=[];
           for await(const part of bytes)chunks.push(part);
-          return {name:download.suggestedFilename(),bytes:Buffer.concat(chunks)};
+          return {name:download.suggestedFilename(),bytes:Buffer.concat(chunks),
+            ...(response?{status:response.status(),headers:await response.allHeaders()}:{}),
+          };
         },
       };
     }else{

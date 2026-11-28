@@ -7,9 +7,10 @@ import {ASSET_BUCKET, assetObjectKey} from '../../lib/business/asset-protocol.mj
 import {deny, sha256} from '../../lib/business/protocol.mjs';
 
 export const fixturePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAABT0lEQVR4nO3aywnDQBRDUdeVYlJAus4im1ThDhyYPH0GX1AB0sEYPJ7j/f2QixzxBuUBCCCAAAKoOAABBBBAABUHIIAAAgig4gAE0O5Aj+frOjcF+ulSIpUBWtBJGbmBlmlSTFagER2zkQ9oUMdpZAIa17EZAVQAJNLxGMmBpDoGI4AAagYy6KiNAAIIIIAAAggggAACCKA+II+RtD9AAJUDqY3U5TmTBmgLIIWRpzZ/VpuApoychbndUQm0ZhTpyQ2zViCeoDGXW7ykR1wiUnys5oAMNAYmFZBZR2ckAYroiIyGgYI0IqZJoLiLwmgMKC4iMpoBilvojAaA4gpSo3+B4vvVRgApgeLLDUbrQPHNHqNFoPhamxFAAqD4TqcRQNNA8YVmI4AAcgLFt/mNAALIBhRfFTECCCCAAAIIoMIABBBAAAFUHIAAAgigDYBOjsgtLUYyiJ8AAAAASUVORK5CYII=', 'base64');
-export async function fixturePdf(active = false) {
+export async function fixturePdf(active = false, title) {
   const pdf = await PDFDocument.create();
   pdf.addPage();
+  if (title) pdf.setTitle(title);
   if (active) pdf.catalog.set(PDFName.of('OpenAction'), PDFName.of('Print'));
   return pdf.save({useObjectStreams:false});
 }

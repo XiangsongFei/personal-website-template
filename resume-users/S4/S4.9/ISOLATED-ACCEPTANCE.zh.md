@@ -60,3 +60,6 @@ S4.9 本机适配器已经组合 Unix-socket Owner RPC、单次领取、原生�
 
 
 修复后的 `closed-grant-bootstrap-r04` 在 PostgreSQL 中调用了完整的 `s49_file_authority` 和 `s49_file_catalog`，有效 Owner 获得本站目录，未绑定的 Worker、Worker 会话过期和 Grant 撤销均返回 SQLSTATE `42501`。此回归仅使用事务内夹具，回滚后业务会话、站点、运行及目录临时执行权限已清除。保护性 HTTP 和 Storage 对象创建均为 0。正式 r01 证据保留，修复仍待真实 JWT 和 PNG 复验。[Owner 目录回归回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r04/receipt.json)
+
+
+Chrome 合成回归已覆盖中文 PDF 替换、英文引用保持、刷新后的浏览器下载、旧字节读取，以及陈旧版本返回 409 且不生成操作。正式驱动复用同一浏览器步骤，另以独立 SQL 核对历史引用、两个原生对象版本、字节摘要和审计。该组额外占用三个操作入口，只有预留权限检查额度后才可执行。浏览器下载的响应头和字节直接从原有下载步骤核对，减少了双语 PDF 组的重复受保护读取。正式 r01 的 PDF 结果继续为 `NOT_RUN`。
