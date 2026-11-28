@@ -201,8 +201,44 @@ test('native request adapter requires create-only write, version-qualified indep
   assert.equal(calls[0].options.headers.get('x-upsert'),'false');
   assert.match(calls[0].url,/^https:\/\/storage.example.invalid\/storage\/v1\/object\/users-site-assets-private\//);
   assert.match(calls[1].url,/\/object\/authenticated\//);
+  assert.equal(new URL(calls[1].url).searchParams.get('versionId'),nativeVersion);
   assert.equal(calls[1].options.cache,'no-store');
   assert.deepEqual(Buffer.from(await service.readReady(actor,{...asset,nativeVersion})),fixturePng);
   mismatched=true;
   await assert.rejects(()=>service.readReady(actor,{...asset,nativeVersion}),{code:'NATIVE_STORAGE_UNPROVEN'});
+});
+
+test('standalone Storage binds version-qualified reads and requires independently observed native correlation',async()=>{
+  const actor={uid:id(),sid:id(),siteId:id()};
+  const asset={id:id(), siteId:actor.siteId, objectVersion:id(), nativeVersion:id(), kind:'image',
+    size:fixturePng.length,sha256:await sha256(fixturePng)};
+  const role={sessionUser:'supabase_storage_admin',effectiveRole:'authenticated'};
+  const leaseId=id();
+  let trace, unobserved;
+  const options={
+    storageOrigin:'http://127.0.0.1:18083',deployment:'standalone-loopback',
+    publishableKey:'sb_publishable_S49_SYNTHETIC',
+    nativeRoles:{create:role,verify:role,read:role},
+    lease({objectKey,traceId}){return {...actor,id:leaseId,objectKey,traceId,role:'authenticated',withCredential:callback=>callback('SYNTHETIC')};},
+    fetcher(url,{headers}){
+      const target=new URL(url);
+      assert.match(target.pathname,/^\/object\/authenticated\/users-site-assets-private\//);
+      assert.equal(target.searchParams.get('versionId'),asset.nativeVersion);
+      trace=headers.get('sb-request-id');
+      assert.match(trace,/^[a-f0-9-]{36}$/);
+      return new Response(fixturePng,{headers:{'content-type':'image/png','content-length':String(fixturePng.length)}});
+    },
+    observe({requestId,operation,objectKey}){
+      assert.equal(requestId,trace);
+      return unobserved?null:{...actor,...role,requestId,operation,objectKey,leaseId,
+        role:'authenticated',bucket:'users-site-assets-private',nativeVersion:asset.nativeVersion,noCache:true};
+    },
+    proof(){assert.fail('Owner reads must not issue a seal');},
+  };
+  const service=createNativeAssetStorage(options);
+  assert.deepEqual(Buffer.from(await service.readReady(actor,asset)),fixturePng);
+  unobserved=true;
+  await assert.rejects(()=>service.readReady(actor,asset),{code:'NATIVE_STORAGE_UNPROVEN'});
+  assert.throws(()=>createNativeAssetStorage({...options,storageOrigin:'http://storage.example.invalid:18083'}),
+    {code:'NATIVE_STORAGE_UNPROVEN'});
 });

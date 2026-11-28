@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {ASSET_BUCKET, assetObjectKey} from '../business/asset-protocol.mjs';
 import {BusinessError, deny, sha256, uuid} from '../business/protocol.mjs';
 import {assetKind, assetLimit, assetMime} from './contract.ts';
@@ -8,16 +9,20 @@ const unavailable = () => deny('NATIVE_STORAGE_UNPROVEN', 503);
 // distinct leased writer/verifier and an independent native observation.
 // It has no fallback to service_role, a signed URL, or an unauthenticated read.
 export function createNativeAssetStorage({
-  storageOrigin, publishableKey, fetcher, lease, observe, proof, nativeRoles,
+  storageOrigin, publishableKey, fetcher, lease, observe, proof, nativeRoles, deployment = 'gateway',
 }) {
   const origin = new URL(storageOrigin);
+  const standalone = deployment === 'standalone-loopback';
+  const permittedOrigin = standalone
+    ? origin.protocol === 'http:' && origin.hostname === '127.0.0.1' && Boolean(origin.port)
+    : deployment === 'gateway' && origin.protocol === 'https:';
   const roleName = value => typeof value === 'string' && /^[a-z][a-z0-9_]{0,62}$/.test(value);
   const expectedRoles = Object.fromEntries(['create','verify','read'].map(operation=>{
     const role = nativeRoles?.[operation];
     if (!roleName(role?.sessionUser) || !roleName(role?.effectiveRole)) unavailable();
     return [operation,{sessionUser:role.sessionUser,effectiveRole:role.effectiveRole}];
   }));
-  if (origin.origin !== storageOrigin || origin.protocol !== 'https:' ||
+  if (origin.origin !== storageOrigin || !permittedOrigin ||
       !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey) ||
       ![fetcher, lease, observe, proof].every(fn => typeof fn === 'function')) unavailable();
 
@@ -29,14 +34,26 @@ export function createNativeAssetStorage({
   }
 
   async function send(actor, asset, operation, objectKey, nativeVersion, signal, body) {
-    const step = await lease({actor,asset,operation,objectKey,nativeVersion,signal});
+    // Reserve this exact trace identity before the native request. Binding it
+    // afterwards would leave an uncorrelated permit during policy evaluation.
+    const traceId = standalone ? randomUUID() : undefined;
+    const step = await lease({actor,asset,operation,objectKey,nativeVersion,traceId,signal});
     if (!step || !uuid(step.uid) || !uuid(step.sid) || !uuid(step.id) || step.objectKey !== objectKey ||
-      step.role !== 'authenticated' || typeof step.withCredential !== 'function') unavailable();
+      step.role !== 'authenticated' || (standalone && step.traceId !== traceId) || typeof step.withCredential !== 'function') unavailable();
     if (operation === 'read' ? step.uid !== actor.uid || step.sid !== actor.sid :
       step.uid === actor.uid || step.sid === actor.sid) unavailable();
     const create = operation === 'create';
-    const route = create ? '/storage/v1/object/' : '/storage/v1/object/authenticated/';
+    const route = create ? '/object/' : '/object/authenticated/';
+    const target = new URL((standalone ? '' : '/storage/v1') + route + ASSET_BUCKET + '/' + objectKey, origin);
+    if (!create) {
+      if (!uuid(nativeVersion)) unavailable();
+      target.searchParams.set('versionId', nativeVersion);
+    }
     const headers = new Headers({apikey:publishableKey,'Cache-Control':'no-store'});
+    // Standalone Storage consumes this ID in its native trace context. The
+    // response carries no gateway-generated ID, so independent observation
+    // must prove the same correlation and original native object version.
+    if (traceId) headers.set('sb-request-id', traceId);
     if (create) {
       headers.set('Content-Type',assetMime(asset.kind));
       headers.set('x-upsert','false');
@@ -45,13 +62,14 @@ export function createNativeAssetStorage({
     const response = await step.withCredential(token => {
       if (typeof token !== 'string' || !/^\S+$/.test(token)) unavailable();
       headers.set('Authorization','Bearer '+token);
-      return fetcher(storageOrigin+route+ASSET_BUCKET+'/'+objectKey,{
+      return fetcher(target.href,{
         method:create?'POST':'GET',body,headers,signal,redirect:'error',cache:'no-store',
       });
     });
-    const requestId = response.headers.get('sb-request-id');
+    const responseId = response.headers.get('sb-request-id');
+    const requestId = traceId ?? responseId;
     if (!(create ? [200,201].includes(response.status) : response.status === 200) ||
-      response.redirected || !uuid(requestId)) {
+      response.redirected || !uuid(requestId) || (traceId && responseId && responseId !== traceId)) {
       await response.body?.cancel();
       if (!create && operation === 'read' && [401,403,404].includes(response.status)) {
         if (response.status === 404) deny('ASSET_NOT_AVAILABLE',404);

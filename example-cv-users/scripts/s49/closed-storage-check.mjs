@@ -1,0 +1,137 @@
+// Closed component check for the pinned upstream Storage source. No business
+// SQL, bucket provisioning, qualified credentials, or object operations.
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {createHash,randomBytes} from 'node:crypto';
+import {createServer,connect} from 'node:net';
+import {once} from 'node:events';
+import {existsSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readdirSync,realpathSync,rmSync,closeSync,writeFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+
+const runtime = realpathSync('.runtime/s4-9');
+const source = realpathSync(join(runtime,'storage-source-v1.98.0'));
+assert.equal(source,join(runtime,'storage-source-v1.98.0'));
+const binary = join(source,'toolchain/node-v26.13.1-darwin-arm64/bin/node');
+const entry = join(source,'dist/start/server.js');
+const pg = '/private/var/tmp/ecv-s37-pg-build.mjCv9PFm/installed/bin';
+const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+assert.equal(sha(join(source,'source.tar.gz')),'91528077a3a4fe68462b3f8b6de0fe14617f70a59c4326d63b7273ba5d31b93d');
+const migrationDirectory=join(source,'migrations/tenant');
+const migrations=readdirSync(migrationDirectory).filter(name=>name.endsWith('.sql')).sort()
+  .map(name=>({name,sha256:sha(join(migrationDirectory,name))}));
+assert.ok(migrations.length>0);
+const output = join(runtime,'closed-storage-component');
+mkdirSync(output,{mode:0o700});
+const root = mkdtempSync('/private/tmp/ecv-s49-storage-');
+const socket = join(root,'socket');
+const db = join(root,'pg');
+mkdirSync(socket,{mode:0o700});
+const evidence={
+  mode:'closed-component-check', upstream:'91f67257be5624d80e91bb133e6a786f4ceca903',
+  storageRelease:'v1.98.0', node:execFileSync(binary,['--version'],{encoding:'utf8'}).trim(),
+  postgres:execFileSync(join(pg,'postgres'),['--version'],{encoding:'utf8'}).trim(),
+  storageEntrySha256:sha(entry), migrations, protectedHttp:0, objectCreates:0, businessGateOpened:false,
+};
+const observerEnv={PATH:'/usr/bin:/bin',PGHOST:socket,PGPORT:'5432',PGDATABASE:'postgres',PGUSER:'postgres',LC_ALL:'C'};
+const run=(command,args,options={})=>execFileSync(join(pg,command),args,{
+  cwd:root,env:observerEnv,encoding:'utf8',timeout:15000,stdio:['pipe','pipe','pipe'],...options,
+});
+function sql(query){
+  return run('psql',['-X','-At','-v','ON_ERROR_STOP=1'],{input:query}).trim();
+}
+const listen=createServer().listen(0,'127.0.0.1');
+await once(listen,'listening');
+const port=listen.address().port;
+await new Promise((done,reject)=>listen.close(error=>error?reject(error):done()));
+const endpoint='http://127.0.0.1:'+port;
+let server, pgStarted=false;
+const stop=new AbortController();
+const stopOnSignal=()=>stop.abort(Error('STORAGE_COMPONENT_INTERRUPTED'));
+process.once('SIGINT',stopOnSignal);
+process.once('SIGTERM',stopOnSignal);
+try{
+  run('initdb',['-D',db,'-U','postgres','--auth-local=trust','--auth-host=reject','--no-locale']);
+  run('pg_ctl',['-D',db,'-l',join(output,'postgres.log'),'-w','-t','10','start','-o',
+    "-c listen_addresses='' -c unix_socket_permissions=0700 -k "+socket]);
+  pgStarted=true;
+  stop.signal.throwIfAborted();
+  assert.equal(sql("SELECT current_setting('listen_addresses')='' AND inet_server_addr() IS NULL;"),'t');
+  // Standard role names in the fresh target. Runtime deliberately has no
+  // login membership outside the three Storage request roles and no RLS bypass.
+  sql(`CREATE ROLE anon NOLOGIN NOINHERIT;
+CREATE ROLE authenticated NOLOGIN NOINHERIT;
+CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
+CREATE ROLE supabase_storage_admin LOGIN NOINHERIT;
+GRANT anon,authenticated,service_role TO supabase_storage_admin;
+CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
+  const out=openSync(join(output,'storage.log'),'wx',0o600);
+  const conn='postgresql://supabase_storage_admin@localhost/postgres?host='+encodeURIComponent(socket);
+  try{
+    server=spawn(binary,[entry],{cwd:source,stdio:['ignore',out,out],env:{
+      PATH:'/usr/bin:/bin',NODE_ENV:'production',VERSION:'1.98.0',
+      SERVER_HOST:'127.0.0.1',SERVER_PORT:String(port),TENANT_ID:'s49-closed-probe',
+      DATABASE_URL:conn,DATABASE_APPLICATION_NAME:'s49-closed-probe',
+      DB_INSTALL_ROLES:'false',DB_SUPER_USER:'supabase_storage_admin',DB_ALLOW_MIGRATION_REFRESH:'false',
+      AUTH_JWT_SECRET:randomBytes(32).toString('hex'),
+      STORAGE_BACKEND:'file',STORAGE_FILE_BACKEND_PATH:join(root,'objects'),GLOBAL_S3_BUCKET:'s49-closed-probe',
+      STORAGE_VERSIONING_ENABLED:'true',FILE_SIZE_LIMIT:'5242880',
+      LOGFLARE_ENABLED:'false',PG_QUEUE_ENABLE:'false',S3_PROTOCOL_ENABLED:'false',
+      VECTOR_ENABLED:'false',VECTOR_STORE_MIGRATIONS_ENABLED:'false',ICEBERG_ENABLED:'false',
+      TRACING_ENABLED:'false',OTEL_METRICS_ENABLED:'false',PROMETHEUS_METRICS_ENABLED:'false',
+    }});
+  }finally{closeSync(out);}
+  for(let i=0;i<60;i++){
+    stop.signal.throwIfAborted();
+    if(server.exitCode!==null||server.signalCode!==null)throw Error('STORAGE_PROCESS_EXITED');
+    try{
+      const response=await fetch(endpoint+'/status',{redirect:'error',signal:AbortSignal.timeout(400)});
+      if(response.status===200){evidence.health=200;break;}
+    }catch{/* Wait for the new process to complete stock migrations. */}
+    await wait(150);
+  }
+  assert.equal(evidence.health,200);
+  evidence.db=JSON.parse(sql(`SELECT json_build_object(
+    'noNetwork',current_setting('listen_addresses')='' AND inet_server_addr() IS NULL,
+    'migrations',(SELECT count(*) FROM storage.migrations),
+    'objects',(SELECT count(*) FROM storage.objects),
+    'buckets',(SELECT count(*) FROM storage.buckets),
+    'objectsRls',(SELECT relrowsecurity FROM pg_class WHERE oid='storage.objects'::regclass),
+    'loginBypassesRls',(SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname='supabase_storage_admin'),
+    'authenticatorCreated',EXISTS(SELECT FROM pg_roles WHERE rolname='authenticator'));`));
+  assert.ok(evidence.db.noNetwork&&evidence.db.migrations>0&&evidence.db.objectsRls);
+  assert.deepEqual([evidence.db.objects,evidence.db.buckets,evidence.db.loginBypassesRls,evidence.db.authenticatorCreated],[0,0,false,false]);
+  evidence.result='STORAGE_COMPONENT_CLOSED_PASS';
+}catch(error){
+  evidence.result='STORAGE_COMPONENT_CLOSED_STOP';
+  evidence.error=error.code??error.message.split('\n')[0];
+  process.exitCode=1;
+}finally{
+  if(server?.pid&&server.exitCode===null&&server.signalCode===null){
+    const exit=once(server,'exit');
+    server.kill('SIGTERM');
+    if(!(await Promise.race([exit.then(()=>true),wait(3000,false)]))){server.kill('SIGKILL');await exit;}
+  }
+  evidence.storageExited=!server?.pid||server.exitCode!==null||server.signalCode!==null;
+  const possiblePostmaster=pgStarted||existsSync(join(db,'postmaster.pid'));
+  evidence.databaseStopped=!possiblePostmaster;
+  if(possiblePostmaster){
+    try{run('pg_ctl',['-D',db,'-m','fast','-w','-t','10','stop']);evidence.databaseStopped=true;}
+    catch{process.exitCode=1;}
+  }
+  evidence.listenerClosed=await new Promise(done=>{
+    const live=connect({host:'127.0.0.1',port});
+    live.once('error',error=>done(error.code==='ECONNREFUSED'));
+    live.once('connect',()=>{live.destroy();done(false);});
+  });
+  if(evidence.databaseStopped&&evidence.storageExited&&evidence.listenerClosed){
+    assert.equal(resolve(root),root);
+    assert.ok(lstatSync(root).isDirectory()&&root.startsWith('/private/tmp/ecv-s49-storage-'));
+    rmSync(root,{recursive:true});
+    evidence.temporaryRootRemoved=true;
+  }else process.exitCode=1;
+  writeFileSync(join(output,'receipt.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx',mode:0o600});
+  process.removeListener('SIGINT',stopOnSignal);
+  process.removeListener('SIGTERM',stopOnSignal);
+  console.log(JSON.stringify({...evidence,migrations:migrations.length}));
+}

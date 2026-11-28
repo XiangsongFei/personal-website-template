@@ -1,6 +1,6 @@
 # S4.9 集中真实验收申请稿
 
-本轮只完成离线演练。这份申请覆盖未来一次独立本机实跑，含技术验证和 Chrome、原生 Safari 代执行。首次启动实际服务和写入需要单独批准。实跑前必须把真实资格、原始凭据来源和独立观察器接入当前适配器，证明路径闭态可控。否则不发出业务请求。
+本方案覆盖一次独立本机实跑，含技术验证和 Chrome、原生 Safari 代执行。用户已批准满足全部前置条件后执行一次。实跑前必须把真实资格、原始凭据来源和独立数据库观察器接入当前适配器，证明路径闭态可控。
 
 ## 启动与绑定
 
@@ -24,3 +24,10 @@
 ## 停止与独立退场
 
 发生权限漂移、跨租户泄漏、哈希/版本差异、事务 UNKNOWN 或无法证明版本来源时立即停止关联业务。对已登记原键只做独立对账，禁止重派额外 POST。通过独立连接证明业务门、文件写入、公开读取和 Outbox 为关闭，Grant、Permit、代次、Session、刷新令牌、租约、临时登录角色、临时执行授权及业务连接归零。先核对留存保护的审计与回执，再停止专用浏览器、服务和 socket，确认专用回环监听为空并退场目录。报告保留真实 PASS/FAIL/NOT_RUN/UNKNOWN、脱敏证据、实际用量和前后基线核对。生产、B07、旧站、既有 Docker/UTM 及正式云资源不在此次验收范围内。
+
+
+## 本机 Storage 闭态组件证据
+
+在 macOS ARM64 上用 Node 26.13.1、npm 12.2.1 从官方 Storage v1.98.0 源码 `91f67257be5624d80e91bb133e6a786f4ceca903` 构建。使用 PostgreSQL 17.12 独占 Unix socket、Stock Storage API、原生文件后端及回环监听，`GET /status` 返回 200。独立 SQL 查到对象表启用 RLS、Storage 登录角色无 BYPASSRLS、对象与 bucket 均为零。Storage 进程、数据库、专用目录及监听已经退场。组件探测没有开启业务门、分配业务资格或发出任何受保护对象请求，正式运行机会尚未消耗。[官方 Storage 源码](https://github.com/supabase/storage/tree/91f67257be5624d80e91bb133e6a786f4ceca903) · [组件回执](../../../example-cv-users/.runtime/s4-9/closed-storage-component/receipt.json)
+
+独立 Storage 的读取路径已适配上游 `versionId`。在发出请求前将独立追踪 ID 与 Permit 一起绑定。上游请求日志只能证明路由、HTTP 状态和 JWT 角色，实际 SQL 有效角色、资格结果和原生对象版本仍须由独立数据库证据证明。上游上传在同一 HTTP 请求里会进行初次和最终 RLS 校验，不能按每次校验消耗 Permit。须将 Permit 绑定唯一原生请求，并以已提交的对象版本消费。GoTrue 2.198.0 ARM64 官方制品已校验，尚未与本轮数据库和 Storage 的 JWT 来源连接。
