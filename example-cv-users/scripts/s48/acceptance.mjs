@@ -308,10 +308,12 @@ export async function runPreviewAcceptance({
     phase('S48-B-saved');
     await measure('Alice stable complete private reading, dirty isolation and no-store',30,async()=>{
       const reply=browserReply(page), head=browserReply(page,'HEAD');
+      const started=performance.now();
       await choose(local,'来源','saved');
       const evidence=await browserEvidence(await reply,a);
       assert.equal((await head).status(),200);
       await hero(local,savedName);
+      const selectionToVisibleMs=Math.round(performance.now()-started);
       assert.equal(evidence.revisions.profile,1);
       assert.ok(Object.values(evidence.revisions).some(revision=>revision===0));
       assert.equal(await site(local).locator('[data-preview-example=true]').count(),0);
@@ -323,7 +325,7 @@ export async function runPreviewAcceptance({
       await browser.shot('08-chrome-saved','真实私人草稿，数据库版本和分栏目 revision');
       await choose(local,'来源','local');
       await hero(local,localName);
-      return {status:evidence.status,owner:evidence.owner,revisions:evidence.revisions};
+      return {status:evidence.status,owner:evidence.owner,revisions:evidence.revisions,selectionToVisibleMs};
     });
 
     await independent('published UI',async()=>{
@@ -450,16 +452,18 @@ export async function runPreviewAcceptance({
   await open();
   await measure('Bob Chrome independently reads only own private portfolio after Alice logout',30,async()=>{
     const reply=browserReply(page),head=browserReply(page,'HEAD');
+    const started=performance.now();
     await choose(local,'来源','saved');
     const evidence=await browserEvidence(await reply,bob);
     assert.equal((await head).status(),200);
     await hero(local,bobName);
+    const selectionToVisibleMs=Math.round(performance.now()-started);
     assert.equal(await local.getByText(savedName,{exact:true}).count(),0);
     assert.equal(await local.getByText(changedName,{exact:true}).count(),0);
     assert.equal(await local.getByText(localName,{exact:true}).count(),0);
     assert.equal(evidence.revisions.profile,1);
     await browser.shot('11-chrome-bob','Chrome 换号后仅读出 Bob 的数据库正文');
-    return {status:200,owner:bob.name,revisions:evidence.revisions,staleAlicePreviewAbsent:true};
+    return {status:200,owner:bob.name,revisions:evidence.revisions,selectionToVisibleMs,staleAlicePreviewAbsent:true};
   });
   await close();
   phase('S48-Safari');
@@ -551,8 +555,10 @@ export async function nativePreviewSafari({driver,origin,browser,owner,cookies,t
     await execute('const [path]=arguments, original=window.fetch;window.s48Read=[];window.fetch=async function(input,init){const url=new URL(typeof input==="string"?input:input.url,location.href);const method=init?.method??"GET";const reply=await original.call(this,input,init);if(url.pathname===path){const body=method==="GET"?await reply.clone().json():null;window.s48Read.push({method,status:reply.status,cache:reply.headers.get("cache-control"),site:body?.snapshot?.siteId,revision:body?.snapshot?.sections?.find(row=>row.section==="profile")?.revision});}return reply;};',[savedPreviewPath]);
     // Reserve both browser hops before selecting the saved source.
     take('textHTTP');take('textHTTP');
+    const started=performance.now();
     await choose('来源','saved');
     await waitFor('return document.querySelector("dialog[open] [data-site-section=profile] h1")?.textContent===arguments[0];',[bobName]);
+    const selectionToVisibleMs=Math.round(performance.now()-started);
     const replies=JSON.parse(await execute('return JSON.stringify(window.s48Read);'));
     assert.deepEqual(replies,[
       {method:'GET',status:200,cache:'private, no-store',site:owner.site,revision:1},
@@ -579,7 +585,7 @@ export async function nativePreviewSafari({driver,origin,browser,owner,cookies,t
     await clickText('dialog[open] button','关闭预览');
     await waitFor('return !document.querySelector("dialog[open]")&&document.querySelector(arguments[0])?.value===arguments[1];',[name,localSafari]);
     assert.ok(await execute('return !performance.getEntriesByType("resource").some(r=>new URL(r.name).pathname==="/api/sites/resume-text/save");'));
-    return {version:capabilities.browserVersion,desktop,mobile,replies};
+    return {version:capabilities.browserVersion,desktop,mobile,replies,selectionToVisibleMs};
   } finally {
     try {await countEditor();} finally {await wire(session,'DELETE');}
   }
