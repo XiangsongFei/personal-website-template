@@ -83,8 +83,16 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   const ownerHeaders=await browserFileAuth(usersWorker.origin,aliceBrowser);
   const bobHeaders=await browserFileAuth(usersWorker.origin,bobBrowser);
   first.setOwner(alice,ownerHeaders);
+  const nativePlans=[];
   bindPrivateFiles({stack,budget,usersWorker,auth:usernameSecrets,qualification,workerToken,
-    beforeNativeCreate:data=>first.beforeCreate(data),recordNativeHttp:entry=>nativeHttp.push(entry)});
+    async beforeNativeCreate(data){
+      const {actor,asset,lease}=data;
+      nativePlans.push({request:asset.requestId,asset:asset.id,site:actor.siteId,owner:actor.uid,ownerSession:actor.sid,
+        grant:actor.grantId,permit:asset.permitId,claim:asset.claimKey,authorizeVerify:asset.authorizeVerifyKey,
+        sha256:asset.sha256,bytes:asset.size,object:lease.objectKey,trace:lease.traceId});
+      saveEvidence('nativeOriginalsBeforeCreate',nativePlans);
+      await first.beforeCreate(data);
+    },recordNativeHttp:entry=>nativeHttp.push(entry)});
   signal.throwIfAborted();
   const scope=resolvedControl.open({runId,...qualification});
   budget.open(scope.deadline);
@@ -92,7 +100,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     chrome:aliceBrowser.native.info});
   try{
     const png=await first.run(aliceBrowser);
-    return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,runId,budget};
+    return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,runId,budget,rpc,lastUpload:()=>dispatch.at(-1)?.key};
   }catch(error){
     budget.reconcile();
     await first.reconcile(first.original?.request??dispatch.at(-1)?.key,error);

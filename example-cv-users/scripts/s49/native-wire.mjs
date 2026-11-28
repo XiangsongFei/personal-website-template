@@ -11,7 +11,9 @@ const authPaths=new Map([
   ['/logout?scope=local',{method:'POST',label:'logout'}],
   ['/admin/users',{method:'POST',label:'fixture_account'}],
 ]);
-const bootstrapRpc=new Set(['create_site','apply_business_grant']);
+const bootstrapRpc=new Set([
+  'create_site','apply_business_grant','s49_file_authority','s49_file_ready','s49_claim_upload',
+]);
 const maximumRpcBytes=128*1024;
 
 export function createS49AuthWire({origin,adminToken,budget}){
@@ -93,7 +95,7 @@ export function createS49BootstrapRpc({socketPath,budget,observed}){
   return async function rpc(name,token,args){
     assert.ok(bootstrapRpc.has(name),'Unexpected setup RPC');
     assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
-    budget.http('postgrest',name);
+    budget.http('postgrest',name,...(name==='s49_claim_upload'?['operationEntrances']:[]));
     const body=JSON.stringify(args);
     return new Promise((resolve,reject)=>{
       const connection=unixRequest({socketPath,path:'/rpc/'+name,method:'POST',agent:false,signal:AbortSignal.timeout(5000),

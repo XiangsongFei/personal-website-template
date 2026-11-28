@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync,writeFileSync} from 'node:fs';
 import {createConnection,createServer} from 'node:net';
+import {join} from 'node:path';
 import {introductionRuntime} from '../fixtures/introduction-rpc.mjs';
 import {fixturePdf,fixturePng,privateAssetsFixture} from '../fixtures/private-assets.mjs';
 import {TEST_PASSWORD} from '../auth-fixture.mjs';
+import {s49BindingManifest} from '../../scripts/s49/binding-manifest.mjs';
 import {openS49Browser} from '../../scripts/s49/browser.mjs';
 
 const kind=process.argv[2];
@@ -129,4 +131,8 @@ const closed=await new Promise(resolve=>{
   connection.once('connect',()=>{connection.destroy();resolve(false);});
 });
 assert.ok(closed,'Synthetic Worker kept listening after cleanup');
-console.log(JSON.stringify({...result,loopbackListenerClosed:closed}));
+const final={...result,loopbackListenerClosed:closed};
+if(evidence&&process.env.S49_BIND_REHEARSAL==='1'){
+  writeFileSync(join(evidence,'receipt.json'),JSON.stringify({...final,binding:s49BindingManifest()},null,2)+'\n',{flag:'wx',mode:0o600});
+}
+console.log(JSON.stringify(final));

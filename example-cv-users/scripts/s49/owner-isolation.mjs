@@ -8,8 +8,8 @@ const id=value=>{
   return "'"+value+"'::uuid";
 };
 
-export async function verifyOwnerIsolation({stage,sql,readOnly,saveEvidence}){
-  const {budget,png,ownerHeaders,bobHeaders,usersWorker,qualification}=stage;
+export async function verifyOwnerIsolation({stage,sql,readOnly,saveEvidence,storageOrigin}){
+  const {budget,png,ownerHeaders,bobHeaders,usersWorker,qualification,rpc,ownerTokens,first}=stage;
   const {origin}=usersWorker;
   const [alice,bob]=qualification.owners;
   const observe=sql=>{
@@ -42,7 +42,29 @@ export async function verifyOwnerIsolation({stage,sql,readOnly,saveEvidence}){
   const foreignReference=await localWorkerRequest(origin,'/api/files/reference',{method:'POST',
     headers:{...bobHeaders,origin,'content-type':'application/json','content-length':Buffer.byteLength(body)},body});
   assert.equal(foreignReference.status,404);
+  const permission=await rpc('s49_file_ready',ownerTokens[1],{asset_key:png.asset});
+  assert.equal(permission.status,404);
+  assert.equal(permission.value.code,'PT404');
+  const permit=first.original;
+  const command={permit_key:permit.permit,operation_key:permit.claim,trace_key:randomUUID()};
+  const wrongPermit=await rpc('s49_claim_upload',ownerTokens[1],command);
+  assert.equal(wrongPermit.status,403);
+  assert.equal(wrongPermit.value.code,'42501');
+  const repeatedPermit=await rpc('s49_claim_upload',ownerTokens[0],command);
+  assert.equal(repeatedPermit.status,409);
+  assert.equal(repeatedPermit.value.code,'PT409');
+  assert.match(storageOrigin,/^http:\/\/127[.]0[.]0[.]1:\d+$/);
+  const nativeUrl=new URL('/object/authenticated/users-site-assets-private/'+alice.siteId+'/'+png.asset+'/'+permit.version+'.png',storageOrigin);
+  nativeUrl.searchParams.set('versionId',png.nativeVersion);
+  budget.http('storage','denied_unleased_read','storageOwnerReadsAndVerifierReads');
+  const native=await fetch(nativeUrl,{headers:{authorization:'Bearer '+ownerTokens[0],'sb-request-id':randomUUID()},
+    cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+  const denied=await native.json();
+  assert.ok([400,404].includes(native.status));
+  assert.equal(denied.code,'NoSuchKey');
   assert.deepEqual(counts(),before);
+  saveEvidence('directNativeDenials',{crossSite:permission.status,crossSiteCode:permission.value.code,
+    wrongPermit:wrongPermit.value.code,repeatedPermit:repeatedPermit.value.code,unleasedRead:native.status,unleasedCode:denied.code});
   saveEvidence('ownerIsolation',{bobCatalog:bobCatalog.status,crossSite:crossSite.status,anonymous:anonymous.status,
     crossSiteReference:foreignReference.status,mutations:0});
 
@@ -57,7 +79,10 @@ export async function verifyOwnerIsolation({stage,sql,readOnly,saveEvidence}){
   assert.deepEqual(expiration,{sessionExpired:true,grantActive:true});
   const expired=await fileReply('/api/files',bobHeaders);
   assert.ok([401,403].includes(expired.status));
-  saveEvidence('sessionExpiration',{...expiration,status:expired.status});
+  const expiredNative=await rpc('s49_file_authority',ownerTokens[1],{});
+  assert.equal(expiredNative.status,403);
+  assert.equal(expiredNative.value.code,'42501');
+  saveEvidence('sessionExpiration',{...expiration,status:expired.status,native:expiredNative.status,nativeCode:expiredNative.value.code});
 
   const warm=await fileReply(content,ownerHeaders);
   assert.equal(warm.status,200);
@@ -70,5 +95,9 @@ export async function verifyOwnerIsolation({stage,sql,readOnly,saveEvidence}){
   const after=await fileReply(content,ownerHeaders);
   assert.equal(after.status,403);
   assert.deepEqual(counts(),before);
-  saveEvidence('grantRevocation',{...revocation,warmStatus:warm.status,status:after.status,mutations:0});
+  const revokedNative=await rpc('s49_file_authority',ownerTokens[0],{});
+  assert.equal(revokedNative.status,403);
+  assert.equal(revokedNative.value.code,'42501');
+  saveEvidence('grantRevocation',{...revocation,warmStatus:warm.status,status:after.status,native:revokedNative.status,
+    nativeCode:revokedNative.value.code,mutations:0});
 }

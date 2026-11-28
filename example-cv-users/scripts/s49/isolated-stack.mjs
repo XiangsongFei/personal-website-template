@@ -47,7 +47,13 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
   });
   function sql(query,role='supabase_admin'){
     assert.match(role,/^[a-z0-9_]+$/);
-    return run('psql',['-XqAtw','-U',review?role:observerEnv.PGUSER,'-v','ON_ERROR_STOP=1'],{input:query}).trim();
+    try{
+      return run('psql',['-XqAtw','-U',review?role:observerEnv.PGUSER,'-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose'],{input:query}).trim();
+    }catch(error){
+      const state=/ERROR:\s+([A-Z0-9]{5}):/.exec(error.stderr??'')?.[1];
+      if(state)error.code='SQLSTATE_'+state;
+      throw error;
+    }
   }
   function readOnly(query){
     return sql('BEGIN READ ONLY; '+query.trimEnd().replace(/;$/,'')+'; COMMIT;');

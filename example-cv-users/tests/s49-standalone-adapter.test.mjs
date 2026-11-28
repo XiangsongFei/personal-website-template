@@ -4,13 +4,18 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {appendFile,chmod,mkdtemp,realpath,rm} from 'node:fs/promises';
+import {appendFile,chmod,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {createStandaloneAssetAdapter} from '../lib/assets/standalone-adapter.node.mjs';
 import {fixturePng} from './fixtures/private-assets.mjs';
+import {realAuthority,TEST_KEY,TEST_PASSWORD} from './auth-fixture.mjs';
+import {createS49Budget} from '../scripts/s49/budget.mjs';
+import {s49BindingManifest} from '../scripts/s49/binding-manifest.mjs';
+import {openS49Browser} from '../scripts/s49/browser.mjs';
+import {openS49UsersWorker} from '../scripts/s49/users-worker.mjs';
 
 const bucket='users-site-assets-private';
 const ownerSite=()=>({uid:randomUUID(),sid:randomUUID(),siteId:randomUUID(),grantId:randomUUID()});
@@ -24,7 +29,10 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
   const root=await mkdtemp(join(await realpath(tmpdir()),'s49-wire-'));
   const socketPath=join(root,'rpc.sock'), postgresLog=join(root,'postgres.json'), storageLog=join(root,'storage.json');
   const owner=ownerSite(), bob=ownerSite(), worker=ownerSite();
-  const ownerToken='synthetic.owner.token', bobToken='synthetic.bob.token', workerToken='synthetic.worker.token';
+  let ownerToken='synthetic.owner.token';
+  const bobToken='synthetic.bob.token', workerToken='synthetic.worker.token';
+  const browserRehearsal=process.env.S49_ASSEMBLED_BROWSER==='1';
+  const budget=createS49Budget();
   const traces=new Map(), calls=[], preflight=[];
   let staged, committed, ready, receipt, creates=0, reads=0;
   const objectKey=()=>[owner.siteId,staged.id,staged.objectVersion+'.png'].join('/');
@@ -107,8 +115,15 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
   const adapter=createStandaloneAssetAdapter({
     socketPath,storageOrigin,publishableKey:'sb_publishable_S49_SYNTHETIC',tenant:'s49-wire',storageLog,postgresLog,
     worker:{uid:worker.uid,sid:worker.sid,withCredential:fn=>fn(workerToken)},
-    admitPostgrestRequest:name=>calls.push(name),
-    sendStorageRequest:(url,options)=>fetch(url,options),
+    admitPostgrestRequest(name){
+      calls.push(name);
+      budget.http('postgrest',name,...(name==='s49_prepare_upload'?['workerPermits']:[]));
+    },
+    sendStorageRequest(url,options){
+      const create=options.method==='POST';
+      budget.http('storage',create?'create':'versioned_read',create?'storageCreates':'storageOwnerReadsAndVerifierReads');
+      return fetch(url,options);
+    },
     beforeNativeCreate({actor,asset,lease:claimed}){
       assert.equal(creates,0);
       assert.deepEqual(actor,owner);
@@ -142,13 +157,61 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
   });
   const request=(path,token,options={})=>adapter(new Request('https://users.assets.example.invalid/api/files'+path,
     {...options,headers:{Authorization:'Bearer '+token,...options.headers}}));
-  const requestId=randomUUID();
+  let requestId;
+  if(browserRehearsal){
+    const syntheticAuth=await realAuthority();
+    const dispatch=[],http=[];
+    const users=await openS49UsersWorker({root,budget,recordHttp:entry=>http.push(entry),recordDispatched:entry=>dispatch.push(entry),auth:{
+      publishableKey:TEST_KEY,
+      async fromWorker(message){
+        const url=new URL(message.url);
+        const login=url.pathname.endsWith('/token')&&url.search==='?grant_type=password';
+        budget.http('auth',login?'password':url.pathname.endsWith('/user')?'user':'jwks',...(login?['passwordLogins']:[]));
+        const answer=await syntheticAuth.fetch(message);
+        if(login&&answer.ok){
+          const response=await answer.clone().json();
+          ownerToken=response.access_token;
+          owner.uid=response.user.id;
+          owner.sid=JSON.parse(Buffer.from(ownerToken.split('.')[1],'base64url')).session_id;
+        }
+        return answer;
+      },
+    }});
+    let browser;
+    try{
+      users.bindAssets(adapter);
+      browser=await openS49Browser({kind:'chrome',origin:users.origin,evidence:process.env.S49_EVIDENCE});
+      await browser.login({email:'user-a@example.invalid',password:TEST_PASSWORD});
+      await browser.native.navigate('/dashboard/files');
+      await browser.attach('上传 头像',fixturePng,'portrait.png','image/png');
+      await browser.ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
+      assert.equal(dispatch.length,1);
+      requestId=dispatch[0].key;
+      assert.equal(requestId,staged.requestId);
+      await browser.native.navigate('/dashboard/files');
+      await browser.ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
+      await browser.exec('([...document.querySelectorAll("button")].find(e=>e.textContent==="核对原操作")).click()');
+      await browser.ready('return !document.body.textContent.includes("核对原操作")&&document.body.textContent.includes("portrait.png")');
+      await browser.screenshot('assembled-synthetic-png-original-key');
+      assert.equal(dispatch.length,1);
+      assert.ok(http.some(row=>row.route==='file_upload'&&row.status===503&&row.noStore));
+      assert.ok(http.some(row=>row.route==='file_original'&&row.status===200&&row.noStore));
+      assert.equal(budget.snapshot().used.storageCreates,1);
+      assert.equal(budget.snapshot().used.operationEntrances,1);
+    }finally{
+      try{await browser?.close();}finally{assert.equal(await users.close(),true);}
+    }
+  }else{
+    requestId=randomUUID();
+    const upload=await request('/upload',ownerToken,{method:'POST',body:fixturePng,headers:{
+      'content-type':'image/png','x-asset-kind':'avatar','x-asset-name':'portrait.png','x-request-id':requestId,
+    }});
+    assert.equal(upload.status,503);
+    assert.deepEqual(await upload.json(),{requestId,state:'unknown'});
+  }
   const options={method:'POST',body:fixturePng,headers:{
     'content-type':'image/png','x-asset-kind':'avatar','x-asset-name':'portrait.png','x-request-id':requestId,
   }};
-  const upload=await request('/upload',ownerToken,options);
-  assert.equal(upload.status,503);
-  assert.deepEqual(await upload.json(),{requestId,state:'unknown'});
   assert.equal(creates,1);
   assert.deepEqual(await (await request('/operations/'+requestId,ownerToken)).json(),receipt);
   const body=await request('/'+staged.id+'/content',ownerToken);
@@ -161,4 +224,10 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
   assert.equal(reads,2);
   assert.equal(calls.filter(name=>name==='s49_claim_upload').length,1);
   assert.equal(preflight.length,1);
+  if(browserRehearsal&&process.env.S49_EVIDENCE){
+    await writeFile(join(process.env.S49_EVIDENCE,'receipt.json'),JSON.stringify({
+      result:'ASSEMBLED_PNG_SYNTHETIC_PASS',binding:s49BindingManifest(),budget:budget.snapshot(),
+      created:creates,replayedOriginal:true,
+    },null,2)+'\n',{flag:'wx',mode:0o600});
+  }
 });

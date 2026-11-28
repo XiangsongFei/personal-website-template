@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {s49BindingManifest} from './binding-manifest.mjs';
+import {verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
+import {createS49Budget} from './budget.mjs';
+import {s49Project} from './grant-bootstrap.mjs';
+import {withS49IsolatedStack} from './isolated-stack.mjs';
+import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from './native-services.mjs';
+import {verifyOwnerIsolation} from './owner-isolation.mjs';
+import {createS49RunControl} from './run-control.mjs';
+import {stageFirstPng} from './stage-first-png.mjs';
+
+const runRoot='.runtime/s4-9';
+const runOutput=join(runRoot,s49Project);
+const rehearsalPath=join(runRoot,'development','bound-assembled-browser','receipt.json');
+const command=process.argv[2];
+assert.ok(['--check','--run'].includes(command));
+const expectedMain='07cae5e1911482e217f86a69596242075e89dca6';
+const binding=s49BindingManifest();
+const offline=JSON.parse(execFileSync(process.execPath,['scripts/s49/preflight.mjs'],{encoding:'utf8'}));
+const rehearsal=existsSync(rehearsalPath)?JSON.parse(readFileSync(rehearsalPath,'utf8')):null;
+const failures=[];
+if(!binding.clean)failures.push('DIRTY_CANDIDATE');
+if(binding.main!==expectedMain||binding.branch!=='codex/s4-9-private-assets-storage-20261129')failures.push('BASELINE');
+if(!offline.closedStorageComponent||!offline.closedNativeStack||!offline.closedGrantBootstrap)failures.push('CLOSED_STACK');
+if(rehearsal?.result!=='ASSEMBLED_PNG_SYNTHETIC_PASS'||rehearsal.created!==1||!rehearsal.replayedOriginal||
+    JSON.stringify(rehearsal.binding)!==JSON.stringify(binding))failures.push('ASSEMBLED_SYNTHETIC_PNG');
+for(const kind of ['chrome','safari']){
+  const path=join(runRoot,'development','bound-'+kind,'receipt.json');
+  const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
+  if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
+    checked.twoIndependentPdfReferences!=='PASS'||checked.preview!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
+    JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
+}
+if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
+if(!process.env.S47_PLAYWRIGHT_MODULE||!existsSync(process.env.S47_PLAYWRIGHT_MODULE)||
+    !existsSync('/usr/bin/safaridriver'))failures.push('BROWSER_DRIVERS');
+const report={runId:s49Project,binding,failures,formalRunsStarted:offline.formalRunsStarted,
+  rehearsalSha256:rehearsal?createHash('sha256').update(readFileSync(rehearsalPath)).digest('hex'):null};
+if(command==='--check'||failures.length){
+  console.log(JSON.stringify(report,null,2));
+  if(failures.length)process.exitCode=2;
+}else{
+  const budget=createS49Budget();
+  let control;
+  const {evidence,failure}=await withS49IsolatedStack({mode:'formal',label:s49Project,
+    async perform(stack){
+      const {output,cleanupTasks,sql,readOnly,signal}=stack;
+      const cases=Object.fromEntries(['nativePng','ownerIsolation','separatePdfs','safariAvatar','projectImage',
+        'pdfReplacement','directNativeDenials','textWriteInteraction'].map(name=>[name,'NOT_RUN']));
+      const progress={mode:'formal-native',...report,cases,evidence:{}};
+      function persist(){
+        writeFileSync(join(output,'observations.json'),JSON.stringify({...progress,budget:budget.snapshot()},null,2)+'\n',
+          {mode:0o600});
+      }
+      function saveEvidence(name,value){progress.evidence[name]=value;persist();}
+      stack.evidence.caseResults=cases;
+      stack.evidence.binding=binding;
+      persist();
+      control=createS49RunControl({sql,readOnly,countObservation:()=>budget.take('independentSqlObservations')});
+      const safariPort=await freeLocalPort();
+      const safariDriver='http://127.0.0.1:'+safariPort;
+      const safari=startS49Child('/usr/bin/safaridriver',['-p',String(safariPort)],
+        {env:{PATH:'/usr/bin:/bin'},path:join(output,'safari-driver.log')});
+      cleanupTasks.push(async()=>{
+        await stopS49Child(safari);
+        assert.ok(await localSocketClosed({host:'127.0.0.1',port:safariPort}));
+        saveEvidence('safariListenerClosed',true);
+      });
+      let safariReady=false;
+      for(let i=0;i<40&&!safariReady;i++){
+        signal.throwIfAborted();
+        try{safariReady=(await fetch(safariDriver+'/status',{redirect:'error',signal:AbortSignal.timeout(250)})).ok;}
+        catch{await wait(80);}
+      }
+      assert.ok(safariReady,'S49_SAFARI_DRIVER_NOT_READY');
+      let stage,activeCase='nativePng';
+      try{
+        stage=await stageFirstPng({stack,budget,control,saveEvidence});
+        cases.nativePng='PASS';
+        persist();
+        // Preserve thirty business calls for the isolated permission checks.
+        // Setup and all layers of each operation are included by the ledger.
+        const available=()=>200-budget.snapshot().used.totalProtectedHttp;
+        if(available()>=84){
+          activeCase='separatePdfs';
+          await verifySeparatePdfs({stage,readOnly,saveEvidence});
+          cases.separatePdfs='PASS';
+          persist();
+        }
+        if(available()>=80){
+          activeCase='safariAvatar';
+          await verifySafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver,readOnly});
+          cases.safariAvatar='PASS';
+          persist();
+        }
+        signal.throwIfAborted();
+        activeCase='ownerIsolation';
+        await verifyOwnerIsolation({stage,sql,readOnly,saveEvidence,storageOrigin:stack.endpoint});
+        cases.directNativeDenials='PASS';
+        cases.ownerIsolation='PASS';
+        persist();
+      }catch(error){
+        let recovery=progress.evidence.firstPngReconciliation;
+        if(stage&&['separatePdfs','safariAvatar'].includes(activeCase)){
+          budget.reconcile();
+          recovery=await stage.first.reconcile(stage.lastUpload(),error);
+        }
+        cases[activeCase]=recovery?.state==='UNKNOWN'?'UNKNOWN':'FAIL';
+        persist();
+        throw error;
+      }finally{
+        stack.evidence.protectedHttp=budget.snapshot().used.totalProtectedHttp;
+        stack.evidence.objectCreates=budget.snapshot().used.storageCreates;
+      }
+      return 'TARGETED_NATIVE_RESULTS';
+    },
+    verifyBeforeDatabaseStop({evidence}){
+      if(control)evidence.revoked=control.observeRevoked();
+      evidence.budget=budget.snapshot();
+    },
+  });
+  console.log(JSON.stringify({runId:s49Project,result:evidence.result,cases:evidence.caseResults,cleanup:evidence.cleanupPassed}));
+  if(failure)process.exitCode=1;
+}
