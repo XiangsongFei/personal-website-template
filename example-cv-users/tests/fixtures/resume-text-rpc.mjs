@@ -55,7 +55,9 @@ export function createResumeTextRpc(auth,sites,onRpc) {
     }
     return Response.json(value);
   };
-  return {rpc,controls,receipts,get writes(){return writes;}};
+  return {rpc,controls,receipts, projectIds(siteId){
+    return states.get(siteId+':projects')?.content?.entries?.map(entry=>entry.id)??[];
+  },get writes(){return writes;}};
 }
 
 export async function resumeTextRuntime({port,enabled=true,origin=TEST_ORIGIN}={}) {

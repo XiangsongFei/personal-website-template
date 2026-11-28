@@ -11,6 +11,7 @@ import {publicLinksDisplay} from '../../lib/editor/site-links';
 import {customSectionTitle, editableNavigationSections, previewSections, sectionTitleFields, siteNavigationLabel, type PreviewSection} from '../../lib/editor/site-text';
 
 import {defaultPreviewAppearance,customPreviewTheme,type PreviewAppearance} from '../../lib/editor/preview-appearance';
+import {PrivateAssetImage,PrivatePdfDownload,referencedAsset,type AssetProjection} from './private-assets';
 import {PreviewIcon} from './preview-icons';
 import {PreviewContactNetwork} from './preview-contact-network';
 import './public-preview.css';
@@ -148,10 +149,10 @@ function fitTimelineDates(owner: HTMLElement) {
 }
 
 export function FullSitePreview({preview, locale, module, onLocaleChange, modified, focused, showExamples,
-  fullSite=false,appearance=defaultPreviewAppearance}: {
+  fullSite=false,appearance=defaultPreviewAppearance,assets}: {
   preview: SitePreview; locale: ContentLocale; module: PreviewSection; onLocaleChange: (locale: ContentLocale) => void;
   modified?: readonly EditFeedback[]; focused?: EditFeedback; showExamples?: boolean;
-  fullSite?:boolean;appearance?:PreviewAppearance;
+  fullSite?:boolean;appearance?:PreviewAppearance;assets?:AssetProjection;
 }) {
   const previewId=useId();
   const heroName=fullSite?previewId:'site-preview-name';
@@ -433,6 +434,9 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
   const emptyContent = <p className="public-placeholder">{text('暂无本地内容', 'No local content')}</p>;
   const introduction = draft.introduction[locale].split(/\r?\n/).filter(line => line.trim());
   const pdfLabel = siteText?.portfolioLabel;
+  const avatar=referencedAsset(assets,'avatar');
+  const portraitPlaceholder=shared.avatarInitials.trim()?<PreviewText>{shared.avatarInitials}</PreviewText>:'—';
+  const pdf=referencedAsset(assets,'pdf-'+locale);
   const pdfUnavailable = text('PDF 文件功能尚未开放', 'PDF files are not available yet');
   const contactHint = email?.status === 'invalid'
     ? text('请检查编辑区的公开邮箱地址。', 'Check the public email address in the editor.')
@@ -485,7 +489,9 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
               example={email?.status === 'example' || undefined} exampleLabel={example('profile', 'emailActionLabel')}
               unavailable={email?.href ? emailExampleHint : contactHint}>
               {profile.emailActionLabel.trim() ? profile.emailActionLabel : text('联系我', 'Get in touch')}</Action>
-            {pdfLabel?.trim() && <span data-preview-pdf-label>
+            {pdf&&assets?.scope?<PrivatePdfDownload scope={assets.scope} asset={pdf}
+              label={pdfLabel?.trim()||text('下载简历 PDF','Download résumé PDF')}/>:
+              pdfLabel?.trim() && <span data-preview-pdf-label>
               <Action kind="file" valueKey="portfolioLabel" unavailable={pdfUnavailable} exampleLabel={example('site-text', 'portfolioLabel')}
                 status={text('未开放', 'Unavailable')}>
                 {pdfLabel}
@@ -506,8 +512,8 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
           </div>}
         </div>
         <div className="public-portrait" data-preview-value="avatarInitials" data-preview-example={example('profile', 'avatarInitials', 'shared')}
-          role="img" aria-label={profile.avatarLabel.trim() || text('头像占位，上传尚未开放', 'Portrait placeholder, upload unavailable')}>
-          {shared.avatarInitials.trim() ? <PreviewText>{shared.avatarInitials}</PreviewText> : '—'}
+          role="img" aria-label={profile.avatarLabel.trim() || (avatar?text('个人头像','Portrait'):text('头像占位，上传尚未开放', 'Portrait placeholder, upload unavailable'))}>
+          {avatar?<PrivateAssetImage key={avatar.id} scope={assets?.scope} asset={avatar} alt="" fallback={portraitPlaceholder}/>:portraitPlaceholder}
         </div>
       </header>
 
@@ -550,6 +556,8 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
               {title.trim() && <h3 data-preview-value="title">{recordText('projects', clientId, 'title', title)}</h3>}
               {period.trim() && <b className="public-mobile-date" data-preview-value="period">{recordText('projects', clientId, 'period', period)}</b>}
               {subtitle.trim() && <p className="public-subtitle" data-preview-value="subtitle">{recordText('projects', clientId, 'subtitle', subtitle)}</p>}
+              {assets&&clientId.startsWith('local-')&&<PrivateAssetImage scope={assets.scope}
+                asset={referencedAsset(assets,'project:'+clientId.slice(6))} alt={title}/>}
               {!!methods.length && <p className="public-methods" data-preview-value="methods">{methods.map((method, index) =>
                 <span key={method.clientId}>{index > 0 && ' · '}<span data-preview-method={method.clientId}>{recordText('projects', clientId, 'method:' + locale + ':' + method.clientId, method.value)}</span></span>)}</p>}
               <Bullets value={description} locale={locale} example={preview.exampleField('projects', 'description', locale, clientId)}/>
