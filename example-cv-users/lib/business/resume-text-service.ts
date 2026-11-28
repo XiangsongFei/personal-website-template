@@ -2,7 +2,7 @@ import {accountContext} from './identity.mjs';
 import {deny, uuid} from './protocol.mjs';
 import {
   emptyTextContent, InvalidResumeText, isTextSection, textCommand, textCommandDigest,
-  textReceiptKey, validateTextContent, type TextCommand, type TextReceiptKey, type TextSection, type TextSnapshot,
+  textReceiptKey, textSections, validateTextContent, type TextCommand, type TextReceiptKey, type TextSection, type TextSnapshot,
 } from '../editor/resume-text.ts';
 
 export interface ResumeTextRepository {
@@ -59,6 +59,14 @@ export function createResumeTextService(repository: ResumeTextRepository) {
       const siteId=await mine(handle);
       if (siteId===null) return {state:'no-site'} as const;
       return snapshot(await repository.read(handle,siteId,section),siteId,section);
+    },
+    async readAll(handle:object) {
+      const siteId=await mine(handle);
+      if(siteId===null)return null;
+      const sections:TextSnapshot[]=[];
+      // Keep the private transport bounded rather than fan out all RPC calls.
+      for(const section of textSections)sections.push(snapshot(await repository.read(handle,siteId,section),siteId,section));
+      return {siteId,sections};
     },
     async save(handle: object,value: unknown) {
       const command=parsed(textCommand,value);

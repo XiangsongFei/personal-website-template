@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {introductionRuntime} from './fixtures/introduction-rpc.mjs';
+import {setup,request} from './helpers.mjs';
+import {TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
+import {savedPreviewPath} from '../lib/editor/saved-preview.ts';
+import {resumeTextPath,textSections} from '../lib/editor/resume-text.ts';
+
+async function login(rt, account){
+  const connection={...rt,jar:new Map()};
+  assert.equal((await request(connection,'login',{email:'user-'+account+'@example.invalid',password:TEST_PASSWORD})).status,200);
+  const cookie=[...connection.jar].map(pair=>pair.join('=')).join('; ');
+  const check=await rt.mf.dispatchFetch(TEST_ORIGIN+'/dashboard/editor',{method:'HEAD',headers:{Cookie:cookie}});
+  assert.equal(check.status,200);
+  const scope=check.headers.get('X-Workspace-Draft-Scope');
+  assert.match(scope,/^[a-f0-9]{64}$/);
+  return {cookie,scope,connection};
+}
+
+function read(rt,{cookie,scope},path=savedPreviewPath,method='GET',headers={}){
+  return rt.mf.dispatchFetch(TEST_ORIGIN+path,{method,headers:{Cookie:cookie,'X-Workspace-Draft-Scope':scope,...headers}});
+}
+
+test('private saved preview is complete, scoped and read-only on the existing Worker transport',async t=>{
+  const calls=[];
+  const rt=await introductionRuntime({receiptRecovery:true,combinedText:true,onRpc:key=>calls.push(key)});
+  t.after(()=>rt.mf.dispose());
+  const a=await login(rt,'a'),b=await login(rt,'b');
+  const response=await read(rt,a);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+  assert.equal(response.headers.get('cloudflare-cdn-cache-control'),'no-store');
+  assert.equal(response.headers.get('X-Workspace-Draft-Scope'),a.scope);
+  assert.equal(response.headers.getSetCookie().length,0);
+  const {state,snapshot}=await response.json();
+  assert.equal(state,'ready');
+  assert.equal(snapshot.siteId,rt.siteIds[0]);
+  assert.equal(snapshot.introduction.siteId,snapshot.siteId);
+  assert.deepEqual(snapshot.sections.map(row=>row.section),textSections);
+  assert.ok(snapshot.sections.every(row=>row.siteId===snapshot.siteId&&row.revision===0));
+  assert.equal(calls.length,24);
+  assert.ok(calls.every(key=>['get_my_site','read_resume_text','read_introduction'].includes(key)));
+  assert.equal(rt.textFixture.writes,0);
+
+  const other=await read(rt,b);
+  assert.equal((await other.json()).snapshot.siteId,rt.siteIds[1]);
+  assert.equal((await read(rt,{cookie:b.cookie,scope:a.scope})).status,409);
+  assert.equal((await read(rt,{cookie:'',scope:a.scope})).status,401);
+  assert.equal((await read(rt,a,savedPreviewPath+'?siteId='+rt.siteIds[1])).status,404);
+  assert.equal((await read(rt,a,savedPreviewPath,'POST')).status,404);
+  assert.equal((await read(rt,a,savedPreviewPath,'GET',{'Sec-Fetch-Site':'cross-site'})).status,403);
+
+  rt.controls.denied.add(rt.auth.ids.A);
+  const denied=await read(rt,a);
+  assert.equal(denied.status,403);
+  assert.equal((await read(rt,a,savedPreviewPath,'HEAD')).status,403);
+  rt.controls.denied.clear();
+  assert.equal((await request(a.connection,'logout',{})).status,200);
+  assert.equal((await read(rt,a,savedPreviewPath,'HEAD')).status,401);
+  assert.equal((await read(rt,a,resumeTextPath+'/profile')).status,401);
+  assert.equal(rt.textFixture.writes,0);
+  assert.ok(calls.every(key=>['get_my_site','read_resume_text','read_introduction'].includes(key)));
+});
+
+test('saved preview stays closed without both existing service bindings',async t=>{
+  const rt=await setup();
+  t.after(()=>rt.mf.dispose());
+  const a=await login(rt,'a');
+  assert.equal((await read(rt,a)).status,404);
+  assert.equal((await read(rt,a,savedPreviewPath,'HEAD')).status,404);
+});

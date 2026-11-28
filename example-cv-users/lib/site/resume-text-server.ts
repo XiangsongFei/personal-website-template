@@ -6,7 +6,9 @@ import {createResumeTextService} from '../business/resume-text-service.ts';
 import {pendingKey} from '../editor/pending-text.ts';
 import {isTextSection, resumeTextPath} from '../editor/resume-text.ts';
 import {parseIntroduction,workspaceScopeHeader} from '../editor/introduction-dto.ts';
-import {authorizeDraft, introductionEnabled, readDraftCommand} from './introduction-server.ts';
+import {authorizeDraft, introductionEnabled, introductionService, readDraftCommand} from './introduction-server.ts';
+
+import {readSavedPreview} from './saved-preview-server.ts';
 
 export {resumeTextPath};
 const endpoint='https://users.resume.example.invalid';
@@ -20,21 +22,35 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
   try {
     const url=new URL(request.url);
     const suffix=url.pathname.slice(resumeTextPath.length+1);
+    const preview=['GET','HEAD'].includes(request.method)&&suffix==='preview'&&introductionEnabled(env);
     const read=(request.method==='GET'||request.method==='HEAD') && isTextSection(suffix);
     const save=request.method==='POST' && suffix==='save';
     const reconcile=request.method==='POST' && suffix==='operation';
     const introductionReceipt=request.method==='POST' && suffix==='introduction-receipt' && introductionEnabled(env);
     if(!resumeTextEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||url.search||!url.pathname.startsWith(resumeTextPath+'/')||
-        !(read||save||reconcile||introductionReceipt)) return deny('NOT_FOUND',404);
-    if(request.headers.get('sec-fetch-site')==='cross-site' || (!read &&
+        !(read||preview||save||reconcile||introductionReceipt)) return deny('NOT_FOUND',404);
+    if(request.headers.get('sec-fetch-site')==='cross-site' || (!read && !preview &&
         (request.headers.get('origin')!==url.origin||request.headers.get('content-type')!=='application/json')))
       return deny('BUSINESS_DENIED',403);
     const session=createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false});
     const auth=await authorizeDraft(env,session);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope) return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
-    if(request.method==='HEAD') return new Response(null,{headers});
+    if(request.method==='HEAD'&&!preview) return new Response(null,{headers});
     const repository=createResumeTextRepository({...auth,endpoint,mtls:env.USERS_RESUME_TEXT_RPC!});
+    const service=createResumeTextService(repository);
+    if(preview) {
+      const intro=introductionService(env,auth);
+      if(request.method==='HEAD'){
+        // Confirm the current business qualification separately from the GET.
+        await intro.mine(auth.handle);
+        return new Response(null,{headers});
+      }
+      return Response.json(await readSavedPreview({
+        readIntroduction:()=>intro.read(auth.handle),
+        readSections:()=>service.readAll(auth.handle),
+      }),{headers});
+    }
     if(introductionReceipt){
       const body=await readDraftCommand(request,2048);
       let key;
@@ -49,7 +65,6 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
         return deny('COMMIT_UNKNOWN',503);
       return Response.json({state:'saved',requestId:key.requestId,digest:key.digest,draft},{headers});
     }
-    const service=createResumeTextService(repository);
     const result=read ? await service.read(auth.handle,suffix) : await (save ? service.save : service.reconcile)(
       auth.handle,await readDraftCommand(request,161_000));
     return Response.json(result,{headers});
