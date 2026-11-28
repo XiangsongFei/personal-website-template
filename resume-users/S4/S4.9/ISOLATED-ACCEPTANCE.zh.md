@@ -33,3 +33,7 @@
 独立 Storage 的读取路径已适配上游 `versionId`。在发出请求前将独立追踪 ID 与 Permit 一起绑定。上游请求日志只能证明路由、HTTP 状态和 JWT 角色，实际 SQL 有效角色、资格结果和原生对象版本仍须由独立数据库证据证明。上游上传在同一 HTTP 请求里会进行初次和最终 RLS 校验，不能按每次校验消耗 Permit。须将 Permit 绑定唯一原生请求，并以已提交的对象版本消费。GoTrue 2.198.0 ARM64 官方制品已校验，尚未与本轮数据库和 Storage 的 JWT 来源连接。
 
 候选 `02-native-binding-review.sql` 已把运行窗口、真实签发凭据及两个 SID、三个原键和已提交事务、原生追踪租约及已选版本纳入闭态数据库合同。该候选未安装，无运行授权。下一阶段需要把受限命令、精确 RLS 与数据库证据读取器接线，并核验临时执行角色后才能开门。
+
+闭态目录核验 `closed-storage-policies-r05` 已在新建 PostgreSQL 17.12 与原生 Storage v1.98.0 安装 S4.9 01–06，前置 Auth 使用官方 GoTrue 2.198.0 迁移。独立目录读回确认四条对象策略。普通用户没有对象更新和删除权限，匿名没有策略函数执行权，Owner RPC、Verifier 登录和独立观察登录均关闭。对象、bucket、Session、运行和 Permit 均为 0。所有专用进程、监听和目录已清理。[闭态目录回执](../../../example-cv-users/.runtime/s4-9/closed-storage-policies-r05/receipt.json)
+
+S4.9 本机适配器已经组合 Unix-socket Owner RPC、单次领取、原生上传及版本限定回读、独立 PostgreSQL 证据、Seal 和原键回执。创建对账要求原生策略记录中的事务号与提交对象的 `xmin` 匹配。合成回放走完整适配器，验证了 Seal 后回复丢失、按原键查回、重放不新建对象及 Bob 被拒。正式开窗仍需核对真实 GoTrue/PostgREST 启动绑定、同一运行的 Grant/Session、完整浏览器预演和计数清理。闭态探测累计受保护请求和原生创建均为 0。

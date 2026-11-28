@@ -12,8 +12,12 @@ const sql = [
   ...readdirSync(resolve(root,'supabase/candidates/s47')).filter(path=>path.endsWith('.sql')).sort().map(path=>'supabase/candidates/s47/'+path),
   'supabase/candidates/s49/01-private-assets-closed.sql',
 ].map(path=>({path,sha256:hash(resolve(root,path))}));
-const nativeCandidate='supabase/candidates/s49/02-native-binding-review.sql';
-sql.push({path:nativeCandidate,sha256:hash(resolve(root,nativeCandidate)),status:'review-only'});
+const reviewedCandidates=['02-native-binding-review','03-native-storage-policy-review','04-owner-repository-review',
+  '05-verifier-seal-review','06-owner-read-reference-review'];
+for(const name of reviewedCandidates){
+  const path='supabase/candidates/s49/'+name+'.sql';
+  sql.push({path,sha256:hash(resolve(root,path)),status:'review-only'});
+}
 sql.splice(7,0,{path:'archived s36-text-only/01-text-publication.sql',sha256:hash(archivalText)});
 
 const git = (...args) => execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
@@ -30,12 +34,21 @@ const componentVerified=component?.result==='STORAGE_COMPONENT_CLOSED_PASS'&&com
   component.db?.objects===0&&component.db.buckets===0&&component.protectedHttp===0&&
   component.objectCreates===0&&component.businessGateOpened===false&&
   component.storageExited&&component.databaseStopped&&component.listenerClosed&&component.temporaryRootRemoved;
+const closedPolicyPath=resolve(root,'.runtime/s4-9/closed-storage-policies-r05/receipt.json');
+const closedPolicy=existsSync(closedPolicyPath)?JSON.parse(readFileSync(closedPolicyPath,'utf8')):undefined;
+const matchedClosedPolicy=closedPolicy?.result==='STORAGE_POLICY_CLOSED_PASS'&&
+  closedPolicy.storagePolicyCatalog?.ownerRpcClosed===true&&closedPolicy.storagePolicyCatalog?.assetsClosed===true&&
+  closedPolicy.storagePolicyCatalog?.verifierLogin===false&&closedPolicy.storagePolicyCatalog?.witnessLogin===false&&
+  closedPolicy.protectedHttp===0&&closedPolicy.objectCreates===0&&!closedPolicy.businessGateOpened&&
+  closedPolicy.listenerClosed&&closedPolicy.databaseStopped&&closedPolicy.storageExited&&closedPolicy.temporaryRootRemoved&&
+  sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
+    closedPolicy.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
 const missing = [
   'Exact formal run target and Storage launch binding',
-  'Exact reviewed S3.5 SQL/role manifest for this target',
-  'Same-run Owner, delegated Worker, Grant and Permit binding for all three commands',
-  'Native request/role/version correlation for authenticated create, verify and owner read',
-  'Authoritative adapter repository, original-key observation and independent close wiring',
+  'Verified GoTrue, PostgREST and restricted setup credentials for the exact real launch',
+  'Same-run Owner and delegated Worker sessions, real Grant issuance, and one verified native permit scope',
+  'One full synthetic rehearsal of the assembled standalone adapter and counted browser flow',
+  'Real native request/role/version correlation and independent close for the approved acceptance run',
 ];
 const state = {
   mode:'offline-preflight',
@@ -48,6 +61,9 @@ const state = {
   gate:'BLOCKED_UNBOUND',
   missing,
   formalRunsStarted:0,
+  closedPolicyCatalog:matchedClosedPolicy?{
+    receiptSha256:hash(closedPolicyPath),status:closedPolicy.result,
+  }:null,
   closedStorageComponent:componentVerified?{
     sourceCommit:component.upstream,storageRelease:component.storageRelease,node:component.node,
     postgres:component.postgres,storageEntrySha256:component.storageEntrySha256,receiptSha256:hash(componentPath),

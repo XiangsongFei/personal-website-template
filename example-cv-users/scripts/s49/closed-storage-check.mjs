@@ -8,6 +8,7 @@ import {once} from 'node:events';
 import {existsSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readdirSync,realpathSync,rmSync,closeSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {prepareClosedPolicyCatalog} from './closed-policy-catalog.mjs';
 
 const runtime = realpathSync('.runtime/s4-9');
 const source = realpathSync(join(runtime,'storage-source-v1.98.0'));
@@ -21,19 +22,24 @@ const migrationDirectory=join(source,'migrations/tenant');
 const migrations=readdirSync(migrationDirectory).filter(name=>name.endsWith('.sql')).sort()
   .map(name=>({name,sha256:sha(join(migrationDirectory,name))}));
 assert.ok(migrations.length>0);
-const output = join(runtime,'closed-storage-component');
+const mode=process.argv[2];
+assert.ok(mode===undefined||mode==='--policy-review');
+const review=mode==='--policy-review';
+const diagnostic=process.argv[3];
+assert.ok(diagnostic===undefined||(review&&/^r0[2-9]$/.test(diagnostic)));
+const output = join(runtime,review?'closed-storage-policies'+(diagnostic?'-'+diagnostic:''):'closed-storage-component');
 mkdirSync(output,{mode:0o700});
 const root = mkdtempSync('/private/tmp/ecv-s49-storage-');
 const socket = join(root,'socket');
 const db = join(root,'pg');
 mkdirSync(socket,{mode:0o700});
 const evidence={
-  mode:'closed-component-check', upstream:'91f67257be5624d80e91bb133e6a786f4ceca903',
+  mode:review?'closed-policy-review':'closed-component-check', upstream:'91f67257be5624d80e91bb133e6a786f4ceca903',
   storageRelease:'v1.98.0', node:execFileSync(binary,['--version'],{encoding:'utf8'}).trim(),
   postgres:execFileSync(join(pg,'postgres'),['--version'],{encoding:'utf8'}).trim(),
   storageEntrySha256:sha(entry), migrations, protectedHttp:0, objectCreates:0, businessGateOpened:false,
 };
-const observerEnv={PATH:'/usr/bin:/bin',PGHOST:socket,PGPORT:'5432',PGDATABASE:'postgres',PGUSER:'postgres',LC_ALL:'C'};
+const observerEnv={PATH:'/usr/bin:/bin',PGHOST:socket,PGPORT:'5432',PGDATABASE:'postgres',PGUSER:review?'supabase_admin':'postgres',LC_ALL:'C'};
 const run=(command,args,options={})=>execFileSync(join(pg,command),args,{
   cwd:root,env:observerEnv,encoding:'utf8',timeout:15000,stdio:['pipe','pipe','pipe'],...options,
 });
@@ -51,22 +57,24 @@ const stopOnSignal=()=>stop.abort(Error('STORAGE_COMPONENT_INTERRUPTED'));
 process.once('SIGINT',stopOnSignal);
 process.once('SIGTERM',stopOnSignal);
 try{
-  run('initdb',['-D',db,'-U','postgres','--auth-local=trust','--auth-host=reject','--no-locale']);
+  run('initdb',['-D',db,'-U',observerEnv.PGUSER,'--auth-local=trust','--auth-host=reject','--no-locale','--encoding=UTF8']);
   run('pg_ctl',['-D',db,'-l',join(output,'postgres.log'),'-w','-t','10','start','-o',
-    "-c listen_addresses='' -c unix_socket_permissions=0700 -k "+socket]);
+    "-c listen_addresses='' -c unix_socket_permissions=0700 -k "+socket+
+    (review?" -c logging_collector=on -c log_destination=jsonlog -c log_min_messages=log":"")]);
   pgStarted=true;
   stop.signal.throwIfAborted();
   assert.equal(sql("SELECT current_setting('listen_addresses')='' AND inet_server_addr() IS NULL;"),'t');
   // Standard role names in the fresh target. Runtime deliberately has no
   // login membership outside the three Storage request roles and no RLS bypass.
-  sql(`CREATE ROLE anon NOLOGIN NOINHERIT;
+  const policyCatalog=review?prepareClosedPolicyCatalog({run,observerEnv,socket,source,evidence}):null;
+  if(!review)sql(`CREATE ROLE anon NOLOGIN NOINHERIT;
 CREATE ROLE authenticated NOLOGIN NOINHERIT;
 CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
 CREATE ROLE supabase_storage_admin LOGIN NOINHERIT;
 GRANT anon,authenticated,service_role TO supabase_storage_admin;
 CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   const out=openSync(join(output,'storage.log'),'wx',0o600);
-  const conn='postgresql://supabase_storage_admin@localhost/postgres?host='+encodeURIComponent(socket);
+  const conn='postgresql://supabase_storage_admin@localhost/'+observerEnv.PGDATABASE+'?host='+encodeURIComponent(socket);
   try{
     server=spawn(binary,[entry],{cwd:source,stdio:['ignore',out,out],env:{
       PATH:'/usr/bin:/bin',NODE_ENV:'production',VERSION:'1.98.0',
@@ -100,11 +108,13 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
     'loginBypassesRls',(SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname='supabase_storage_admin'),
     'authenticatorCreated',EXISTS(SELECT FROM pg_roles WHERE rolname='authenticator'));`));
   assert.ok(evidence.db.noNetwork&&evidence.db.migrations>0&&evidence.db.objectsRls);
-  assert.deepEqual([evidence.db.objects,evidence.db.buckets,evidence.db.loginBypassesRls,evidence.db.authenticatorCreated],[0,0,false,false]);
-  evidence.result='STORAGE_COMPONENT_CLOSED_PASS';
+  assert.deepEqual([evidence.db.objects,evidence.db.buckets,evidence.db.loginBypassesRls,evidence.db.authenticatorCreated],[0,0,false,review]);
+  if(policyCatalog)evidence.storagePolicyCatalog=policyCatalog.installAndObserve();
+  evidence.result=review?'STORAGE_POLICY_CLOSED_PASS':'STORAGE_COMPONENT_CLOSED_PASS';
 }catch(error){
   evidence.result='STORAGE_COMPONENT_CLOSED_STOP';
   evidence.error=error.code??error.message.split('\n')[0];
+  if(typeof error.stderr==='string')writeFileSync(join(output,'closed-error.log'),error.stderr,{mode:0o600});
   process.exitCode=1;
 }finally{
   if(server?.pid&&server.exitCode===null&&server.signalCode===null){

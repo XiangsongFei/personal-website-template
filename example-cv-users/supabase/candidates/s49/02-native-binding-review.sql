@@ -98,7 +98,7 @@ DECLARE
   wall timestamptz;
   physical_role text;
 BEGIN
-  IF session_user<>'supabase_storage_admin' OR current_user<>'authenticated'
+  IF session_user<>'supabase_storage_admin' OR current_setting('role',true) IS DISTINCT FROM 'authenticated'
      OR current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL
      OR current_setting('listen_addresses')<>'' OR current_setting('transaction_isolation')<>'read committed'
      OR storage_bucket IS DISTINCT FROM 'users-site-assets-private'

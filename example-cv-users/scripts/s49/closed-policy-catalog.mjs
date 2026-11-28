@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createHash,generateKeyPairSync,randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+
+const archivedS36='/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
+const sha=input=>createHash('sha256').update(input).digest('hex');
+const read=path=>readFileSync(resolve(path),'utf8');
+
+export function prepareClosedPolicyCatalog({run,observerEnv,socket,source,evidence}){
+  // These aliases, extensions and auth column grants are the prior validated
+  // native S4.7 bootstrap on this fresh cluster. They are not business grants.
+  const sql=(text,role='supabase_admin')=>run('psql',['-Xq','-Atw','-U',role,'-v','ON_ERROR_STOP=1'],{input:text}).trim();
+  sql(`CREATE ROLE postgres LOGIN INHERIT CREATEROLE NOSUPERUSER BYPASSRLS;
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE authenticator NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+CREATE ROLE supabase_auth_admin LOGIN CREATEROLE NOINHERIT NOBYPASSRLS;
+CREATE ROLE supabase_storage_admin LOGIN NOINHERIT;
+GRANT authenticated TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE GRANTED BY supabase_admin;
+GRANT CREATE ON DATABASE postgres TO postgres,supabase_auth_admin;
+ALTER SCHEMA public OWNER TO postgres;
+CREATE SCHEMA extensions;
+CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+GRANT USAGE ON SCHEMA extensions TO postgres WITH GRANT OPTION;
+CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin;
+ALTER ROLE supabase_auth_admin SET search_path=auth;
+GRANT anon,authenticated,service_role TO supabase_storage_admin;
+CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
+  const gotrue=join(source,'toolchain/gotrue');
+  assert.equal(sha(readFileSync(join(gotrue,'auth.tar.gz'))),'c28c3d67476cf1a76b0bff40fe8b839cbb8a68cc81d7b135a18c1081de3c6ba8');
+  execFileSync('/usr/bin/tar',['-xzf','auth.tar.gz','migrations'],{cwd:gotrue,timeout:10000});
+  const dsn='postgresql://supabase_auth_admin@localhost/postgres?host='+encodeURIComponent(socket)+'&sslmode=disable';
+  const {privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const key={...privateKey.export({format:'jwk'}),kid:'s49-policy-review',alg:'ES256',use:'sig',key_ops:['sign']};
+  execFileSync(join(gotrue,'auth'),['migrate'],{cwd:gotrue,timeout:20000,encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{
+    PATH:'/usr/bin:/bin',GOTRUE_JWT_SECRET:randomBytes(32).toString('hex'),
+    GOTRUE_JWT_KEYS:JSON.stringify([key]),GOTRUE_JWT_ISSUER:'https://users.auth.example.invalid/auth/v1',
+    GOTRUE_JWT_AUD:'authenticated',GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated',GOTRUE_JWT_ADMIN_ROLES:'service_role',
+    API_EXTERNAL_URL:'http://127.0.0.1:1',GOTRUE_SITE_URL:'https://localhost:1',GOTRUE_API_HOST:'127.0.0.1',
+    GOTRUE_DB_DRIVER:'postgres',DB_NAMESPACE:'auth',DATABASE_URL:dsn,
+    GOTRUE_EXTERNAL_EMAIL_ENABLED:'true',GOTRUE_DISABLE_SIGNUP:'true',GOTRUE_MAILER_AUTOCONFIRM:'true',
+    GOTRUE_SMTP_HOST:'127.0.0.1',GOTRUE_SMTP_PORT:'1',
+  }});
+  sql(`SET ROLE supabase_auth_admin;
+GRANT USAGE ON SCHEMA auth TO postgres;
+GRANT SELECT(id,email_confirmed_at,banned_until,is_anonymous), REFERENCES(id) ON auth.users TO postgres;
+GRANT SELECT(id,user_id,not_after) ON auth.sessions TO postgres;
+RESET ROLE;`);
+  const baseline=JSON.parse(read('tests/s3/migration-source-contract.json'));
+  const {m7Adaptation:m7}=JSON.parse(read('docs/s3/S3.6-HOSTED-TARGET-MANIFEST.PG17.12.json'));
+  const m1='20261107180504_s3_security_foundation.sql';
+  const m3='20261109104800_s3_business_grants.sql';
+  evidence.applicationSql=[];
+  for(const [file,digest] of Object.entries(baseline)){
+    const text=read('supabase/migrations/'+file);
+    assert.equal(sha(text),digest,file);
+    const installed=file===m7.file?text.replace(m7.before,m7.after):text;
+    if(file===m7.file)assert.equal(text.split(m7.before).length,2);
+    sql(installed,'postgres');
+    evidence.applicationSql.push({file,sha256:sha(installed)});
+    if(file===m1)sql('GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;');
+    if(file===m3)sql('GRANT SELECT ON site_private.business_runtime TO postgres;');
+  }
+  const base=read(archivedS36);
+  assert.equal(sha(base),'97b2017168b197ba6d006050717207535b6a56d3dcd5f1116b386313575bb175');
+  sql(base,'postgres');
+  evidence.applicationSql.push({file:'s36-text-only/01-text-publication.sql',sha256:sha(base)});
+  for(const file of ['01-resume-text','02-repeatable-text','03-introduction-receipt']){
+    const text=read('supabase/candidates/s47/'+file+'.sql');
+    sql(text,'postgres');
+    evidence.applicationSql.push({file:'s47/'+file+'.sql',sha256:sha(text)});
+  }
+
+  // Baseline migrations deliberately expect "postgres". Rename only this
+  // disposable database after they have finished, with no login service alive.
+  observerEnv.PGDATABASE='template1';
+  sql('ALTER DATABASE postgres RENAME TO ecv_s49_r01;');
+  observerEnv.PGDATABASE='ecv_s49_r01';
+  return {
+    installAndObserve(){
+      for(const file of ['01-private-assets-closed','02-native-binding-review','03-native-storage-policy-review','04-owner-repository-review',
+        '05-verifier-seal-review','06-owner-read-reference-review']){
+        const text=read('supabase/candidates/s49/'+file+'.sql');
+        evidence.applicationSql.push({file:'s49/'+file+'.sql',sha256:sha(text)});
+        sql(text);
+      }
+      const result=JSON.parse(sql(`BEGIN READ ONLY; SELECT json_build_object(
+        'assetsClosed',(SELECT NOT enabled FROM site_private.s49_asset_runtime),
+        'businessClosed',(SELECT NOT enabled AND NOT proof_verifier_ready FROM site_private.business_runtime),
+        'textPublicOutboxClosed',(SELECT NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled FROM site_private.text_publication_runtime),
+        'runs',(SELECT count(*) FROM site_private.s49_native_runs),
+        'permits',(SELECT count(*) FROM site_private.s49_native_permits),
+        'authSessions',(SELECT count(*) FROM auth.sessions),
+        'storagePolicies',(SELECT count(*) FROM pg_policy WHERE polrelid='storage.objects'::regclass),
+        'verifierLogin',(SELECT rolcanlogin FROM pg_roles WHERE rolname='ecv_s49_verifier_login'),
+        'witnessLogin',(SELECT rolcanlogin FROM pg_roles WHERE rolname='ecv_s49_witness_login'),
+        'scopeMemberships',(SELECT count(*) FROM pg_auth_members WHERE roleid='ecv_s49_scope_reader'::regrole),
+        'ordinaryScopeTable',(SELECT has_table_privilege('authenticated','site_private.s49_native_leases','SELECT')),
+        'browserCanUpdateObjects',(SELECT has_table_privilege('authenticated','storage.objects','UPDATE')),
+        'browserCanDeleteObjects',(SELECT has_table_privilege('authenticated','storage.objects','DELETE')),
+        'ownerRpcClosed',NOT has_function_privilege('authenticated','site_api.s49_file_authority()','EXECUTE'),
+        'anonymousCanRunPolicy',(SELECT has_function_privilege('anon','s49_storage_gate.allow_object(text,text,text,boolean)','EXECUTE'))
+      ); COMMIT;`));
+      evidence.storagePolicyCatalog=result;
+      assert.deepEqual(result,{assetsClosed:true,businessClosed:true,textPublicOutboxClosed:true,runs:0,permits:0,
+        authSessions:0,storagePolicies:4,verifierLogin:false,witnessLogin:false,scopeMemberships:0,ordinaryScopeTable:false,
+        browserCanUpdateObjects:false,browserCanDeleteObjects:false,ownerRpcClosed:true,anonymousCanRunPolicy:false});
+      return result;
+    },
+  };
+}

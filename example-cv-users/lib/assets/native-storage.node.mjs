@@ -33,11 +33,11 @@ export function createNativeAssetStorage({
     return assetObjectKey({site_id:actor.siteId, asset_id:asset.id, object_version:asset.objectVersion, mime_type:assetMime(asset.kind)});
   }
 
-  async function send(actor, asset, operation, objectKey, nativeVersion, signal, body) {
+  async function send(actor, asset, operation, objectKey, nativeVersion, signal, body, sourceProof) {
     // Reserve this exact trace identity before the native request. Binding it
     // afterwards would leave an uncorrelated permit during policy evaluation.
     const traceId = standalone ? randomUUID() : undefined;
-    const step = await lease({actor,asset,operation,objectKey,nativeVersion,traceId,signal});
+    const step = await lease({actor,asset,operation,objectKey,nativeVersion,traceId,sourceProof,signal});
     if (!step || !uuid(step.uid) || !uuid(step.sid) || !uuid(step.id) || step.objectKey !== objectKey ||
       step.role !== 'authenticated' || (standalone && step.traceId !== traceId) || typeof step.withCredential !== 'function') unavailable();
     if (operation === 'read' ? step.uid !== actor.uid || step.sid !== actor.sid :
@@ -110,7 +110,7 @@ export function createNativeAssetStorage({
       const objectKey = key(actor,asset);
       if (!(bytes instanceof Uint8Array) || bytes.length !== asset.size || await sha256(bytes) !== asset.sha256) unavailable();
       const create = await send(actor,asset,'create',objectKey,undefined,signal,bytes);
-      const verify = await send(actor,asset,'verify',objectKey,create.evidence.nativeVersion,signal);
+      const verify = await send(actor,asset,'verify',objectKey,create.evidence.nativeVersion,signal,undefined,create.evidence);
       if (verify.evidence.requestId === create.evidence.requestId) unavailable();
       return proof({actor,asset,create:create.evidence,verify:verify.evidence,signal});
     },

@@ -1,33 +1,11 @@
-import {open} from 'node:fs/promises';
-import {constants} from 'node:fs';
 import {isAbsolute} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {ASSET_BUCKET} from '../business/asset-protocol.mjs';
 import {deny,uuid} from '../business/protocol.mjs';
+import {matchingLogEntries} from './local-jsonlog.node.mjs';
 
 const fail=()=>deny('NATIVE_STORAGE_UNPROVEN',503);
-const maxLogBytes=8*1024*1024;
 const operations={create:'storage.object.upload',verify:'storage.object.get_authenticated',read:'storage.object.get_authenticated'};
-
-async function matchingTrace(logPath,id){
-  const file=await open(logPath,constants.O_RDONLY|constants.O_NOFOLLOW);
-  try{
-    const {size}=await file.stat();
-    if(size>maxLogBytes)fail();
-    const bytes=Buffer.alloc(size);
-    const {bytesRead}=await file.read(bytes,0,size,0);
-    const entries=[];
-    const lines=bytes.subarray(0,bytesRead).toString('utf8').split('\n');
-    lines.pop(); // log line must already be fully written
-    for(const line of lines){
-      if(!line.includes(id))continue;
-      const item=JSON.parse(line);
-      if(item.sbReqId===id&&item.type==='request')entries.push(item);
-    }
-    if(entries.length>1)fail();
-    return entries[0];
-  }finally{await file.close();}
-}
 
 // Correlate the pinned upstream request log and a separately read database
 // decision. A request log proves routing and the HTTP user, while only the
@@ -49,7 +27,9 @@ export function createStandaloneStorageObserver({logPath,tenant,readDatabaseWitn
     // Fastify writes onResponse independently of the caller receiving headers.
     for(let i=0;i<20&&!event;i++){
       signal?.throwIfAborted();
-      event=await matchingTrace(logPath,requestId);
+      const records=await matchingLogEntries(logPath,requestId,item=>item.sbReqId===requestId&&item.type==='request');
+      if(records.length>1)fail();
+      event=records[0];
       if(!event)await wait(25,undefined,{signal});
     }
     if(!event||event.tenantId!==tenant||event.operation!==operations[operation]||
