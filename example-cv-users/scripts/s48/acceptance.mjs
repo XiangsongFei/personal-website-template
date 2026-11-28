@@ -54,6 +54,13 @@ function httpEvidence(response){
   return {status:response.status,cacheControl:headers.get('cache-control'),vary:headers.get('vary'),setCookie:0};
 }
 
+export function verifyClosedPreview(response,native){
+  const evidence=httpEvidence(response);
+  assert.equal(evidence.status,503);
+  assert.deepEqual([native?.rpc,native?.status,native?.code],['get_my_site',503,'PT503']);
+  return {status:evidence.status,nativeCode:native.code};
+}
+
 async function geometry(page,device,zoom){
   return page.waitForFunction(({device,zoom})=>{
     const doc=document.documentElement;

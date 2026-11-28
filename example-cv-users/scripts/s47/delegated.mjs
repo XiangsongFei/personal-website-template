@@ -460,9 +460,9 @@ export async function runDelegated({browser:session,a,b,origin,phase,mark,adoptB
   return {gRead:'LOCAL_PASS',gSave:'LOCAL_PASS'};
 }
 
-export function writeScreenshotIndex(stageDir,index){
+export function writeScreenshotIndex(stageDir,index,title='S4.7 委托用户验收截图'){
   writeFileSync(join(stageDir,'SCREENSHOTS.md'),[
-    '# S4.7 委托用户验收截图','',
+    '# '+title,'',
     ...index.map(({file,label})=>'- ['+label+']('+file+')'),'',
   ].join('\n'),{mode:0o600});
 }

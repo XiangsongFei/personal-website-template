@@ -22,17 +22,19 @@ import {assertBudgetHeadroom} from './budget.mjs';
 import {nativeSafari,openDelegatedBrowser,runDelegated,writeScreenshotIndex} from './delegated.mjs';
 import {previewBuildSHA} from '../s48/binding.mjs';
 import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
-import {runPreviewAcceptance,previewTransportProbe,nativePreviewSafari} from '../s48/acceptance.mjs';
+import {runPreviewAcceptance,previewTransportProbe,nativePreviewSafari,verifyClosedPreview} from '../s48/acceptance.mjs';
 import {textCommand,textCommandDigest} from '../../lib/editor/resume-text.ts';
 
 const mode=process.argv[2];
 assert.ok(mode===undefined||mode==='--all-text'||mode==='--follow-up'||mode==='--follow-up-r02'||mode==='--delegated'||mode==='--preview','UNRECOGNIZED_MODE');
 const preview=mode==='--preview';
 const delegated=mode==='--delegated'||preview;
+const previewRun=preview?(process.argv[3]??'s48-preview-acceptance-r01'):null;
+if(preview)assert.match(previewRun,/^s48-preview-acceptance-r(?:0[1-9]|[1-9][0-9])$/);
 const remainingOnly=mode==='--follow-up-r02';
 const followUp=mode==='--follow-up'||remainingOnly;
 const full=mode==='--all-text'||followUp||delegated;
-const project=preview?'s48-preview-acceptance-r01':delegated?'s47-user-acceptance-r01':remainingOnly?'s47-all-text-acceptance-followup-r02':followUp?'s47-all-text-acceptance-followup-r01':full?'s47-all-text-acceptance':'s47-intro-acceptance-20261128-r02';
+const project=preview?previewRun:delegated?'s47-user-acceptance-r01':remainingOnly?'s47-all-text-acceptance-followup-r02':followUp?'s47-all-text-acceptance-followup-r01':full?'s47-all-text-acceptance':'s47-intro-acceptance-20261128-r02';
 const issuer='https://users.auth.example.invalid/auth/v1';
 const privateOrigin='https://users.draft.example.invalid';
 const oldProject='ecv-s33a-20261109-7dd22a81', oldIssuer='http://127.0.0.1:56321/auth/v1';
@@ -441,6 +443,8 @@ function validateBoundary() {
     assert.equal(previewBuildSHA(),binding.buildSHA256);
     assert.equal(binding.rehearsalBuildSHA256,binding.buildSHA256);
     assert.equal(binding.rehearsalOutcome,'SYNTHETIC_REHEARSAL_PASS');
+    assert.equal(binding.rehearsalClosedGatePassed,true);
+    assert.equal(binding.runId,project);
   } else if(delegated){
     const base='c8459d6fe6d112bdcdf7015a4aa539d84e4b770f';
     const changed=execute('/usr/bin/git',['diff','--name-only',base,'HEAD']).split('\n').filter(Boolean);
@@ -796,12 +800,8 @@ try {
     take('textHTTP');
     const response=await mf.dispatchFetch(origin+savedPreviewPath,{method:'HEAD',
       headers:{Cookie:a.cookie,'X-Workspace-Draft-Scope':a.scope}});
-    assert.equal(response.status,403);
-    assert.equal(response.headers.get('cache-control'),'private, no-store');
-    assert.equal(response.headers.getSetCookie().length,0);
-    const native=witness.upstream.at(-1);
-    assert.deepEqual([native.rpc,native.status,native.code],['get_my_site',403,'42501']);
-    mark('Private preview reached loaded native RPC while business remained closed',{status:response.status,nativeCode:native.code});
+    mark('Private preview reached loaded native RPC while business remained closed',
+      verifyClosedPreview(response,witness.upstream.at(-1)));
   }
   gate(true,true);
   if(delegated){
@@ -1035,7 +1035,7 @@ try {
   if(delegated){
     try {await sessionBrowser?.close();await stop(safariChild);}
     catch {cleanupFailed=true;witness.browserStopError=true;}
-    if(sessionBrowser)writeScreenshotIndex(stageDir,sessionBrowser.index);
+    if(sessionBrowser)writeScreenshotIndex(stageDir,sessionBrowser.index,preview?'S4.8 真实隔离验收截图':undefined);
     if(!safariChild||safariChild.exitCode!==null||safariChild.signalCode!==null)rmSync(build,{recursive:true,force:true});
   }
   if(root&&!started){
