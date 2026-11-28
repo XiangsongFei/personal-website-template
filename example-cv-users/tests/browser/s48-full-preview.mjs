@@ -83,6 +83,7 @@ async function scenario(name,engine,launch={}){
     assert.equal(writes.length,1);
     await textInput(page,'name').fill(profileName);
     await textInput(page,'name','en').fill('Alex Lin · Working draft');
+    await textInput(page,'shared:graduationValue','shared').fill('2026');
     await openSection(page,'introduction');
     const description='我设计面向教育和公共服务的数据工具，关注信息可访问性与长期维护。';
     await textInput(page,'introduction').fill(Array(8).fill(description).join('\n'));
@@ -110,6 +111,7 @@ async function scenario(name,engine,launch={}){
       await textInput(current,field).fill(zh);
       await textInput(current,field,'en').fill(en);
       if(section==='projects')await textInput(current,'href').fill('javascript:noop()');
+      if(section==='awards')await textInput(current,'year').fill('2026');
     }
     const entry=page.locator('.dashboard-header-actions').getByRole('button',{name:labels.preview,exact:true});
     assert.equal(await page.getByRole('button',{name:labels.preview,exact:true}).count(),1);
@@ -229,6 +231,10 @@ async function scenario(name,engine,launch={}){
     assert.equal(await site.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(29, 39, 51)');
     assert.equal(await hero(overlay).evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
     assert.equal(await site.locator('.public-intro p').first().evaluate(node=>getComputedStyle(node).color),'rgb(210, 212, 214)');
+    assert.equal(await site.locator('.public-date b').first().evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-contact h2').evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-section h3').first().evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');
+    assert.equal(await site.locator('.public-graduation > span').first().evaluate(node=>getComputedStyle(node).color),'rgb(210, 212, 214)');
     assert.equal(await site.evaluate(node=>getComputedStyle(node.querySelector('.public-nav-home')).color),'rgb(255, 255, 255)');
     await accent.fill('#9de8cb');
     await accent.press('Enter');

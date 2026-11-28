@@ -339,12 +339,15 @@
 }
 .public-preview[data-full-site][data-preview-palette=custom] :is(
   .public-intro, .public-intro p, .public-portrait, .public-action-status, .public-contact-guide, .public-section p,
+  .public-graduation > span,
   .public-section .public-secondary, .public-section .public-course-detail, .public-date, .public-mobile-date,
   .public-section .public-methods, .public-bullets, .public-skill-grid p, .public-placeholder,
   .public-contact-links dt, .public-footer-meta, .public-contact-extension h3, .public-contact-extension p,
   .public-contact-extension div span:not([data-preview-ink]), .public-status
 ) { color: var(--preview-custom-muted); }
-.public-preview[data-full-site][data-preview-palette=custom] :is(.public-hero h1, .public-section .public-subtitle, .public-skill-grid h3) {
+.public-preview[data-full-site][data-preview-palette=custom] :is(
+  .public-hero h1, .public-date b, .public-contact, .public-contact h2, .public-section h3, .public-section .public-subtitle
+) {
   color: var(--preview-custom-ink);
 }
 .public-preview[data-full-site][data-preview-palette=custom] :is(
