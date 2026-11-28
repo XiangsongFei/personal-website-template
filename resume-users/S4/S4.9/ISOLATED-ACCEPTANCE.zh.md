@@ -40,3 +40,6 @@ S4.9 本机适配器已经组合 Unix-socket Owner RPC、单次领取、原生�
 
 
 闭态原生服务核验 `closed-native-services-r04` 在同一 PostgreSQL 17.12 上启动了 GoTrue 2.198.0、PostgREST 16.6、Storage 1.98.0。独立匹配 GoTrue 公布的 ES256 公钥与 Storage、PostgREST 的验证配置。PostgREST 使用权限为 `0600` 的 Unix socket，加载 `site_api` 的 21 个 RPC。PostgreSQL 连接日志确认专用 API 角色通过本地 socket 登录。SQL 01–07 已闭态安装，文件与文本门、公开读取和 Outbox 均关闭。启动辅助表无范围和事务记录，普通用户无法执行辅助命令。业务会话、对象、bucket、受保护请求和原生创建均为 0。退场后 API 临时角色已改回禁止登录，各服务和专用目录均已清理。正式运行仍未计次。[原生服务回执](../../../example-cv-users/.runtime/s4-9/closed-native-services-r04/receipt.json)
+
+
+`closed-grant-bootstrap` 已闭态验证临时配置的装载和恢复。独立数据库连接核对原有 M4/M7/M5 路径涉及的八个函数体摘要与目录权限。业务门的原物理约束保持关闭，资格范围、Grant、Permit、Session 均为 0。记录仅证明原生目录和退场合同。针对指定三个合成身份的资格编排、请求计数及构建版 Users Worker 的 HTTPS 请求已分别完成合成验证。仍需把浏览器预演与正式收发、独立对账及一体化清理接到同一执行入口。[闭态资格回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap/receipt.json)

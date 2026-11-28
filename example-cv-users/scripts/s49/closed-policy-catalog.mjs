@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {createHash,generateKeyPairSync,randomBytes} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {s49Issuer} from './grant-bootstrap.mjs';
 
 const archivedS36='/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
 const sha=input=>createHash('sha256').update(input).digest('hex');
@@ -35,9 +36,14 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   const dsn=role=>'postgresql://'+role+'@localhost/'+observerEnv.PGDATABASE+'?host='+encodeURIComponent(socket)+'&sslmode=disable';
   const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const key={...privateKey.export({format:'jwk'}),kid:'s49-policy-review',alg:'ES256',use:'sig',key_ops:['sign']};
+  const adminToken=()=>{
+    const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
+    const envelope=encode({alg:'ES256',kid:key.kid,typ:'JWT'})+'.'+encode({role:'service_role',exp:Math.floor(Date.now()/1000)+30});
+    return envelope+'.'+sign('sha256',Buffer.from(envelope),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
+  };
   const authEnv=()=>({
     PATH:'/usr/bin:/bin',GOTRUE_JWT_SECRET:jwtSecret,
-    GOTRUE_JWT_KEYS:JSON.stringify([key]),GOTRUE_JWT_ISSUER:'https://users.auth.example.invalid/auth/v1',
+    GOTRUE_JWT_KEYS:JSON.stringify([key]),GOTRUE_JWT_ISSUER:s49Issuer,
     GOTRUE_JWT_AUD:'authenticated',GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated',GOTRUE_JWT_ADMIN_ROLES:'service_role',
     GOTRUE_JWT_EXP:'1800',GOTRUE_SESSIONS_TIMEBOX:'30m',
     API_EXTERNAL_URL:'http://127.0.0.1:1',GOTRUE_SITE_URL:'https://localhost:1',GOTRUE_API_HOST:'127.0.0.1',
@@ -85,7 +91,7 @@ RESET ROLE;`);
   observerEnv.PGDATABASE='ecv_s49_r01';
   return {
     dsn,
-    auth:{binary,cwd:gotrue,env:authEnv(),publicKey:{...publicKey.export({format:'jwk'}),kid:key.kid}},
+    auth:{binary,cwd:gotrue,env:authEnv(),adminToken,publicKey:{...publicKey.export({format:'jwk'}),kid:key.kid}},
     installAndObserve(){
       for(const file of ['01-private-assets-closed','02-native-binding-review','03-native-storage-policy-review','04-owner-repository-review',
         '05-verifier-seal-review','06-owner-read-reference-review','07-grant-bootstrap-review']){

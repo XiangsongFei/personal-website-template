@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {request as unixRequest} from 'node:http';
+import {uuid} from '../../lib/business/protocol.mjs';
+import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
+
+const authPaths=new Map([
+  ['/.well-known/jwks.json',{method:'GET',label:'jwks'}],
+  ['/user',{method:'GET',label:'user'}],
+  ['/token?grant_type=password',{method:'POST',label:'password',category:'passwordLogins'}],
+  ['/logout?scope=local',{method:'POST',label:'logout'}],
+  ['/admin/users',{method:'POST',label:'fixture_account'}],
+]);
+const bootstrapRpc=new Set(['create_site','apply_business_grant']);
+const maximumRpcBytes=128*1024;
+
+export function createS49AuthWire({origin,adminToken,budget}){
+  assert.match(origin,/^http:\/\/127[.]0[.]0[.]1:\d+$/);
+  const fixedOrigin=new URL(s49Issuer).origin;
+  const publishableKey='sb_publishable_'+randomBytes(24).toString('hex');
+  const accounts=new Map();
+  const captures=new Map();
+  const reservedPasswords=new Set();
+  async function wire(path,{token,body}={}){
+    const rule=authPaths.get(path);
+    assert.ok(rule,'Unexpected GoTrue path');
+    budget.http('auth',rule.label,...(rule.category?[rule.category]:[]));
+    return fetch(origin+path,{method:rule.method,redirect:'error',signal:AbortSignal.timeout(5000),cache:'no-store',
+      headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{})},
+      ...(body?{body:JSON.stringify(body)}:{})});
+  }
+  async function password(body){
+    const account=accounts.get(body?.email);
+    assert.ok(account&&account.password===body.password,'Only these disposable accounts may log in');
+    assert.ok(!reservedPasswords.has(body.email),'The same fixture password attempt was already sent');
+    reservedPasswords.add(body.email);
+    const response=await wire('/token?grant_type=password',{body});
+    if(response.ok){
+      const reply=await response.clone().json();
+      assert.equal(reply.user.id,account.uid);
+      assert.match(reply.access_token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
+      captures.set(account.email,reply.access_token);
+    }
+    return response;
+  }
+  return {
+    publishableKey,
+    async createAccounts(){
+      assert.equal(accounts.size,0);
+      for(const slot of ['alice','bob','worker']){
+        const email=s49Project+'-'+slot+'@example.invalid';
+        const password='S49-'+randomBytes(24).toString('base64url');
+        const response=await wire('/admin/users',{token:adminToken(),body:{email,password,email_confirm:true}});
+        assert.equal(response.status,200);
+        const user=await response.json();
+        assert.ok(uuid(user.id)&&user.email===email&&!user.is_anonymous);
+        accounts.set(email,{slot,uid:user.id,email,password});
+      }
+      return Object.fromEntries([...accounts.values()].map(record=>[record.slot,record]));
+    },
+    async workerLogin(record){
+      assert.equal(record.slot,'worker');
+      const response=await password({email:record.email,password:record.password});
+      assert.equal(response.status,200);
+      await response.body?.cancel();
+      return captures.get(record.email);
+    },
+    ownerToken(email){return captures.get(email);},
+    async readUser(token){
+      const response=await wire('/user',{token});
+      assert.equal(response.status,200,'Native GoTrue /user');
+      return response.json();
+    },
+    async fromWorker(request){
+      const url=new URL(request.url);
+      const path=url.pathname.slice('/auth/v1'.length)+url.search;
+      assert.ok(url.origin===fixedOrigin&&url.pathname.startsWith('/auth/v1/')&&request.headers.get('apikey')===publishableKey);
+      const rule=authPaths.get(path);
+      assert.ok(rule&&rule.label!=='fixture_account'&&request.method===rule.method);
+      if(rule.label==='password')return password(await request.json());
+      const token=request.headers.get('authorization')?.match(/^Bearer ([\w.-]+)$/)?.[1];
+      return wire(path,{token});
+    },
+    clear(){
+      accounts.clear();
+      captures.clear();
+      reservedPasswords.clear();
+    },
+  };
+}
+
+export function createS49BootstrapRpc({socketPath,budget,observed}){
+  return async function rpc(name,token,args){
+    assert.ok(bootstrapRpc.has(name),'Unexpected setup RPC');
+    assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
+    budget.http('postgrest',name);
+    const body=JSON.stringify(args);
+    return new Promise((resolve,reject)=>{
+      const connection=unixRequest({socketPath,path:'/rpc/'+name,method:'POST',agent:false,signal:AbortSignal.timeout(5000),
+        headers:{authorization:'Bearer '+token,'content-profile':'site_api',accept:'application/json',
+          'content-type':'application/json','content-length':Buffer.byteLength(body),'cache-control':'no-store'}},
+      async response=>{
+        try{
+          const parts=[];
+          let size=0;
+          for await(const part of response){
+            size+=part.length;
+            if(size>maximumRpcBytes)throw Error('S49_BOOTSTRAP_RESPONSE_TOO_LARGE');
+            parts.push(part);
+          }
+          assert.ok(response.complete);
+          const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(parts)));
+          const code=typeof value.code==='string'&&/^(?:PGRST[0-9]+|[A-Z0-9]{5})$/.test(value.code)?value.code:undefined;
+          observed({rpc:name,status:response.statusCode,code});
+          resolve({status:response.statusCode,value});
+        }catch(error){reject(error);}
+      });
+      connection.once('error',reject);
+      connection.end(body);
+    });
+  };
+}

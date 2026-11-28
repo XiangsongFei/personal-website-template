@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+
+export const s49Budget=Object.freeze({
+  businessMinutes:20,
+  totalProtectedHttp:240, closeAndOriginalKeyReserve:40,
+  operationEntrances:14, storageCreates:6, storageOwnerReadsAndVerifierReads:32,
+  originalKeyReads:12, independentSqlObservations:28, passwordLogins:4,
+  shortGrants:4, workerPermits:6, generations:1, cloudCostUsd:0,
+});
+
+const limits=Object.fromEntries(Object.entries(s49Budget).filter(([key])=>
+  !['businessMinutes','closeAndOriginalKeyReserve','cloudCostUsd'].includes(key)));
+const reserve={totalProtectedHttp:40,originalKeyReads:4,independentSqlObservations:6};
+const phases=['setup','business','reconcile','close'];
+
+export function createS49Budget({now=Date.now}={}){
+  const used=Object.fromEntries(Object.keys(limits).map(key=>[key,0]));
+  const routes={};
+  let phase='setup';
+  let deadline;
+  function takeBatch(categories){
+    const changes=new Map();
+    for(const key of categories){
+      if(!Object.hasOwn(limits,key))throw Error('S49_UNCLASSIFIED_BUDGET '+key);
+      changes.set(key,(changes.get(key)??0)+1);
+    }
+    if(phase==='business'&&now()>=deadline)throw Error('S49_BUSINESS_WINDOW_ENDED');
+    for(const [name,amount] of changes){
+      if((phase==='reconcile'||phase==='close')&&!Object.hasOwn(reserve,name))
+        throw Error('S49_PROTECTED_OPERATION_FROZEN '+name);
+      const maximum=limits[name]-(['setup','business'].includes(phase)?reserve[name]??0:0);
+      if(used[name]+amount>maximum)throw Error('S49_BUDGET_EXHAUSTED '+name);
+    }
+    for(const [name,amount] of changes)used[name]+=amount;
+  }
+  return {
+    take:(...categories)=>takeBatch(categories),
+    http(layer,route,...categories){
+      assert.match(layer,/^(worker|auth|postgrest|storage)$/);
+      assert.match(route,/^[a-z0-9_-]{1,55}$/);
+      takeBatch(['totalProtectedHttp',...categories]);
+      const label=layer+'/'+route;
+      routes[label]=(routes[label]??0)+1;
+    },
+    open(wallDeadline){
+      assert.equal(phase,'setup');
+      assert.ok(Number.isSafeInteger(wallDeadline)&&now()<wallDeadline&&wallDeadline<=now()+20*60_000);
+      deadline=wallDeadline;
+      phase='business';
+    },
+    reconcile(){
+      assert.ok(phase==='setup'||phase==='business');
+      phase='reconcile';
+    },
+    close(){
+      assert.ok(phases.includes(phase));
+      phase='close';
+    },
+    snapshot:()=>({phase,used:{...used},routes:{...routes},limits:s49Budget}),
+  };
+}

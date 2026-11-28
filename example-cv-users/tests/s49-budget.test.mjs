@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createS49Budget} from '../scripts/s49/budget.mjs';
+
+test('tracks each protected transport and releases only read and close reserve after the window',()=>{
+  let ms=1_800_000_000_000;
+  const budget=createS49Budget({now:()=>ms});
+  budget.http('auth','password','passwordLogins');
+  budget.open(ms+20*60_000);
+  budget.http('worker','file_upload','operationEntrances');
+  budget.http('postgrest','prepare','workerPermits');
+  budget.http('storage','create','storageCreates');
+  for(let i=0;i<196;i++)budget.http('auth','user');
+  assert.throws(()=>budget.http('auth','user'),/S49_BUDGET_EXHAUSTED totalProtectedHttp/);
+  ms+=20*60_000;
+  assert.throws(()=>budget.http('postgrest','original_key','originalKeyReads'),/S49_BUSINESS_WINDOW_ENDED/);
+  budget.reconcile();
+  assert.throws(()=>budget.http('storage','create','storageCreates'),/S49_PROTECTED_OPERATION_FROZEN storageCreates/);
+  budget.http('postgrest','original_key','originalKeyReads');
+  budget.close();
+  budget.take('independentSqlObservations');
+  assert.equal(budget.snapshot().used.totalProtectedHttp,201);
+  assert.equal(budget.snapshot().used.storageCreates,1);
+  assert.equal(budget.snapshot().used.originalKeyReads,1);
+});
+
+test('a rejected sub-budget admission leaves the aggregate counters unchanged',()=>{
+  const budget=createS49Budget();
+  for(let i=0;i<6;i++)budget.http('storage','create','storageCreates');
+  const before=budget.snapshot();
+  assert.throws(()=>budget.http('storage','create','storageCreates'),/S49_BUDGET_EXHAUSTED storageCreates/);
+  assert.deepEqual(budget.snapshot(),before);
+  assert.throws(()=>budget.http('worker','host/route'),/match/);
+});

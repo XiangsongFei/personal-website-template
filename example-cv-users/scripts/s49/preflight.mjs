@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {existsSync,readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {s49Budget as budget} from './budget.mjs';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
 const archivalText = '/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
@@ -21,13 +22,6 @@ for(const name of reviewedCandidates){
 sql.splice(7,0,{path:'archived s36-text-only/01-text-publication.sql',sha256:hash(archivalText)});
 
 const git = (...args) => execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
-const budget = {
-  businessMinutes:20,
-  totalProtectedHttp:240, closeAndOriginalKeyReserve:40,
-  operationEntrances:14, storageCreates:6, storageOwnerReadsAndVerifierReads:32,
-  originalKeyReads:12, independentSqlObservations:28, passwordLogins:4,
-  shortGrants:4, workerPermits:6, generations:1, cloudCostUsd:0,
-};
 const componentPath=resolve(root,'.runtime/s4-9/closed-storage-component/receipt.json');
 const component=existsSync(componentPath)?JSON.parse(readFileSync(componentPath,'utf8')):undefined;
 const componentVerified=component?.result==='STORAGE_COMPONENT_CLOSED_PASS'&&component.health===200&&
@@ -58,6 +52,13 @@ const matchedClosedServices=closedServices?.result==='NATIVE_STACK_CLOSED_PASS'&
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap/receipt.json');
+const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
+const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&bootstrap.bootstrap?.stage==='restored'&&
+  bootstrap.protectedHttp===0&&bootstrap.objectCreates===0&&bootstrap.businessGateOpened===false&&
+  bootstrap.closedNativeServices?.temporaryLoginClosed&&bootstrap.databaseStopped&&bootstrap.storageExited&&bootstrap.temporaryRootRemoved&&
+  sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
+    bootstrap.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
 const missing = [
   'Exact formal run target and Storage launch binding',
   'Restricted setup credentials and worker transport for the exact formal launch',
@@ -76,6 +77,9 @@ const state = {
   gate:'BLOCKED_UNBOUND',
   missing,
   formalRunsStarted:0,
+  closedGrantBootstrap:matchedBootstrap?{
+    status:bootstrap.result,receiptSha256:hash(bootstrapPath),originalBodiesSha256:bootstrap.bootstrap.originalBodiesSha256,
+  }:null,
   closedNativeStack:matchedClosedServices?{
     status:closedServices.result,receiptSha256:hash(closedServicesPath),
     authVersion:closedServices.auth.version,restVersion:closedServices.postgrest.version,

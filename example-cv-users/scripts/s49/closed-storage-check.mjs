@@ -8,6 +8,7 @@ import {existsSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readdir
 import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createS49NativeServices,freeLocalPort,localSocketClosed,stopS49Child} from './native-services.mjs';
+import {prepareGrantBootstrap,s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {prepareClosedPolicyCatalog} from './closed-policy-catalog.mjs';
 
 const runtime = realpathSync('.runtime/s4-9');
@@ -23,19 +24,20 @@ const migrations=readdirSync(migrationDirectory).filter(name=>name.endsWith('.sq
   .map(name=>({name,sha256:sha(join(migrationDirectory,name))}));
 assert.ok(migrations.length>0);
 const mode=process.argv[2];
-assert.ok(mode===undefined||mode==='--policy-review'||mode==='--services-review');
+assert.ok(mode===undefined||mode==='--policy-review'||mode==='--services-review'||mode==='--bootstrap-review');
 const review=mode!==undefined;
-const stack=mode==='--services-review';
+const bootstrapReview=mode==='--bootstrap-review';
+const stack=mode==='--services-review'||bootstrapReview;
 const diagnostic=process.argv[3];
 assert.ok(diagnostic===undefined||(review&&/^r0[2-9]$/.test(diagnostic)));
-const output = join(runtime,stack?'closed-native-services'+(diagnostic?'-'+diagnostic:''):review?'closed-storage-policies'+(diagnostic?'-'+diagnostic:''):'closed-storage-component');
+const output = join(runtime,bootstrapReview?'closed-grant-bootstrap'+(diagnostic?'-'+diagnostic:''):stack?'closed-native-services'+(diagnostic?'-'+diagnostic:''):review?'closed-storage-policies'+(diagnostic?'-'+diagnostic:''):'closed-storage-component');
 mkdirSync(output,{mode:0o700});
 const root = mkdtempSync('/private/tmp/ecv-s49-storage-');
 const socket = join(root,'socket');
 const db = join(root,'pg');
 mkdirSync(socket,{mode:0o700});
 const evidence={
-  mode:stack?'closed-services-review':review?'closed-policy-review':'closed-component-check', upstream:'91f67257be5624d80e91bb133e6a786f4ceca903',
+  mode:bootstrapReview?'closed-bootstrap-review':stack?'closed-services-review':review?'closed-policy-review':'closed-component-check', upstream:'91f67257be5624d80e91bb133e6a786f4ceca903',
   storageRelease:'v1.98.0', node:execFileSync(binary,['--version'],{encoding:'utf8'}).trim(),
   postgres:execFileSync(join(pg,'postgres'),['--version'],{encoding:'utf8'}).trim(),
   storageEntrySha256:sha(entry), migrations, protectedHttp:0, objectCreates:0, businessGateOpened:false,
@@ -113,7 +115,28 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   assert.deepEqual([evidence.db.objects,evidence.db.buckets,evidence.db.loginBypassesRls,evidence.db.authenticatorCreated],[0,0,false,review]);
   if(policyCatalog)evidence.storagePolicyCatalog=policyCatalog.installAndObserve();
   if(native)await native.startPostgrest(jwks);
-  evidence.result=stack?'NATIVE_STACK_CLOSED_PASS':review?'STORAGE_POLICY_CLOSED_PASS':'STORAGE_COMPONENT_CLOSED_PASS';
+  if(bootstrapReview){
+    evidence.bootstrap={stage:'catalog'};
+    const bridge=prepareGrantBootstrap(sql);
+    evidence.bootstrap.originalBodiesSha256=bridge.originalBodiesSha256;
+    evidence.bootstrap.stage='install';
+    sql(bridge.install);
+    assert.equal(sql(`SELECT project_ref='${s49Project}' AND auth_issuer='${s49Issuer}' AND NOT enabled
+      AND NOT proof_verifier_ready FROM site_private.business_runtime;`),'t');
+    evidence.bootstrap.stage='restore';
+    sql(bridge.closeOperations);
+    sql(bridge.restoreIdentity);
+    const after=prepareGrantBootstrap(sql);
+    assert.equal(bridge.originalBodiesSha256,after.originalBodiesSha256);
+    assert.equal(sql(`SELECT (SELECT count(*) FROM s49_bootstrap.scopes)=0
+      AND (SELECT count(*) FROM s49_bootstrap.contexts)=0
+      AND (SELECT count(*) FROM site_private.business_session_grants)=0
+      AND (SELECT count(*) FROM auth.sessions)=0
+      AND (SELECT count(*) FROM site_private.s49_native_permits)=0
+      AND NOT has_schema_privilege('authenticated','s49_bootstrap','USAGE');`),'t');
+    evidence.bootstrap.stage='restored';
+  }
+  evidence.result=bootstrapReview?'NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS':stack?'NATIVE_STACK_CLOSED_PASS':review?'STORAGE_POLICY_CLOSED_PASS':'STORAGE_COMPONENT_CLOSED_PASS';
 }catch(error){
   evidence.result='STORAGE_COMPONENT_CLOSED_STOP';
   evidence.error=error.code??error.message.split('\n')[0];
