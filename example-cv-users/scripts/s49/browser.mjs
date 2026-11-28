@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
+
+export async function openS49Browser({kind,origin,evidence,safariDriver=process.env.S47_SAFARI_DRIVER}){
+  assert.ok(kind==='chrome'||kind==='safari');
+  assert.match(origin,/^https:\/\/localhost:\d+$/);
+  let close=()=>{};
+  try{
+    let native;
+    if(kind==='chrome'){
+      const {chromium}=await import(pathToFileURL(process.env.S47_PLAYWRIGHT_MODULE).href);
+      const browser=await chromium.launch({channel:'chrome'});
+      close=()=>browser.close();
+      const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1440,height:940},serviceWorkers:'block'});
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        return url.origin===origin?route.continue():route.abort('blockedbyclient');
+      });
+      const page=await context.newPage();
+      page.setDefaultTimeout(8500);
+      native={
+        navigate:target=>page.goto(origin+target), execute:(script,args)=>page.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
+        shot:path=>page.screenshot({path,animations:'disabled'}),
+        info:browser.version(),
+        cookies:()=>context.cookies(origin),
+        setCookies:cookies=>context.addCookies(cookies),
+        async privateDownload(section){
+          const identity=page.locator('section.private-assets-slot').filter({has:page.getByRole('heading',{name:section,exact:true})});
+          const [download]=await Promise.all([page.waitForEvent('download',{timeout:10000}),
+            identity.getByRole('button',{name:'私有下载',exact:true}).click()]);
+          const bytes=await download.createReadStream();
+          const chunks=[];
+          for await(const part of bytes)chunks.push(part);
+          return {name:download.suggestedFilename(),bytes:Buffer.concat(chunks)};
+        },
+      };
+    }else{
+      const driver=safariDriver;
+      assert.match(driver,/^http:\/\/127\.0\.0\.1:\d+$/);
+      async function wire(path,method,body){
+        const action=path.split('/').at(-1);
+        const response=await fetch(driver+'/session'+path,{method,redirect:'error',signal:AbortSignal.timeout(15000),
+          ...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})})
+          .catch(error=>{throw Error('NATIVE_SAFARI_TRANSPORT '+method+' '+action,{cause:error});});
+        assert.ok(response.ok,'NATIVE_SAFARI_HTTP_'+response.status+' '+(response.ok?'':await response.text()));
+        return (await response.json()).value;
+      }
+      const {sessionId,capabilities}=await wire('','POST',{capabilities:{alwaysMatch:{browserName:'safari',acceptInsecureCerts:true}}});
+      const session='/'+sessionId;
+      close=()=>wire(session,'DELETE');
+      await wire(session+'/window/rect','POST',{width:1440,height:940,x:0,y:0});
+      native={
+        navigate:path=>wire(session+'/url','POST',{url:origin+path}),
+        execute:(script,args)=>wire(session+'/execute/sync','POST',{script,args}),
+        shot:async path=>{
+          const root=await wire(session+'/element','POST',{using:'css selector',value:'body'});
+          const key=root['element-6066-11e4-a52e-4f735466cecf'];
+          const capture=await wire(session+'/element/'+key+'/screenshot','GET');
+          writeFileSync(path,Buffer.from(capture,'base64'),{mode:0o600});
+        },
+        info:capabilities.browserName+' '+capabilities.browserVersion,
+        cookies:()=>wire(session+'/cookie','GET'),
+        async setCookies(cookies){
+          await wire(session+'/url','POST',{url:origin+'/login'});
+          for(const {name,value,path,secure,httpOnly,sameSite} of cookies)
+            await wire(session+'/cookie','POST',{cookie:{name,value,path,secure,httpOnly,sameSite}});
+        },
+      };
+    }
+    const exec=(script,...args)=>native.execute(script,args);
+    const ready=async(script,...args)=>{
+      for(let i=0;i<100;i++){
+        try{
+          if(await exec(script,...args))return;
+        }catch(error){
+          if(!/Execution context was destroyed|document was unloaded/i.test(error.message))throw error;
+        }
+        await wait(100);
+      }
+      throw Error('BROWSER_EXPECTATION_FAILED '+script);
+    };
+    const click=selector=>exec('document.querySelector(arguments[0]).click()',selector);
+    const fill=(selector,value)=>exec(`
+      const input=document.querySelector(arguments[0]);
+      if(!input)throw Error('BROWSER_FIELD_MISSING '+arguments[0]);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),'value').set.call(input,arguments[1]);
+      input.dispatchEvent(new Event('input',{bubbles:true}));`,selector,value);
+    const screenshot=name=>evidence?native.shot(join(evidence,kind+'-'+name+'.png')):undefined;
+    async function login({email,password}){
+      await native.navigate('/login');
+      await ready('return !!document.querySelector(".account-form button[type=submit]")');
+      await exec(`
+        for (const [name,value] of [['email',arguments[0]],['password',arguments[1]]]) {
+          const input=document.querySelector('[name='+name+']');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+        }`,email,password);
+      await click('.account-form button[type=submit]');
+      await ready('return location.pathname==="/dashboard"');
+    }
+    async function attach(label,bytes,name,mime){
+      await ready('return [...document.querySelectorAll("input[type=file]")].some(e=>e.getAttribute("aria-label")===arguments[0]&&!e.disabled)',label);
+      await exec(`
+        const [label,encoded,name,mime]=arguments;
+        const field=[...document.querySelectorAll('input[type=file]')].find(e=>e.getAttribute('aria-label')===label);
+        const data=new DataTransfer();
+        data.items.add(new File([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],name,{type:mime}));
+        field.files=data.files;
+        field.dispatchEvent(new Event('change',{bubbles:true}));`,label,Buffer.from(bytes).toString('base64'),name,mime);
+    }
+    async function selectFile(name){
+      await ready('return [...document.querySelectorAll(".private-assets-slot select")].some(e=>!e.disabled&&[...e.options].some(o=>o.text===arguments[0]))',name);
+      await exec(`
+        const name=arguments[0], select=[...document.querySelectorAll('.private-assets-slot select')].find(e=>[...e.options].some(o=>o.text===name));
+        select.value=[...select.options].find(o=>o.text===name).value;
+        select.dispatchEvent(new Event('change',{bubbles:true}));`,name);
+    }
+    return {native,exec,ready,click,fill,screenshot,login,attach,selectFile,close};
+  }catch(error){
+    await close();
+    throw error;
+  }
+}

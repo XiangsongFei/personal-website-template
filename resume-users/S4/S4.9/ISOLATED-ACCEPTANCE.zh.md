@@ -43,3 +43,6 @@ S4.9 本机适配器已经组合 Unix-socket Owner RPC、单次领取、原生�
 
 
 `closed-grant-bootstrap` 已闭态验证临时配置的装载和恢复。独立数据库连接核对原有 M4/M7/M5 路径涉及的八个函数体摘要与目录权限。业务门的原物理约束保持关闭，资格范围、Grant、Permit、Session 均为 0。记录仅证明原生目录和退场合同。针对指定三个合成身份的资格编排、请求计数及构建版 Users Worker 的 HTTPS 请求已分别完成合成验证。仍需把浏览器预演与正式收发、独立对账及一体化清理接到同一执行入口。[闭态资格回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap/receipt.json)
+
+
+`closed-grant-bootstrap-r02` 核验了同一启动与关停入口上的专用私有 bucket、对象版本和 MIME 配置。受保护 HTTP 和对象创建为 0。独立连接在服务关闭后确认会话、刷新令牌、临时连接、执行授权和资格范围归零，专用目录已删除。首个 PNG 阶段现在接入了真实路径的凭据、三个授权请求原键、创建前 pending 拒绝、版本和回执的独立读回，以及按原键处理不确定结果。Chrome 和原生 Safari 用同一浏览器操作入口重跑了合成文件流程。正式业务仍需完成整套用例连同预算的合成预演，并核对实际绑定后才可启动。[闭态资源与退场回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r02/receipt.json)

@@ -56,6 +56,7 @@ export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGenera
       const signing={project:s49Project,id:generation,notBefore:opensAt-5,signUntil:activationDeadline,
         verifyUntil:verifyingDeadline,revoked:false,macKey};
       await admitGeneration();
+      const sessionPairs=subjects.map(x=>'('+id(x.uid)+'::uuid,'+id(x.session_id)+'::uuid)').join(',');
       const result=sql(`BEGIN;
         SELECT pg_advisory_xact_lock(3303,5);
         DO $scope$ BEGIN
@@ -63,12 +64,15 @@ export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGenera
             OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready
               AND project_ref='${s49Project}' AND auth_issuer='${s49Issuer}')
             OR (SELECT count(*) FROM auth.users)<>3 OR (SELECT count(*) FROM auth.sessions)<>3
-            OR (SELECT count(*) FROM auth.sessions WHERE (user_id,id) IN (${subjects.map(x=>
-                '('+id(x.uid)+','+id(x.session_id)+')').join(',')}) AND not_after>${time(grantDeadline)})<>3
+            OR (SELECT count(*) FROM auth.sessions WHERE (user_id,id) IN (${sessionPairs})
+              AND created_at+interval '30 minutes'>${time(grantDeadline)}
+              AND (not_after IS NULL OR not_after>${time(grantDeadline)}))<>3
             OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='${registrar}' AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
               AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT rolinherit)
           THEN RAISE EXCEPTION 'S49_NATIVE_QUALIFICATION_SCOPE'; END IF;
         END $scope$;
+        UPDATE auth.sessions SET not_after=least(coalesce(not_after,created_at+interval '30 minutes'),created_at+interval '30 minutes')
+          WHERE (user_id,id) IN (${sessionPairs});
         INSERT INTO site_private.proof_generations(key_id,not_before,sign_until,verify_until)
           VALUES('${generation}',${time(signing.notBefore)},${time(signing.signUntil)},${time(signing.verifyUntil)});
         INSERT INTO site_private.user_security_state(auth_user_id,business_enabled,security_hold,hold_reason)

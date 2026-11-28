@@ -52,9 +52,12 @@ const matchedClosedServices=closedServices?.result==='NATIVE_STACK_CLOSED_PASS'&
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap/receipt.json');
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r02/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
 const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&bootstrap.bootstrap?.stage==='restored'&&
+  bootstrap.bucketFixture?.private===true&&bootstrap.bucketFixture?.versioning==='ENABLED'&&
+  bootstrap.bucketFixture?.objects===0&&bootstrap.revoked?.closed===true&&bootstrap.revoked?.activeConnections===0&&
+  bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.cleanupPassed===true&&
   bootstrap.protectedHttp===0&&bootstrap.objectCreates===0&&bootstrap.businessGateOpened===false&&
   bootstrap.closedNativeServices?.temporaryLoginClosed&&bootstrap.databaseStopped&&bootstrap.storageExited&&bootstrap.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
@@ -76,7 +79,7 @@ const state = {
   budget,
   gate:'BLOCKED_UNBOUND',
   missing,
-  formalRunsStarted:0,
+  formalRunsStarted:Number(existsSync(resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r01'))),
   closedGrantBootstrap:matchedBootstrap?{
     status:bootstrap.result,receiptSha256:hash(bootstrapPath),originalBodiesSha256:bootstrap.bootstrap.originalBodiesSha256,
   }:null,

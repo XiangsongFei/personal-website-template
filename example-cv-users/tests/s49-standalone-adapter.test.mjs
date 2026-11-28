@@ -25,7 +25,7 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
   const socketPath=join(root,'rpc.sock'), postgresLog=join(root,'postgres.json'), storageLog=join(root,'storage.json');
   const owner=ownerSite(), bob=ownerSite(), worker=ownerSite();
   const ownerToken='synthetic.owner.token', bobToken='synthetic.bob.token', workerToken='synthetic.worker.token';
-  const traces=new Map(), calls=[];
+  const traces=new Map(), calls=[], preflight=[];
   let staged, committed, ready, receipt, creates=0, reads=0;
   const objectKey=()=>[owner.siteId,staged.id,staged.objectVersion+'.png'].join('/');
   const lease=(trace,operation,actor)=>{
@@ -109,6 +109,16 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
     worker:{uid:worker.uid,sid:worker.sid,withCredential:fn=>fn(workerToken)},
     admitPostgrestRequest:name=>calls.push(name),
     sendStorageRequest:(url,options)=>fetch(url,options),
+    beforeNativeCreate({actor,asset,lease:claimed}){
+      assert.equal(creates,0);
+      assert.deepEqual(actor,owner);
+      assert.equal(asset.requestId,staged.requestId);
+      assert.equal(asset.sha256,staged.sha256);
+      assert.equal(claimed.objectKey,objectKey());
+      assert.equal(claimed.uid,worker.uid);
+      assert.equal(claimed.withCredential,undefined);
+      preflight.push(claimed.traceId);
+    },
     readOnlyQuery(sql,args){
       assert.match(sql,/pg_xact_status/);
       assert.deepEqual(args,[bucket,objectKey(),[committed.committedXid]]);
@@ -150,4 +160,5 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
   assert.equal(creates,1);
   assert.equal(reads,2);
   assert.equal(calls.filter(name=>name==='s49_claim_upload').length,1);
+  assert.equal(preflight.length,1);
 });

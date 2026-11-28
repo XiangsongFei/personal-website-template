@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync} from 'node:fs';
 import {createConnection,createServer} from 'node:net';
-import {join} from 'node:path';
-import {setTimeout as wait} from 'node:timers/promises';
-import {pathToFileURL} from 'node:url';
 import {introductionRuntime} from '../fixtures/introduction-rpc.mjs';
 import {fixturePdf,fixturePng,privateAssetsFixture} from '../fixtures/private-assets.mjs';
 import {TEST_PASSWORD} from '../auth-fixture.mjs';
+import {openS49Browser} from '../../scripts/s49/browser.mjs';
 
 const kind=process.argv[2];
 assert.ok(kind==='chrome'||kind==='safari');
@@ -25,92 +23,10 @@ let close=()=>{};
 let result;
 await fixture.mf.ready;
 try {
-  let native;
-  if(kind==='chrome'){
-    const {chromium}=await import(pathToFileURL(process.env.S47_PLAYWRIGHT_MODULE).href);
-    const browser=await chromium.launch({channel:'chrome'});
-    close=()=>browser.close();
-    const page=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:1440,height:940}});
-    native={
-      navigate:target=>page.goto(origin+target), execute:(script,args)=>page.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
-      shot:path=>page.screenshot({path,animations:'disabled'}),
-      info:browser.version(),
-    };
-  }else{
-    const driver=process.env.S47_SAFARI_DRIVER;
-    assert.match(driver,/^http:\/\/127\.0\.0\.1:\d+$/);
-    async function wire(path,method,body){
-      const action=path.split('/').at(-1);
-      const response=await fetch(driver+'/session'+path,{method,redirect:'error',signal:AbortSignal.timeout(15000),
-        ...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})})
-        .catch(error=>{throw Error('NATIVE_SAFARI_TRANSPORT '+method+' '+action,{cause:error});});
-      assert.ok(response.ok,'NATIVE_SAFARI_HTTP_'+response.status+' '+(response.ok?'':await response.text()));
-      return (await response.json()).value;
-    }
-    const {sessionId,capabilities}=await wire('','POST',{capabilities:{alwaysMatch:{browserName:'safari',acceptInsecureCerts:true}}});
-    const session='/'+sessionId;
-    close=()=>wire(session,'DELETE');
-    await wire(session+'/window/rect','POST',{width:1440,height:940,x:0,y:0});
-    native={
-      navigate:path=>wire(session+'/url','POST',{url:origin+path}),
-      execute:(script,args)=>wire(session+'/execute/sync','POST',{script,args}),
-      shot:async path=>{
-        const root=await wire(session+'/element','POST',{using:'css selector',value:'body'});
-        const key=root['element-6066-11e4-a52e-4f735466cecf'];
-        const capture=await wire(session+'/element/'+key+'/screenshot','GET');
-        writeFileSync(path,Buffer.from(capture,'base64'),{mode:0o600});
-      },
-      info:capabilities.browserName+' '+capabilities.browserVersion,
-    };
-  }
-  const exec=(script,...args)=>native.execute(script,args);
-  const ready=async(script,...args)=>{
-    for(let i=0;i<100;i++){
-      try{
-        if(await exec(script,...args))return;
-      }catch(error){
-        if(!/Execution context was destroyed|document was unloaded/i.test(error.message))throw error;
-      }
-      await wait(100);
-    }
-    throw Error('BROWSER_EXPECTATION_FAILED '+script);
-  };
-  const click=selector=>exec('document.querySelector(arguments[0]).click()',selector);
-  const fill=(selector,value)=>exec(`
-    const input=document.querySelector(arguments[0]);
-    if(!input)throw Error('BROWSER_FIELD_MISSING '+arguments[0]);
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),'value').set.call(input,arguments[1]);
-    input.dispatchEvent(new Event('input',{bubbles:true}));`,selector,value);
-  const screenshot=name=>evidence?native.shot(join(evidence,kind+'-'+name+'.png')):undefined;
-  async function login(name){
-    await native.navigate('/login');
-    await ready('return !!document.querySelector(".account-form button[type=submit]")');
-    await exec(`
-      for (const [name,value] of [['email',arguments[0]],['password',arguments[1]]]) {
-        const input=document.querySelector('[name='+name+']');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
-        input.dispatchEvent(new Event('input',{bubbles:true}));
-      }`,'user-'+name+'@example.invalid',TEST_PASSWORD);
-    await click('.account-form button[type=submit]');
-    await ready('return location.pathname==="/dashboard"');
-  }
-  async function attach(label,bytes,name,mime){
-    await ready('return [...document.querySelectorAll("input[type=file]")].some(e=>e.getAttribute("aria-label")===arguments[0]&&!e.disabled)',label);
-    await exec(`
-      const [label,encoded,name,mime]=arguments;
-      const field=[...document.querySelectorAll('input[type=file]')].find(e=>e.getAttribute('aria-label')===label);
-      const data=new DataTransfer();
-      data.items.add(new File([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],name,{type:mime}));
-      field.files=data.files;
-      field.dispatchEvent(new Event('change',{bubbles:true}));`,label,Buffer.from(bytes).toString('base64'),name,mime);
-  }
-  async function selectFile(name){
-    await ready('return [...document.querySelectorAll(".private-assets-slot select")].some(e=>!e.disabled&&[...e.options].some(o=>o.text===arguments[0]))',name);
-    await exec(`
-      const name=arguments[0], select=[...document.querySelectorAll('.private-assets-slot select')].find(e=>[...e.options].some(o=>o.text===name));
-      select.value=[...select.options].find(o=>o.text===name).value;
-      select.dispatchEvent(new Event('change',{bubbles:true}));`,name);
-  }
+  const {native,exec,ready,click,fill,screenshot,login:signIn,attach,selectFile,close:closeBrowser}
+    =await openS49Browser({kind,origin,evidence});
+  close=closeBrowser;
+  const login=name=>signIn({email:'user-'+name+'@example.invalid',password:TEST_PASSWORD});
   const portrait='林见山 · 头像.png';
   await login('a');
   await native.navigate('/dashboard/files');
@@ -125,16 +41,22 @@ try {
   await selectFile('Resume.pdf');
   await ready('return [...document.querySelectorAll(".private-assets-list li")].filter(e=>e.textContent.includes("已被当前草稿引用")).length===3');
   await screenshot('files');
-  await exec(`
-    const original=HTMLAnchorElement.prototype.click;
-    HTMLAnchorElement.prototype.click=function(){
-      if(this.href.startsWith('blob:')){
-        window.s49Downloaded=this.download;
-        HTMLAnchorElement.prototype.click=original;
-      }else original.call(this);
-    };
-    [...document.querySelectorAll('.private-assets-slot button')].find(e=>e.textContent==='私有下载').click();`);
-  await ready('return window.s49Downloaded==="中文简历.pdf"');
+  if(kind==='chrome'){
+    const download=await native.privateDownload('中文简历 PDF');
+    assert.equal(download.name,'中文简历.pdf');
+    assert.deepEqual(download.bytes,Buffer.from(pdf));
+  }else{
+    await exec(`
+      const original=HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click=function(){
+        if(this.href.startsWith('blob:')){
+          window.s49Downloaded=this.download;
+          HTMLAnchorElement.prototype.click=original;
+        }else original.call(this);
+      };
+      [...document.querySelectorAll('.private-assets-slot button')].find(e=>e.textContent==='私有下载').click();`);
+    await ready('return window.s49Downloaded==="中文简历.pdf"');
+  }
   await native.navigate('/dashboard/editor#profile');
   await ready('return !!document.querySelector(".editor-preview img.private-asset-image")');
   await click('.dashboard-header .dashboard-preview-button');
