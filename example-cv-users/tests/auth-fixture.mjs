@@ -9,7 +9,7 @@ export const TEST_PASSWORD='SYNTHETIC_REAL_ADAPTER_PASSWORD';
 export const TEST_KEY='sb_publishable_SYNTHETIC_REAL_CONTRACT_ONLY';
 export const TEST_ORIGIN='http://localhost:8795';
 export const TEST_OTP='012345';
-export async function realAuthority({now=()=>Date.now(),url=USERS_URL,issuer=url+'/auth/v1',padding=0,algorithm='ES256',otpExpired=false,signupSession=false,verifyUnconfirmed=false,requireCurrentPassword=true,recoveryEmailOtp=true,otpSessionMethod='otp',currentPasswordError='current_password_mismatch'}={}) {
+export async function realAuthority({now=()=>Date.now(),sessionLifetime=Infinity,url=USERS_URL,issuer=url+'/auth/v1',padding=0,algorithm='ES256',otpExpired=false,signupSession=false,verifyUnconfirmed=false,requireCurrentPassword=true,recoveryEmailOtp=true,otpSessionMethod='otp',currentPasswordError='current_password_mismatch'}={}) {
   if(!['ES256','HS256'].includes(algorithm))throw Error('fixture_algorithm_invalid');
   const symmetric=algorithm==='HS256';
   const keys=await crypto.subtle.generateKey(symmetric?{name:'HMAC',hash:'SHA-256'}:{name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
@@ -28,17 +28,18 @@ export async function realAuthority({now=()=>Date.now(),url=USERS_URL,issuer=url
     const plain=encode({alg:algorithm,typ:'JWT',kid:jwk.kid})+'.'+encode(claims);
     const signature=await crypto.subtle.sign(symmetric?{name:'HMAC'}:{name:'ECDSA',hash:'SHA-256'},symmetric?keys:keys.privateKey,encoder.encode(plain));
     const access=plain+'.'+Buffer.from(signature).toString('base64url'),renew=crypto.randomUUID();
-    sessions.set(sid,{id,recovery,revoked:false});tokens.set(access,sid);refresh.set(renew,sid);
+    const expires=sessions.get(sid)?.expires??now()+sessionLifetime;
+    sessions.set(sid,{id,recovery,revoked:false,expires});tokens.set(access,sid);refresh.set(renew,sid);
     return {access_token:access,refresh_token:renew,expires_in:3600,expires_at:claims.exp,token_type:'bearer',user:user(id)};
   }
-  const state=request=>{const token=(request.headers.get('authorization')??'').replace(/^Bearer /,'');const sid=tokens.get(token),s=sessions.get(sid);return s&&!s.revoked?{...s,sid}:null;};
+  const isActive=s=>s&&!s.revoked&&now()<s.expires;
+  const state=request=>{const token=(request.headers.get('authorization')??'').replace(/^Bearer /,'');const sid=tokens.get(token),s=sessions.get(sid);return isActive(s)?{...s,sid}:null;};
   const fetch=async(input,init)=>{
     const request=input&&typeof input==='object'&&'url'in input?new Request(input.url,{method:input.method,headers:[...input.headers],...(!['GET','HEAD'].includes(input.method)?{body:await input.arrayBuffer()}:{}),...init}):new Request(input,init),target=new URL(request.url);
     if(target.origin!==url||request.headers.get('apikey')!==TEST_KEY)throw Error('fixture_target_mismatch');
     return handle(request,target);
   };
   const handle=async(request,url)=>{
-    const route=request.method+' '+url.pathname+url.search;
     events.push({method:request.method,path:url.pathname,grant:url.searchParams.get('grant_type')});
     const body=request.method==='POST'||request.method==='PUT'?await request.json().catch(()=>({})):{};
     if(url.pathname.endsWith('/.well-known/jwks.json'))return json({keys:symmetric?[]:[jwk]});
@@ -77,7 +78,7 @@ export async function realAuthority({now=()=>Date.now(),url=USERS_URL,issuer=url
         if(controls.refresh==='network')throw Error('synthetic_connection_failed');
         if(controls.refresh==='limited')return error('over_request_rate_limit',429);
         const sid=refresh.get(body.refresh_token),s=sessions.get(sid);refresh.delete(body.refresh_token);
-        if(!s||s.revoked)return error('refresh_token_not_found');return json(await session(s.id,s.recovery,sid));
+        if(!isActive(s))return error('refresh_token_not_found');return json(await session(s.id,s.recovery,sid));
       }
     }
     if(url.pathname==='/auth/v1/logout'){

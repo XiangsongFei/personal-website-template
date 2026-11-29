@@ -8,21 +8,26 @@ import {publicationFixture} from './fixtures/publication-rpc.mjs';
 const root='/api/sites/publication';
 const scopeKey='X-Workspace-Draft-Scope';
 
-test('private publication Worker validates authority and same-key durable receipts through the isolated binding',async t=>{
-  const {miniflare,siteA,draft,basis,nativeHits,pointers,controls}=await publicationFixture();
-  t.after(()=>miniflare.dispose());
-  async function signIn(name){
-    const context={mf:miniflare,jar:new Map()};
-    assert.equal((await request(context,'login',{email:'user-'+name+'@example.invalid',password:TEST_PASSWORD})).status,200);
-    const cookie=[...context.jar].map(row=>row.join('=')).join('; ');
-    const page=await miniflare.dispatchFetch(TEST_ORIGIN+'/dashboard/editor',{method:'HEAD',headers:{Cookie:cookie}});
-    return {context,cookie,scope:page.headers.get(scopeKey)};
-  }
-  const call=(actor,{suffix='',body,headers={}}={})=>miniflare.dispatchFetch(TEST_ORIGIN+root+suffix,{
+async function signIn(miniflare,name){
+  const context={mf:miniflare,jar:new Map()};
+  assert.equal((await request(context,'login',{email:'user-'+name+'@example.invalid',password:TEST_PASSWORD})).status,200);
+  const cookie=[...context.jar].map(row=>row.join('=')).join('; ');
+  const page=await miniflare.dispatchFetch(TEST_ORIGIN+'/dashboard/editor',{method:'HEAD',headers:{Cookie:cookie}});
+  return {context,cookie,scope:page.headers.get(scopeKey)};
+}
+
+function publicationRequest(miniflare,actor,{suffix='',body,headers={}}={}){
+  return miniflare.dispatchFetch(TEST_ORIGIN+root+suffix,{
     method:body?'POST':'GET',headers:{Cookie:actor?.cookie??'',[scopeKey]:actor?.scope??'',
       ...(body?{Origin:TEST_ORIGIN,'Content-Type':'application/json'}:{}),...headers},
     ...(body?{body:JSON.stringify(body)}:{})});
-  const alice=await signIn('a'),bob=await signIn('b');
+}
+
+test('private publication Worker validates authority and same-key durable receipts through the isolated binding',async t=>{
+  const {miniflare,siteA,draft,basis,nativeHits,pointers,controls}=await publicationFixture();
+  t.after(()=>miniflare.dispose());
+  const call=(actor,input)=>publicationRequest(miniflare,actor,input);
+  const alice=await signIn(miniflare,'a'),bob=await signIn(miniflare,'b');
   assert.equal((await call(null)).status,401);
   assert.equal((await call({...bob,scope:alice.scope})).status,409);
   assert.equal((await call(alice,{headers:{'Sec-Fetch-Site':'cross-site'}})).status,403);
@@ -72,6 +77,54 @@ test('private publication Worker validates authority and same-key durable receip
   controls.deny=false;
   await request(alice.context,'logout',{});
   assert.equal((await call(alice)).status,401);
+});
+
+test('expired publication qualification and expired Auth session deny independently on the same Worker',async t=>{
+  const started=Date.now();
+  let now=started;
+  const {miniflare,auth,siteA,basis,nativeHits,state,controls}=await publicationFixture({
+    clock:()=>now,sessionLifetime:3_000,
+  });
+  t.after(()=>miniflare.dispose());
+  const alice=await signIn(miniflare,'a');
+  controls.qualificationExpiry.set(auth.ids.A,started+1_000);
+  const call=input=>publicationRequest(miniflare,alice,input);
+  const publish={siteId:siteA,command:{action:'publish',requestId:crypto.randomUUID(),
+    publicationRevision:0,expected:basis,snapshotId:null}};
+  const withdraw={siteId:siteA,command:{action:'withdraw',requestId:crypto.randomUUID(),publicationRevision:1}};
+  const operations=[{}, {body:withdraw}, {suffix:'/receipt',body:publish}];
+  assert.equal((await call({body:publish})).status,200);
+  const published=state(siteA);
+  assert.equal(published.pointer.revision,1);
+  assert.equal(published.receipts.length,1);
+  assert.equal(published.events.length,1);
+  assert.equal(published.outbox.length,1);
+
+  now=started+1_000;
+  const beforeQualificationExpiry=nativeHits.length;
+  for(const input of operations){
+    const response=await call(input);
+    assert.equal(response.status,403);
+    assert.deepEqual(await response.json(),{code:'BUSINESS_DENIED'});
+    assert.match(response.headers.get('cache-control'),/no-store/);
+  }
+  assert.deepEqual(nativeHits.slice(beforeQualificationExpiry).map(hit=>hit.view),['status','submit','receipt']);
+  assert.deepEqual(state(siteA),published);
+
+  controls.qualificationExpiry.set(auth.ids.A,started+6_000);
+  assert.equal((await call()).status,200);
+  assert.equal((await call({suffix:'/receipt',body:publish})).status,200);
+  const beforeSessionExpiry=nativeHits.length;
+  now=started+3_000;
+  for(const input of operations){
+    const response=await call(input);
+    assert.equal(response.status,401);
+    assert.deepEqual(await response.json(),{code:'IDENTITY_REQUIRED'});
+    assert.match(response.headers.get('cache-control'),/no-store/);
+  }
+  assert.equal(nativeHits.length,beforeSessionExpiry);
+  assert.equal(auth.events.filter(event=>event.grant==='refresh_token').length,0);
+  assert.deepEqual(state(siteA),published);
 });
 
 test('default Worker and production even with candidate bindings hold publication closed',async t=>{

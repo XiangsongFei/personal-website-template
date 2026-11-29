@@ -2,7 +2,7 @@
 
 | 验证 | 结果 |
 | --- | --- |
-| Users 自动化 | 294 PASS，包含 S2、S4.7、S4.8、S4.9、S4.10 回归，以及发布事务、Worker、历史 DTO 和公开读取用例。 |
+| Users 自动化 | 295 PASS，包含 S2、S4.7、S4.8、S4.9、S4.10 回归，以及发布事务、Worker、历史 DTO 和公开读取用例。 |
 | S3 离线 | 988 PASS、4 历史 SKIP。Python 原生运行时、SQL 源码和 ACL 检查通过。 |
 | TypeScript、ESLint、Build | 通过。ESLint 覆盖本阶段修改文件。 |
 | PG17 语法检查 | 143 条 SQL、24 段 PL/pgSQL 通过解析。数据库候选执行为 0。 |
@@ -12,6 +12,10 @@
 | Edge | NOT_RUN，本机未安装 Microsoft Edge。 |
 | 独立本地审查 | 上一提交的旧快照修订校验已按审查反馈修正。当前阶段独立 CLI 因账户模型不可用而中断，已单独复查代码差异、输入投影、授权与闭态。 |
 
+## 过期拒绝
+
+同一已启动的 Worker 使用同一组登录凭据，分别对发布资格与 Auth 会话推进模拟时钟。发布资格过期时，状态读取、撤回和原键查询抵达模拟 RPC 后返回 `403 BUSINESS_DENIED`。延长资格后，状态和原键查询恢复；会话独立过期时，三类请求均在 RPC 之前返回 `401 IDENTITY_REQUIRED`。两组拒绝响应均为 `no-store`。对照发布指针、快照、活动、Outbox 和回执，未发现拒绝引起的状态变化，也未发送自动刷新请求。
+
 ## 离线驱动及预算
 
 回放覆盖 19 个场景，包括两站独立发布，回执丢失及原键确认，重复提交，无变化操作，失败回滚，双 CAS 竞争，实际本地 Worker 的文本保存和文件读取联动，撤回后条件缓存请求，显式旧快照，改动记录、历史及待处理 Outbox，以及紧急关闭和旧会话拒绝。165 次 HTTP 包含浏览器以外的 Worker、模拟 Auth 和 RPC，另有 4 次两层原键调用、5 次内存状态观察、12 次用户发布入口、11 次原生模拟入口、2 次两层文本保存和 12 次匿名读取。真实写入、SQL 与对外投递均为 0。
@@ -20,7 +24,7 @@ Chrome 新构建候选浏览器流程单独统计 106 次 Worker 入口和 54 �
 
 ## 证据与 SQL 摘要
 
-证据保存在 `example-cv-users/.runtime/s4-11/`。 `linked/` 记录新构建的通用浏览器回归及本地测试，`linked-final/` 保存实际 Chrome 的发布历史联动截图与最终离线回放。 `current/` 保留原生 Safari 上一构建完整通过的截图和报告。 `linked/safari/` 和 `linked/safari-candidate/` 保留新构建被阻断的记录。工作区文件及测试服务已清理，Safari 专用窗口仍待释放。
+证据保存在 `example-cv-users/.runtime/s4-11/`。 `linked/` 记录新构建的通用浏览器回归及本地测试，`linked-final/` 保存实际 Chrome 的发布历史联动截图与最终离线回放。 `current/` 保留原生 Safari 上一构建完整通过的截图和报告。 `linked/safari/`、`linked/safari-candidate/` 和 `safari-recovery/candidate.log` 保留新构建被阻断的记录。 `safari-recovery/` 同时保存会话过期的定向与完整 Users 测试日志。测试服务已清理，Safari 专用窗口仍待释放。
 
 | SQL | SHA-256 |
 | --- | --- |

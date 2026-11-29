@@ -19,8 +19,8 @@ function wireMaterial(saved){
     profile:{revision:profile.revision,content:profile.content}};
 }
 
-export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime,history=true,publicRead=true,combined=false,onRequest=()=>{}}={}){
-  const auth=await realAuthority();
+export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime,history=true,publicRead=true,combined=false,onRequest=()=>{},clock=()=>Date.now(),sessionLifetime=Infinity}={}){
+  const auth=await realAuthority({now:clock,sessionLifetime});
   const siteA=crypto.randomUUID(),siteB=crypto.randomUUID();
   const sites=new Map([[auth.ids.A,siteA],[auth.ids.B,siteB]]);
   const domains=new Map([['alice.sites.example.test',siteA],['bob.sites.example.test',siteB]]);
@@ -36,7 +36,8 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
   const basis=publicationBasis(draft);
   const nativeHits=[],historyHits=[],publicHits=[],pointers=new Map(),committed=new Map(),tails=new Map();
   const controls={deny:false,corrupt:false,lose:false,hideSite:false,badStatus:false,failAfterWrite:false,
-    historyDenied:false,publicDisabled:false,publicMalformed:false,deniedSubjects:new Set()};
+    historyDenied:false,publicDisabled:false,publicMalformed:false,deniedSubjects:new Set(),qualificationExpiry:new Map()};
+  const qualified=uid=>!controls.deny&&!controls.deniedSubjects.has(uid)&&clock()<(controls.qualificationExpiry.get(uid)??Infinity);
   const repo={
     async transaction(siteId,run){
       const previous=tails.get(siteId);
@@ -46,7 +47,7 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
       try{
         const staged=structuredClone(committed.get(siteId)??empty());
         const tx={
-          authorize:async scope=>sites.get(scope.uid)===scope.siteId&&!controls.deny&&!controls.deniedSubjects.has(scope.uid),
+          authorize:async scope=>sites.get(scope.uid)===scope.siteId&&qualified(scope.uid),
           pointer:async()=>staged.pointer,
           verifiedAddress:async()=>({siteId,origin:'https://'+[...domains].find(([,site])=>site===siteId)[0]}),
           saved:async()=>structuredClone(drafts.get(siteId)),
@@ -128,7 +129,7 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
       nativeHits.push({target,view,requestId:command?.requestId});
       if(view==='submit')onRequest('nativeMutation',request);
       if(view==='receipt')onRequest('nativeLookup',request);
-      if(controls.deny||controls.deniedSubjects.has(subject.id))return failure('42501',403);
+      if(!qualified(subject.id))return failure('42501',403);
       if(view==='status'){
         assert.equal(command,null);
         if(controls.badStatus)return Response.json({siteId:target,revision:0});
