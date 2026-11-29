@@ -264,6 +264,9 @@ try{
   }
   const dialog='.local-pdf-dialog[open]';
   const startView=where=>button('查看',where);
+  if(kind==='chrome')await exec(`const style=document.createElement('style');
+    style.textContent='.local-pdf-pane::-webkit-scrollbar{width:24px;height:24px}';
+    document.head.append(style);`);
   await startView(zh);
   await renderedPage(1,0);
   await screenshot('pdf-chinese-page-1');
@@ -272,6 +275,16 @@ try{
   await exec(`const zoom=document.querySelector('.local-pdf-dialog select');zoom.value='150';zoom.dispatchEvent(new Event('change',{bubbles:true}));`);
   await renderedPage(2,2);
   await ready('return parseFloat(document.querySelector(".local-pdf-dialog canvas").style.width)===600');
+  if(kind==='chrome'){
+    const pane='.local-pdf-dialog .local-pdf-pane';
+    await ready('const p=document.querySelector(arguments[0]);return p.offsetWidth-p.clientWidth>=24&&p.scrollHeight>p.clientHeight;',pane);
+    const retainedHeight=await exec(`const p=document.querySelector(arguments[0]),c=p.querySelector('canvas');
+      c.hidden=true;
+      const height=c.getBoundingClientRect().height;
+      c.hidden=false;
+      return height;`,pane);
+    assert.ok(retainedHeight>0,'Hiding a PDF during repaint must preserve its layout');
+  }
   await screenshot('pdf-chinese-page-2');
   await chooseValue(dialog+' select','width');
   await renderedPage(2,2);

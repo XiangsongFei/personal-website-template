@@ -10,10 +10,12 @@
 .local-pdf-heading h2 { margin: 0; overflow-wrap: anywhere; min-width: 0; font-size: 1rem; }
 .local-pdf-toolbar { flex-wrap: wrap; }
 .local-pdf-page { min-width: 3.6em; text-align: center; font-size: .84rem; font-variant-numeric: tabular-nums; }
-.local-pdf-pane { overflow: auto; background: #f6f8f6; padding: 14px; }
+.local-pdf-pane { position: relative; overflow: auto; scrollbar-gutter: stable; background: #f6f8f6; padding: 14px; }
 .local-pdf-pane > p { margin: 4px auto; max-width: 42em; color: #47544c; }
-.local-pdf-pane canvas { margin-inline: auto; background: #fff; display: block; }
-.local-pdf-pane canvas[hidden] { display: none; }
+.local-pdf-pane > [role="status"] { position: absolute; inset: 14px 14px auto; }
+.local-pdf-pane canvas { margin-inline: auto; background: #fff; display: block; width: 0; height: 0; }
+.local-pdf-pane canvas[hidden] { visibility: hidden; }
+.local-pdf-pane > [role="alert"] ~ canvas { display: none; }
 @media (max-width: 620px) {
   .local-pdf-dialog { width: calc(100% - 12px); height: calc(100% - 12px); }
   .local-pdf-heading, .local-pdf-toolbar { padding: 8px; }

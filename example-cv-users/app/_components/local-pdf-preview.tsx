@@ -90,7 +90,7 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
 
   useEffect(()=>{
     const element=canvas.current;
-    if(!reader||!element||!area.width||!area.height)return;
+    if(failed||!reader||!element||!area.width||!area.height)return;
     const controller=new AbortController();
     let cancel:()=>void=()=>{};
     const wait=window.setTimeout(()=>{
@@ -128,7 +128,7 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
     }).finally(()=>window.clearTimeout(wait));
     previousPaint.current=job;
     return ()=>{controller.abort();cancel();window.clearTimeout(wait);};
-  },[area.height,area.width,key,page,reader,zoom]);
+  },[area.height,area.width,failed,key,page,reader,zoom]);
 
   useEffect(()=>{const element=canvas.current;return ()=>{if(element)element.width=element.height=0;};},[]);
   const total=reader?.document.numPages??0;
