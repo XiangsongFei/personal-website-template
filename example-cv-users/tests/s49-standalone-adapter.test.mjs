@@ -2,7 +2,7 @@
 // HTTP connections exercise the wire and evidence readers. Neither backend
 // stands in as evidence for the authorized native acceptance run.
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {appendFile,chmod,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -15,6 +15,7 @@ import {realAuthority,TEST_KEY,TEST_PASSWORD} from './auth-fixture.mjs';
 import {createS49Budget} from '../scripts/s49/budget.mjs';
 import {s49BindingManifest} from '../scripts/s49/binding-manifest.mjs';
 import {openS49Browser} from '../scripts/s49/browser.mjs';
+import {browserFileAuth,firstPngAcceptance} from '../scripts/s49/first-png.mjs';
 import {openS49UsersWorker} from '../scripts/s49/users-worker.mjs';
 
 const bucket='users-site-assets-private';
@@ -25,16 +26,18 @@ const bytes=async req=>{
   return Buffer.concat(data);
 };
 
-test('assembled standalone adapter completes a synthetic PNG lifecycle and reconciles a lost seal response',async t=>{
+const browserRehearsal=process.env.S49_ASSEMBLED_BROWSER==='1';
+
+async function exerciseAssembly(t,{lostSeal}){
   const root=await mkdtemp(join(await realpath(tmpdir()),'s49-wire-'));
   const socketPath=join(root,'rpc.sock'), postgresLog=join(root,'postgres.json'), storageLog=join(root,'storage.json');
   const owner=ownerSite(), bob=ownerSite(), worker=ownerSite();
   let ownerToken='synthetic.owner.token';
   const bobToken='synthetic.bob.token', workerToken='synthetic.worker.token';
-  const browserRehearsal=process.env.S49_ASSEMBLED_BROWSER==='1';
   const budget=createS49Budget();
   const traces=new Map(), calls=[], preflight=[];
-  let staged, committed, ready, receipt, creates=0, reads=0;
+  const nativeWitness=[], observations={};
+  let staged,committed,ready,receipt,referenceReceipt,first,sealProofHash,creates=0,reads=0;
   const objectKey=()=>[owner.siteId,staged.id,staged.objectVersion+'.png'].join('/');
   const lease=(trace,operation,actor)=>{
     const id=randomUUID();
@@ -53,8 +56,11 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
     };
     if(!actor)return send({code:'42501'},403);
     if(req.url==='/rpc/s49_file_authority')return send(actor);
-    if(req.url==='/rpc/s49_file_catalog')return send({siteId:actor.siteId,projectIds:[],references:{},revision:0,capabilities:{png:true,pdf:true},
-      files:actor===owner&&ready?[ready]:[]});
+    if(req.url==='/rpc/s49_file_catalog'){
+      const selected=actor===owner&&referenceReceipt;
+      return send({siteId:actor.siteId,projectIds:[],references:selected?{avatar:selected.assetId}:{},revision:selected?1:0,
+        capabilities:{png:true,pdf:true},files:actor===owner&&ready?[ready]:[]});
+    }
     if(req.url==='/rpc/s49_file_operation')return send(actor===owner&&input.operation_key===staged?.requestId?
       receipt??{requestId:staged.requestId,state:'pending',assetId:staged.id}:{requestId:input.operation_key,state:'unknown'});
     if(actor!==owner)return send({code:'PT404'},404);
@@ -72,6 +78,14 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
     }
     if(!ready)return send({code:'PT404'},404);
     if(req.url==='/rpc/s49_file_ready')return send(ready);
+    if(req.url==='/rpc/s49_file_reference'){
+      assert.equal(input.slot_arg,'avatar');
+      assert.equal(input.basis,0);
+      assert.equal(input.desired,ready.id);
+      assert.equal(referenceReceipt,undefined);
+      referenceReceipt={requestId:input.operation_key,state:'ready',assetId:ready.id,revision:1};
+      return send(referenceReceipt);
+    }
     if(req.url==='/rpc/s49_file_read_lease')return send(lease(input.trace_key,'read',owner));
     return send({code:'42501'},403);
   });
@@ -129,7 +143,8 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
       budget.http('storage',create?'create':'versioned_read',create?'storageCreates':'storageOwnerReadsAndVerifierReads');
       return fetch(url,options);
     },
-    beforeNativeCreate({actor,asset,lease:claimed}){
+    observeNativeWitness:record=>nativeWitness.push(record),
+    async beforeNativeCreate({actor,asset,lease:claimed}){
       assert.equal(creates,0);
       assert.deepEqual(actor,owner);
       assert.equal(asset.requestId,staged.requestId);
@@ -138,6 +153,7 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
       assert.equal(claimed.uid,worker.uid);
       assert.equal(claimed.withCredential,undefined);
       preflight.push(claimed.traceId);
+      await first?.beforeCreate({actor,asset,lease:claimed});
     },
     readOnlyQuery(sql,args){
       assert.match(sql,/pg_xact_status/);
@@ -154,10 +170,15 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
       assert.match(sql,/s49_seal_verified_file/);
       assert.equal(args[2],[...traces].find(([,entry])=>entry.operation==='verify')[0]);
       assert.equal(args[3],committed.version);
+      assert.equal(args[4],staged.size);
       assert.equal(args[5],staged.sha256);
+      assert.match(args[6],/^[a-f0-9]{64}$/);
+      assert.notEqual(args[6],staged.sha256);
+      sealProofHash=args[6];
       ready={...staged,state:'ready',nativeVersion:committed.version};
       receipt={requestId:args[1],assetId:staged.id,state:'ready'};
-      throw Error('synthetic response lost after seal');
+      if(lostSeal)throw Error('synthetic response lost after seal');
+      return [{result:receipt}];
     },
   });
   const request=(path,token,options={})=>adapter(new Request('https://users.assets.example.invalid/api/files'+path,
@@ -187,22 +208,44 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
       users.bindAssets(adapter);
       browser=await openS49Browser({kind:'chrome',origin:users.origin,evidence:process.env.S49_EVIDENCE});
       await browser.login({email:'user-a@example.invalid',password:TEST_PASSWORD});
-      await browser.native.navigate('/dashboard/files');
-      await browser.attach('上传 头像',fixturePng,'portrait.png','image/png');
-      await browser.ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
-      assert.equal(dispatch.length,1);
-      requestId=dispatch[0].key;
-      assert.equal(requestId,staged.requestId);
-      await browser.native.navigate('/dashboard/files');
-      await browser.ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
-      await browser.exec('([...document.querySelectorAll("button")].find(e=>e.textContent==="核对原操作")).click()');
-      await browser.ready('return !document.body.textContent.includes("核对原操作")&&document.body.textContent.includes("portrait.png")');
-      await browser.screenshot('assembled-synthetic-png-original-key');
-      assert.equal(dispatch.length,1);
-      assert.ok(http.some(row=>row.route==='file_upload'&&row.status===503&&row.noStore));
-      assert.ok(http.some(row=>row.route==='file_original'&&row.status===200&&row.noStore));
-      assert.equal(budget.snapshot().used.storageCreates,1);
-      assert.equal(budget.snapshot().used.operationEntrances,1);
+      if(!lostSeal){
+        first=firstPngAcceptance({origin:users.origin,readOnly:observeFixtureDb,budget,
+          saveEvidence:(name,value)=>{observations[name]=value;},workerUid:worker.uid,nativeWitness,
+          screenshotPrefix:'assembled-synthetic'});
+        first.setOwner(owner,await browserFileAuth(users.origin,browser));
+        await first.openDirectory(browser);
+        const result=await first.run(browser);
+        requestId=result.request;
+        assert.deepEqual(result,{asset:staged.id,request:staged.requestId,nativeVersion:committed.version});
+        assert.equal(observations.firstPngChromeDisplayed,true);
+        assert.equal(observations.firstPngChromeRefresh,true);
+        assert.deepEqual(observations.firstPngUploadReceipt,receipt);
+        assert.equal(observations.firstPngCommitted.contentHash,staged.sha256);
+        assert.equal(observations.firstPngCommitted.sealProofHash,sealProofHash);
+        assert.equal(observations.firstPngPendingHttp.status,404);
+        assert.equal(dispatch.length,1);
+        assert.equal(budget.snapshot().used.storageCreates,1);
+        assert.equal(budget.snapshot().used.operationEntrances,2);
+        const contentReads=http.filter(entry=>entry.route==='file_content'&&entry.status===200);
+        assert.ok(contentReads.length>=3&&contentReads.every(entry=>entry.noStore));
+      }else{
+        await browser.native.navigate('/dashboard/files');
+        await browser.attach('上传 头像',fixturePng,'portrait.png','image/png');
+        await browser.ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
+        assert.equal(dispatch.length,1);
+        requestId=dispatch[0].key;
+        assert.equal(requestId,staged.requestId);
+        await browser.native.navigate('/dashboard/files');
+        await browser.ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
+        await browser.exec('([...document.querySelectorAll("button")].find(e=>e.textContent==="核对原操作")).click()');
+        await browser.ready('return !document.body.textContent.includes("核对原操作")&&document.body.textContent.includes("portrait.png")');
+        await browser.screenshot('assembled-synthetic-png-original-key');
+        assert.equal(dispatch.length,1);
+        assert.ok(http.some(row=>row.route==='file_upload'&&row.status===503&&row.noStore));
+        assert.ok(http.some(row=>row.route==='file_original'&&row.status===200&&row.noStore));
+        assert.equal(budget.snapshot().used.storageCreates,1);
+        assert.equal(budget.snapshot().used.operationEntrances,1);
+      }
     }finally{
       try{await browser?.close();}finally{assert.equal(await users.close(),true);}
     }
@@ -226,13 +269,57 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
   assert.equal((await (await request('/operations/'+requestId,bobToken)).json()).state,'unknown');
   assert.equal((await request('/upload',ownerToken,options)).status,200);
   assert.equal(creates,1);
-  assert.equal(reads,2);
+  if(lostSeal)assert.equal(reads,2);
   assert.equal(calls.filter(name=>name==='s49_claim_upload').length,1);
   assert.equal(preflight.length,1);
-  if(browserRehearsal&&process.env.S49_EVIDENCE){
+  return {created:creates,budget:budget.snapshot(),observations};
+
+  function observeFixtureDb(sql){
+    const create=[...traces].find(([,row])=>row.operation==='create');
+    assert.ok(create&&(sql.includes(staged.requestId)||sql.includes(staged.permitId)));
+    const [trace,createLease]=create;
+    if(sql.includes("'committedCommands'")){
+      assert.equal(committed,undefined);
+      assert.match(sql,/pg_xact_status/);
+      return JSON.stringify({
+        request:staged.requestId,site:owner.siteId,actor:owner.uid,session:owner.sid,grant:owner.grantId,
+        asset:staged.id,version:staged.objectVersion,hash:staged.sha256,size:staged.size,
+        permit:staged.permitId,claim:staged.claimKey,verify:staged.authorizeVerifyKey,lease:createLease.id,trace,
+        committedCommands:2,pending:true,receipted:false,objects:0,
+      });
+    }
+    assert.match(sql,/'contentHash',f[.]sha256/);
+    assert.match(sql,/'sealProofHash',ready[.]verifier_sha256/);
+    assert.equal(referenceReceipt.assetId,staged.id);
+    assert.equal(receipt.state,'ready');
+    const contentHash=createHash('sha256').update(committed.bytes).digest('hex');
+    assert.equal(contentHash,staged.sha256);
+    assert.notEqual(contentHash,sealProofHash);
+    return JSON.stringify({
+      nativeVersion:committed.version,verifiedVersion:ready.nativeVersion,contentHash,sealProofHash,
+      committedObjectXid:committed.committedXid,registryXmin:committed.xmin,nativeCommitStatus:'committed',
+      objectOwner:committed.ownerUid,metaSize:committed.bytes.length,metaMime:'image/png',receipt:receipt.state,
+      keys:{prepare:staged.requestId,claim:staged.claimKey,'authorize-verify':staged.authorizeVerifyKey},
+      ownReference:referenceReceipt.revision,otherReferences:0,
+    });
+  }
+}
+
+test('assembled PNG path checks original-key recovery and the full Chrome driver when enabled',async t=>{
+  const lost=await exerciseAssembly(t,{lostSeal:true});
+  if(!browserRehearsal)return;
+  const completed=await exerciseAssembly(t,{lostSeal:false});
+  if(process.env.S49_EVIDENCE){
     await writeFile(join(process.env.S49_EVIDENCE,'receipt.json'),JSON.stringify({
-      result:'ASSEMBLED_PNG_SYNTHETIC_PASS',binding:s49BindingManifest(),budget:budget.snapshot(),
-      created:creates,replayedOriginal:true,
+      result:'ASSEMBLED_PNG_SYNTHETIC_PASS',binding:s49BindingManifest(),budget:lost.budget,
+      created:lost.created,replayedOriginal:true,
+      firstPngDriver:{
+        created:completed.created,
+        chromeRefresh:completed.observations.firstPngChromeRefresh,
+        contentHash:completed.observations.firstPngCommitted.contentHash,
+        sealProofHash:completed.observations.firstPngCommitted.sealProofHash,
+        budget:completed.budget,
+      },
     },null,2)+'\n',{flag:'wx',mode:0o600});
   }
 });

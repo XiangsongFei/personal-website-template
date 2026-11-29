@@ -50,7 +50,7 @@ export async function browserFileAuth(origin,browser){
   return {...requestCookie,[scopeHeader]:scope};
 }
 
-export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUid,nativeWitness}){
+export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUid,nativeWitness,screenshotPrefix='real'}){
   let ownerHeaders,expectedOwner,admitted;
   const observe=sql=>{
     budget.take('independentSqlObservations');
@@ -106,7 +106,7 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
       await browser.selectFile(name);
       const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96&&i.src.startsWith("blob:"))';
       await browser.ready(loaded,name);
-      await browser.screenshot('real-first-png');
+      await browser.screenshot(screenshotPrefix+'-first-png');
       saveEvidence('firstPngChromeDisplayed',true);
       assert.ok(admitted);
       const {asset,request,permit,site}=admitted;
@@ -164,7 +164,7 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
       saveEvidence('firstPngCommitted',{...proof,http});
       await browser.native.reload();
       await browser.ready(loaded,name);
-      await browser.screenshot('real-first-png-refresh');
+      await browser.screenshot(screenshotPrefix+'-first-png-refresh');
       saveEvidence('firstPngChromeRefresh',true);
       return {asset,request,nativeVersion:proof.nativeVersion};
     },

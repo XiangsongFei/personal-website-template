@@ -39,7 +39,10 @@ if(!binding.clean)failures.push('DIRTY_CANDIDATE');
 if(binding.main!==expectedMain||binding.branch!=='codex/s4-9-private-assets-storage-20261129')failures.push('BASELINE');
 if(!offline.closedStorageComponent||!offline.closedNativeStack||!offline.closedGrantBootstrap)failures.push('CLOSED_STACK');
 if(rehearsal?.result!=='ASSEMBLED_PNG_SYNTHETIC_PASS'||rehearsal.created!==1||!rehearsal.replayedOriginal||
-    JSON.stringify(rehearsal.binding)!==JSON.stringify(binding))failures.push('ASSEMBLED_SYNTHETIC_PNG');
+    rehearsal.firstPngDriver?.created!==1||rehearsal.firstPngDriver?.chromeRefresh!==true||
+    !/^[a-f0-9]{64}$/.test(rehearsal.firstPngDriver?.contentHash??'')||
+    !/^[a-f0-9]{64}$/.test(rehearsal.firstPngDriver?.sealProofHash??'')||
+    rehearsal.firstPngDriver.contentHash===rehearsal.firstPngDriver.sealProofHash||JSON.stringify(rehearsal.binding)!==JSON.stringify(binding))failures.push('ASSEMBLED_SYNTHETIC_PNG');
 for(const kind of ['chrome','safari']){
   const path=join(runRoot,'development','r03-bound-'+kind,'receipt.json');
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;

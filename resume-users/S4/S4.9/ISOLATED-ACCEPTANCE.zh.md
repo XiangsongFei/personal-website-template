@@ -110,3 +110,9 @@ r02 后的候选将 Stock Storage 配置为 S4.9 专用内部角色 `ecv_s49_sto
 - **NOT_RUN。** 对象级跨站、匿名、错误路径或版本、重复 Permit、覆盖拒绝、隔离撤权及过期、已有连接上的新请求、头像替换和移除、项目 UUID 图片、双语 PDF、替换及 CAS、历史引用、完整预览、Safari 实际业务。本轮故障关闭前仅执行目录级匿名与错绑拒绝，二者通过。
 
 实际用量为受保护 HTTP 88/240、操作入口 2/14、原生创建尝试 1/6、原生回读 3/32、原键查询 4/12（外层 Worker 与内部 PostgREST 各两次）、独立 SQL 观察 7/28、登录 3/4、Grant 2/4、Permit 1/6、短代次 1/1，云费 US$0。独立核对确认关闸、临时 ACL 和执行角色撤回，资格、Session、刷新令牌及连接归零，所有本轮专用进程、监听、socket 和目录已清理。GitHub、Cloudflare 写入均为 0，只读核对生产 Version 18 仍承接 100% 流量。S4.9 尚未达到交付准入。
+
+### r03 后的验收驱动回归
+
+Chrome 合成预演补跑正式验收使用的同一首个 PNG 驱动，覆盖真实页面文件选择、pending 拒绝、头像引用、上传原键、逐字节回读、独立数据库核对分支、页面刷新和刷新后图片显示。观察夹具用对象字节独立计算内容 SHA-256，并将 Seal 证明摘要单列，正式预检要求两项证据均通过。该预演使用构建后的 Users Worker 与真实 Chrome，Storage、PostgREST 和 PostgreSQL 观察响应均来自合成夹具。r03 原始结果及真实 Storage 证据保留。[Chrome 合成预演回执](../../../example-cv-users/.runtime/s4-9/development/first-png-full-driver-chrome/receipt.json)
+
+下一次补验需单独批准。建议继续沿用 r03 的隔离、预算和退场合同，仅新建一个 PNG 夹具验证修复后的断言及 Chrome 刷新，随后优先完成对象级隔离、撤权、过期和已有连接的新请求。其余头像、项目、PDF 和 Safari 用例在同一次运行的剩余额度内执行。
