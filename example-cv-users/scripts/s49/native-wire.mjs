@@ -12,7 +12,7 @@ const authPaths=new Map([
   ['/admin/users',{method:'POST',label:'fixture_account'}],
 ]);
 const bootstrapRpc=new Set([
-  'create_site','apply_business_grant','s49_file_authority','s49_file_ready','s49_claim_upload',
+  'create_site','apply_business_grant','s49_file_authority','s49_file_ready','s49_claim_upload','s49_file_reference','s49_file_read_lease',
 ]);
 const maximumRpcBytes=128*1024;
 
@@ -95,7 +95,8 @@ export function createS49BootstrapRpc({socketPath,budget,observed}){
   return async function rpc(name,token,args){
     assert.ok(bootstrapRpc.has(name),'Unexpected setup RPC');
     assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
-    budget.http('postgrest',name,...(name==='s49_claim_upload'?['operationEntrances']:[]));
+    const writing=name==='s49_claim_upload'||name==='s49_file_reference';
+    budget.http('postgrest',name,...(writing?['operationEntrances']:[]));
     const body=JSON.stringify(args);
     return new Promise((resolve,reject)=>{
       const connection=unixRequest({socketPath,path:'/rpc/'+name,method:'POST',agent:false,signal:AbortSignal.timeout(5000),

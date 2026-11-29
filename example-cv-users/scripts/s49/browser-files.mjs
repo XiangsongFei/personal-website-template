@@ -12,11 +12,15 @@ const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.comple
 export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
   const {aliceBrowser,ownerHeaders,bobHeaders,usersWorker,budget}=stage;
   const {origin}=usersWorker;
-  const pdf=await fixturePdf();
-  const cases=[{label:'中文简历 PDF',name:'本机验收中文简历.pdf',kind:'pdf-zh'},
-    {label:'英文简历 PDF',name:'Local acceptance resume.pdf',kind:'pdf-en'}];
+  const [pdfZh,pdfEn]=await Promise.all([
+    fixturePdf(false,'S4.9 Chinese resume fixture'),
+    fixturePdf(false,'S4.9 English resume fixture'),
+  ]);
+  assert.notEqual(hash(pdfZh),hash(pdfEn));
+  const cases=[{label:'中文简历 PDF',name:'本机验收中文简历.pdf',kind:'pdf-zh',pdf:pdfZh},
+    {label:'英文简历 PDF',name:'Local acceptance resume.pdf',kind:'pdf-en',pdf:pdfEn}];
   for(const row of cases){
-    await aliceBrowser.attach('上传 '+row.label,pdf,row.name,'application/pdf');
+    await aliceBrowser.attach('上传 '+row.label,row.pdf,row.name,'application/pdf');
     await aliceBrowser.selectFile(row.name);
     await aliceBrowser.ready('return [...document.querySelectorAll(".private-assets-slot")].some(s=>s.getAttribute("aria-label")===arguments[0]&&s.querySelector("button")?.textContent==="私有下载")',row.label);
   }
@@ -25,14 +29,13 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
   const catalog=JSON.parse(catalogResponse.body.toString('utf8'));
   const ids=new Set();
   const evidence=[];
-  for(const {kind,name} of cases){
+  for(const {kind,name,label,pdf} of cases){
     const file=catalog.files.find(item=>item.kind===kind&&item.name===name);
     assert.equal(file?.state,'ready');
     assert.equal(catalog.references[kind],file.id);
     assert.equal(file.sha256,hash(pdf));
     ids.add(file.id);
     const route='/api/files/'+file.id+'/content';
-    const label=cases.find(item=>item.kind===kind).label;
     const valid=await aliceBrowser.native.privateDownload(label,file.id);
     assert.equal(valid.name,name);
     assert.equal(valid.status,200);
@@ -58,14 +61,15 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
   assert.equal(result.length,2);
   assert.notEqual(result[0].version,result[1].version);
   for(const row of result){
-    assert.equal(row.asset,evidence.find(file=>file.kind===row.kind).id);
+    const download=evidence.find(file=>file.kind===row.kind);
+    assert.equal(row.asset,download.id);
     assert.equal(row.version,row.nativeVersion);
-    assert.equal(row.sha256,hash(pdf));
+    assert.equal(row.sha256,download.sha256);
     assert.equal(row.ready,'ready');
   }
   await aliceBrowser.screenshot('real-separate-pdf');
   saveEvidence('pdf',{downloads:evidence,postgres:result});
-  return {pdf};
+  return {pdf:pdfZh};
 }
 
 export async function replacePdfFromBrowser({browser,origin,ownerHeaders,originalBytes}){
@@ -150,8 +154,8 @@ export async function verifyPdfReplacement({stage,readOnly,saveEvidence,original
   saveEvidence('pdfReplacement',{...observed,postgres:history});
 }
 
-export async function verifySafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver,readOnly}){
-  const {aliceBrowser,ownerHeaders,usersWorker,png,budget}=stage;
+export async function readSafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver}){
+  const {aliceBrowser,usersWorker,png}=stage;
   const {origin}=usersWorker;
   const safari=await openS49Browser({kind:'safari',origin,evidence:join(output,'screenshots'),safariDriver});
   cleanupTasks.push(()=>safari.close());
@@ -160,7 +164,14 @@ export async function verifySafariAvatar({stage,output,cleanupTasks,saveEvidence
   await safari.native.setCookies(cookies);
   await safari.native.navigate('/dashboard/files');
   await safari.ready(loaded,'验收头像 · S4.9.png');
+  await safari.screenshot('real-original-avatar');
+  saveEvidence('safariAvatarRead',{browser:safari.native.info,asset:png.asset});
+  return safari;
+}
 
+export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence}){
+  const {ownerHeaders,usersWorker,png,budget}=stage;
+  const {origin}=usersWorker;
   const name='Safari 替换头像.png';
   await safari.attach('上传 头像',fixturePng,name,'image/png');
   await safari.selectFile(name);

@@ -34,6 +34,13 @@ export function createS49Budget({now=Date.now}={}){
     for(const [name,amount] of changes)used[name]+=amount;
   }
   return {
+    canFitBusiness(...groups){
+      if(phase!=='business'||now()>=deadline)return false;
+      return Object.entries(limits).every(([key,maximum])=>{
+        const needed=groups.reduce((sum,group)=>sum+(group[key]??0),0);
+        return used[key]+needed<=maximum-(reserve[key]??0);
+      });
+    },
     take:(...categories)=>takeBatch(categories),
     http(layer,route,...categories){
       assert.match(layer,/^(worker|auth|postgrest|storage)$/);

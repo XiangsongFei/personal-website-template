@@ -85,7 +85,12 @@ const historicalR01=existsSync(historicalPath)?JSON.parse(readFileSync(historica
 const checkedR01=historicalR01?.result==='STOPPED_AND_CLEANED'&&historicalR01.caseResults?.nativePng==='UNKNOWN'&&
   historicalR01.objectCreates===0&&historicalR01.cleanupPassed===true&&
   hash(historicalPath)==='397752779af5a0d6289a378e50087e468608ec887f532e1cf44dc8dcd3788127';
-const formalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r02');
+const recentHistory=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r02/receipt.json');
+const historicalR02=existsSync(recentHistory)?JSON.parse(readFileSync(recentHistory,'utf8')):undefined;
+const checkedR02=historicalR02?.result==='STOPPED_AND_CLEANED'&&historicalR02.caseResults?.ownerDirectory==='PASS'&&
+  historicalR02.caseResults?.nativePng==='UNKNOWN'&&historicalR02.cleanupPassed===true&&
+  hash(recentHistory)==='f0f8abd3a54d9f48f0b20b6b7587ca5e1970ef95fb03d66f3071d88db7f510d3';
+const formalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r03');
 const formalReceiptPath=resolve(formalPath,'receipt.json');
 const formalReceipt=existsSync(formalReceiptPath)?JSON.parse(readFileSync(formalReceiptPath,'utf8')):undefined;
 const missing=formalReceipt?[
@@ -109,6 +114,7 @@ const state = {
   missing,
   formalRunsStarted:Number(existsSync(formalPath)),
   historicalR01Verified:checkedR01,
+  historicalR02Verified:checkedR02,
   nativeStorageServiceAclReady:matchedClosedServices&&storageServiceAclReady(closedServices.storagePolicyCatalog.storageServiceAcl),
   formalReceipt:formalReceipt?{status:formalReceipt.result,sha256:hash(formalReceiptPath),caseResults:formalReceipt.caseResults}:null,
   closedGrantBootstrap:matchedBootstrap?{

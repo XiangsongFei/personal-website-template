@@ -32,3 +32,18 @@ test('a rejected sub-budget admission leaves the aggregate counters unchanged',(
   assert.deepEqual(budget.snapshot(),before);
   assert.throws(()=>budget.http('worker','host/route'),/match/);
 });
+
+test('retains qualification and close headroom before admitting an optional file case',()=>{
+  let ms=1_800_000_000_000;
+  const budget=createS49Budget({now:()=>ms});
+  const tail={totalProtectedHttp:28,operationEntrances:4,independentSqlObservations:4};
+  assert.equal(budget.canFitBusiness(tail),false);
+  budget.open(ms+20*60_000);
+  for(let i=0;i<151;i++)budget.http('auth','user');
+  for(let i=0;i<9;i++)budget.take('operationEntrances');
+  assert.equal(budget.canFitBusiness({totalProtectedHttp:21,operationEntrances:1},tail),true);
+  assert.equal(budget.canFitBusiness({totalProtectedHttp:22},tail),false);
+  assert.equal(budget.canFitBusiness({operationEntrances:2},tail),false);
+  ms+=20*60_000;
+  assert.equal(budget.canFitBusiness(tail),false);
+});

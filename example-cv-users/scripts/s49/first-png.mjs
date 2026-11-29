@@ -15,11 +15,11 @@ const assetRoute=id=>{
   return '/api/files/'+id+'/content';
 };
 
-export function localWorkerRequest(origin,path,{method='GET',headers,body}={}){
+export function localWorkerRequest(origin,path,{method='GET',headers,body,agent}={}){
   assert.match(origin,/^https:\/\/localhost:\d+$/);
   assert.match(path,/^\/(?:dashboard\/files|api\/files(?:\/reference|\/[a-f0-9-]+\/content|\/operations\/[a-f0-9-]+)?)$/);
   return new Promise((resolve,reject)=>{
-    const wire=request(origin+path,{headers,method,rejectUnauthorized:false,signal:AbortSignal.timeout(6500)},
+    const wire=request(origin+path,{headers,method,agent,rejectUnauthorized:false,signal:AbortSignal.timeout(6500)},
       async reply=>{
         try{
           let size=0;
@@ -30,7 +30,7 @@ export function localWorkerRequest(origin,path,{method='GET',headers,body}={}){
             parts.push(part);
           }
           assert.ok(reply.complete);
-          resolve({status:reply.statusCode,headers:reply.headers,body:Buffer.concat(parts)});
+          resolve({status:reply.statusCode,headers:reply.headers,body:Buffer.concat(parts),reusedSocket:wire.reusedSocket});
         }catch(error){reject(error);}
       });
     wire.once('error',reject);
