@@ -10,9 +10,9 @@ import {customSectionTitle} from '../../lib/editor/site-text';
 import {selectEditorSection} from './editor-section-history';
 import {siteStatusTitle, type SiteViewModel} from '../../lib/site/model';
 
-export type DashboardSection = 'overview' | 'website' | 'files' | 'account' | 'password' | EditorModule;
+export type DashboardSection = 'overview' | 'website' | 'files' | 'history' | 'account' | 'password' | EditorModule;
 
-type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/files' | '/dashboard/editor?preview=1' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
+type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/files' | '/dashboard/history' | '/dashboard/editor?preview=1' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
 type NavLabel = {id: string; zh: string; en: string};
 type NavItem = NavLabel & {href?: NavHref; children?: (NavLabel & {href: NavHref})[]};
 const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
@@ -32,6 +32,7 @@ const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
   ]},
   {id: 'tools', zh: '工具与发布', en: 'Tools & publishing', items: [
     {id: 'files', zh: '文件管理', en: 'File management'},
+    {id: 'history', zh: '历史记录', en: 'History', href: '/dashboard/history'},
     {id: 'ai', zh: 'AI 助手', en: 'AI assistant'},
     {id: 'publish', zh: '预览与发布', en: 'Preview & publish', href:'/dashboard/editor?preview=1'},
   ]},
@@ -40,8 +41,6 @@ const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
       {id: 'password', zh: '修改密码', en: 'Change password', href: '/change-password'},
     ]},
     {id: 'privacy', zh: '求职与隐私', en: 'Career & privacy'},
-    {id: 'activity', zh: '活动记录', en: 'Activity log'},
-    {id: 'history', zh: '版本历史', en: 'Version history'},
     {id: 'site-settings', zh: '网站设置', en: 'Website settings', href:'/dashboard/editor?preview=appearance'},
   ]},
 ];
@@ -97,7 +96,7 @@ function DashboardNavigation({onNavigate,onPreview,section,draft,dirtyModules,fi
   onNavigate?: () => void; onPreview?:(panel:PreviewPanel)=>void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[]; fileNavigation?:boolean;
 }) {
   const {locale} = useUiLocale();
-  const inEditor = section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'account' && section !== 'password';
+  const inEditor = section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
 
   return <>
     {navigation.map(group => <details className="dashboard-nav-group" key={group.id} open>

@@ -6,6 +6,8 @@ export const requestContext = new AsyncLocalStorage<{
     resumeText?: boolean;
     privateAssets?: boolean;
     fileExperience?: boolean;
+    historyRead?: boolean;
+    historyExample?: boolean;
     previewPanel?: 'preview'|'appearance';
     readSite?: () => Promise<SiteViewModel>;
     workspaceDraftScope?: string;
