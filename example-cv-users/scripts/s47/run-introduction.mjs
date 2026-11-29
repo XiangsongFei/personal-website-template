@@ -23,25 +23,31 @@ import {nativeSafari,openDelegatedBrowser,runDelegated,writeScreenshotIndex} fro
 import {previewBuildSHA} from '../s48/binding.mjs';
 import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
 import {runPreviewAcceptance,previewTransportProbe,nativePreviewSafari,verifyClosedPreview} from '../s48/acceptance.mjs';
+import {openS49UsersWorker} from '../s49/users-worker.mjs';
 import {textCommand,textCommandDigest} from '../../lib/editor/resume-text.ts';
 
 const mode=process.argv[2];
-assert.ok(mode===undefined||mode==='--all-text'||mode==='--follow-up'||mode==='--follow-up-r02'||mode==='--delegated'||mode==='--preview','UNRECOGNIZED_MODE');
+const history=mode==='--history';
+const historyRpc='site_api.s410_read_history(text,jsonb)';
+const historySql=['supabase/candidates/s49/01-private-assets-closed.sql','supabase/candidates/s49/02-native-binding-review.sql','supabase/candidates/s410/01-owner-history-read.sql'];
+assert.ok(history||mode===undefined||mode==='--all-text'||mode==='--follow-up'||mode==='--follow-up-r02'||mode==='--delegated'||mode==='--preview','UNRECOGNIZED_MODE');
 const preview=mode==='--preview';
 const delegated=mode==='--delegated'||preview;
 const previewRun=preview?(process.argv[3]??'s48-preview-acceptance-r01'):null;
 if(preview)assert.match(previewRun,/^s48-preview-acceptance-r(?:0[1-9]|[1-9][0-9])$/);
 const remainingOnly=mode==='--follow-up-r02';
 const followUp=mode==='--follow-up'||remainingOnly;
-const full=mode==='--all-text'||followUp||delegated;
-const project=preview?previewRun:delegated?'s47-user-acceptance-r01':remainingOnly?'s47-all-text-acceptance-followup-r02':followUp?'s47-all-text-acceptance-followup-r01':full?'s47-all-text-acceptance':'s47-intro-acceptance-20261128-r02';
+const full=history||mode==='--all-text'||followUp||delegated;
+const project=history?process.argv[3]:preview?previewRun:delegated?'s47-user-acceptance-r01':remainingOnly?'s47-all-text-acceptance-followup-r02':followUp?'s47-all-text-acceptance-followup-r01':full?'s47-all-text-acceptance':'s47-intro-acceptance-20261128-r02';
 const issuer='https://users.auth.example.invalid/auth/v1';
 const privateOrigin='https://users.draft.example.invalid';
 const oldProject='ecv-s33a-20261109-7dd22a81', oldIssuer='http://127.0.0.1:56321/auth/v1';
-const runtimeDir=preview?'.runtime/s4-8':'.runtime/s4-7';
+if(history)assert.match(project,/^s410-history-acceptance-r0[12]$/);
+const runHistory=history?(await import('../s410/history-acceptance.mjs')).runHistory:undefined;
+const runtimeDir=history?'.runtime/s4-10':preview?'.runtime/s4-8':'.runtime/s4-7';
 const stageDir=realpathSync(join(runtimeDir,project)), build=join(stageDir,'build');
 assert.ok(!existsSync(join(stageDir,'manifest.json')), 'one shot');
-if(delegated){
+if(delegated||history){
   assert.equal(stageDir,join(realpathSync(runtimeDir),project));
   assert.ok(lstatSync(build).isDirectory()&&lstatSync(build).uid===process.getuid());
 }
@@ -49,9 +55,9 @@ const authBin=join(build,'auth');
 const pgBin='/private/var/tmp/ecv-s37-pg-build.mjCv9PFm/installed/bin';
 const restBin=realpathSync('../../s35-hosted-acceptance-20261122-58ae9ac7/example-cv-users/.runtime/s37-b-chain-20261126/postgrest');
 const textSqlPath='/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
-const baseline=preview?'16cb3e2836bb348cf80e12e573ed3ebcbf2b77d2':'c0a9588254fab69e379d66e501b4e434d392e41c';
+const baseline=history?'9bc0eca0bc9228f7d2444d70e2059956b2534233':preview?'16cb3e2836bb348cf80e12e573ed3ebcbf2b77d2':'c0a9588254fab69e379d66e501b4e434d392e41c';
 const sourceHead=full?execFileSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8'}).trim():baseline;
-let root, db, restSock;
+let root, db, restSock, historyWorker, historyInstalled=false, database='postgres';
 const dbPort=55447;
 const env={PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C'};
 const sha=v=>createHash('sha256').update(v).digest('hex');
@@ -61,7 +67,7 @@ const json=v=>literal(JSON.stringify(v))+'::jsonb';
 const beforeMigrations=JSON.parse(read('tests/s3/migration-source-contract.json'));
 const m7=JSON.parse(read('docs/s3/S3.6-HOSTED-TARGET-MANIFEST.PG17.12.json')).m7Adaptation;
 const textDigest='97b2017168b197ba6d006050717207535b6a56d3dcd5f1116b386313575bb175';
-const limits=preview?{textHTTP:360,workerSaves:8,nativeSaves:8,allSaveEntrances:8,lookups:8,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:delegated?{textHTTP:360,workerSaves:30,nativeSaves:30,allSaveEntrances:60,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:followUp?{textHTTP:180,workerSaves:16,nativeSaves:16,allSaveEntrances:16,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:full?{textHTTP:180,workerSaves:36,nativeSaves:36,allSaveEntrances:36,lookups:16,sqlObservation:40,passwordLogins:4,grants:4,generations:1}:{textHTTP:48,workerSaves:10,nativeSaves:10,allSaveEntrances:10,lookups:8,sqlObservation:24,passwordLogins:2,grants:2,generations:1};
+const limits=history?{textHTTP:800,workerSaves:8,nativeSaves:8,allSaveEntrances:16,lookups:8,sqlObservation:64,passwordLogins:4,grants:4,generations:1,historyGrants:4}:preview?{textHTTP:360,workerSaves:8,nativeSaves:8,allSaveEntrances:8,lookups:8,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:delegated?{textHTTP:360,workerSaves:30,nativeSaves:30,allSaveEntrances:60,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:followUp?{textHTTP:180,workerSaves:16,nativeSaves:16,allSaveEntrances:16,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:full?{textHTTP:180,workerSaves:36,nativeSaves:36,allSaveEntrances:36,lookups:16,sqlObservation:40,passwordLogins:4,grants:4,generations:1}:{textHTTP:48,workerSaves:10,nativeSaves:10,allSaveEntrances:10,lookups:8,sqlObservation:24,passwordLogins:2,grants:2,generations:1};
 const textCandidates=full?['01-resume-text','02-repeatable-text','03-introduction-receipt'].map(file=>{
   const path='supabase/candidates/s47/'+file+'.sql';
   const source=read(path);
@@ -82,10 +88,13 @@ function ensureBudget(allocation,label) {
 }
 const delegatedHttpReserve=24;
 function take(...kinds) {
-  if(stopRequested&&witness.stage!=='cleanup'&&!(delegated&&witness.stage==='delegated-original-key'&&
+  if(stopRequested&&witness.stage!=='cleanup'&&!(history&&witness.stage==='history-reconciliation'&&
+    kinds.length===1&&kinds[0]==='sqlObservation')&&!(delegated&&witness.stage==='delegated-original-key'&&
     kinds.length===1&&kinds[0]==='sqlObservation'))throw Error('STOP_REQUESTED');
   const allocation=Object.create(null);
   for(const kind of kinds) allocation[kind]=(allocation[kind]??0)+1;
+  if(history&&allocation.textHTTP&&witness.stage!=='cleanup'&&witness.stage!=='history-reconciliation')
+    ensureBudget({textHTTP:allocation.textHTTP+150},'HISTORY_RESERVE');
   if(delegated&&allocation.textHTTP&&witness.stage!=='delegated-original-key')
     ensureBudget({textHTTP:allocation.textHTTP+delegatedHttpReserve},'DELEGATED_RESERVE');
   ensureBudget(allocation,'REQUEST');
@@ -96,7 +105,7 @@ function execute(bin,args,options={}) {
   return execFileSync(bin,args,{env,encoding:'utf8',timeout:25_000,stdio:['pipe','pipe','pipe'],...options}).trim();
 }
 function pg(name,args,options) {return execute(join(pgBin,name),args,options);}
-const psql=role=>['-XqAtw','-h',root,'-p',String(dbPort),'-U',role,'-d','postgres','-v','ON_ERROR_STOP=1','-f','-'];
+const psql=role=>['-XqAtw','-h',root,'-p',String(dbPort),'-U',role,'-d',database,'-v','ON_ERROR_STOP=1','-f','-'];
 function sql(input,role='supabase_admin') {
   return pg('psql',psql(role),{input:"SET statement_timeout='12s'; SET lock_timeout='3s';\n"+input});
 }
@@ -180,6 +189,7 @@ const credential = 'sb_publishable_'+randomBytes(16).toString('hex');
 let jwks;
 async function authWire(p,{method='GET',token,body}={}) {
   assert.match(p,/^\/(?:health|\.well-known\/jwks\.json|user|token\?grant_type=password|logout\?scope=local|admin\/users)$/);
+  if(history)take('textHTTP');
   return fetch(authBase+p,{method,redirect:'error',signal:AbortSignal.timeout(5000),
     headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},
     ...(body?{body:JSON.stringify(body)}:{})});
@@ -223,9 +233,9 @@ function dbRequest(name,args,token,rollback=false) {
   });
 }
 async function rest(name,args,token,{setup=false,rollback=false}={}) {
-  assert.ok(['get_my_site','read_introduction','save_text_draft','read_text_publication_operation',
+  assert.ok([...(history?['s410_read_history']:[]),'get_my_site','read_introduction','save_text_draft','read_text_publication_operation',
     'apply_business_grant','create_site',...(full?s47RpcNames:[])].includes(name));
-  take(...(!setup?['textHTTP']:[]),
+  take(...(!setup||history?['textHTTP']:[]),
     ...(['save_text_draft','save_resume_text'].includes(name)?['allSaveEntrances','nativeSaves']:[]),
     ...(['read_text_publication_operation','read_resume_text_operation','read_introduction_receipt'].includes(name)?['lookups']:[]),
     ...(name==='apply_business_grant'?['grants']:[]));
@@ -239,15 +249,17 @@ async function rest(name,args,token,{setup=false,rollback=false}={}) {
 }
 async function rpcProxy(request) {
   const url=new URL(request.url);
-  assert.ok([privateOrigin,...(full?['https://users.resume.example.invalid']:[])].includes(url.origin));
+  assert.ok([privateOrigin,...(history?['https://users.history.example.invalid']:[]),...(full?['https://users.resume.example.invalid']:[])].includes(url.origin));
   assert.equal(request.method,'POST');
   assert.equal(request.headers.has('cookie'),false);
   const name=url.pathname.slice('/rpc/'.length);
-  assert.ok(['get_my_site','read_introduction','save_text_draft','read_text_publication_operation',...(full?s47RpcNames:[])].includes(name));
+  if(history)assert.equal(name==='s410_read_history',url.origin==='https://users.history.example.invalid');
+  assert.ok([...(history?['s410_read_history']:[]),'get_my_site','read_introduction','save_text_draft','read_text_publication_operation',...(full?s47RpcNames:[])].includes(name));
   const args=await request.json();
   const token=request.headers.get('authorization')?.slice('Bearer '.length);
   assert.ok(trustedTokens.has(token));
   const writing=['save_text_draft','save_resume_text'].includes(name);
+  if(history&&writing&&name==='save_resume_text')assert.equal(args?.input?.section,'projects');
   if(writing && writesFrozen)throw Error('SAVE_DISPATCH_FROZEN');
   let r;
   try {r=await rest(name,args,token);}
@@ -431,7 +443,12 @@ function validateBoundary() {
   for(const [name,source] of Object.entries(migrations)) assert.equal(sha(source),beforeMigrations[name]);
   assert.equal(sha(bound(migrations[m7.file],m7.before,m7.after)),m7.newSha256);
   assert.equal(execute('/usr/bin/git',['rev-parse','origin/main']),baseline);
-  if(preview){
+  if(history){
+    assert.equal(execute('/usr/bin/git',['branch','--show-current']),'codex/s4-10-activity-and-version-history');
+    execute('/usr/bin/git',['merge-base','--is-ancestor',baseline,'HEAD']);
+    assert.ok(existsSync('/usr/bin/safaridriver'),'SAFARI_DRIVER_MISSING');
+    assert.ok(existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),'CHROME_MISSING');
+  }else if(preview){
     const base='53e6a2430f05802970505da6427b3cd76a003491';
     execute('/usr/bin/git',['merge-base','--is-ancestor',base,'HEAD']);
     const changed=execute('/usr/bin/git',['diff','--name-only',base,'HEAD']).split('\n').filter(Boolean);
@@ -476,12 +493,16 @@ try {
   db=join(root,'db');
   restSock=join(root,'rest.sock');
   assert.equal(lstatSync(root).mode&0o777,0o700);
-  authPort=await availablePort(); appPort??=await availablePort();
-  assert.notEqual(authPort,appPort);
+  authPort=await availablePort();
+  if(!history){
+    appPort??=await availablePort();
+    assert.notEqual(authPort,appPort);
+  }
   if(preview)assert.ok(safariPort!==appPort&&safariPort!==authPort,'PREVIEW_LISTENER_COLLISION');
-  authBase='http://127.0.0.1:'+authPort; origin=(full?'https://localhost:':'http://127.0.0.1:')+appPort;
+  authBase='http://127.0.0.1:'+authPort;
+  origin=history?undefined:(full?'https://localhost:':'http://127.0.0.1:')+appPort;
   const rollbackSource=bound(textSql,'\nCOMMIT;','\nROLLBACK;');
-  const manifest={project,sourceHead,instance:sha(root),origin,authBase,pgTcp:false,privateRestUnix:true,
+  const manifest={project,sourceHead,instance:sha(root),...(history?{workerOriginReceipt:'worker-binding.json'}:{origin}),authBase,pgTcp:false,privateRestUnix:true,
     postgresSocketPort:dbPort,limits,
     ...(delegated?{delegated:{port:appPort,safariPort,operationWindowSeconds:1200,authorityLifetimeSeconds:1800,
       minimumRemainingAtOpenSeconds:1500,chromeChannel:'chrome',harnessSHA256:sha(readFileSync(new URL('./delegated.mjs',import.meta.url)))}}:{}),
@@ -491,8 +512,8 @@ try {
       productionBaseline:{deployment:'5ae7cc55-9866-4cbc-9c9f-29a34f7372a4',
         version:'c5e3a7a9-4b39-4835-b9bb-1653db2cda08',percent:100},
       budgetByGroup:{closedAndEditorSetup:92,fullSuccessfulLoads:108,staleAndChanged:53,partialAndAuthorization:55,reconciliationAndClose:24,spare:28}}:{}),
-    ...(full?{baseline,executionOrder:[...Object.keys(migrations),textSqlPath,...textCandidates.map(c=>c.path)],
-      budgetAllocation:{workerAndNativeBusiness:limits.textHTTP-(delegated?delegatedHttpReserve:8),reconciliationHttpReserve:delegated?delegatedHttpReserve:8,
+    ...(full?{baseline,executionOrder:[...Object.keys(migrations),textSqlPath,...textCandidates.map(c=>c.path),...(history?historySql:[])],
+      budgetAllocation:{workerAndNativeBusiness:limits.textHTTP-(history?150:delegated?delegatedHttpReserve:8),reconciliationHttpReserve:history?150:delegated?delegatedHttpReserve:8,
         savesIncludingWorkerAndNative:limits.allSaveEntrances,lookups:limits.lookups,
         sqlCasesAndObservations:limits.sqlObservation-2,independentCloseReserve:2,
         maximumOwnerSites:2,cloudUSD:0},
@@ -508,7 +529,7 @@ try {
       workerd:JSON.parse(read('node_modules/miniflare/package.json')).version},
     binaries:{postgres:sha(readFileSync(join(pgBin,'postgres'))),postgrest:sha(readFileSync(restBin)),auth:sha(readFileSync(authBin))},
     source:{migrations:beforeMigrations,m7Adapted:m7.newSha256,text:textDigest,rollback:sha(rollbackSource),localIssuerBridge:sha(bridge),
-      workerArtifact:sha(readFileSync('dist/server/index.js')),harness:sha(readFileSync(fileURLToPath(import.meta.url)))}};
+      workerArtifact:sha(readFileSync('dist/server/index.js')),...(history?{completeBuild:previewBuildSHA(),historyHarness:sha(readFileSync(new URL('../s410/history-acceptance.mjs',import.meta.url))),historySql:Object.fromEntries(historySql.map(path=>[path,sha(readFileSync(path))]))}:{}),harness:sha(readFileSync(fileURLToPath(import.meta.url)))}};
   assert.equal(manifest.versions.node,'24.22.1');
   const rawManifest=JSON.stringify(manifest,null,2)+'\n';
   writeFileSync(join(stageDir,'manifest.json'),rawManifest,{mode:0o600,flag:'wx'});
@@ -516,7 +537,7 @@ try {
   phase('postgres-and-auth');
   pg('initdb',['-D',db,'-U','supabase_admin','--auth-local=trust','--auth-host=reject','--no-locale','--encoding=UTF8']);
   pg('pg_ctl',['-D',db,'-l',join(root,'pg.log'),'-o',
-    '-c listen_addresses= -k '+root+' -p '+dbPort+' -c unix_socket_permissions=0700 -c s47.fixture='+project,'-w','start']);
+    '-c listen_addresses= -k '+root+' -p '+dbPort+' -c unix_socket_permissions=0700 -c s47.fixture='+project+(history?' -c ecv.s410_target=s410-local-candidate':''),'-w','start']);
   started=true;
   const pin=obs(`SELECT json_build_object('scope',current_setting('s47.fixture'),
     'fingerprint',encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||
@@ -545,15 +566,16 @@ try {
   `);
   const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const key={...pair.privateKey.export({format:'jwk'}),kid:'s47-intro-es256',alg:'ES256',use:'sig',key_ops:['sign']};
-  const dsn=p=>`postgresql://${p}@localhost:${dbPort}/postgres?host=${encodeURIComponent(root)}&sslmode=disable`;
+  const dsn=p=>`postgresql://${p}@localhost:${dbPort}/${database}?host=${encodeURIComponent(root)}&sslmode=disable`;
   const authEnv={GOTRUE_JWT_SECRET:randomBytes(32).toString('hex'),GOTRUE_JWT_KEYS:JSON.stringify([key]),
-    ...(delegated?{GOTRUE_SESSIONS_TIMEBOX:'30m'}:{}),
-    GOTRUE_JWT_ISSUER:issuer,GOTRUE_JWT_EXP:delegated?'1800':'900',GOTRUE_JWT_AUD:'authenticated',GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated',
+    ...(delegated||history?{GOTRUE_SESSIONS_TIMEBOX:'30m'}:{}),
+    GOTRUE_JWT_ISSUER:issuer,GOTRUE_JWT_EXP:delegated||history?'1800':'900',GOTRUE_JWT_AUD:'authenticated',GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated',
     GOTRUE_JWT_ADMIN_ROLES:'service_role',GOTRUE_DB_DRIVER:'postgres',DB_NAMESPACE:'auth',DATABASE_URL:dsn(primary.auth),
-    API_EXTERNAL_URL:authBase,GOTRUE_API_HOST:'127.0.0.1',PORT:String(authPort),GOTRUE_SITE_URL:origin,
+    API_EXTERNAL_URL:authBase,GOTRUE_API_HOST:'127.0.0.1',PORT:String(authPort),GOTRUE_SITE_URL:origin??'https://localhost',
     GOTRUE_EXTERNAL_EMAIL_ENABLED:'true',GOTRUE_DISABLE_SIGNUP:'true',GOTRUE_MAILER_AUTOCONFIRM:'true',
     GOTRUE_SMTP_HOST:'127.0.0.1',GOTRUE_SMTP_PORT:'1'};
   execute(authBin,['migrate'],{cwd:build,env:{...env,...authEnv}});
+  const bootAuth=async()=>{
   authChild=start(authBin,['serve'],authEnv);
   for(let i=0;i<50&&!jwks;i++){
     assert.equal(authChild.exitCode,null);
@@ -565,6 +587,8 @@ try {
   assert.ok(['kty','crv','x','y'].every(k=>jwks.keys[0][k]===pub[k]));
   assert.equal((await (await authWire('/health')).json()).version,'v2.198.0');
   mark('native GoTrue and run-bound ES256 JWKS',{jwksSHA256:sha(JSON.stringify(jwks))});
+  };
+  if(!history)await bootAuth();
   sql(`SET ROLE supabase_auth_admin;
     GRANT USAGE ON SCHEMA auth TO postgres;
     GRANT SELECT(id,email_confirmed_at,banned_until,is_anonymous), REFERENCES(id) ON auth.users TO postgres;
@@ -580,6 +604,13 @@ try {
   }
   authority=true;
   sql(bridge);
+  if(history){
+    database='template1';
+    sql('ALTER DATABASE postgres RENAME TO ecv_s49_r02;');
+    database='ecv_s49_r02';
+    authEnv.DATABASE_URL=dsn(primary.auth);
+    await bootAuth();
+  }
   const before=obs(`SELECT json_build_object(
     'hold',NOT enabled AND NOT proof_verifier_ready,'fixture',project_ref,'issuer',auth_issuer,
     'publicOrHostedConnections',(SELECT count(*) FROM pg_stat_activity WHERE client_addr IS NOT NULL),
@@ -599,10 +630,29 @@ try {
     users.push({email,password,uid:u.id,name});
   }
   const [a,b]=users;
-  mf=runtime({port:appPort,...(full?{https:true}:{}),bindings:{USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
+  const workerOptions={port:appPort,...(full&&!history?{https:true}:{}),bindings:{USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
     USERS_SUPABASE_URL:'https://users.auth.example.invalid',USERS_PUBLISHABLE_KEY:credential,USERS_APP_ORIGIN:origin,
-    USERS_INTRODUCTION_MODE:'synthetic',...(full?{USERS_RESUME_TEXT_MODE:'synthetic'}:{})},
-    serviceBindings:{USERS_INTRODUCTION_RPC:rpcProxy,...(full?{USERS_RESUME_TEXT_RPC:rpcProxy}:{})},outboundService:authProxy});
+    USERS_INTRODUCTION_MODE:'synthetic',...(history?{USERS_HISTORY_MODE:'synthetic'}:{}),...(full?{USERS_RESUME_TEXT_MODE:'synthetic'}:{})},
+    serviceBindings:{USERS_INTRODUCTION_RPC:rpcProxy,...(full?{USERS_RESUME_TEXT_RPC:rpcProxy}:{}),
+      ...(history?{USERS_HISTORY_RPC:rpcProxy}:{})},outboundService:authProxy};
+  if(history){
+    historyWorker=await openS49UsersWorker({root,auth:{publishableKey:credential},
+      budget:{http(){take('textHTTP');}},recordHttp(entry){
+        (witness.browserHttp??=[]).push(entry);
+      },recordDispatched(){},makeRuntime(options){
+        mf=runtime({...workerOptions,port:0,https:false,bindings:{...workerOptions.bindings,USERS_APP_ORIGIN:options.bindings.USERS_APP_ORIGIN}});
+        return {ready:mf.ready,dispose:()=>mf.dispose(),dispatchFetch(target,init){
+          const path=new URL(target).pathname;
+          assert.ok(['GET','HEAD'].includes(init.method)||(init.method==='POST'&&path==='/api/account/logout'),
+            'HISTORY_BROWSER_METHOD_OUT_OF_SCOPE');
+          return mf.dispatchFetch(target,init);
+        }};
+      }});
+    origin=historyWorker.origin;
+    writeFileSync(join(stageDir,'worker-binding.json'),JSON.stringify({origin,manifestSHA256:sha(rawManifest),
+      nativePort:authPort,dbSocketFingerprint:fingerprint??pin.fingerprint},null,2)+'\n',{mode:0o600,flag:'wx'});
+    appPort=historyWorker.port;
+  }else mf=runtime(workerOptions);
   await mf.ready;
   function bindNativeLogin(actor){
     const captured=loginReplies.get(actor.email);
@@ -613,7 +663,7 @@ try {
     assert.ok(claims.sub===actor.uid && uuid(claims.session_id) && claims.amr.some(x=>x.method==='password'));
     actor.sid=claims.session_id;
     actor.scope=sha(JSON.stringify(['workspace-draft',actor.uid,actor.sid]));
-    if(delegated){
+    if(delegated||history){
       assert.equal(claims.exp-claims.iat,1800);
       actor.jwtExpires=claims.exp;
       // Pin the native deadline used by the SQL eligibility contract. GoTrue's
@@ -643,9 +693,14 @@ try {
       }
     }
   } else for(const actor of users) {
+    if(history)take('textHTTP');
     const r=await mf.dispatchFetch(origin+'/api/account/login',{method:'POST',
       headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({email:actor.email,password:actor.password})});
     assert.equal(r.status,200,(await r.clone().json()).code);
+    if(history)actor.cookies=r.headers.getSetCookie().filter(line=>line.startsWith('__Host-ecv-users-session')).map(line=>{
+      const entry=line.split(';',1)[0];const eq=entry.indexOf('=');return {name:entry.slice(0,eq),value:entry.slice(eq+1),
+        domain:'localhost',path:'/',secure:true,httpOnly:true,sameSite:'Lax'};
+    });
     actor.cookie=r.headers.getSetCookie().map(line=>line.split(';',1)[0]).join('; ');
     assert.ok(actor.cookie.startsWith('__Host-ecv-users-session'));
     bindNativeLogin(actor);
@@ -660,7 +715,7 @@ try {
 
   phase('M3-original-transaction');
   const now=Math.floor(Date.now()/1000);
-  const signingUntil=now+(delegated?1800:600), verifyingUntil=now+(delegated?1860:720);
+  const signingUntil=now+(delegated||history?1800:600), verifyingUntil=now+(delegated||history?1860:720);
   take('generations');
   sql(`BEGIN;
     INSERT INTO site_private.proof_generations(key_id,not_before,sign_until,verify_until)
@@ -745,6 +800,21 @@ try {
     sql(`GRANT EXECUTE ON FUNCTION ${s47Functions.join(',')} TO authenticated;`);
     s47AclOpened=true;
   }
+  if(history){
+    phase('S4.10-closed-install');
+    for(const path of historySql)sql(read(path));
+    historyInstalled=true;
+    const closedHistory=obs(`SELECT json_build_object('tableRls',(SELECT bool_and(relrowsecurity AND relforcerowsecurity)
+      FROM pg_class WHERE oid IN ('site_private.s410_history_runtime'::regclass,'site_private.s410_history_grants'::regclass)),
+      'definer',p.prosecdef,'owner',pg_get_userbyid(p.proowner),
+      'callable',(SELECT bool_or(has_function_privilege(role,p.oid,'EXECUTE'))
+        FROM unnest(ARRAY['anon','authenticated','authenticator','service_role']) role),
+      'closed',(SELECT NOT read_enabled AND NOT joint_qualification FROM site_private.s410_history_runtime))
+      FROM pg_proc p WHERE p.oid='${historyRpc}'::regprocedure;`);
+    assert.deepEqual(closedHistory,{tableRls:true,definer:true,owner:'ecv_s3_command_writer',callable:false,closed:true});
+    mark('S4.10 closed RLS, definer and EXECUTE catalog',closedHistory);
+    sql(`GRANT EXECUTE ON FUNCTION ${historyRpc} TO authenticated;`);
+  }
   assert.equal(obs(`SELECT to_json(NOT has_function_privilege('authenticated','${publishFunctions[0]}','EXECUTE')
     AND NOT has_function_privilege('authenticated','${publishFunctions[1]}','EXECUTE')
     AND NOT has_function_privilege('anon','public.read_public_text(text,text)','EXECUTE')
@@ -757,6 +827,11 @@ try {
   assert.ok(staleCache || r.status===403 || r.status===503);
   await stop(restChild);
   await startRest();
+  if(history){
+    const closed=await rest('s410_read_history',{view_key:'activity',args:{}},a.token);
+    assert.deepEqual([closed.status,closed.value.code],[503,'PT503']);
+    mark('refreshed PostgREST reaches closed S4.10 gate',{status:closed.status,code:closed.value.code});
+  }
   r=await rest('read_text_publication_operation',readiness,a.token);
   assert.ok((r.status===403&&r.value.code==='42501')||(r.status===503&&r.value.code==='PT503'),'loaded RPC must reach closed database gate');
   const apiReady=obs(`SELECT json_build_object('execute',bool_and(has_function_privilege('authenticated',p.oid,'EXECUTE')),
@@ -780,7 +855,7 @@ try {
       COMMIT;`);
     s47GateOpen=true;
   }
-  if(delegated){
+  if(delegated||history){
     const qualification=obs(`SELECT coalesce(json_agg(json_build_object(
       'sessionSeconds',floor(extract(epoch FROM s.not_after-clock_timestamp())),
       'sessionLifetimeSeconds',floor(extract(epoch FROM s.not_after-s.created_at)),
@@ -804,18 +879,21 @@ try {
       verifyClosedPreview(response,witness.upstream.at(-1)));
   }
   gate(true,true);
-  if(delegated){
+  if(delegated||history){
     witness.operationWindow={openedAt:new Date().toISOString(),seconds:1200};
     delegatedTimer=setTimeout(()=>{
       stopRequested=true;
       writesFrozen=true;
       try {gate(false,true);} catch {witness.deadlineGateError='CLOSE_RETRIED_IN_FINALLY';report();}
-      void sessionBrowser.close().catch(()=>{});
+      void sessionBrowser?.close().catch(()=>{});
       void stop(safariChild).catch(()=>{});
     },1200_000);
   }
 
-  if(full){
+  if(history){
+    await runHistory({a,b,origin,mf,sql,obs,rest,take,mark,phase,witness,stageDir,availablePort,stop,start,
+      checkDenial,freeze:()=>{writesFrozen=true;}});
+  }else if(full){
     async function adoptBrowserSession(owner){
       const captured=loginReplies.get(owner.email);
       assert.ok(captured && captured.user.id===owner.uid);
@@ -949,7 +1027,8 @@ try {
      /^[A-Z_0-9]+$/.test(error?.message??'')?error.message:undefined,
     ...(error?.code==='ERR_ASSERTION' && typeof error.actual==='number' && typeof error.expected==='number'?
       {actual:error.actual,expected:error.expected}:{}),
-    ...(delegated?{browserStep:error?.stack?.match(/(?:run-introduction|delegated|acceptance)\.mjs:\d+:\d+/)?.[0]}:{}),
+    ...(delegated||history?{browserStep:error?.stack?.match(/(?:run-introduction|delegated|history-acceptance|acceptance)\.mjs:\d+:\d+/)?.[0]}:{}),
+    ...(history?{detail:error?.message?.slice(0,550),cause:error?.cause?.name}:{}),
     sourceLine:error?.stack?.match(/(?:run-introduction|full-text|targeted)\.mjs:(\d+):/)?.[1]};
   if(delegated&&sessionBrowser?.pending.size)await reconcileDelegated();
   console.error('STOP',JSON.stringify(witness.failure));
@@ -960,7 +1039,12 @@ try {
   if(started) {
     try {
       if(authority) {
-        sql(`BEGIN; SELECT pg_advisory_xact_lock(3303,5);
+        sql(`BEGIN; ${historyInstalled?'SELECT pg_advisory_xact_lock(3410,1);':''}
+          SELECT pg_advisory_xact_lock(3303,5);
+          ${historyInstalled?`
+            UPDATE site_private.s410_history_runtime SET read_enabled=false,joint_qualification=false;
+            UPDATE site_private.s410_history_grants SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
+            REVOKE EXECUTE ON FUNCTION ${historyRpc} FROM authenticated;`:''}
           UPDATE site_private.business_runtime SET enabled=false,proof_verifier_ready=false;
           DO $close$ BEGIN IF NOT EXISTS(SELECT FROM pg_constraint WHERE conrelid='site_private.business_runtime'::regclass
             AND conname='business_runtime_proof_verifier_ready_check') THEN
@@ -990,7 +1074,8 @@ try {
       }
     } catch {cleanupFailed=true;witness.closeError='AUTHORITY_CLOSE_FAILED';}
     try {
-      await mf?.dispose();
+      if(historyWorker)assert.equal(await historyWorker.close(),true);
+      else await mf?.dispose();
       await stop(restChild);
       await stop(authChild);
       sql(`DO $cleanup$ BEGIN
@@ -998,11 +1083,11 @@ try {
         IF to_regclass('auth.sessions') IS NOT NULL THEN DELETE FROM auth.sessions; END IF;
         IF EXISTS(SELECT FROM pg_roles WHERE rolname='${primary.auth}') THEN
           ALTER ROLE ${primary.auth} NOLOGIN NOCREATEROLE PASSWORD NULL;
-          REVOKE CREATE ON DATABASE postgres FROM ${primary.auth};
+          REVOKE CREATE ON DATABASE ${database} FROM ${primary.auth};
         END IF;
         IF EXISTS(SELECT FROM pg_roles WHERE rolname='postgres') THEN
           ALTER ROLE postgres NOLOGIN NOCREATEROLE PASSWORD NULL;
-          REVOKE CREATE ON DATABASE postgres FROM postgres;
+          REVOKE CREATE ON DATABASE ${database} FROM postgres;
         END IF;
       END $cleanup$;`);
       if(authority){
@@ -1013,7 +1098,7 @@ try {
           'activeGrants',(SELECT count(*) FROM site_private.business_session_grants WHERE revoked_at IS NULL),
           'activeGenerations',(SELECT count(*) FROM site_private.proof_generations WHERE revoked_at IS NULL),
           'sessions',(SELECT count(*) FROM auth.sessions),'refreshTokens',(SELECT count(*) FROM auth.refresh_tokens),
-          'otherConnections',(SELECT count(*) FROM pg_stat_activity WHERE datname='postgres' AND pid<>pg_backend_pid()),
+          'otherConnections',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()),
           'openLoginRoles',(SELECT count(*) FROM pg_roles WHERE rolname IN ('${primary.api}','${primary.reg}','${primary.auth}','postgres') AND rolcanlogin),
           'privateRpcSchemaUsage',has_schema_privilege('authenticated','site_api','USAGE'),
           'rpcExecuteGrants',(SELECT count(*) FROM pg_proc WHERE pronamespace='site_api'::regnamespace AND has_function_privilege('authenticated',oid,'EXECUTE')),
@@ -1022,6 +1107,18 @@ try {
               AND conname='resume_text_runtime_enabled_check' AND convalidated),`:''}
           'testHookPresent',to_regprocedure('site_private.s47_test_abort_save()') IS NOT NULL,
           'textGatesClosed',${changedAcl?'(SELECT NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled FROM site_private.text_publication_runtime)':'NULL'});`);
+        if(historyInstalled){
+          const h=obs(`SELECT json_build_object('closed',(SELECT NOT read_enabled AND NOT joint_qualification FROM site_private.s410_history_runtime),
+            'grants',(SELECT count(*) FROM site_private.s410_history_grants WHERE revoked_at IS NULL),
+            'storageAbsent',to_regclass('storage.objects') IS NULL,
+            'fileGateClosed',(SELECT NOT enabled FROM site_private.s49_asset_runtime),
+            'nativeRuns',(SELECT count(*) FROM site_private.s49_native_runs),
+            'permits',(SELECT count(*) FROM site_private.s49_native_permits),
+            'callable',(SELECT bool_or(has_function_privilege(role,'${historyRpc}','EXECUTE'))
+              FROM unnest(ARRAY['anon','authenticated','authenticator','service_role']) role));`);
+          assert.deepEqual(h,{closed:true,grants:0,storageAbsent:true,fileGateClosed:true,nativeRuns:0,permits:0,callable:false});
+          witness.historyClosed=h;
+        }
         witness.closed=closed;report();
         assert.ok(closed.businessGateClosed && closed.physicalLatch && !closed.privateRpcSchemaUsage && !closed.testHookPresent &&
           ['activeGrants','activeGenerations','sessions','refreshTokens','otherConnections','openLoginRoles','rpcExecuteGrants'].every(k=>closed[k]===0) &&
@@ -1031,7 +1128,8 @@ try {
       witness.closeDiagnostic=typeof e?.stderr==='string'?e.stderr.split('\n').find(s=>s.includes('ERROR:'))?.slice(0,240):undefined;}
     try {pg('pg_ctl',['-D',db,'-m','fast','-w','stop']); started=false;} catch {cleanupFailed=true;witness.pgStopError=true;}
   }
-  try {await mf?.dispose();await stop(restChild);await stop(authChild);} catch {cleanupFailed=true;witness.childStopError=true;}
+  try {if(!historyWorker)await mf?.dispose();await stop(restChild);await stop(authChild);} catch {cleanupFailed=true;witness.childStopError=true;}
+  if(history&&(!authChild||authChild.exitCode!==null||authChild.signalCode!==null))rmSync(build,{recursive:true,force:true});
   if(delegated){
     try {await sessionBrowser?.close();await stop(safariChild);}
     catch {cleanupFailed=true;witness.browserStopError=true;}
@@ -1051,6 +1149,7 @@ try {
     ...(delegated?{chromeExited:!sessionBrowser||!sessionBrowser.browser.isConnected(),
       safariDriverExited:!safariChild||safariChild.exitCode!==null||safariChild.signalCode!==null,
       safariDriverPortClosed:!portStillBound(safariPort),temporaryBuildRemoved:!existsSync(build)}:{}),
+    ...(history?{temporaryBuildRemoved:!existsSync(build)}:{}),
     postgrestExited:!restChild||restChild.exitCode!==null||restChild.signalCode!==null,dockerCommands:0,hostedRequests:0};
   cleanupFailed ||= Object.values(witness.cleanup).some(v=>typeof v==='boolean'&&!v);
   witness.nativeRpcCounts=nativeCounts;
