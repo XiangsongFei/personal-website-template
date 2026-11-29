@@ -94,10 +94,13 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
       saveEvidence('firstPngPendingHttp',{status:pending.status,noStore:true});
     },
     get original(){return admitted;},
+    async openDirectory(browser){
+      await browser.native.navigate('/dashboard/files');
+      await browser.ready('return [...document.querySelectorAll("input[type=file]")].some(i=>!i.disabled)');
+    },
     async run(browser){
       assert.ok(ownerHeaders);
       const name='验收头像 · S4.9.png';
-      await browser.native.navigate('/dashboard/files');
       await browser.attach('上传 头像',fixturePng,name,'image/png');
       await browser.selectFile(name);
       const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96&&i.src.startsWith("blob:"))';
@@ -141,7 +144,7 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
       assert.equal(proof.otherReferences,0);
       saveEvidence('firstPngCommitted',{...proof,http:{status:content.status,sha256:digest(content.body),size:content.body.length,noStore:true}});
       await browser.screenshot('real-first-png');
-      await browser.native.navigate('/dashboard/files');
+      await browser.native.reload();
       await browser.ready(loaded,name);
       await browser.screenshot('real-first-png-refresh');
       return {asset,request,nativeVersion:proof.nativeVersion};

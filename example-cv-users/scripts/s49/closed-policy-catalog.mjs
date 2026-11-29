@@ -87,8 +87,8 @@ RESET ROLE;`);
   // Baseline migrations deliberately expect "postgres". Rename only this
   // disposable database after they have finished, with no login service alive.
   observerEnv.PGDATABASE='template1';
-  sql('ALTER DATABASE postgres RENAME TO ecv_s49_r01;');
-  observerEnv.PGDATABASE='ecv_s49_r01';
+  sql('ALTER DATABASE postgres RENAME TO ecv_s49_r02;');
+  observerEnv.PGDATABASE='ecv_s49_r02';
   return {
     dsn,
     auth:{binary,cwd:gotrue,env:authEnv(),adminToken,publicKey:{...publicKey.export({format:'jwk'}),kid:key.kid}},

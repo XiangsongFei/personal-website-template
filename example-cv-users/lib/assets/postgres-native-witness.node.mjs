@@ -14,7 +14,7 @@ SELECT obj.version AS version, obj.owner_id AS "ownerUid", obj.xmin::text AS xmi
        txn.full AS "committedXid"
 FROM storage.objects obj
 JOIN unnest($3::text[]) AS txn(full) ON obj.xmin::text=(txn.full::numeric % 4294967296)::text
-WHERE current_database()='ecv_s49_r01' AND inet_server_addr() IS NULL
+WHERE current_database()='ecv_s49_r02' AND inet_server_addr() IS NULL
   AND session_user='ecv_s49_witness_login' AND current_user=session_user
   AND current_setting('transaction_read_only')='on'
   AND obj.bucket_id=$1 AND obj.name=$2 AND obj.archived_at IS NULL AND NOT obj.is_delete_marker
@@ -26,7 +26,7 @@ function policyRecords(entries,context){
   for(const entry of entries){
     const row=JSON.parse(entry.message.slice(marker.length));
     if(row.trace!==context.requestId)continue;
-    if(entry.error_severity!=='LOG'||entry.user!=='supabase_storage_admin'||entry.dbname!=='ecv_s49_r01'||
+    if(entry.error_severity!=='LOG'||entry.user!=='supabase_storage_admin'||entry.dbname!=='ecv_s49_r02'||
       row.sessionUser!==entry.user||row.effectiveRole!=='authenticated'||
       row.action!==context.operation||row.key!==context.objectKey||row.bucket!==ASSET_BUCKET||
       !uuid(row.uid)||!uuid(row.sid)||(seen.length&&(row.uid!==seen[0].uid||row.sid!==seen[0].sid)))fail();

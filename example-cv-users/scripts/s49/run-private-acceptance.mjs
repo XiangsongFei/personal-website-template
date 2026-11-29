@@ -16,7 +16,7 @@ import {stageFirstPng} from './stage-first-png.mjs';
 
 const runRoot='.runtime/s4-9';
 const runOutput=join(runRoot,s49Project);
-const rehearsalPath=join(runRoot,'development','bound-assembled-browser','receipt.json');
+const rehearsalPath=join(runRoot,'development','r02-bound-assembled-browser','receipt.json');
 const command=process.argv[2];
 assert.ok(['--check','--run'].includes(command));
 const expectedMain='07cae5e1911482e217f86a69596242075e89dca6';
@@ -30,13 +30,14 @@ if(!offline.closedStorageComponent||!offline.closedNativeStack||!offline.closedG
 if(rehearsal?.result!=='ASSEMBLED_PNG_SYNTHETIC_PASS'||rehearsal.created!==1||!rehearsal.replayedOriginal||
     JSON.stringify(rehearsal.binding)!==JSON.stringify(binding))failures.push('ASSEMBLED_SYNTHETIC_PNG');
 for(const kind of ['chrome','safari']){
-  const path=join(runRoot,'development','bound-'+kind,'receipt.json');
+  const path=join(runRoot,'development','r02-bound-'+kind,'receipt.json');
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
     checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||
     checked.projectRenameReorderAndRefresh!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
     JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
 }
+if(!offline.historicalR01Verified)failures.push('HISTORICAL_R01_EVIDENCE');
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
 if(!process.env.S47_PLAYWRIGHT_MODULE||!existsSync(process.env.S47_PLAYWRIGHT_MODULE)||
     !existsSync('/usr/bin/safaridriver'))failures.push('BROWSER_DRIVERS');
@@ -51,14 +52,14 @@ if(command==='--check'||failures.length){
   const {evidence,failure}=await withS49IsolatedStack({mode:'formal',label:s49Project,
     async perform(stack){
       const {output,cleanupTasks,sql,readOnly,signal}=stack;
-      const cases=Object.fromEntries(['nativePng','ownerIsolation','separatePdfs','safariAvatar','projectImage',
+      const cases=Object.fromEntries(['ownerDirectory','nativePng','ownerIsolation','separatePdfs','safariAvatar','projectImage',
         'pdfReplacement','directNativeDenials','textWriteInteraction'].map(name=>[name,'NOT_RUN']));
       const progress={mode:'formal-native',...report,cases,evidence:{}};
       function persist(){
         writeFileSync(join(output,'observations.json'),JSON.stringify({...progress,budget:budget.snapshot()},null,2)+'\n',
           {mode:0o600});
       }
-      function saveEvidence(name,value){progress.evidence[name]=value;persist();}
+      function saveEvidence(name,value){progress.evidence[name]=value;if(name==='ownerDirectory'&&value.pass)cases.ownerDirectory='PASS';persist();}
       stack.evidence.caseResults=cases;
       stack.evidence.binding=binding;
       persist();
@@ -124,7 +125,10 @@ if(command==='--check'||failures.length){
           budget.reconcile();
           recovery=await stage.writeJournal.reconcile(error);
         }
-        cases[activeCase]=recovery?.state==='UNKNOWN'?'UNKNOWN':'FAIL';
+        const failedCase=activeCase==='nativePng'&&cases.ownerDirectory!=='PASS'?'ownerDirectory':activeCase;
+        cases[failedCase]=recovery?.state==='UNKNOWN'?'UNKNOWN':'FAIL';
+        if(typeof error.message==='string'&&/^S49_[A-Z0-9_]+$/.test(error.message))
+          progress.evidence.failedCheckpoint=error.message;
         persist();
         throw error;
       }finally{

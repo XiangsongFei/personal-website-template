@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL search_path=pg_catalog;
 DO $guard$
 BEGIN
-  IF current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL
+  IF current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL
      OR current_setting('listen_addresses')<>''
      OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
      OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready)
@@ -93,7 +93,7 @@ $deny$;
 CREATE FUNCTION site_private.s49_live_auth_session(actor_uid uuid,actor_sid uuid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $auth$
 BEGIN
-  IF current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+  IF current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
     OR actor_uid IS NULL OR actor_sid IS NULL
     OR NOT coalesce(CASE session_user
       WHEN 'ecv_s3_internal_api_login' THEN current_setting('role',true)='authenticated'
@@ -125,7 +125,7 @@ DECLARE
   physical_role text;
 BEGIN
   IF session_user<>'supabase_storage_admin' OR current_setting('role',true) IS DISTINCT FROM 'authenticated'
-     OR current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL
+     OR current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL
      OR current_setting('listen_addresses')<>'' OR current_setting('transaction_isolation')<>'read committed'
      OR storage_bucket IS DISTINCT FROM 'users-site-assets-private'
      OR expected_operation IS NULL OR expected_operation NOT IN ('create','verify','read')

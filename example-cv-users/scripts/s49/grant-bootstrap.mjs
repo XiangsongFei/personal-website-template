@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 
-export const s49Project='s49-private-assets-acceptance-r01';
+export const s49Project='s49-private-assets-acceptance-r02';
 export const s49Issuer='https://users.auth.example.invalid/auth/v1';
 const oldProject='ecv-s33a-20261109-7dd22a81';
 const oldIssuer='http://127.0.0.1:56321/auth/v1';
@@ -89,7 +89,7 @@ export function prepareGrantBootstrap(sql){
   SET LOCAL search_path=pg_catalog;
   SELECT pg_advisory_xact_lock(3303,5);
   DO $target$ BEGIN
-    IF session_user<>'supabase_admin' OR current_user<>'supabase_admin' OR current_database()<>'ecv_s49_r01'
+    IF session_user<>'supabase_admin' OR current_user<>'supabase_admin' OR current_database()<>'ecv_s49_r02'
       OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>'' OR current_setting('server_version_num')<>'170012'
       OR NOT EXISTS(SELECT FROM pg_control_system() WHERE system_identifier::text='${identity.system}')
       OR NOT EXISTS(SELECT FROM pg_database WHERE datname=current_database() AND oid::text='${identity.db}')

@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path=pg_catalog;
 DO $guard$
 BEGIN
-  IF current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+  IF current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
      OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
      OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready)
      OR NOT EXISTS(SELECT FROM site_private.text_publication_runtime

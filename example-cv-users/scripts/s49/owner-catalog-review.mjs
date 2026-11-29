@@ -48,7 +48,7 @@ export function reviewOwnerCatalog(sql,{delegated=false}={}){
 
   const exact=JSON.parse(sql(`BEGIN;
     DO $fence$ BEGIN
-      IF session_user<>'supabase_admin' OR current_database()<>'ecv_s49_r01'
+      IF session_user<>'supabase_admin' OR current_database()<>'ecv_s49_r02'
         OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
         OR EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM site_private.s49_native_runs)
         OR EXISTS(SELECT FROM storage.objects)

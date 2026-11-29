@@ -94,7 +94,7 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
     const row={trace,action:current.operation,key:objectKey(),bucket,version:isCreate?null:committed.version,
       uid:current.actor.uid,sid:current.actor.sid,sessionUser:'supabase_storage_admin',effectiveRole:'authenticated',
       xid:isCreate?committed.committedXid:null};
-    await appendFile(postgresLog,JSON.stringify({error_severity:'LOG',user:'supabase_storage_admin',dbname:'ecv_s49_r01',
+    await appendFile(postgresLog,JSON.stringify({error_severity:'LOG',user:'supabase_storage_admin',dbname:'ecv_s49_r02',
       message:'S49_NATIVE_SCOPE '+JSON.stringify(row)})+'\n');
     const status=isCreate?201:200;
     await appendFile(storageLog,JSON.stringify({type:'request',tenantId:'s49-wire',sbReqId:trace,reqId:randomUUID(),

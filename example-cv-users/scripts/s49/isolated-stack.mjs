@@ -25,9 +25,9 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
     .map(name=>({name,sha256:sha(join(migrationDirectory,name))}));
   assert.ok(migrations.length>0);
   const output=join(runtime,label);
-  assert.match(label,/^(?:closed-[a-z0-9-]+|s49-private-assets-acceptance-r01)$/);
+  assert.match(label,/^(?:closed-[a-z0-9-]+|s49-private-assets-acceptance-r02)$/);
   assert.ok(['closed-component-check','closed-policy-review','closed-services-review','closed-bootstrap-review','formal'].includes(mode));
-  assert.equal(mode==='formal',label==='s49-private-assets-acceptance-r01');
+  assert.equal(mode==='formal',label==='s49-private-assets-acceptance-r02');
   const review=mode!=='closed-component-check';
   const stack=mode!=='closed-component-check'&&mode!=='closed-policy-review';
   mkdirSync(output,{mode:0o700});

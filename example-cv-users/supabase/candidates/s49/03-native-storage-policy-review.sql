@@ -5,7 +5,7 @@ SET LOCAL search_path=pg_catalog;
 
 DO $guard$
 BEGIN
-  IF current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL
+  IF current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL
      OR current_setting('listen_addresses')<>''
      OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
      OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready)
@@ -109,7 +109,7 @@ GRANT SELECT ON storage.objects TO ecv_s49_witness_login;
 CREATE POLICY s49_committed_registry_read ON storage.objects
   FOR SELECT TO ecv_s49_witness_login USING (
     bucket_id='users-site-assets-private' AND session_user='ecv_s49_witness_login'
-    AND current_database()='ecv_s49_r01' AND inet_server_addr() IS NULL
+    AND current_database()='ecv_s49_r02' AND inet_server_addr() IS NULL
     AND current_setting('transaction_read_only')='on'
   );
 CREATE POLICY s49_native_create ON storage.objects FOR INSERT TO authenticated

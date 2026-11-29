@@ -29,3 +29,9 @@
 - Chrome 158 和原生 Safari 18.6 使用实际构建的 Users Worker 与合成数据适配器。均验证头像、稳定项目 UUID 关联、中英文 PDF、当前及已保存预览、两次文件引用读取不一致时隐藏预览、刷新后按原键查回、账户切换清理。两次浏览器演练完成后，专用 Worker 回环监听均经探测关闭。
 - 私有截图和脱敏日志位于 `example-cv-users/.runtime/s4-9/development/`。其中 `chrome-files.png`、`chrome-full-preview.png`、`chrome-saved-preview.png` 和相应的 `safari-*.png` 均来自实际浏览器。合成环境包含两个 Owner，所有对象均为测试夹具。
 - 本轮真实 PostgreSQL 和 Storage 验收为 `NOT_RUN`。离线预检终态为 `BLOCKED_UNBOUND`。没有启动真实资源或文件业务门，GitHub 与 Cloudflare 写入均为 0。
+
+## 后续路线图 · HR 限时 PDF 分享
+
+S4.11-SHARE 拟支持为 HR 创建可提前撤销的私人 PDF 分享链接。中英文 PDF 独立选择，每条链接绑定指定资产和文件版本。提供 1 天、7 天或 30 天快捷选项，也允许用户确认自定义期限或明确到期时间。期限上下限由 S4.11-SHARE 确定。[GitHub Issue #84](https://github.com/XiangsongFei/personal-website-template/issues/84)
+
+分享仅授予读取选定 PDF 的权限。网站公开状态、人才库和后台权限各自沿用现有授权，B07 的 30 分钟运行资格继续独立。S4.10 提前规划签发、访问、到期及撤销审计事件，S8–S10 再评估绑定指定 HR 身份。该需求列入后续阶段，S4.9 的交付门槛仍为私有文件功能和必要安全验收。

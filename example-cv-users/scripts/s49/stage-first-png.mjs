@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {bindPrivateFiles} from './bind-private-files.mjs';
 import {openS49Browser} from './browser.mjs';
 import {createS49Budget} from './budget.mjs';
-import {browserFileAuth,firstPngAcceptance} from './first-png.mjs';
+import {browserFileAuth,firstPngAcceptance,localWorkerRequest} from './first-png.mjs';
 import {prepareGrantBootstrap} from './grant-bootstrap.mjs';
 import {nativeQualification} from './native-qualification.mjs';
 import {createS49AuthWire,createS49BootstrapRpc} from './native-wire.mjs';
@@ -89,8 +89,10 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     const index=qualification.owners.findIndex(owner=>['siteId','uid','sid','grantId'].every(key=>owner[key]===actor[key]));
     return [ownerHeaders,bobHeaders][index];
   });
-  const nativePlans=[];
+  const nativePlans=[],ownerRpc=[];
+  cleanupTasks.push(()=>saveEvidence('nativeOwnerRpc',ownerRpc));
   bindPrivateFiles({stack,budget,usersWorker,auth:usernameSecrets,qualification,workerToken,observeWrite:writeJournal.observeWrite,
+    observeOwnerRpc:entry=>ownerRpc.push(entry),
     async beforeNativeCreate(data){
       const {actor,asset,lease}=data;
       nativePlans.push({request:asset.requestId,asset:asset.id,site:actor.siteId,owner:actor.uid,ownerSession:actor.sid,
@@ -104,6 +106,32 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   budget.open(scope.deadline);
   saveEvidence('qualification',{runId,scope,owners:qualification.owners,worker:qualification.worker,
     chrome:aliceBrowser.native.info});
+  const readDirectory=async headers=>{
+    const response=await localWorkerRequest(usersWorker.origin,'/api/files',{headers});
+    const value=JSON.parse(response.body.toString('utf8'));
+    return {status:response.status,code:value.code??null,siteId:value.siteId??null,
+      fileCount:Array.isArray(value.files)?value.files.length:null,noStore:/\bno-store\b/.test(response.headers['cache-control']??'')};
+  };
+  const directory={pass:false};
+  directory.alice=await readDirectory(ownerHeaders);
+  saveEvidence('ownerDirectory',directory);
+  assert.equal(directory.alice.status,200,'S49_OWNER_DIRECTORY_HTTP');
+  assert.equal(directory.alice.siteId,alice.siteId,'S49_OWNER_DIRECTORY_SITE');
+  assert.equal(directory.alice.fileCount,0,'S49_OWNER_DIRECTORY_INITIAL_CONTENT');
+  directory.bob=await readDirectory(bobHeaders);
+  directory.anonymous=await readDirectory();
+  directory.wrongScope=await readDirectory({...bobHeaders,'x-workspace-draft-scope':ownerHeaders['x-workspace-draft-scope']});
+  saveEvidence('ownerDirectory',directory);
+  assert.equal(directory.bob.status,200,'S49_BOB_DIRECTORY_HTTP');
+  assert.equal(directory.bob.siteId,qualification.owners[1].siteId,'S49_BOB_DIRECTORY_SITE');
+  assert.notEqual(directory.bob.siteId,directory.alice.siteId,'S49_DIRECTORY_SITE_ISOLATION');
+  assert.equal(directory.bob.fileCount,0,'S49_BOB_DIRECTORY_INITIAL_CONTENT');
+  assert.deepEqual([directory.anonymous.status,directory.wrongScope.status],[401,409],'S49_DIRECTORY_ACCESS_BOUNDARY');
+  assert.ok(Object.values(directory).filter(value=>typeof value==='object').every(value=>value.noStore),'S49_DIRECTORY_CACHE');
+  await first.openDirectory(aliceBrowser);
+  await aliceBrowser.screenshot('real-owner-directory');
+  directory.pass=true;
+  saveEvidence('ownerDirectory',directory);
   writeJournal.beginCase();
   try{
     const png=await first.run(aliceBrowser);

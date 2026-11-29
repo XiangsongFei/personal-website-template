@@ -114,7 +114,7 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
       const login=await until(rest,signal,()=>{
         return readFileSync(join(root,'pg',logPath),'utf8').trim().split('\n').some(line=>{
           const entry=JSON.parse(line);
-          return entry.user===apiLogin&&entry.dbname==='ecv_s49_r01'&&entry.remote_host==='[local]'&&
+          return entry.user===apiLogin&&entry.dbname==='ecv_s49_r02'&&entry.remote_host==='[local]'&&
             entry.message.startsWith('connection authorized:');
         });
       });

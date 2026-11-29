@@ -37,7 +37,7 @@ const matchedClosedPolicy=closedPolicy?.result==='STORAGE_POLICY_CLOSED_PASS'&&
   closedPolicy.listenerClosed&&closedPolicy.databaseStopped&&closedPolicy.storageExited&&closedPolicy.temporaryRootRemoved&&
   sql.filter(file=>/^supabase\/candidates\/s49\/0[1-6]-/.test(file.path)).every(file=>
     closedPolicy.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const closedServicesPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r03/receipt.json');
+const closedServicesPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r08/receipt.json');
 const closedServices=existsSync(closedServicesPath)?JSON.parse(readFileSync(closedServicesPath,'utf8')):undefined;
 const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&
   closedServices.auth?.version==='v2.198.0'&&closedServices.postgrest?.version==='16.6'&&
@@ -52,7 +52,7 @@ const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLO
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r07/receipt.json');
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r08/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
 const delegatedChecks=['boundCreateAllowed','ownerCreateDenied','wrongTraceDenied','overwriteDenied',
   'wrongPathDenied','pendingReadDenied','missingRegistryDenied','expiredWorkerDenied','fixturesRolledBack'];
@@ -76,7 +76,12 @@ const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&
   bootstrap.closedNativeServices?.temporaryLoginClosed&&bootstrap.databaseStopped&&bootstrap.storageExited&&bootstrap.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     bootstrap.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const formalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r01');
+const historicalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r01/receipt.json');
+const historicalR01=existsSync(historicalPath)?JSON.parse(readFileSync(historicalPath,'utf8')):undefined;
+const checkedR01=historicalR01?.result==='STOPPED_AND_CLEANED'&&historicalR01.caseResults?.nativePng==='UNKNOWN'&&
+  historicalR01.objectCreates===0&&historicalR01.cleanupPassed===true&&
+  hash(historicalPath)==='397752779af5a0d6289a378e50087e468608ec887f532e1cf44dc8dcd3788127';
+const formalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r02');
 const formalReceiptPath=resolve(formalPath,'receipt.json');
 const formalReceipt=existsSync(formalReceiptPath)?JSON.parse(readFileSync(formalReceiptPath,'utf8')):undefined;
 const missing=formalReceipt?[
@@ -98,6 +103,7 @@ const state = {
   gate:'BLOCKED_UNBOUND',
   missing,
   formalRunsStarted:Number(existsSync(formalPath)),
+  historicalR01Verified:checkedR01,
   formalReceipt:formalReceipt?{status:formalReceipt.result,sha256:hash(formalReceiptPath),caseResults:formalReceipt.caseResults}:null,
   closedGrantBootstrap:matchedBootstrap?{
     status:bootstrap.result,receiptSha256:hash(bootstrapPath),originalBodiesSha256:bootstrap.bootstrap.originalBodiesSha256,

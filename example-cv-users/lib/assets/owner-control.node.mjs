@@ -12,11 +12,16 @@ function validAuthority(value){
   return value&&[value.uid,value.sid,value.siteId,value.grantId].every(uuid);
 }
 
-function decode(reply,body){
-  if(reply.statusCode===401||reply.statusCode===403)deny();
-  if(reply.headers['content-type']?.split(';')[0]!=='application/json')fail();
+function decode(reply,body,name,observeResponse){
   let value;
-  try{value=JSON.parse(body);}catch{fail();}
+  let json=false;
+  if(reply.headers['content-type']?.split(';')[0]==='application/json'){
+    try{value=JSON.parse(body);json=true;}catch{/* unreadable native response */}
+  }
+  const code=typeof value?.code==='string'&&/^(?:PGRST[0-9]{3}|[0-9A-Z]{5})$/.test(value.code)?value.code:null;
+  observeResponse?.({rpc:name,status:reply.statusCode,code});
+  if(reply.statusCode===401||reply.statusCode===403)deny();
+  if(!json)fail();
   if(reply.statusCode===200&&value&&typeof value==='object'&&!Array.isArray(value))return value;
   if(reply.statusCode===404&&value?.code==='PT404')deny('ASSET_NOT_AVAILABLE',404);
   if(reply.statusCode===409&&value?.code==='PT409')deny('ASSET_CONFLICT',409);
@@ -26,7 +31,7 @@ function decode(reply,body){
 
 // The resolved owner handle holds the original JWT only inside this binding.
 // It never supplies claims via SQL settings or connects to a remote hostname.
-export function createPostgrestOwnerControl({socketPath,admitRequest}){
+export function createPostgrestOwnerControl({socketPath,admitRequest,observeResponse}){
   if(!isAbsolute(socketPath)||typeof admitRequest!=='function')fail();
   const directory=dirname(socketPath);
   const metadata=lstatSync(socketPath);
@@ -60,7 +65,7 @@ export function createPostgrestOwnerControl({socketPath,admitRequest}){
       connection.once('error',reject);
       connection.end(body);
     });
-    return decode(reply,bytes.toString('utf8'));
+    return decode(reply,bytes.toString('utf8'),name,observeResponse);
   }
 
   const call=(name,actor,input,signal)=>{

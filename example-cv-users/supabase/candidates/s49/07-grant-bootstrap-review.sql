@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL search_path=pg_catalog;
 DO $guard$
 BEGIN
-  IF session_user<>'supabase_admin' OR current_database()<>'ecv_s49_r01'
+  IF session_user<>'supabase_admin' OR current_database()<>'ecv_s49_r02'
     OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
     OR current_setting('server_version_num')<>'170012'
     OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
@@ -70,7 +70,7 @@ DECLARE
   actor record;
   wall timestamptz;
 BEGIN
-  IF current_database()<>'ecv_s49_r01' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+  IF current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
     OR current_setting('transaction_isolation')<>'read committed' OR jsonb_typeof(payload) IS DISTINCT FROM 'object'
     OR NOT coalesce(CASE operation
       WHEN 'site' THEN session_user='ecv_s3_internal_api_login' AND current_setting('role',true)='authenticated'

@@ -47,7 +47,7 @@ test('PostgreSQL witness matches the committed create XID and reads the policy-s
   const initialXid='480', committedXid='4294967841'; // XID epoch 1 and xmin 545
   const input={trace:requestId,key:objectKey,bucket:'users-site-assets-private',uid,sid,
     sessionUser:'supabase_storage_admin',effectiveRole:'authenticated',action:'create',version:null};
-  const entry=(row,extra={})=>JSON.stringify({error_severity:'LOG',user:'supabase_storage_admin',dbname:'ecv_s49_r01',
+  const entry=(row,extra={})=>JSON.stringify({error_severity:'LOG',user:'supabase_storage_admin',dbname:'ecv_s49_r02',
     message:'S49_NATIVE_SCOPE '+JSON.stringify(row),...extra});
   const uploadLog=entry({...input,xid:initialXid})+'\n'+entry({...input,xid:committedXid})+'\n';
   await writeFile(logPath,uploadLog,{mode:0o600});

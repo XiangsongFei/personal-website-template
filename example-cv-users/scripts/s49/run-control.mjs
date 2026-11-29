@@ -34,7 +34,7 @@ export function createS49RunControl({sql,readOnly,countObservation}){
   const fence=`BEGIN; SET LOCAL search_path=pg_catalog;
     SELECT pg_advisory_xact_lock(3303,5);
     DO $target$ BEGIN
-      IF session_user<>'supabase_admin' OR current_user<>session_user OR current_database()<>'ecv_s49_r01'
+      IF session_user<>'supabase_admin' OR current_user<>session_user OR current_database()<>'ecv_s49_r02'
         OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>'' OR current_setting('server_version_num')<>'170012'
         OR NOT EXISTS(SELECT FROM pg_control_system() WHERE system_identifier::text='${identity.system}')
         OR NOT EXISTS(SELECT FROM pg_database WHERE datname=current_database() AND oid::text='${identity.db}')

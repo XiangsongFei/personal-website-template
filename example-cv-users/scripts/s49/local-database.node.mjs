@@ -4,7 +4,7 @@ import {isAbsolute,join} from 'node:path';
 
 const witnessRole='ecv_s49_witness_login';
 const verifierRole='ecv_s49_verifier_login';
-const targetDatabase='ecv_s49_r01';
+const targetDatabase='ecv_s49_r02';
 const attestSql=`SELECT current_database() AS database, session_user::text AS login,
   current_user::text AS role, inet_server_addr() IS NULL AS unix_socket,
   current_setting('listen_addresses')='' AS tcp_closed,
