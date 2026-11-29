@@ -20,6 +20,8 @@ export interface UsersEnv {
     USERS_RESUME_TEXT_MODE?: string;
     USERS_RESUME_TEXT_RPC?: Fetcher;
     USERS_RESUME_TEXT_PREVIEW_MODE?: string;
+    USERS_HISTORY_MODE?: string;
+    USERS_HISTORY_RPC?: Fetcher;
     USERS_PRIVATE_ASSETS_MODE?: string;
     USERS_PRIVATE_ASSETS?: Fetcher;
     USERS_RECOVERY_STATE: DurableObjectNamespace<RecoveryState>;
