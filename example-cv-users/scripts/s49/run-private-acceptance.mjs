@@ -46,6 +46,7 @@ assert.match(s49RunNumber,/^r(?:0[4-9]|10)$/);
 const expectedMain='07cae5e1911482e217f86a69596242075e89dca6';
 const binding=s49BindingManifest();
 const offline=JSON.parse(execFileSync(process.execPath,['scripts/s49/preflight.mjs'],{encoding:'utf8'}));
+const stockSqlInventory=JSON.stringify(offline.actualSql.filter(row=>row.file!==bridgeSqlFile));
 const rehearsal=existsSync(rehearsalPath)?JSON.parse(readFileSync(rehearsalPath,'utf8')):null;
 const failures=[];
 if(!binding.clean)failures.push('DIRTY_CANDIDATE');
@@ -127,8 +128,8 @@ if(joint||s49RunNumber==='r07'){
 for(let index=4;index<Number(s49RunNumber.slice(1));index++){
   const earlier=join(runRoot,'s49-private-assets-acceptance-r0'+index,'receipt.json');
   const previous=existsSync(earlier)?JSON.parse(readFileSync(earlier,'utf8')):null;
-  const neverInstalled=previous?.privateTextNeverInstalled===true&&Array.isArray(previous.applicationSql)&&
-    !previous.applicationSql.some(row=>row.file===bridgeSqlFile);
+  const neverInstalled=previous?.privateTextNeverInstalled===true&&
+    JSON.stringify(previous.applicationSql)===stockSqlInventory;
   if(previous?.cleanupPassed!==true||previous.revoked?.closed!==true||
     (index>=8&&previous.privateTextRestored?.restored!==true&&!neverInstalled))failures.push('EARLIER_RUN_NOT_CLOSED');
 }
