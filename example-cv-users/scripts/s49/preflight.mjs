@@ -4,6 +4,7 @@ import {existsSync,readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {s49Budget as budget} from './budget.mjs';
+import {s49Project} from './grant-bootstrap.mjs';
 import {storageServiceAclReady} from './closed-policy-catalog.mjs';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
@@ -90,7 +91,9 @@ const historicalR02=existsSync(recentHistory)?JSON.parse(readFileSync(recentHist
 const checkedR02=historicalR02?.result==='STOPPED_AND_CLEANED'&&historicalR02.caseResults?.ownerDirectory==='PASS'&&
   historicalR02.caseResults?.nativePng==='UNKNOWN'&&historicalR02.cleanupPassed===true&&
   hash(recentHistory)==='f0f8abd3a54d9f48f0b20b6b7587ca5e1970ef95fb03d66f3071d88db7f510d3';
-const formalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r03');
+const r03Path=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r03/receipt.json');
+const checkedR03=existsSync(r03Path)&&hash(r03Path)==='29b1f14af0c73ea0486208962e2ddc3675550aebda67739a71d158d31215a90a';
+const formalPath=resolve(root,'.runtime/s4-9',s49Project);
 const formalReceiptPath=resolve(formalPath,'receipt.json');
 const formalReceipt=existsSync(formalReceiptPath)?JSON.parse(readFileSync(formalReceiptPath,'utf8')):undefined;
 const missing=formalReceipt?[
@@ -115,6 +118,7 @@ const state = {
   formalRunsStarted:Number(existsSync(formalPath)),
   historicalR01Verified:checkedR01,
   historicalR02Verified:checkedR02,
+  historicalR03Verified:checkedR03,
   nativeStorageServiceAclReady:matchedClosedServices&&storageServiceAclReady(closedServices.storagePolicyCatalog.storageServiceAcl),
   formalReceipt:formalReceipt?{status:formalReceipt.result,sha256:hash(formalReceiptPath),caseResults:formalReceipt.caseResults}:null,
   closedGrantBootstrap:matchedBootstrap?{

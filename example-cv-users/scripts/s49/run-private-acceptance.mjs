@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,rmdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {s49BindingManifest} from './binding-manifest.mjs';
 import {readSafariAvatar,verifyPdfReplacement,verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
 import {createS49Budget} from './budget.mjs';
-import {s49Project} from './grant-bootstrap.mjs';
+import {s49Project,s49RunNumber} from './grant-bootstrap.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from './native-services.mjs';
 import {verifyOwnerIsolation,verifyOwnerQualification} from './owner-isolation.mjs';
@@ -27,9 +27,10 @@ const safariLifecycleCost={totalProtectedHttp:60,operationEntrances:3,storageCre
 
 const runRoot='.runtime/s4-9';
 const runOutput=join(runRoot,s49Project);
-const rehearsalPath=join(runRoot,'development','r03-bound-assembled-browser','receipt.json');
+const rehearsalPath=join(runRoot,'development',s49RunNumber+'-bound-assembled-browser','receipt.json');
 const command=process.argv[2];
 assert.ok(['--check','--run'].includes(command));
+assert.match(s49RunNumber,/^r0[4-6]$/);
 const expectedMain='07cae5e1911482e217f86a69596242075e89dca6';
 const binding=s49BindingManifest();
 const offline=JSON.parse(execFileSync(process.execPath,['scripts/s49/preflight.mjs'],{encoding:'utf8'}));
@@ -44,7 +45,7 @@ if(rehearsal?.result!=='ASSEMBLED_PNG_SYNTHETIC_PASS'||rehearsal.created!==1||!r
     !/^[a-f0-9]{64}$/.test(rehearsal.firstPngDriver?.sealProofHash??'')||
     rehearsal.firstPngDriver.contentHash===rehearsal.firstPngDriver.sealProofHash||JSON.stringify(rehearsal.binding)!==JSON.stringify(binding))failures.push('ASSEMBLED_SYNTHETIC_PNG');
 for(const kind of ['chrome','safari']){
-  const path=join(runRoot,'development','r03-bound-'+kind,'receipt.json');
+  const path=join(runRoot,'development',s49RunNumber+'-bound-'+kind,'receipt.json');
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
     checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||
@@ -53,10 +54,31 @@ for(const kind of ['chrome','safari']){
 }
 if(!offline.historicalR01Verified)failures.push('HISTORICAL_R01_EVIDENCE');
 if(!offline.historicalR02Verified)failures.push('HISTORICAL_R02_EVIDENCE');
+if(!offline.historicalR03Verified)failures.push('HISTORICAL_R03_EVIDENCE');
+for(let index=4;index<Number(s49RunNumber.slice(1));index++){
+  const earlier=join(runRoot,'s49-private-assets-acceptance-r0'+index,'receipt.json');
+  const previous=existsSync(earlier)?JSON.parse(readFileSync(earlier,'utf8')):null;
+  if(!previous?.cleanupPassed||previous.revoked?.closed!==true)failures.push('EARLIER_RUN_NOT_CLOSED');
+}
 if(!offline.nativeStorageServiceAclReady)failures.push('STORAGE_SERVICE_ACL_UNBOUND');
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
 if(!process.env.S47_PLAYWRIGHT_MODULE||!existsSync(process.env.S47_PLAYWRIGHT_MODULE)||
     !existsSync('/usr/bin/safaridriver'))failures.push('BROWSER_DRIVERS');
+const serialLock=join(runRoot,'s49-acceptance-r04-r06-running');
+if(existsSync(serialLock))failures.push('BATCH_RUN_ACTIVE');
+
+function diagnosticValue(value){
+  if(value===null||value===undefined||typeof value==='boolean'||typeof value==='number')return value??null;
+  if(typeof value==='string'){
+    if(/^(?:[a-f0-9-]{36}|[a-f0-9]{64}|[0-9]{1,20}|[A-Z][A-Z0-9_]{1,80}|image\/png|application\/pdf|ready|pending|committed|aborted|authenticated)$/.test(value))
+      return value;
+    return {kind:'string',length:value.length,sha256:createHash('sha256').update(value).digest('hex')};
+  }
+  if(ArrayBuffer.isView(value))return {kind:'bytes',length:value.byteLength,sha256:createHash('sha256').update(value).digest('hex')};
+  if(Array.isArray(value))return {kind:'array',length:value.length};
+  return {kind:typeof value};
+}
+
 const report={runId:s49Project,binding,failures,formalRunsStarted:offline.formalRunsStarted,
   rehearsalSha256:rehearsal?createHash('sha256').update(readFileSync(rehearsalPath)).digest('hex'):null};
 if(command==='--check'||failures.length){
@@ -65,6 +87,7 @@ if(command==='--check'||failures.length){
 }else{
   const budget=createS49Budget();
   let control;
+  mkdirSync(serialLock,{mode:0o700});
   const {evidence,failure}=await withS49IsolatedStack({mode:'formal',label:s49Project,
     async perform(stack){
       const {output,cleanupTasks,sql,readOnly,signal}=stack;
@@ -156,6 +179,13 @@ if(command==='--check'||failures.length){
         cases[failedCase]=recovery?.state==='UNKNOWN'?'UNKNOWN':'FAIL';
         if(typeof error.message==='string'&&/^S49_[A-Z0-9_]+$/.test(error.message))
           progress.evidence.failedCheckpoint=error.message;
+        const frame=String(error.stack??'').match(/(?:scripts\/s49|lib\/assets)\/[a-z0-9-]+(?:[.]node)?[.]mjs:\d+:\d+/u)?.[0];
+        progress.evidence.failure={
+          case:failedCase,location:frame??null,code:error.code??error.name,
+          actual:diagnosticValue(error.actual),expected:diagnosticValue(error.expected),
+          operation:recovery?.request??null,nativeTrace:progress.evidence.nativeOriginalsBeforeCreate?.at(-1)?.trace??null,
+          state:recovery?.state??null,budget:budget.snapshot().used,
+        };
         persist();
         throw error;
       }finally{
@@ -168,7 +198,7 @@ if(command==='--check'||failures.length){
       if(control)evidence.revoked=control.observeRevoked();
       evidence.budget=budget.snapshot();
     },
-  });
+  }).finally(()=>rmdirSync(serialLock));
   console.log(JSON.stringify({runId:s49Project,result:evidence.result,cases:evidence.caseResults,cleanup:evidence.cleanupPassed}));
   if(failure)process.exitCode=1;
 }
