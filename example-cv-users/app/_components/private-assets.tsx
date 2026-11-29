@@ -139,23 +139,48 @@ export function referencedAsset(workspace:AssetProjection|undefined,slot:string)
   return catalog?.files.find(file=>file.id===id&&file.state==='ready');
 }
 
+type ImageRead={controller:AbortController;promise:Promise<Blob|undefined>;users:number};
+const imageReads=new Map<string,ImageRead>();
+
+function readImage(scope:string,id:string,key:string){
+  let read=imageReads.get(key);
+  if(!read){
+    const controller=new AbortController();
+    const promise=requestAssets(scope,'/'+id+'/content',{signal:controller.signal})
+      .then(response=>response.ok&&response.headers.get('content-type')==='image/png'?response.blob():undefined)
+      .finally(()=>{if(imageReads.get(key)?.controller===controller)imageReads.delete(key);});
+    read={controller,promise,users:0};
+    imageReads.set(key,read);
+  }
+  const current=read;
+  current.users++;
+  return {promise:current.promise,release(){
+    current.users--;
+    if(current.users===0&&imageReads.get(key)===current){
+      imageReads.delete(key);
+      current.controller.abort();
+    }
+  }};
+}
+
 export function PrivateAssetImage({scope,asset,alt,fallback=null}:{scope:string|undefined;asset:Asset|undefined;alt:string;fallback?:ReactNode}){
   const [source,setSource]=useState<{key:string;url:string}>();
   const id=asset?.id, size=asset?.size, state=asset?.state, kind=asset?.kind;
   const key=scope&&id?scope+':'+id:undefined;
   useEffect(()=>{
     if(!scope||!id||!key||state!=='ready'||!kind||isPdf(kind))return;
-    const controller=new AbortController();
+    const read=readImage(scope,id,key);
     let url:string|undefined;
+    let active=true;
     const clear=()=>{
-      controller.abort();
+      if(!active)return;
+      active=false;
+      read.release();
       if(url){URL.revokeObjectURL(url);url=undefined;}
     };
     const stop=watchAccountSession(()=>{clear();setSource(undefined);});
-    void requestAssets(scope,'/'+id+'/content',{signal:controller.signal}).then(async response=>{
-      if(!response.ok||response.headers.get('content-type')!=='image/png')return;
-      const blob=await response.blob();
-      if(controller.signal.aborted||blob.size!==size)return;
+    void read.promise.then(blob=>{
+      if(!active||!blob||blob.size!==size)return;
       url=URL.createObjectURL(blob);
       setSource({key,url});
     }).catch(()=>{});

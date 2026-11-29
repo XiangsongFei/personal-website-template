@@ -8,7 +8,7 @@ import {isTextSection, resumeTextPath} from '../editor/resume-text.ts';
 import {parseIntroduction,workspaceScopeHeader} from '../editor/introduction-dto.ts';
 import {authorizeDraft, introductionEnabled, introductionService, readDraftCommand} from './introduction-server.ts';
 
-import {readSavedPreview} from './saved-preview-server.ts';
+import {readBatchedSavedPreview,readSavedPreview} from './saved-preview-server.ts';
 
 export {resumeTextPath};
 const endpoint='https://users.resume.example.invalid';
@@ -38,7 +38,8 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
     headers.set(workspaceScopeHeader,auth.scope);
     if(request.method==='HEAD'&&!preview) return new Response(null,{headers});
     const repository=createResumeTextRepository({...auth,endpoint,mtls:env.USERS_RESUME_TEXT_RPC!});
-    const service=createResumeTextService(repository);
+    const batched=env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private';
+    const service=createResumeTextService(repository,{currentOwnerRead:batched});
     if(preview) {
       const intro=introductionService(env,auth);
       if(request.method==='HEAD'){
@@ -46,6 +47,8 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
         await intro.mine(auth.handle);
         return new Response(null,{headers});
       }
+      if(batched)
+        return Response.json(await readBatchedSavedPreview(()=>repository.readPreviewBatch(auth.handle)),{headers});
       return Response.json(await readSavedPreview({
         readIntroduction:()=>intro.read(auth.handle),
         readSections:()=>service.readAll(auth.handle),

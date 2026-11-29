@@ -130,7 +130,8 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
       'S49_STORAGE_SERVICE_ACL_UNBOUND');
     if(native)socketPath=await native.startPostgrest(jwks);
     context={label,mode,sql,readOnly,root,output,endpoint,database:db,pgSocket:socket,socketPath,source,authOrigin,jwks,
-      adminToken:policyCatalog?.auth.adminToken,evidence,signal:stop.signal,cleanupTasks};
+      adminToken:policyCatalog?.auth.adminToken,evidence,signal:stop.signal,cleanupTasks,
+      reloadPrivateTextSchema:native?.reloadPrivateTextSchema};
     evidence.result=await perform(context);
   }catch(error){
     evidence.result='STORAGE_COMPONENT_CLOSED_STOP';

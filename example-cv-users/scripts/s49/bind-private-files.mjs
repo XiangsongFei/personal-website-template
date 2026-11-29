@@ -6,9 +6,10 @@ import {openS49DatabaseTransport} from './local-database.node.mjs';
 const allowedRpc=new Set([
   's49_file_authority','s49_file_operation','s49_prepare_upload','s49_claim_upload',
   's49_file_catalog','s49_file_ready','s49_file_read_lease','s49_file_reference',
+  's49_catalog_context','s49_content_context',
 ]);
 
-export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc,observeNativeWitness}){
+export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc,observeNativeWitness,batchedReads}){
   const {socketPath,endpoint,sql,output,database,pgSocket,source,label,cleanupTasks}=stack;
   const filename=sql("SELECT pg_current_logfile('jsonlog');");
   assert.match(filename,/^log\/postgresql-[0-9_-]+[.]json$/);
@@ -18,7 +19,7 @@ export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,wo
   const worker={...qualification.worker,withCredential:callback=>callback(workerToken)};
   const handler=createStandaloneAssetAdapter({
     socketPath,storageOrigin:endpoint,publishableKey:auth.publishableKey,storageLog:join(output,'storage.log'),
-    postgresLog:join(database,filename),tenant:label,worker,beforeNativeCreate,observeWrite,observeOwnerRpc,observeNativeWitness,
+    postgresLog:join(database,filename),tenant:label,worker,beforeNativeCreate,observeWrite,observeOwnerRpc,observeNativeWitness,batchedReads,
     readOnlyQuery:db.readOnlyQuery,executeVerifier:db.executeVerifier,
     admitPostgrestRequest(name){
       assert.ok(allowedRpc.has(name));

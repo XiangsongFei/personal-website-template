@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {originalWriteObservationSql} from './write-journal.mjs';
 import {committedDiagnosticXids,delegatedPolicyReview} from './delegated-policy-review.mjs';
+import {textBridgeReview} from './text-bridge-review.mjs';
 
 // Exercise the installed Owner queries over a rollback-only fixture. This
 // checks the PostgreSQL role and predicate, without claiming a signed JWT.
-export function reviewOwnerCatalog(sql,{delegated=false}={}){
+export function reviewOwnerCatalog(sql,{delegated=false,privateText=false}={}){
   const ids=Array.from({length:25},(_,index)=>'00000000-0000-4000-8300-'+String(index+1).padStart(12,'0'));
   const [owner,ownerSid,worker,workerSid,site,run,grant,proof]=ids;
   const [project,otherProject,method,asset,version,nativeVersion,upload,permit,claim,verify,reference,wrongReference]=ids.slice(8);
@@ -83,6 +84,9 @@ export function reviewOwnerCatalog(sql,{delegated=false}={}){
     INSERT INTO site_private.s49_run_owners(run_id,owner_uid,owner_sid,site_id,grant_id,issued_proof_id)
       VALUES ('${run}','${owner}','${ownerSid}','${site}','${grant}','${proof}');
 
+    ${privateText?'SAVEPOINT private_text_matrix;'+textBridgeReview({site,run,owner,ownerSid,worker,workerSid,grant,callAs,resetSession,
+      project:'e45d931a-b18e-4a5f-86b3-c3e5340906d4'})+'ROLLBACK TO private_text_matrix;':''}
+    ${privateText?`INSERT INTO s49_text_bridge.windows VALUES ('${run}');`:''}
     GRANT EXECUTE ON FUNCTION site_api.s49_file_authority(),site_api.s49_file_catalog() TO authenticated;
     ${callAs(owner,ownerSid)}
     SELECT jsonb_build_object('authority',site_api.s49_file_authority(),'catalog',site_api.s49_file_catalog());
@@ -100,7 +104,20 @@ export function reviewOwnerCatalog(sql,{delegated=false}={}){
     INSERT INTO site_private.s49_ready_files(site_id,asset_id,object_version,native_version,verifier_sha256,upload_request_id)
       VALUES ('${site}','${asset}','${version}','${nativeVersion}',repeat('c',64),'${upload}');
     GRANT EXECUTE ON FUNCTION site_api.s49_file_reference(uuid,text,uuid,bigint,text) TO authenticated;
+    ${privateText?`GRANT EXECUTE ON FUNCTION site_api.s49_catalog_context(),site_api.s49_content_context(uuid,uuid),
+      site_api.s49_file_ready(uuid),site_api.s49_file_read_lease(uuid,uuid) TO authenticated;`:''}
     ${callAs(owner,ownerSid)}
+    ${privateText?`DO $combined$ DECLARE item jsonb; catalog jsonb; BEGIN
+      item:=site_api.s49_content_context('${asset}','1a030612-aaa3-4080-ad99-3644542404e1');
+      catalog:=site_api.s49_catalog_context();
+      IF (item->'authority'->>'siteId',item->'asset'->>'id',item->'lease'->>'nativeVersion',catalog->'catalog'->>'siteId')
+        IS DISTINCT FROM ('${site}','${asset}','${nativeVersion}','${site}')
+      THEN RAISE EXCEPTION 'Combined file read changed qualification or version'; END IF;
+      BEGIN
+        PERFORM site_api.s49_content_context(gen_random_uuid(),gen_random_uuid());
+        RAISE EXCEPTION 'Combined file read accepted an unbound asset';
+      EXCEPTION WHEN SQLSTATE 'PT404' THEN NULL; END;
+    END $combined$;`:''}
     DO $association$
     DECLARE reply jsonb;
     BEGIN
@@ -167,7 +184,11 @@ export function reviewOwnerCatalog(sql,{delegated=false}={}){
     AND NOT EXISTS(SELECT FROM site_private.s49_files)
     AND NOT has_function_privilege('authenticated','site_api.s49_file_catalog()','EXECUTE')
     AND NOT has_function_privilege('authenticated','site_api.s49_file_reference(uuid,text,uuid,bigint,text)','EXECUTE');`),'t');
+  if(privateText)assert.equal(sql(`SELECT NOT EXISTS(SELECT FROM s49_text_bridge.contexts)
+    AND NOT EXISTS(SELECT FROM s49_text_bridge.windows)
+    AND NOT has_function_privilege('authenticated','site_api.s49_private_text(text,jsonb)','EXECUTE');`),'t');
   return {validOwner:true,unboundWorkerDenied:true,expiredWorkerDenied:true,revokedGrantDenied:true,fixturesRolledBack:true,
+    ...(privateText?{privateText:{closed:true,textOnly:true,fileOnly:true,joint:true,exceptions:true}}:{}),
     projectReference:{stableAfterRenameAndReorder:true,methodIdDenied:true,hiddenAfterRemoval:true,historicalReferenceRetained:true},
     originalWrites:{referenceHistoryMatched:true,uploadWithoutNativeObjectUnconfirmed:true},
     ...(delegated?{delegatedPolicy:{boundCreateAllowed:true,ownerCreateDenied:true,wrongTraceDenied:true,overwriteDenied:true,

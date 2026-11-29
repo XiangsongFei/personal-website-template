@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {bindPrivateFiles} from './bind-private-files.mjs';
@@ -8,20 +8,22 @@ import {createS49Budget} from './budget.mjs';
 import {browserFileAuth,firstPngAcceptance,localWorkerRequest} from './first-png.mjs';
 import {prepareGrantBootstrap} from './grant-bootstrap.mjs';
 import {nativeQualification} from './native-qualification.mjs';
-import {createS49AuthWire,createS49BootstrapRpc} from './native-wire.mjs';
+import {createS49AuthWire,createS49BootstrapRpc,createS49TextWire} from './native-wire.mjs';
+import {preparePrivateTextScope} from './private-text-scope.mjs';
 import {createS49RunControl} from './run-control.mjs';
 import {openS49UsersWorker} from './users-worker.mjs';
 import {createWriteJournal} from './write-journal.mjs';
+import {uuid} from '../../lib/business/protocol.mjs';
 
 // First priority in the single acceptance window. This stage is shared by the
 // eventual approved entry and is never dispatched by the closed probes.
-export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true,prepareProjects}){
+export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true,prepareProjects,privateText=false}){
   const {root,output,authOrigin,adminToken,jwks,socketPath,sql,readOnly,cleanupTasks,signal}=stack;
   const resolvedControl=control??createS49RunControl({sql,readOnly,countObservation:()=>budget.take('independentSqlObservations')});
   const usernameSecrets=createS49AuthWire({origin:authOrigin,adminToken,budget});
   cleanupTasks.push(()=>usernameSecrets.clear());
   const bridge=prepareGrantBootstrap(sql);
-  let bridgeState;
+  let bridgeState,textScope;
   // Register the restore before the first SQL mutation. All cleanup tasks run
   // even when a prior observer or transport fails.
   cleanupTasks.push(()=>{
@@ -30,6 +32,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
       bridgeState='retained';
     }
     if(bridgeState==='retained'){
+      textScope?.restore();
       sql(bridge.restoreIdentity);
       bridgeState='restored';
     }
@@ -47,8 +50,18 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   const browserEvidence=join(output,'screenshots');
   mkdirSync(browserEvidence,{mode:0o700});
   const wire=[],dispatch=[];
+  const textHttp=[],textIntents=[];
+  const authorizeTextRpc=privateText?createS49TextWire({socketPath,budget,observed:entry=>textHttp.push(entry),
+    onWrite({input,canonical}){
+      assert.ok([input.siteId,input.requestId].every(uuid)&&Number.isSafeInteger(input.expectedRevision));
+      assert.equal(typeof canonical,'string');
+      textIntents.push({site:input.siteId,requestId:input.requestId,basis:input.expectedRevision,
+        digest:createHash('sha256').update(canonical).digest('hex')});
+      saveEvidence('textIntents',textIntents);
+    },
+  }):undefined;
   const usersWorker=await openS49UsersWorker({root,auth:usernameSecrets,budget,
-    recordHttp:entry=>wire.push(entry),recordDispatched:entry=>dispatch.push(entry)});
+    recordHttp:entry=>wire.push(entry),recordDispatched:entry=>dispatch.push(entry),authorizeTextRpc});
   cleanupTasks.push(async()=>{
     assert.equal(await usersWorker.close(),true);
     saveEvidence('workerListenerClosed',true);
@@ -56,6 +69,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   cleanupTasks.push(()=>{
     saveEvidence('workerHttp',wire);
     saveEvidence('originalDispatches',dispatch);
+    if(privateText)saveEvidence('privateTextHttp',textHttp);
   });
 
   const aliceBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin,evidence:browserEvidence});
@@ -77,6 +91,17 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   qualifier.closeRegistrar();
   sql(bridge.closeOperations);
   bridgeState='retained';
+  if(privateText){
+    textScope=preparePrivateTextScope({sql,evidence:stack.evidence,
+      readOnly(query){budget.take('independentSqlObservations');return readOnly(query);}});
+    textScope.install();
+    saveEvidence('privateTextSchema',await stack.reloadPrivateTextSchema());
+    const closed=await authorizeTextRpc(new Request('https://users.resume.example.invalid/rpc/get_my_site',{
+      method:'POST',headers:{authorization:'Bearer '+ownerTokens[0],'content-type':'application/json'},body:'{}',
+    }));
+    assert.equal(closed.status,403,'S49_PRIVATE_TEXT_CLOSED_SCHEMA');
+    assert.equal((await closed.json()).code,'42501','S49_PRIVATE_TEXT_CLOSED_SCHEMA_STATE');
+  }
   const nativeHttp=[];
   cleanupTasks.push(()=>saveEvidence('storageHttp',nativeHttp));
   const nativeWitness=[];
@@ -97,6 +122,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     saveEvidence('nativeWitness',nativeWitness);
   });
   bindPrivateFiles({stack,budget,usersWorker,auth:usernameSecrets,qualification,workerToken,observeWrite:writeJournal.observeWrite,
+    batchedReads:privateText,
     observeOwnerRpc:entry=>ownerRpc.push(entry),observeNativeWitness:entry=>nativeWitness.push(entry),
     async beforeNativeCreate(data){
       const {actor,asset,lease}=data;
@@ -108,11 +134,14 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     },recordNativeHttp:entry=>nativeHttp.push(entry)});
   signal.throwIfAborted();
   const projects=prepareProjects?.(sql,qualification.owners);
-  const scope=resolvedControl.open({runId,...qualification});
+  const scope=resolvedControl.open({runId,...qualification,privateText});
   budget.open(scope.deadline);
   saveEvidence('qualification',{runId,scope,owners:qualification.owners,worker:qualification.worker,
     chrome:aliceBrowser.native.info});
   if(projects)saveEvidence('projectFixtures',projects);
+  const stage={png:null,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,workerToken,runId,
+    budget,rpc,writeJournal,projects,textIntents,authorizeTextRpc};
+  if(privateText)return stage;
   const readDirectory=async headers=>{
     const response=await localWorkerRequest(usersWorker.origin,'/api/files',{headers});
     const value=JSON.parse(response.body.toString('utf8'));
@@ -141,8 +170,8 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   saveEvidence('ownerDirectory',directory);
   writeJournal.beginCase();
   try{
-    const png=runPng?await first.run(aliceBrowser):null;
-    return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,workerToken,runId,budget,rpc,writeJournal,projects};
+    stage.png=runPng?await first.run(aliceBrowser):null;
+    return stage;
   }catch(error){
     budget.reconcile();
     await writeJournal.reconcile(error);

@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {s49BindingManifest} from './binding-manifest.mjs';
 import {readSafariAvatar,verifyPdfReplacement,verifySafariAccountSwitch,verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
-import {createS49Budget} from './budget.mjs';
+import {createS49Budget,s49Budget} from './budget.mjs';
 import {s49Project,s49RunNumber} from './grant-bootstrap.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from './native-services.mjs';
@@ -14,6 +14,11 @@ import {verifyOwnerIsolation,verifyOwnerQualification,verifyOverwriteDenied} fro
 import {createS49RunControl} from './run-control.mjs';
 import {stageFirstPng} from './stage-first-png.mjs';
 import {prepareProjectFixtures,verifyProjectImage} from './project-image.mjs';
+import {setupJointPortrait,editProjectsWithImage,verifyJointPreviewChrome,verifyJointPreviewSafari} from './joint-preview-browser.mjs';
+import {jointPreviewObservation,reconcileProjectIntents} from './joint-preview-observation.mjs';
+import {verifyJointSecurity} from './joint-preview-security.mjs';
+import {openS49Browser} from './browser.mjs';
+import {privateTextCandidate} from './private-text-scope.mjs';
 
 // Each allowance includes the Worker, Auth, PostgREST and Storage calls
 // made by the case. Business headroom excludes original-key and close reserve.
@@ -28,6 +33,7 @@ const safariLifecycleCost={totalProtectedHttp:110,operationEntrances:3,storageCr
 const safariAccountSwitchCost={totalProtectedHttp:18};
 const projectImageCost={totalProtectedHttp:37,operationEntrances:4,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:3,independentSqlObservations:2};
+const joint=s49RunNumber==='r08';
 
 const runRoot='.runtime/s4-9';
 const runOutput=join(runRoot,s49Project);
@@ -43,12 +49,12 @@ const failures=[];
 if(!binding.clean)failures.push('DIRTY_CANDIDATE');
 if(binding.main!==expectedMain||binding.branch!=='codex/s4-9-private-assets-storage-20261129')failures.push('BASELINE');
 if(!offline.closedStorageComponent||!offline.closedNativeStack||!offline.closedGrantBootstrap)failures.push('CLOSED_STACK');
-if(rehearsal?.result!=='ASSEMBLED_PNG_SYNTHETIC_PASS'||rehearsal.created!==1||!rehearsal.replayedOriginal||
+if(!joint&&(rehearsal?.result!=='ASSEMBLED_PNG_SYNTHETIC_PASS'||rehearsal.created!==1||!rehearsal.replayedOriginal||
     rehearsal.firstPngDriver?.created!==1||rehearsal.firstPngDriver?.chromeRefresh!==true||
     !/^[a-f0-9]{64}$/.test(rehearsal.firstPngDriver?.contentHash??'')||
     !/^[a-f0-9]{64}$/.test(rehearsal.firstPngDriver?.sealProofHash??'')||
-    rehearsal.firstPngDriver.contentHash===rehearsal.firstPngDriver.sealProofHash||JSON.stringify(rehearsal.binding)!==JSON.stringify(binding))failures.push('ASSEMBLED_SYNTHETIC_PNG');
-for(const kind of ['chrome','safari']){
+    rehearsal.firstPngDriver.contentHash===rehearsal.firstPngDriver.sealProofHash||JSON.stringify(rehearsal.binding)!==JSON.stringify(binding)))failures.push('ASSEMBLED_SYNTHETIC_PNG');
+for(const kind of joint?[]:['chrome','safari']){
   const path=join(runRoot,'development',s49RunNumber+'-bound-'+kind,'receipt.json');
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
@@ -57,6 +63,37 @@ for(const kind of ['chrome','safari']){
     checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||
     checked.projectRenameReorderAndRefresh!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
     JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
+}
+let jointRehearsal;
+let jointPlan;
+if(joint){
+  const bound=(name)=>{
+    const path=join(runRoot,'development','r08-'+name,'receipt.json');
+    return existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
+  };
+  jointRehearsal=bound('bound-joint-browser');
+  if(jointRehearsal?.mode!=='synthetic'||jointRehearsal.jointDriver!=='PASS'||!jointRehearsal.loopbackListenerClosed||
+     JSON.stringify(jointRehearsal.binding)!==JSON.stringify(binding))failures.push('BOUND_JOINT_BROWSER');
+  else{
+    const {workerHttp,auth,textRpc,assets,batchedCollections,loginProtected}=jointRehearsal;
+    // Catalog uses one SQL RPC. Content uses one admission RPC, one
+    // version-qualified Storage GET and one post-read qualification RPC.
+    const browser=workerHttp+auth+textRpc+assets.catalog+assets.content*3+assets.upload*5+assets.reference*2;
+    jointPlan={browser,additionalSetup:20,security:51,contingency:4};
+    const total=Object.values(jointPlan).reduce((sum,count)=>sum+count,0);
+    if(!Number.isSafeInteger(browser)||!Number.isSafeInteger(loginProtected)||loginProtected<4||
+      batchedCollections!==6||assets.upload!==2||assets.reference!==3||
+      total>s49Budget.totalProtectedHttp-s49Budget.closeAndOriginalKeyReserve)failures.push('JOINT_HTTP_PLAN');
+  }
+  const matrixPath=join(runRoot,'closed-private-text-matrix-r08-bound','receipt.json');
+  const matrix=existsSync(matrixPath)?JSON.parse(readFileSync(matrixPath,'utf8')):null;
+  if(matrix?.result!=='S49_PRIVATE_TEXT_MATRIX_PASS'||matrix.candidateSha256!==privateTextCandidate().sha256||
+    matrix.protectedHttp!==0||matrix.objectCreates!==0||!matrix.cleanupPassed||!matrix.privateTextRestored?.restored||
+    matrix.privateTextSchema?.functions!==24||!matrix.matrix?.fixturesRolledBack||
+    !['closed','textOnly','fileOnly','joint','exceptions'].every(key=>matrix.matrix?.privateText?.[key]===true))
+    failures.push('PRIVATE_TEXT_ROLLBACK_MATRIX');
+  const review=bound('independent-review');
+  if(review?.head!==binding.head||review.result!=='PASS'||!review.outputSha256)failures.push('INDEPENDENT_LOCAL_REVIEW');
 }
 if(!offline.historicalR01Verified)failures.push('HISTORICAL_R01_EVIDENCE');
 if(!offline.historicalR02Verified)failures.push('HISTORICAL_R02_EVIDENCE');
@@ -67,6 +104,7 @@ if(/^r0[78]$/.test(s49RunNumber)){
     '316fbca4d8b833408747e7994f46f08041f5ef2dd5d7dff79a67802792a61bdf',
     '63b022226f0ef928ac835f894834409bb91dcbc89055a453f866cc78467c7a2e',
   ];
+  if(joint)baselineHashes.push('c3b21d6ca6cc2d4d2cb0f3e7d2ab120489c198ed86b3038b418a7c90b729e3b5');
   for(const [offset,sha] of baselineHashes.entries()){
     const path=join(runRoot,'s49-private-assets-acceptance-r0'+(4+offset),'receipt.json');
     if(!existsSync(path)||createHash('sha256').update(readFileSync(path)).digest('hex')!==sha)
@@ -97,7 +135,7 @@ function diagnosticValue(value){
   return {kind:typeof value};
 }
 
-const report={runId:s49Project,binding,failures,formalRunsStarted:offline.formalRunsStarted,
+const report={runId:s49Project,binding,failures,formalRunsStarted:offline.formalRunsStarted,...(joint?{jointPlan}:{}),
   rehearsalSha256:rehearsal?createHash('sha256').update(readFileSync(rehearsalPath)).digest('hex'):null};
 if(command==='--check'||failures.length){
   console.log(JSON.stringify(report,null,2));
@@ -111,6 +149,7 @@ if(command==='--check'||failures.length){
       const {output,cleanupTasks,sql,readOnly,signal}=stack;
       const cases=Object.fromEntries(['ownerDirectory','nativePng','ownerIsolation','ownerQualification','separatePdfs','safariAvatarRead',
         'safariAvatar','projectImage','pdfReplacement','directNativeDenials','textWriteInteraction','overwrite','currentPreview','safariAccountSwitch'].map(name=>[name,'NOT_RUN']));
+      if(joint)Object.assign(cases,{jointProjects:'NOT_RUN',jointPrivatePreview:'NOT_RUN',jointSecurity:'NOT_RUN'});
       const progress={mode:'formal-native',...report,cases,evidence:{}};
       function persist(){
         writeFileSync(join(output,'observations.json'),JSON.stringify({...progress,budget:budget.snapshot()},null,2)+'\n',
@@ -145,8 +184,8 @@ if(command==='--check'||failures.length){
       const finalRun=/^r0[78]$/.test(s49RunNumber);
       let stage,pdf,safari,activeCase='nativePng';
       try{
-        stage=await stageFirstPng({stack,budget,control,saveEvidence,runPng:!pdfRun,
-          prepareProjects:imageRun?prepareProjectFixtures:undefined});
+        stage=await stageFirstPng({stack,budget,control,saveEvidence,runPng:!pdfRun&&!joint,
+          prepareProjects:imageRun?prepareProjectFixtures:undefined,privateText:joint});
         if(pdfRun){
           activeCase='separatePdfs';
           assert.ok(budget.canFitBusiness(separatePdfsCost,pdfReplacementCost),'S49_PDF_BUDGET_UNAVAILABLE');
@@ -163,6 +202,39 @@ if(command==='--check'||failures.length){
           cases.pdfReplacement='PASS';
           persist();
           return 'TARGETED_NATIVE_RESULTS';
+        }
+        if(joint){
+          activeCase='jointProjects';
+          // The bound browser totals include the counted synthetic Alice login.
+          assert.ok(budget.canFitBusiness({totalProtectedHttp:
+            jointPlan.browser-jointRehearsal.loginProtected+jointPlan.security+jointPlan.contingency,
+            operationEntrances:10,storageCreates:2,workerPermits:2,storageOwnerReadsAndVerifierReads:22,
+            independentSqlObservations:11}),'S49_JOINT_RUN_BUDGET_UNAVAILABLE');
+          stage.writeJournal.beginCase();
+          const projects=await editProjectsWithImage(stage.aliceBrowser,jointPreviewObservation({stage,readOnly,saveEvidence}));
+          stage.png=await setupJointPortrait(stage.aliceBrowser);
+          cases.jointProjects='PASS';
+          cases.projectImage='PASS';
+          persist();
+          activeCase='jointPrivatePreview';
+          stage.writeJournal.beginCase();
+          const safariDriver=await startSafari();
+          safari=await openS49Browser({kind:'safari',origin:stage.usersWorker.origin,evidence:join(output,'screenshots'),safariDriver});
+          cleanupTasks.push(()=>safari.close());
+          await safari.native.setCookies((await stage.aliceBrowser.native.cookies()).filter(cookie=>cookie.name.startsWith('__Host-ecv-users-session')));
+          await verifyJointPreviewSafari(safari,projects);
+          await verifyJointPreviewChrome(stage.aliceBrowser,projects);
+          cases.jointPrivatePreview='PASS';
+          cases.currentPreview='PASS';
+          persist();
+          activeCase='jointSecurity';
+          stage.writeJournal.beginCase();
+          await verifyJointSecurity({stage,sql,readOnly,control,safari,saveEvidence});
+          cases.jointSecurity='PASS';
+          cases.ownerDirectory='PASS';
+          cases.safariAccountSwitch='PASS';
+          persist();
+          return 'JOINT_NATIVE_RESULTS';
         }
         cases.nativePng='PASS';
         persist();
@@ -267,6 +339,11 @@ if(command==='--check'||failures.length){
         if(stage){
           budget.reconcile();
           recovery=await stage.writeJournal.reconcile(error);
+          if(joint){
+            const texts=reconcileProjectIntents(stage,readOnly);
+            saveEvidence('projectReconciliation',texts);
+            if(texts.some(row=>row.state==='UNKNOWN'))recovery={state:'UNKNOWN',request:texts.find(row=>row.state==='UNKNOWN').requestId};
+          }
         }
         const failedCase=activeCase==='nativePng'&&cases.ownerDirectory!=='PASS'?'ownerDirectory':activeCase;
         cases[failedCase]=recovery?.state==='UNKNOWN'?'UNKNOWN':'FAIL';

@@ -1,4 +1,5 @@
 import {request} from 'node:http';
+import {randomUUID} from 'node:crypto';
 import {lstatSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute} from 'node:path';
 import {ASSET_BUCKET,assetObjectKey} from '../business/asset-protocol.mjs';
@@ -31,7 +32,7 @@ function decode(reply,body,name,observeResponse){
 
 // The resolved owner handle holds the original JWT only inside this binding.
 // It never supplies claims via SQL settings or connects to a remote hostname.
-export function createPostgrestOwnerControl({socketPath,admitRequest,observeResponse}){
+export function createPostgrestOwnerControl({socketPath,admitRequest,observeResponse,batchedReads=false}){
   if(!isAbsolute(socketPath)||typeof admitRequest!=='function')fail();
   const directory=dirname(socketPath);
   const metadata=lstatSync(socketPath);
@@ -39,6 +40,7 @@ export function createPostgrestOwnerControl({socketPath,admitRequest,observeResp
   if(realpathSync(directory)!==directory||!parent.isDirectory()||!metadata.isSocket()||
     metadata.uid!==process.getuid()||parent.uid!==process.getuid()||(metadata.mode&0o077)!==0||(parent.mode&0o077)!==0)fail();
   const credentials=new WeakMap();
+  const reads=new WeakMap();
 
   async function rpc(name,token,input,signal){
     await admitRequest(name);
@@ -78,10 +80,21 @@ export function createPostgrestOwnerControl({socketPath,admitRequest,observeResp
       const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(input.headers.get('authorization')??'');
       if(!match||match[0].length>8192)deny();
       const token=match[1];
-      const authority=await rpc('s49_file_authority',token,{},input.signal);
+      let context;
+      if(batchedReads&&input.method==='GET'){
+        const path=new URL(input.url).pathname;
+        const asset=path.match(/^\/api\/files\/([a-f0-9-]+)\/content$/)?.[1];
+        if(path==='/api/files')context=await rpc('s49_catalog_context',token,{},input.signal);
+        else if(uuid(asset)){
+          const trace=randomUUID();
+          context={...await rpc('s49_content_context',token,{asset_key:asset,trace_key:trace},input.signal),trace};
+        }
+      }
+      const authority=context?context.authority:await rpc('s49_file_authority',token,{},input.signal);
       if(!validAuthority(authority))fail();
       const actor=Object.freeze({uid:authority.uid,sid:authority.sid,siteId:authority.siteId,grantId:authority.grantId});
       credentials.set(actor,token);
+      if(context)reads.set(actor,context);
       return actor;
     },
     async confirmCurrent(actor){
@@ -95,28 +108,33 @@ export function createPostgrestOwnerControl({socketPath,admitRequest,observeResp
       return value;
     },
     async catalog(actor){
-      const value=parseCatalog(await call('s49_file_catalog',actor,{}));
+      const context=reads.get(actor);
+      const value=parseCatalog(context?context.catalog:await call('s49_file_catalog',actor,{}));
       if(!value||value.siteId!==actor.siteId)fail();
       return value;
     },
     async ready(actor,id){
       if(!uuid(id))deny('NOT_FOUND',404);
-      const raw=await call('s49_file_ready',actor,{asset_key:id});
+      const context=reads.get(actor);
+      const raw=context?context.asset:await call('s49_file_ready',actor,{asset_key:id});
       const asset=parseAsset(raw);
       if(!asset||asset.id!==id||asset.state!=='ready'||raw.siteId!==actor.siteId||
         ![raw.objectVersion,raw.nativeVersion,raw.permitId].every(uuid))fail();
       const mime=assetMime(asset.kind);
       const objectKey=assetObjectKey({site_id:actor.siteId,asset_id:id,object_version:raw.objectVersion,mime_type:mime});
       return {...asset,siteId:actor.siteId,objectVersion:raw.objectVersion,nativeVersion:raw.nativeVersion,permitId:raw.permitId,
+        ...(context?{readTraceId:context.trace}:{}),
         png:{site_id:actor.siteId,asset_id:id,object_version:raw.objectVersion,bucket_id:ASSET_BUCKET,
           object_key:objectKey,mime_type:mime,byte_size:asset.size,sha256:asset.sha256,state:'ready'}};
     },
     async claimRead(actor,asset,traceId,signal){
       const token=credentials.get(actor);
       if(!token||!uuid(traceId)||!uuid(asset.nativeVersion)||asset.siteId!==actor.siteId)deny();
-      const lease=await call('s49_file_read_lease',actor,{asset_key:asset.id,trace_key:traceId},signal);
+      const context=reads.get(actor);
+      if(context&&traceId!==context.trace)fail();
+      const lease=context?context.lease:await call('s49_file_read_lease',actor,{asset_key:asset.id,trace_key:traceId},signal);
       const key=assetObjectKey({site_id:actor.siteId,asset_id:asset.id,object_version:asset.objectVersion,mime_type:assetMime(asset.kind)});
-      if(!uuid(lease.id)||lease.traceId!==traceId||lease.nativeVersion!==asset.nativeVersion||
+      if(!uuid(lease?.id)||lease.traceId!==traceId||lease.nativeVersion!==asset.nativeVersion||
         lease.objectKey!==key||lease.role!=='authenticated'||lease.uid!==actor.uid||lease.sid!==actor.sid)fail();
       return {...lease,withCredential:callback=>callback(token)};
     },

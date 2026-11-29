@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {s49StorageServiceRole} from './closed-policy-catalog.mjs';
+import {jointRpcs} from './private-text-scope.mjs';
 
 const bucket='users-site-assets-private';
 const fileRpc=[
@@ -64,7 +65,7 @@ export function createS49RunControl({sql,readOnly,countObservation}){
       assert.deepEqual(check,{private:true,versioning:'ENABLED',size:5242880,types:['image/png','application/pdf'],objects:0});
       return check;
     },
-    open({runId,worker,owners,generation}){
+    open({runId,worker,owners,generation,privateText=false}){
       assert.equal(active,false);
       assert.equal(owners.length,2);
       assert.match(generation,/^s49-[a-f0-9]{20}$/);
@@ -95,6 +96,8 @@ export function createS49RunControl({sql,readOnly,countObservation}){
         INSERT INTO site_private.s49_run_owners(run_id,owner_uid,owner_sid,site_id,grant_id,issued_proof_id)
           VALUES ${ownerIds.map(values=>'('+[qid(runId),...values].join(',')+')').join(',')};
         GRANT EXECUTE ON FUNCTION ${fileRpc.join(',\n')} TO authenticated;
+        ${privateText?`INSERT INTO s49_text_bridge.windows VALUES (${qid(runId)});
+          GRANT EXECUTE ON FUNCTION ${jointRpcs.join(',')} TO authenticated;`:''}
         ALTER ROLE ecv_s49_verifier_login LOGIN;
         ALTER ROLE ecv_s49_witness_login LOGIN;
         COMMIT;`);
@@ -108,9 +111,21 @@ export function createS49RunControl({sql,readOnly,countObservation}){
       assert.ok(Number.isSafeInteger(check.deadline));
       return check;
     },
+    emergencyClose(runId){
+      sql(`${fence}
+        DELETE FROM s49_text_bridge.windows WHERE run_id=${qid(runId)};
+        UPDATE site_private.s49_native_runs SET closed_at=clock_timestamp() WHERE id=${qid(runId)} AND closed_at IS NULL;
+        COMMIT;`);
+    },
     revoke(){
       sql(`${fence}
         UPDATE site_private.s49_native_runs SET closed_at=clock_timestamp() WHERE closed_at IS NULL;
+        DO $text_close$ BEGIN
+          IF to_regclass('s49_text_bridge.windows') IS NOT NULL THEN
+            DELETE FROM s49_text_bridge.windows;
+            REVOKE EXECUTE ON FUNCTION ${jointRpcs.join(',')} FROM authenticated;
+          END IF;
+        END $text_close$;
         UPDATE s49_bootstrap.scopes SET closed_at=clock_timestamp() WHERE closed_at IS NULL;
         UPDATE site_private.s49_native_permits SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
         UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout' WHERE revoked_at IS NULL;

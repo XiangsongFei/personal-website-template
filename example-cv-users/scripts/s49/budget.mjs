@@ -7,11 +7,13 @@ export const s49Budget=Object.freeze({
   operationEntrances:expanded?18:14, storageCreates:6, storageOwnerReadsAndVerifierReads:expanded?48:32,
   originalKeyReads:expanded?16:12, independentSqlObservations:expanded?36:28, passwordLogins:4,
   shortGrants:4, workerPermits:6, generations:1, cloudCostUsd:0,
+  ...(process.env.S49_ACCEPTANCE_RUN==='r08'?{explicitProjectSaves:4}:{}),
 });
 
 const limits=Object.fromEntries(Object.entries(s49Budget).filter(([key])=>
   !['businessMinutes','closeAndOriginalKeyReserve','cloudCostUsd'].includes(key)));
-const reserve={totalProtectedHttp:s49Budget.closeAndOriginalKeyReserve,originalKeyReads:4,independentSqlObservations:6};
+const reserve={totalProtectedHttp:s49Budget.closeAndOriginalKeyReserve,originalKeyReads:4,
+  independentSqlObservations:process.env.S49_ACCEPTANCE_RUN==='r08'?8:6};
 const phases=['setup','business','reconcile','close'];
 
 export function createS49Budget({now=Date.now}={}){

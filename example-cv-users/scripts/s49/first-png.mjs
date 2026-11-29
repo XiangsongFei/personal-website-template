@@ -18,7 +18,7 @@ const assetRoute=id=>{
 
 export function localWorkerRequest(origin,path,{method='GET',headers,body,agent}={}){
   assert.match(origin,/^https:\/\/localhost:\d+$/);
-  assert.match(path,/^\/(?:dashboard\/files|api\/files(?:\/reference|\/[a-f0-9-]+\/content|\/operations\/[a-f0-9-]+)?)$/);
+  assert.match(path,/^\/(?:dashboard\/files|api\/files(?:\/reference|\/[a-f0-9-]+\/content|\/operations\/[a-f0-9-]+)?|api\/sites\/resume-text\/(?:projects|preview|save|operation))$/);
   return new Promise((resolve,reject)=>{
     const wire=request(origin+path,{headers,method,agent,rejectUnauthorized:false,signal:AbortSignal.timeout(6500)},
       async reply=>{

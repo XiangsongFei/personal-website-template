@@ -7,6 +7,21 @@ import { textDraftArgs } from './introduction-repository.mjs';
 const revision = value => Number.isSafeInteger(value) && value >= 0;
 const unknown = () => deny('COMMIT_UNKNOWN', 503);
 
+export function introductionSnapshot(result,siteId) {
+  if (result?.schema_version !== 1 || result.site_id !== siteId || !revision(result.draft_revision) ||
+      result.section_revision !== result.draft_revision) unknown();
+  let entries;
+  try { entries = textPayload({schema_version: 1, entries: result.entries}).entries; }
+  catch { unknown(); }
+  // The single-field editor cannot round-trip multiple entries.
+  if (entries.length > 1) deny('UNSUPPORTED_INTRODUCTION', 422);
+  let record = entries[0] ?? null;
+  if (result.draft_revision === 0 && record?.position === 0 &&
+      record.translations.zh === '请填写个人介绍。' && record.translations.en === 'Add your introduction.')
+    record = {...record, translations: {}};
+  return {state: 'ready', siteId, revision: result.draft_revision, record};
+}
+
 export function createIntroductionService(repository) {
   async function mine(handle) {
     accountContext(handle);
@@ -20,19 +35,7 @@ export function createIntroductionService(repository) {
   }
 
   async function introduction(handle, siteId) {
-    const result = await repository.readIntroduction(handle, siteId);
-    if (result?.schema_version !== 1 || result.site_id !== siteId || !revision(result.draft_revision) ||
-        result.section_revision !== result.draft_revision) unknown();
-    let entries;
-    try { entries = textPayload({schema_version: 1, entries: result.entries}).entries; }
-    catch { unknown(); }
-    // The single-field editor cannot round-trip multiple entries.
-    if (entries.length > 1) deny('UNSUPPORTED_INTRODUCTION', 422);
-    let record = entries[0] ?? null;
-    if (result.draft_revision === 0 && record?.position === 0 &&
-        record.translations.zh === '请填写个人介绍。' && record.translations.en === 'Add your introduction.')
-      record = {...record, translations: {}};
-    return {state: 'ready', siteId, revision: result.draft_revision, record};
+    return introductionSnapshot(await repository.readIntroduction(handle,siteId),siteId);
   }
 
   async function read(handle) {

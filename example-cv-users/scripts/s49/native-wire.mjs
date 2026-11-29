@@ -97,9 +97,14 @@ export function createS49BootstrapRpc({socketPath,budget,observed}){
     assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
     const writing=name==='s49_claim_upload'||name==='s49_file_reference';
     budget.http('postgrest',name,...(writing?['operationEntrances']:[]));
-    const body=JSON.stringify(args);
-    return new Promise((resolve,reject)=>{
-      const connection=unixRequest({socketPath,path:'/rpc/'+name,method:'POST',agent:false,signal:AbortSignal.timeout(5000),
+    return callRpc({socketPath,name,token,args,observed});
+  };
+}
+
+function callRpc({socketPath,name,token,args,observed,maximum=maximumRpcBytes}){
+  const body=JSON.stringify(args);
+  return new Promise((resolve,reject)=>{
+    const connection=unixRequest({socketPath,path:'/rpc/'+name,method:'POST',agent:false,signal:AbortSignal.timeout(5000),
         headers:{authorization:'Bearer '+token,'content-profile':'site_api',accept:'application/json',
           'content-type':'application/json','content-length':Buffer.byteLength(body),'cache-control':'no-store'}},
       async response=>{
@@ -108,7 +113,7 @@ export function createS49BootstrapRpc({socketPath,budget,observed}){
           let size=0;
           for await(const part of response){
             size+=part.length;
-            if(size>maximumRpcBytes)throw Error('S49_BOOTSTRAP_RESPONSE_TOO_LARGE');
+            if(size>maximum)throw Error('S49_RPC_RESPONSE_TOO_LARGE');
             parts.push(part);
           }
           assert.ok(response.complete);
@@ -120,6 +125,33 @@ export function createS49BootstrapRpc({socketPath,budget,observed}){
       });
       connection.once('error',reject);
       connection.end(body);
-    });
+  });
+}
+
+const textEndpoints=new Map([
+  ['https://users.draft.example.invalid',new Set(['get_my_site','read_introduction'])],
+  ['https://users.resume.example.invalid',new Set(['get_my_site','read_resume_text','read_my_resume_text','save_resume_text',
+    'read_resume_text_operation','read_resume_text_preview'])],
+]);
+
+export function createS49TextWire({socketPath,budget,observed,onWrite}){
+  return async request=>{
+    const url=new URL(request.url);
+    const command=url.pathname.match(/^\/rpc\/([a-z_]+)$/)?.[1];
+    const token=request.headers.get('authorization')?.match(/^Bearer ([\w-]+[.][\w-]+[.][\w-]+)$/)?.[1];
+    const writing=command==='save_resume_text';
+    const reconciling=command==='read_resume_text_operation';
+    if(request.method!=='POST'||url.search||!textEndpoints.get(url.origin)?.has(command)||!token||
+      request.headers.get('content-type')!=='application/json')
+      return Response.json({code:'42501'},{status:403});
+    const args=await request.json();
+    if(writing&&args?.input?.section!=='projects'||reconciling&&args?.section_key!=='projects')
+      return Response.json({code:'42501'},{status:403});
+    budget.http('postgrest',command,...(writing?['operationEntrances']:reconciling?['originalKeyReads']:[]));
+    if(writing)onWrite(args);
+    const native=await callRpc({socketPath,name:'s49_private_text',token,args:{command,args},
+      maximum:command==='read_resume_text_preview'?2_000_000:210_000,
+      observed:entry=>observed({...entry,rpc:command})});
+    return Response.json(native.value,{status:native.status});
   };
 }

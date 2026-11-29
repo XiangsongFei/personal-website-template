@@ -18,6 +18,8 @@ function routeLabel(path,method){
   if(path==='/api/files/reference'&&method==='POST')return 'file_reference';
   if(/^\/api\/files\/[a-f0-9-]+\/content$/.test(path)&&method==='GET')return 'file_content';
   if(/^\/api\/files\/operations\/[a-f0-9-]+$/.test(path)&&method==='GET')return 'file_original';
+  if(path==='/api/sites/resume-text/save'&&method==='POST')return 'project_save';
+  if(path==='/api/sites/resume-text/operation'&&method==='POST')return 'project_original';
   if(path.startsWith('/api/sites/'))return 'site_data';
   if(path.startsWith('/api/'))return 'other_api';
   if(path==='/dashboard'||path.startsWith('/dashboard/'))return 'dashboard';
@@ -36,7 +38,8 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
     USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
     USERS_SUPABASE_URL:'https://users.auth.example.invalid',USERS_PUBLISHABLE_KEY:auth.publishableKey,
     USERS_APP_ORIGIN:origin,USERS_PRIVATE_ASSETS_MODE:'candidate',
-    ...(authorizeTextRpc?{USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic'}:{}),
+    ...(authorizeTextRpc?{USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic',
+      USERS_RESUME_TEXT_PREVIEW_MODE:'batched-private'}:{}),
   },serviceBindings:{
     USERS_PRIVATE_ASSETS:request=>assets?assets(request):Response.json({code:'ASSET_UNAVAILABLE'},{status:503}),
     ...(authorizeTextRpc?{USERS_INTRODUCTION_RPC:authorizeTextRpc,USERS_RESUME_TEXT_RPC:authorizeTextRpc}:{}),
@@ -51,9 +54,10 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       const label=routeLabel(url.pathname,incoming.method);
       const headers=new Headers(incoming.headers);
       if(label){
-        const writing=label==='file_upload'||label==='file_reference';
-        const original=label==='file_original';
-        budget.http('worker',label,...(writing?['operationEntrances']:original?['originalKeyReads']:[]));
+        const writing=label==='file_upload'||label==='file_reference'||label==='project_save';
+        const original=label==='file_original'||label==='project_original';
+        budget.http('worker',label,...(writing?['operationEntrances']:original?['originalKeyReads']:[]),
+          ...(label==='project_save'&&authorizeTextRpc?['explicitProjectSaves']:[]));
         if(label==='file_upload'){
           const key=headers.get('x-request-id');
           if(uuid(key))recordDispatched({label,key});

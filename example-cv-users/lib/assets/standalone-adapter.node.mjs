@@ -9,10 +9,11 @@ import {createVerifierControl} from './verifier-control.node.mjs';
 export function createStandaloneAssetAdapter({
   socketPath, storageOrigin, publishableKey, storageLog, postgresLog, tenant,
   admitPostgrestRequest, sendStorageRequest, readOnlyQuery, executeVerifier, worker, beforeNativeCreate, observeWrite, observeOwnerRpc, observeNativeWitness,
+  batchedReads=false,
 }){
   if(!worker||!uuid(worker.uid)||!uuid(worker.sid)||typeof worker.withCredential!=='function')
     deny('NATIVE_STORAGE_UNPROVEN',503);
-  const owner=createPostgrestOwnerControl({socketPath,admitRequest:admitPostgrestRequest,observeResponse:observeOwnerRpc});
+  const owner=createPostgrestOwnerControl({socketPath,admitRequest:admitPostgrestRequest,observeResponse:observeOwnerRpc,batchedReads});
   const verifier=createVerifierControl({execute:executeVerifier});
   const databaseWitness=createPostgresNativeWitness({logPath:postgresLog,readOnlyQuery});
   const observe=createStandaloneStorageObserver({logPath:storageLog,tenant,readDatabaseWitness:databaseWitness});

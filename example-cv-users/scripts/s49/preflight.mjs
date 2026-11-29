@@ -111,7 +111,11 @@ const state = {
   clean:git('status','--porcelain')==='',
   node:process.version,
   workerEntrySha256:hash(resolve(root,'dist/server/index.js')),
-  sql,
+  sql:[...sql,{
+    path:'supabase/candidates/s49/08-private-text-bridge-review.sql',
+    sha256:hash(resolve(root,'supabase/candidates/s49/08-private-text-bridge-review.sql')),
+    status:'joint-candidate',
+  }],
   budget,
   gate:'BLOCKED_UNBOUND',
   missing,

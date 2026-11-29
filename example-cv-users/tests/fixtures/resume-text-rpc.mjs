@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {realAuthority,TEST_KEY,TEST_ORIGIN} from '../auth-fixture.mjs';
 import {runtime} from '../runtime.mjs';
-import {emptyTextContent, textCommand, textCommandDigest,wireRecordScopes} from '../../lib/editor/resume-text.ts';
+import {emptyTextContent, textCommand, textCommandDigest,textSections,wireRecordScopes} from '../../lib/editor/resume-text.ts';
 
 export function createResumeTextRpc(auth,sites,onRpc) {
   const states=new Map(), receipts=new Map(), records=new Map();
@@ -55,7 +55,9 @@ export function createResumeTextRpc(auth,sites,onRpc) {
     }
     return Response.json(value);
   };
-  return {rpc,controls,receipts, projectIds(siteId){
+  return {rpc,controls,receipts,previewSections(siteId){
+    return textSections.map(section=>states.get(siteId+':'+section)??{siteId,section,revision:0,content:null});
+  },projectIds(siteId){
     return states.get(siteId+':projects')?.content?.entries?.map(entry=>entry.id)??[];
   },get writes(){return writes;}};
 }

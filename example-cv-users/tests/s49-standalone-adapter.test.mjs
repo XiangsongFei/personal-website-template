@@ -28,7 +28,7 @@ const bytes=async req=>{
 
 const browserRehearsal=process.env.S49_ASSEMBLED_BROWSER==='1';
 
-async function exerciseAssembly(t,{lostSeal}){
+async function exerciseAssembly(t,{lostSeal,batchedReads=false}){
   const root=await mkdtemp(join(await realpath(tmpdir()),'s49-wire-'));
   const socketPath=join(root,'rpc.sock'), postgresLog=join(root,'postgres.json'), storageLog=join(root,'storage.json');
   const owner=ownerSite(), bob=ownerSite(), worker=ownerSite();
@@ -56,10 +56,11 @@ async function exerciseAssembly(t,{lostSeal}){
     };
     if(!actor)return send({code:'42501'},403);
     if(req.url==='/rpc/s49_file_authority')return send(actor);
-    if(req.url==='/rpc/s49_file_catalog'){
+    if(req.url==='/rpc/s49_file_catalog'||req.url==='/rpc/s49_catalog_context'){
       const selected=actor===owner&&referenceReceipt;
-      return send({siteId:actor.siteId,projectIds:[],references:selected?{avatar:selected.assetId}:{},revision:selected?1:0,
-        capabilities:{png:true,pdf:true},files:actor===owner&&ready?[ready]:[]});
+      const catalog={siteId:actor.siteId,projectIds:[],references:selected?{avatar:selected.assetId}:{},revision:selected?1:0,
+        capabilities:{png:true,pdf:true},files:actor===owner&&ready?[ready]:[]};
+      return send(req.url==='/rpc/s49_catalog_context'?{authority:actor,catalog}:catalog);
     }
     if(req.url==='/rpc/s49_file_operation')return send(actor===owner&&input.operation_key===staged?.requestId?
       receipt??{requestId:staged.requestId,state:'pending',assetId:staged.id}:{requestId:input.operation_key,state:'unknown'});
@@ -77,6 +78,10 @@ async function exerciseAssembly(t,{lostSeal}){
       return send(lease(input.trace_key,'create',worker));
     }
     if(!ready)return send({code:'PT404'},404);
+    if(req.url==='/rpc/s49_content_context'){
+      assert.equal(input.asset_key,ready.id);
+      return send({authority:actor,asset:ready,lease:lease(input.trace_key,'read',owner)});
+    }
     if(req.url==='/rpc/s49_file_ready')return send(ready);
     if(req.url==='/rpc/s49_file_reference'){
       assert.equal(input.slot_arg,'avatar');
@@ -133,6 +138,7 @@ async function exerciseAssembly(t,{lostSeal}){
   const storageOrigin='http://127.0.0.1:'+storage.address().port;
   const adapter=createStandaloneAssetAdapter({
     socketPath,storageOrigin,publishableKey:'sb_publishable_S49_SYNTHETIC',tenant:'s49-wire',storageLog,postgresLog,
+    batchedReads,
     worker:{uid:worker.uid,sid:worker.sid,withCredential:fn=>fn(workerToken)},
     admitPostgrestRequest(name){
       calls.push(name);
@@ -262,9 +268,11 @@ async function exerciseAssembly(t,{lostSeal}){
   }};
   assert.equal(creates,1);
   assert.deepEqual(await (await request('/operations/'+requestId,ownerToken)).json(),receipt);
+  const readStart=calls.length;
   const body=await request('/'+staged.id+'/content',ownerToken);
   assert.equal(body.status,200);
   assert.deepEqual(Buffer.from(await body.arrayBuffer()),fixturePng);
+  if(batchedReads)assert.deepEqual(calls.slice(readStart),['s49_content_context','s49_file_authority']);
   assert.equal((await request('/'+staged.id+'/content',bobToken)).status,404);
   assert.equal((await (await request('/operations/'+requestId,bobToken)).json()).state,'unknown');
   assert.equal((await request('/upload',ownerToken,options)).status,200);
@@ -322,4 +330,8 @@ test('assembled PNG path checks original-key recovery and the full Chrome driver
       },
     },null,2)+'\n',{flag:'wx',mode:0o600});
   }
+});
+
+test('batched Owner read preserves the version lease and post-read qualification',async t=>{
+  await exerciseAssembly(t,{lostSeal:true,batchedReads:true});
 });

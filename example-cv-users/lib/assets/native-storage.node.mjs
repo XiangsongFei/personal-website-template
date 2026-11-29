@@ -36,7 +36,9 @@ export function createNativeAssetStorage({
   async function send(actor, asset, operation, objectKey, nativeVersion, signal, body, sourceProof) {
     // Reserve this exact trace identity before the native request. Binding it
     // afterwards would leave an uncorrelated permit during policy evaluation.
-    const traceId = standalone ? randomUUID() : undefined;
+    const readTraceId = operation==='read' ? asset.readTraceId : undefined;
+    const traceId = standalone ? (readTraceId??randomUUID()) : undefined;
+    if(standalone&&!uuid(traceId))unavailable();
     const step = await lease({actor,asset,operation,objectKey,nativeVersion,traceId,sourceProof,signal});
     if (!step || !uuid(step.uid) || !uuid(step.sid) || !uuid(step.id) || step.objectKey !== objectKey ||
       step.role !== 'authenticated' || (standalone && step.traceId !== traceId) || typeof step.withCredential !== 'function') unavailable();

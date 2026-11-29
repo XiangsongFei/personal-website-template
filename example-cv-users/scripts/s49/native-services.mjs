@@ -61,6 +61,8 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
   const socketPath=join(root,'rest.sock');
   const restLog=join(output,'postgrest.log');
   let auth,rest,authPort,temporaryLogin=false;
+  const schemaLoads=()=>[...readFileSync(restLog,'utf8').matchAll(
+    /Schema cache loaded (\d+) Relations?[,;] (\d+) Relationships?[,;] (\d+) (?:Functions?|RPCs?)/gi)];
   return {
     async start(){
       const restVersion=execFileSync(restBin,['--version'],{encoding:'utf8',timeout:5000}).trim();
@@ -99,11 +101,7 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
         PGRST_OPENAPI_MODE:'disabled',PGRST_JWT_AUD:'authenticated',PGRST_JWT_SECRET:JSON.stringify(jwks),
         PGRST_SERVER_UNIX_SOCKET:socketPath,PGRST_SERVER_UNIX_SOCKET_MODE:'600',PGRST_LOG_LEVEL:'info',
       }});
-      const loaded=await until(rest,signal,()=>{
-        const log=readFileSync(restLog,'utf8');
-        const matches=[...log.matchAll(/Schema cache loaded (\d+) Relations?[,;] (\d+) Relationships?[,;] (\d+) (?:Functions?|RPCs?)/gi)];
-        return matches.at(-1);
-      });
+      const loaded=await until(rest,signal,()=>schemaLoads().at(-1));
       const socket=lstatSync(socketPath);
       const mode=(socket.mode&0o777).toString(8);
       evidence.postgrestListener={socket:socket.isSocket(),owned:socket.uid===process.getuid(),mode,functions:Number(loaded[3])};
@@ -127,6 +125,13 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
       assert.deepEqual(clients,{login:true,tcp:false,ownerRpcOpen:false,globalBusinessOpen:false});
       evidence.postgrest={version:'16.6',schema:'site_api',functions:Number(loaded[3]),socketMode:'0600',...clients};
       return socketPath;
+    },
+    async reloadPrivateTextSchema(){
+      const prior=schemaLoads().length;
+      assert.ok(rest?.kill('SIGUSR1'));
+      const loaded=await until(rest,signal,()=>schemaLoads()[prior]);
+      assert.equal(Number(loaded[3]),24);
+      return {functions:Number(loaded[3]),added:['s49_private_text','s49_catalog_context','s49_content_context']};
     },
     async close(){
       await Promise.all([stopS49Child(rest),stopS49Child(auth)]);
