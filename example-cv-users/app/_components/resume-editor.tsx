@@ -8,6 +8,7 @@ import {
 } from '../../lib/editor/draft';
 import {EducationEditor} from './education-editor';
 import {ExperienceEditor} from './experience-editor';
+import {AssetNotice,AssetSlot,usePrivateAssets} from './private-assets';
 import {ProjectsEditor} from './projects-editor';
 import {SkillsEditor} from './skills-editor';
 import {AwardsEditor} from './awards-editor';
@@ -94,8 +95,8 @@ function TextEditGate({disabled,children}: {disabled:boolean;children:ReactNode}
   return disabled ? <fieldset disabled style={{display:'contents'}}>{children}</fieldset> : <>{children}</>;
 }
 
-export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview}: {
-  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;
+export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false}: {
+  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -115,6 +116,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [focused, setFocused] = useState<EditFeedback>();
   const mode = wide ? 'split' : choice;
   const {scope, draft, update: setDraft, undo, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady, persistence, textPersistence} = useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
+  const assets=usePrivateAssets(scope,privateAssets);
   const intro = introductionEnabled && module === 'introduction' ? persistence.state : undefined;
   const readiness = intro?.state;
   const outcome = intro?.state === 'ready' ? intro.outcome : undefined;
@@ -152,7 +154,11 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const textAction=usesText ? {
     label:textState?.pending ? text('核对保存结果','Check save status') :
       textReady ? text('保存草稿','Save draft') : text('重新读取','Retry read'),
-    run:()=>void (textReady?textPersistence.save():textPersistence.refresh()),
+    run:()=>void (async()=>{
+      if(textReady)await textPersistence.save();
+      else await textPersistence.refresh();
+      if(privateAssets&&module==='projects')await assets.refresh();
+    })(),
     enabled:textReady ? textState?.phase!=='saving' && textState?.phase!=='conflict' &&
       (!!textState?.pending||textPersistence.dirty) :
       ['failure','renewal'].includes(textState?.phase??'loading'),
@@ -206,7 +212,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     return () => observer.disconnect();
   }, []);
 
-  return <DashboardShell section={activeSection} editorDraft={draft} onPreview={openPreview}>
+  return <DashboardShell section={activeSection} editorDraft={draft} onPreview={openPreview} privateAssets={privateAssets}>
     <div className="resume-editor" ref={workspace}>
       <header className="editor-heading">
         <h1 className={custom ? 'dashboard-custom-label' : undefined} title={custom}>{custom ?? (contactArea ? text('联系与链接', 'Contact & links') : titles[module])}</h1>
@@ -235,6 +241,11 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
                 {resumeTextEnabled && <p className="editor-note">{text('在「网站文字」中保存栏目标题。','Save section titles in Site text.')}</p>}
               </fieldset>
             </FieldFeedbackContext.Provider>}
+            {privateAssets&&['profile','projects','site-text'].includes(module)&&<AssetNotice workspace={assets}/>}
+            {privateAssets&&module==='profile'&&<AssetSlot workspace={assets} slot="avatar"/>}
+            {privateAssets&&module==='site-text'&&<div className="private-assets-grid">
+              <AssetSlot workspace={assets} slot="pdf-zh"/><AssetSlot workspace={assets} slot="pdf-en"/>
+            </div>}
             {module === 'profile' ? <ProfileFields profile={draft.profile}
               onChange={profile => setDraft(current => ({...current, profile}))}/> : module === 'education' ?
               <EducationEditor rows={draft.education} contentLocale={locale}
@@ -243,7 +254,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               <ExperienceEditor rows={draft.experience} contentLocale={locale}
                 onChange={experience => setDraft(current => ({...current, experience}))}/> :
             module === 'projects' ?
-              <ProjectsEditor rows={draft.projects} contentLocale={locale}
+              <ProjectsEditor assets={privateAssets?assets:undefined} rows={draft.projects} contentLocale={locale}
                 onChange={projects => setDraft(current => ({...current, projects}))}/> :
             module === 'skills' ?
               <SkillsEditor rows={draft.skills} contentLocale={locale}
@@ -278,13 +289,13 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               {showExamples ? text('隐藏示例', 'Hide examples') : text('显示示例', 'Show examples')}
             </button>
           </div>
-          <FullSitePreview modified={modified} focused={focused?.module === module || (focused?.module === 'site-text' && focused.field === heading) ? focused : undefined}
+          <FullSitePreview assets={privateAssets?assets:undefined} modified={modified} focused={focused?.module === module || (focused?.module === 'site-text' && focused.field === heading) ? focused : undefined}
             preview={preview} showExamples={showExamples}
             locale={previewLocale} module={module === 'links' ? 'profile' : activeSection} onLocaleChange={setPreviewLocale}/>
         </section>
       </div>
     </div>
-    {scope&&previewPanel&&<SitePreviewDialog key={scope} draft={draft} scope={scope} dirty={dirtyModules.length>0}
+    {scope&&previewPanel&&<SitePreviewDialog key={scope} assets={privateAssets?assets:undefined} draft={draft} scope={scope} dirty={dirtyModules.length>0}
       guides={guideOverrides} modified={modified} showExamples={showExamples} savedEnabled={introductionEnabled&&resumeTextEnabled}
       panel={previewPanel} appearance={appearance} onAppearance={setAppearance} onClose={()=>setPreviewPanel(undefined)}/>}
   </DashboardShell>;

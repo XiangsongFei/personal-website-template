@@ -12,7 +12,7 @@ const siteIds = ['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000
 const recordIds = ['20000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002'];
 
 export async function introductionRuntime({port, enabled = true, origin = TEST_ORIGIN, receiptRecovery = false,
-  combinedText = false, passwordSession,onRpc,filterRpcResponse} = {}) {
+  combinedText = false, batchedPreview=false, privateAssets, passwordSession,onRpc,filterRpcResponse,makeRuntime=runtime} = {}) {
   const auth = await realAuthority();
   const accounts = [auth.ids.A, auth.ids.B];
   const sites = new Map(await Promise.all(accounts.map(async (uid, i) => [
@@ -85,6 +85,23 @@ export async function introductionRuntime({port, enabled = true, origin = TEST_O
   async function receiptRpc(request){
     const url=new URL(request.url);
     assert.equal(url.origin,'https://users.resume.example.invalid');
+    if(batchedPreview&&url.pathname==='/rpc/read_resume_text_preview'){
+      onRpc?.('read_resume_text_preview');
+      const actor=auth.principal(request);
+      const site=sites.get(actor?.id);
+      if(!site||controls.denied.has(actor.id))return Response.json({code:'42501'},{status:403});
+      return Response.json({siteId:site.site_id,introduction:{schema_version:1,site_id:site.site_id,
+        draft_revision:site.draft_revision,section_revision:site.draft_revision,
+        entries:site.draft_revisions.at(-1).payload.entries},sections:textFixture.previewSections(site.site_id)});
+    }
+    if(batchedPreview&&url.pathname==='/rpc/read_my_resume_text'){
+      onRpc?.('read_my_resume_text');
+      const actor=auth.principal(request);
+      const site=sites.get(actor?.id);
+      if(!site||controls.denied.has(actor.id))return Response.json({code:'42501'},{status:403});
+      const {section_key}=await request.json();
+      return Response.json(textFixture.previewSections(site.site_id).find(row=>row.section===section_key));
+    }
     if(textFixture && url.pathname!=='/rpc/read_introduction_receipt')return textFixture.rpc(request);
     const actor=auth.principal(request);
     if(!actor||controls.denied.has(actor.id))return Response.json({code:'42501'},{status:403});
@@ -109,13 +126,16 @@ export async function introductionRuntime({port, enabled = true, origin = TEST_O
     const args=await request.clone().json();
     return filterRpcResponse(name,args,await handler(request));
   }:handler;
-  const mf = runtime({
+  const assetFixture = privateAssets?.({auth, accounts, siteIds, textFixture});
+  const mf = makeRuntime({
     ...(port === undefined ? {} : {port}), https:origin.startsWith('https:'),
     bindings: {USERS_CURRENT_PASSWORD_POLICY:'ON', USERS_MODE:'isolated', USERS_PROJECT_REF:'isolated-users',
       USERS_SUPABASE_URL:'https://users.auth.example.invalid', USERS_PUBLISHABLE_KEY:TEST_KEY, USERS_APP_ORIGIN:origin,
       ...(enabled ? {USERS_INTRODUCTION_MODE:'synthetic'} : {}),
-      ...(receiptRecovery?{USERS_RESUME_TEXT_MODE:'synthetic'}:{})},
-    serviceBindings:{USERS_INTRODUCTION_RPC:monitored(rpc),...(receiptRecovery?{USERS_RESUME_TEXT_RPC:monitored(receiptRpc)}:{})},
+      ...(receiptRecovery?{USERS_RESUME_TEXT_MODE:'synthetic'}:{}),
+      ...(batchedPreview?{USERS_RESUME_TEXT_PREVIEW_MODE:'batched-private'}:{}),
+      ...(assetFixture?{USERS_PRIVATE_ASSETS_MODE:'candidate'}:{})},
+    serviceBindings:{USERS_INTRODUCTION_RPC:monitored(rpc),...(assetFixture?{USERS_PRIVATE_ASSETS:assetFixture.handle}:{}),...(receiptRecovery?{USERS_RESUME_TEXT_RPC:monitored(receiptRpc)}:{})},
     outboundService:async request=>{
       if(!passwordSession||!request.url.endsWith('/token?grant_type=password'))return auth.fetch(request);
       const {email}=await request.clone().json();
@@ -124,5 +144,5 @@ export async function introductionRuntime({port, enabled = true, origin = TEST_O
       return reply;
     },
   });
-  return {mf, auth, jar:new Map(), sites, siteIds, recordIds, hits, controls,rpc,textFixture};
+  return {mf, auth, jar:new Map(), sites, siteIds, recordIds, hits, controls,rpc,textFixture,assetFixture};
 }

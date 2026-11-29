@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {Readable} from 'node:stream';
 import {binding,candidateOptions,PRIVATE_ORIGIN,WORKER_PIN,runtimeGuard,verifyFrozenFiles,imageGate,startCandidate} from './clean-candidate/service.mjs';
@@ -11,7 +10,6 @@ import {createControl} from './clean-candidate/control.mjs';
 import {createHostMtls} from './clean-candidate/host-mtls.mjs';
 import {handlePrivateRpc,privateRpcPreflight} from '../../lib/business/private-ingress.node.mjs';
 import {createRpcRepository} from '../../lib/business/repository.mjs';
-const root=new URL('../../',import.meta.url);
 const manifest=JSON.parse(readFileSync(new URL('./clean-candidate/frozen.json',import.meta.url)));
 const uid='a33c0000-0000-4000-8000-000000000001',sid='d33a0000-0000-4000-8000-000000000002';
 const claims={iss:ISSUER,aud:'authenticated',role:'authenticated',sub:uid,session_id:sid,exp:4000000000,is_anonymous:false,amr:[{method:'password'}]};
@@ -28,16 +26,24 @@ function fakeAuth(status=200,complete=true,json={id:uid,is_anonymous:false,email
   const req=new EventEmitter();req.destroy=()=>{};req.end=()=>receive(Object.assign(Readable.from([Buffer.from(JSON.stringify(json))]),{statusCode:status,complete,headers:{'content-type':'application/json'}}));return req;
  }};
 }
-test('freeze verifies merged production bytes, package lock and candidate; import has no start',async()=>{
+test('freeze verifies historical source pins and the current offline package; import has no start',async()=>{
  await verifyFrozenFiles(manifest);
  const merged=JSON.parse(readFileSync(new URL('./fixtures/s33-merged-source-sha256.json',import.meta.url)));
+ const templates=JSON.parse(readFileSync(new URL('./offline-driver-fixtures/templates.json',import.meta.url)));
+ const historical=templates.jsonFiles['tests/s3/clean-candidate/frozen.json'];
+ assert.equal(merged.sourceCommit,historical.source_sha);
  assert.equal(merged.sourceCommit,manifest.source_sha);
  for(const [path,digest] of Object.entries(merged.sourceSha256)){
-  assert.equal(createHash('sha256').update(readFileSync(new URL(path,root))).digest('hex'),digest,path);
+  assert.equal(historical.files[path],digest,path);
+  // The application dependency manifests are re-pinned for each offline checkout.
+  // verifyFrozenFiles above still checks both against the materialized candidate.
+  if(path==='package.json'||path==='package-lock.json')continue;
   assert.equal(manifest.files[path],digest,path);
  }
- const changed=structuredClone(manifest);changed.files['lib/business/binding.mjs']='0'.repeat(64);
- await assert.rejects(verifyFrozenFiles(changed),/SOURCE_CHANGED/);
+ for(const path of ['lib/business/binding.mjs','package-lock.json']){
+  const changed=structuredClone(manifest);changed.files[path]='0'.repeat(64);
+  await assert.rejects(verifyFrozenFiles(changed),/SOURCE_CHANGED/);
+ }
  const missing=structuredClone(manifest);delete missing.files['lib/business/binding.mjs'];
  await assert.rejects(verifyFrozenFiles(missing),/SOURCE_INVENTORY/);
  await assert.rejects(startCandidate(),/CANDIDATE_DISABLED/);

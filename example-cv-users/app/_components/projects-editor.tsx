@@ -1,5 +1,6 @@
 'use client';
 
+import {AssetSlot,type AssetWorkspace} from './private-assets';
 import {useId, useRef} from 'react';
 import type {ContentLocale} from '../../lib/editor/draft';
 import {
@@ -55,8 +56,8 @@ function ProjectMethods({item, methods, contentLocale, onChange}: {
   </section>;
 }
 
-export function ProjectsEditor({rows, contentLocale, onChange}: {
-  rows: readonly ProjectDraft[]; contentLocale: ContentLocale; onChange: (rows: readonly ProjectDraft[]) => void;
+export function ProjectsEditor({rows, contentLocale, onChange,assets}: {
+  assets?:AssetWorkspace;rows: readonly ProjectDraft[]; contentLocale: ContentLocale; onChange: (rows: readonly ProjectDraft[]) => void;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -84,6 +85,7 @@ export function ProjectsEditor({rows, contentLocale, onChange}: {
               ? text('请输入不含账号或密码的完整 HTTP 或 HTTPS 链接。', 'Enter a full HTTP or HTTPS URL without credentials.') : undefined}/>
         </div>
         {field('description', text('项目描述', 'Project description'), true)}
+        {assets&&row.clientId.startsWith('local-')&&<AssetSlot workspace={assets} slot={'project:'+row.clientId.slice(6)}/>}
         <div className="project-method-columns">
           {editorLocales.map(language => <ProjectMethods key={language} item={row.clientId} methods={row.methods[language]} contentLocale={language}
             onChange={methods => update(updateProjectMethods(row, language, methods))}/>)}

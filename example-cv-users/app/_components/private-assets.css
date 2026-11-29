@@ -1,0 +1,14 @@
+.private-assets-workspace { display: grid; gap: 16px; }
+.private-assets-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
+.private-assets-slot { display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid var(--dashboard-line,#ddd); }
+.private-assets-slot label { margin: 0; }
+.private-assets-slot select { min-height: 32px; margin-inline-start: 8px; max-width: 100%; }
+.private-assets-slot input[type=file] { height: auto; min-height: 32px; padding: 4px; }
+.private-assets-upload { display: grid; gap: 3px; overflow-wrap:anywhere; }
+.private-assets-notice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.private-assets-list { display:grid; gap:8px; padding:0; list-style:none; overflow-wrap:anywhere; }
+.private-assets-list li { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:8px; border-bottom:1px solid var(--dashboard-line,#ddd); }
+.private-assets-slot .private-asset-image, .private-assets-list .private-asset-image { width: 72px; height: 72px; object-fit: cover; }
+.public-portrait:has(.private-asset-image) { overflow: hidden; }
+.public-portrait > .private-asset-image { width: 100%; height: 100%; object-fit: cover; }
+.public-entry-copy > .private-asset-image { width: min(100%,420px); height: auto; display: block; margin-block: 8px; }

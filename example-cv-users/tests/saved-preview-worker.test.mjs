@@ -70,6 +70,43 @@ test('saved preview stays closed without both existing service bindings',async t
   assert.equal((await read(rt,a,savedPreviewPath,'HEAD')).status,404);
 });
 
+test('joint preview rejects incomplete or changed batches and checks current qualification separately',async t=>{
+  const calls=[];
+  let batches=0;
+  let outcome='complete';
+  const rt=await introductionRuntime({receiptRecovery:true,combinedText:true,batchedPreview:true,onRpc:key=>calls.push(key),
+    async filterRpcResponse(name,args,response){
+      if(name!=='read_resume_text_preview'||!response.ok)return response;
+      const snapshot=await response.json();
+      batches++;
+      if(outcome==='missing')snapshot.sections.pop();
+      if(outcome==='changed'&&batches%2===0)snapshot.sections.find(row=>row.section==='projects').content={entries:[{
+        id:crypto.randomUUID(),position:0,translations:{zh:{title:'changed'}},methods:{zh:[],en:[]},
+      }]};
+      return Response.json(snapshot);
+    },
+  });
+  t.after(()=>rt.mf.dispose());
+  const a=await login(rt,'a');
+  const response=await read(rt,a);
+  assert.equal(response.status,200);
+  const {snapshot}=await response.json();
+  assert.equal(snapshot.siteId,rt.siteIds[0]);
+  assert.deepEqual(snapshot.sections.map(row=>row.section),textSections);
+  assert.deepEqual(calls,['read_resume_text_preview','read_resume_text_preview']);
+  const section=await read(rt,a,resumeTextPath+'/projects');
+  assert.equal(section.status,200);
+  assert.equal(calls.at(-1),'read_my_resume_text');
+  outcome='missing';
+  assert.equal((await read(rt,a)).status,503);
+  outcome='changed';
+  batches=0;
+  assert.equal((await read(rt,a)).status,409);
+  rt.controls.denied.add(rt.auth.ids.A);
+  assert.equal((await read(rt,a,savedPreviewPath,'HEAD')).status,403);
+  assert.equal(rt.textFixture.writes,0);
+});
+
 test('production-shaped Worker keeps private reads closed and the editor entry authenticated',async t=>{
   const app='https://admin.example-cv.com';
   const target='makwjnbubmrmopjhzror';

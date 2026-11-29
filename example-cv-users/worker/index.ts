@@ -4,6 +4,8 @@ import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
+import {assetsEnabled,privateAssetsAPI} from '../lib/assets/server';
+import {filesPath} from '../lib/assets/contract';
 import { requestContext } from '../lib/context';
 export { RecoveryState } from './recovery-state';
 
@@ -26,8 +28,7 @@ export default {
         const url = new URL(request.url);
         if (url.origin !== env.USERS_APP_ORIGIN)
             return closedFileRoute(421);
-        // File access requires the scoped Users handler. Until it is wired,
-        // reserve these paths before the static binding or app router.
+        // Reserve noncanonical aliases and all production file access before static assets.
         let pagePath: string;
         try { pagePath = decodeURIComponent(url.pathname).replace(/[\\/]+/g, '/'); }
         catch { return closedFileRoute(); }
@@ -36,8 +37,16 @@ export default {
         const namespace = pagePath.toLowerCase().replace(/;[^/]*/g, '').replace(/\/{2,}/g, '/');
         // eslint-disable-next-line no-control-regex -- Decoded route paths explicitly reject ASCII control characters.
         if (/%[\da-f]{2}/i.test(pagePath) || /[\u0000-\u001f\u007f]/.test(pagePath) ||
-            /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace) ||
-            [...reservedFilePaths, ...assetAliases].some(prefix => namespace === prefix || namespace.startsWith(prefix + '/')))
+            /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
+            return closedFileRoute();
+        const privateAssets=assetsEnabled(env);
+        if(privateAssets&&pagePath===url.pathname&&namespace===pagePath&&
+            (pagePath===filesPath||pagePath.startsWith(filesPath+'/')))
+            return privateAssetsAPI(request,env);
+        if (namespace === '/dashboard/files' &&
+            (!privateAssets || pagePath !== url.pathname || namespace !== pagePath))
+            return closedFileRoute();
+        if ([...reservedFilePaths, ...assetAliases].some(prefix => namespace === prefix || namespace.startsWith(prefix + '/')))
             return closedFileRoute();
         // Serve only canonical build assets via the static binding. The image
         // optimizer aliases above can resolve paths without this route guard.
@@ -92,7 +101,7 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'?'appearance':undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

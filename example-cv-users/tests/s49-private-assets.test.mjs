@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {assetMime, pngLimit} from '../lib/assets/contract.ts';
+import {createNativeAssetStorage} from '../lib/assets/native-storage.node.mjs';
+import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
+import {sha256} from '../lib/business/protocol.mjs';
+import {TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
+import {request} from './helpers.mjs';
+import {runtime} from './runtime.mjs';
+import {introductionRuntime} from './fixtures/introduction-rpc.mjs';
+import {fixturePdf,fixturePng,privateAssetsFixture} from './fixtures/private-assets.mjs';
+
+const id = () => crypto.randomUUID();
+const cookie = jar => [...jar].map(([key,value])=>key+'='+value).join('; ');
+async function login(fixture,name){
+  const jar = new Map();
+  const auth = {...fixture,jar};
+  assert.equal((await request(auth,'login',{email:'user-'+name+'@example.invalid',password:TEST_PASSWORD})).status,200);
+  const response = await fixture.mf.dispatchFetch(TEST_ORIGIN+'/dashboard/files',{method:'HEAD',headers:{Cookie:cookie(jar)}});
+  assert.equal(response.status,200);
+  const scope=response.headers.get(workspaceScopeHeader);
+  assert.match(scope,/^[a-f0-9]{64}$/);
+  return {jar,scope};
+}
+function hit(fixture,actor,suffix,{headers,...init}={}){
+  return fixture.mf.dispatchFetch(TEST_ORIGIN+'/api/files'+suffix,{...init,
+    headers:{cookie:cookie(actor.jar),origin:TEST_ORIGIN,[workspaceScopeHeader]:actor.scope,...headers}});
+}
+function upload(fixture,actor,kind,bytes,name,key=id(),headers={}){
+  return hit(fixture,actor,'/upload',{method:'POST',body:bytes,headers:{
+    'content-type':assetMime(kind),'x-asset-kind':kind,'x-asset-name':encodeURIComponent(name),'x-request-id':key,...headers,
+  }});
+}
+function associate(fixture,actor,slot,assetId,expectedRevision,requestId=id()){
+  return hit(fixture,actor,'/reference',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({slot,assetId,expectedRevision,requestId})});
+}
+
+test('S4.9 built Worker contracts, immutable asset lifecycle, reference history and isolation',async t=>{
+  const fixture = await introductionRuntime({receiptRecovery:true,combinedText:true,privateAssets:privateAssetsFixture});
+  t.after(()=>fixture.mf.dispose());
+  const a=await login(fixture,'a'), b=await login(fixture,'b');
+  const {sites,objects,controls,hits}=fixture.assetFixture;
+  const alice=sites.get(fixture.auth.ids.A), bob=sites.get(fixture.auth.ids.B);
+  const content=(actor,asset)=>hit(fixture,actor,'/'+asset+'/content');
+  const check=(actor,key)=>hit(fixture,actor,'/operations/'+key);
+  assert.equal((await hit(fixture,{jar:new Map(),scope:a.scope},'')).status,401);
+  assert.equal((await hit(fixture,{jar:b.jar,scope:a.scope},'')).status,409);
+  assert.equal((await upload(fixture,a,'avatar',fixturePng,'untrusted.png',id(),{origin:'https://elsewhere.invalid'})).status,403);
+  assert.equal((await upload(fixture,a,'avatar',fixturePng,'../avatar.png')).status,400);
+  assert.equal((await upload(fixture,a,'avatar',fixturePng,'avatar.png',id(),{'content-type':'application/pdf'})).status,400);
+  assert.equal((await upload(fixture,a,'avatar',fixturePng.subarray(0,-1),'avatar.png')).status,400);
+  assert.equal((await upload(fixture,a,'avatar',Buffer.alloc(pngLimit+1),'avatar.png')).status,413);
+  assert.equal(objects.size,0);
+  const key=id();
+  const result=await upload(fixture,a,'avatar',fixturePng,'头像.png',key);
+  assert.equal(result.status,200);
+  const first=await result.json();
+  assert.equal(first.state,'ready');
+  assert.equal(first.requestId,key);
+  assert.equal((await check(a,key)).status,200);
+  assert.deepEqual(await (await check(a,key)).json(),first);
+  assert.deepEqual(await (await upload(fixture,a,'avatar',fixturePng,'头像.png',key)).json(),first);
+  assert.equal((await upload(fixture,a,'avatar',fixturePng,'another.png',key)).status,409);
+  assert.equal(objects.size,1);
+  const picture=await content(a,first.assetId);
+  assert.match(picture.headers.get('cache-control'),/no-store/);
+  assert.equal(picture.headers.get('content-type'),'image/png');
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()),fixturePng);
+  assert.equal((await content(b,first.assetId)).status,404);
+  assert.equal((await (await check(b,key)).json()).state,'unknown');
+  controls.corrupt=true;
+  assert.equal((await content(a,first.assetId)).status,404);
+  controls.corrupt=false;
+
+  const slotKey=id();
+  const applied=await (await associate(fixture,a,'avatar',first.assetId,0,slotKey)).json();
+  assert.equal(applied.revision,1);
+  assert.deepEqual(await (await associate(fixture,a,'avatar',first.assetId,0,slotKey)).json(),applied);
+  assert.equal((await associate(fixture,a,'avatar',null,0)).status,409);
+  const replace=await (await upload(fixture,a,'avatar',fixturePng,'replacement.png')).json();
+  assert.notEqual(replace.assetId,first.assetId);
+  assert.equal((await (await associate(fixture,a,'avatar',replace.assetId,1)).json()).revision,2);
+  assert.equal((await (await associate(fixture,a,'avatar',null,2)).json()).revision,3);
+  assert.deepEqual(alice.history,[{avatar:first.assetId},{avatar:replace.assetId},{}]);
+  assert.equal((await content(a,first.assetId)).status,200);
+  assert.equal(bob.revision,0);
+  controls.rollback=true;
+  assert.equal((await associate(fixture,a,'avatar',first.assetId,3)).status,503);
+  controls.rollback=false;
+  assert.equal(alice.revision,3);
+
+  const image=await (await upload(fixture,a,'image',fixturePng,'Project.png')).json();
+  const [project]=alice.projects, [wrong]=bob.projects;
+  assert.equal((await associate(fixture,a,'project:'+wrong,image.assetId,3)).status,404);
+  assert.equal((await associate(fixture,a,'project:'+project,replace.assetId,3)).status,404);
+  assert.equal((await (await associate(fixture,a,'project:'+project,image.assetId,3)).json()).revision,4);
+  alice.projects.delete(project);
+  assert.equal((await (await hit(fixture,a,'')).json()).references['project:'+project],undefined);
+  assert.equal(alice.history.at(-1)['project:'+project],image.assetId);
+  assert.equal((await content(a,image.assetId)).status,200);
+
+  const pdf=await fixturePdf();
+  controls.pdf=false;
+  assert.equal((await upload(fixture,a,'pdf-zh',pdf,'resume.pdf')).status,403);
+  controls.pdf=true;
+  assert.equal((await upload(fixture,a,'pdf-zh',fixturePng,'resume.pdf')).status,400);
+  assert.equal((await upload(fixture,a,'pdf-zh',await fixturePdf(true),'interactive.pdf')).status,400);
+  const zh=await (await upload(fixture,a,'pdf-zh',pdf,'简历.pdf')).json();
+  const en=await (await upload(fixture,a,'pdf-en',pdf,'resume.pdf')).json();
+  assert.equal(zh.state,'ready');
+  assert.equal(en.state,'ready');
+  assert.notEqual(zh.assetId,en.assetId);
+  assert.equal((await associate(fixture,a,'pdf-en',zh.assetId,4)).status,404);
+  assert.equal((await (await associate(fixture,a,'pdf-zh',zh.assetId,4)).json()).revision,5);
+  assert.equal((await (await associate(fixture,a,'pdf-en',en.assetId,5)).json()).revision,6);
+  const download=await content(a,en.assetId);
+  assert.match(download.headers.get('content-disposition'),/^attachment/);
+  assert.match(download.headers.get('content-security-policy'),/^sandbox/);
+  assert.deepEqual(new Uint8Array(await download.arrayBuffer()),pdf);
+
+  const pending=id();
+  controls.hold=true;
+  assert.equal((await (await upload(fixture,a,'image',fixturePng,'pending.png',pending)).json()).state,'unknown');
+  const staged=await (await check(a,pending)).json();
+  assert.equal(staged.state,'pending');
+  assert.equal((await content(a,staged.assetId)).status,404);
+  assert.ok(!(await (await hit(fixture,a,'')).json()).files.some(file=>file.id===staged.assetId));
+  controls.hold=false;
+  assert.equal((await (await upload(fixture,a,'image',fixturePng,'pending.png',pending)).json()).state,'pending');
+  assert.equal((await content(a,staged.assetId)).status,404);
+
+  controls.lost=true;
+  const lost=id();
+  assert.equal((await (await upload(fixture,a,'image',fixturePng,'lost.png',lost)).json()).state,'unknown');
+  const recovered=await (await check(a,lost)).json();
+  assert.equal(recovered.state,'ready');
+  assert.equal((await content(a,recovered.assetId)).status,200);
+  const settled={files:objects.size,history:alice.history.length,audit:alice.audit.length};
+  alice.revoked=true;
+  assert.equal((await content(a,recovered.assetId)).status,403);
+  assert.equal((await upload(fixture,a,'image',fixturePng,'revoked.png')).status,403);
+  assert.equal((await check(a,lost)).status,403);
+  alice.revoked=false;
+  alice.expires=Date.now()-1;
+  assert.equal((await content(a,recovered.assetId)).status,403);
+  alice.expires=Infinity;
+  const old={jar:new Map(a.jar),scope:a.scope};
+  assert.equal((await request({...fixture,jar:a.jar},'logout',{})).status,200);
+  assert.equal((await content(old,recovered.assetId)).status,401);
+  const next=await login(fixture,'a');
+  assert.notEqual(next.scope,a.scope);
+  assert.equal((await (await check(next,lost)).json()).state,'unknown');
+  assert.equal((await content(next,recovered.assetId)).status,200);
+  assert.deepEqual({files:objects.size,history:alice.history.length,audit:alice.audit.length},settled);
+  assert.ok(hits.every(hit=>hit.path.startsWith('/api/files')));
+});
+
+test('asset routes and aliases remain closed outside an enabled isolated Worker',async t=>{
+  const fixture=runtime({
+    bindings:{USERS_MODE:'production',USERS_APP_ORIGIN:TEST_ORIGIN,USERS_PRIVATE_ASSETS_MODE:'candidate'},
+    serviceBindings:{USERS_PRIVATE_ASSETS:()=>assert.fail('Production cannot reach the asset binding')},
+  });
+  t.after(()=>fixture.dispose());
+  for(const path of ['/api/files','/api/files/upload','/api/%66iles','/dashboard/files','/storage/v1/object']){
+    const result=await fixture.dispatchFetch(TEST_ORIGIN+path);
+    assert.equal(result.status,404,path);
+    assert.match(result.headers.get('cache-control'),/no-store/,path);
+  }
+});
+
+test('native request adapter requires create-only write, version-qualified independent read, current owner and witnesses',async()=>{
+  const actor={uid:id(),sid:id(),siteId:id()}, worker={uid:id(),sid:id()};
+  const nativeVersion=id(), asset={id:id(), siteId:actor.siteId, objectVersion:id(),kind:'avatar',
+    sha256:await sha256(fixturePng),size:fixturePng.length};
+  const calls=[], leases=new Map();
+  let mismatched=false;
+  const expectedRole={sessionUser:'supabase_storage_admin',effectiveRole:'service_role'};
+  const service=createNativeAssetStorage({
+    nativeRoles:{create:expectedRole,verify:expectedRole,read:expectedRole},
+    storageOrigin:'https://storage.example.invalid',publishableKey:'sb_publishable_S49_SYNTHETIC',
+    lease({operation,objectKey}){
+      const who=operation==='read'?actor:worker;
+      const lease={...who,id:id(),operation,objectKey,role:'authenticated',withCredential:fn=>fn('SYNTHETIC')};
+      leases.set(lease.id,lease);
+      return lease;
+    },
+    fetcher(url,options){
+      calls.push({url,options});
+      return new Response(options.method==='GET'?fixturePng:'{}',{status:options.method==='GET'?200:201,
+        headers:{'sb-request-id':id(),'content-type':'image/png','content-length':String(fixturePng.length)}});
+    },
+    observe({requestId,operation,objectKey,leaseId}){
+      const {uid,sid,role}=leases.get(leaseId);
+      return {...expectedRole,requestId,operation,objectKey,leaseId,uid,sid,role,bucket:'users-site-assets-private',
+        nativeVersion:mismatched?id():nativeVersion,noCache:true};
+    },
+    proof({verify}){return {nativeVersion:verify.nativeVersion};},
+  });
+  assert.deepEqual(await service.writeAndVerify(actor,asset,{bytes:fixturePng}),{nativeVersion});
+  assert.equal(calls[0].options.headers.get('x-upsert'),'false');
+  assert.match(calls[0].url,/^https:\/\/storage.example.invalid\/storage\/v1\/object\/users-site-assets-private\//);
+  assert.match(calls[1].url,/\/object\/authenticated\//);
+  assert.equal(new URL(calls[1].url).searchParams.get('versionId'),nativeVersion);
+  assert.equal(calls[1].options.cache,'no-store');
+  assert.deepEqual(Buffer.from(await service.readReady(actor,{...asset,nativeVersion})),fixturePng);
+  mismatched=true;
+  await assert.rejects(()=>service.readReady(actor,{...asset,nativeVersion}),{code:'NATIVE_STORAGE_UNPROVEN'});
+});
+
+test('standalone Storage binds version-qualified reads and requires independently observed native correlation',async()=>{
+  const actor={uid:id(),sid:id(),siteId:id()};
+  const asset={id:id(), siteId:actor.siteId, objectVersion:id(), nativeVersion:id(), kind:'image',
+    size:fixturePng.length,sha256:await sha256(fixturePng)};
+  const role={sessionUser:'supabase_storage_admin',effectiveRole:'authenticated'};
+  const leaseId=id();
+  let trace, unobserved;
+  const options={
+    storageOrigin:'http://127.0.0.1:18083',deployment:'standalone-loopback',
+    publishableKey:'sb_publishable_S49_SYNTHETIC',
+    nativeRoles:{create:role,verify:role,read:role},
+    lease({objectKey,traceId}){return {...actor,id:leaseId,objectKey,traceId,role:'authenticated',withCredential:callback=>callback('SYNTHETIC')};},
+    fetcher(url,{headers}){
+      const target=new URL(url);
+      assert.match(target.pathname,/^\/object\/authenticated\/users-site-assets-private\//);
+      assert.equal(target.searchParams.get('versionId'),asset.nativeVersion);
+      trace=headers.get('sb-request-id');
+      assert.match(trace,/^[a-f0-9-]{36}$/);
+      return new Response(fixturePng,{headers:{'content-type':'image/png','content-length':String(fixturePng.length)}});
+    },
+    observe({requestId,operation,objectKey}){
+      assert.equal(requestId,trace);
+      return unobserved?null:{...actor,...role,requestId,operation,objectKey,leaseId,
+        role:'authenticated',bucket:'users-site-assets-private',nativeVersion:asset.nativeVersion,noCache:true};
+    },
+    proof(){assert.fail('Owner reads must not issue a seal');},
+  };
+  const service=createNativeAssetStorage(options);
+  assert.deepEqual(Buffer.from(await service.readReady(actor,asset)),fixturePng);
+  unobserved=true;
+  await assert.rejects(()=>service.readReady(actor,asset),{code:'NATIVE_STORAGE_UNPROVEN'});
+  assert.throws(()=>createNativeAssetStorage({...options,storageOrigin:'http://storage.example.invalid:18083'}),
+    {code:'NATIVE_STORAGE_UNPROVEN'});
+});

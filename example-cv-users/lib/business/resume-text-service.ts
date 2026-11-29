@@ -8,6 +8,7 @@ import {
 export interface ResumeTextRepository {
   mine(handle: object): Promise<unknown>;
   read(handle: object, siteId: string, section: TextSection): Promise<unknown>;
+  readCurrent?(handle:object,section:TextSection):Promise<unknown>;
   save(handle: object, command: TextCommand): Promise<unknown>;
   receipt(handle: object, key: TextReceiptKey): Promise<unknown>;
 }
@@ -16,7 +17,7 @@ type Wire = {schema_version?: unknown; site?: {id?: unknown} | null; state?: unk
 
 const unknown = () => deny('COMMIT_UNKNOWN',503) as never;
 
-function snapshot(value: unknown, siteId: string, section: TextSection): TextSnapshot {
+export function resumeTextSnapshot(value: unknown, siteId: string, section: TextSection): TextSnapshot {
   const row = value as Wire | undefined;
   if (row?.siteId!==siteId || row.section!==section || typeof row.revision!=='number' ||
       !Number.isSafeInteger(row.revision) || row.revision<0) return unknown();
@@ -26,7 +27,7 @@ function snapshot(value: unknown, siteId: string, section: TextSection): TextSna
   } catch { return unknown(); }
 }
 
-export function createResumeTextService(repository: ResumeTextRepository) {
+export function createResumeTextService(repository: ResumeTextRepository,{currentOwnerRead=false}={}) {
   async function mine(handle: object): Promise<string|null> {
     accountContext(handle);
     const result=await repository.mine(handle) as Wire | undefined;
@@ -49,23 +50,28 @@ export function createResumeTextService(repository: ResumeTextRepository) {
     const result=value as Wire | undefined;
     if (result?.state==='unknown') return {state:'unknown'} as const;
     if (result?.state!=='saved' || result.requestId!==key.requestId || result.digest!==key.digest) return unknown();
-    const saved=snapshot(result.snapshot,key.siteId,key.section);
+    const saved=resumeTextSnapshot(result.snapshot,key.siteId,key.section);
     if(saved.revision!==key.expectedRevision+1) return unknown();
     return {state:'saved',requestId:key.requestId,digest:key.digest,snapshot:saved} as const;
   }
   return {
     async read(handle: object, section: unknown) {
       if (!isTextSection(section)) return deny('INVALID_INPUT',400) as never;
+      if(currentOwnerRead&&repository.readCurrent){
+        const raw=await repository.readCurrent(handle,section) as Wire|undefined;
+        if(typeof raw?.siteId!=='string'||!uuid(raw.siteId))return unknown();
+        return resumeTextSnapshot(raw,raw.siteId,section);
+      }
       const siteId=await mine(handle);
       if (siteId===null) return {state:'no-site'} as const;
-      return snapshot(await repository.read(handle,siteId,section),siteId,section);
+      return resumeTextSnapshot(await repository.read(handle,siteId,section),siteId,section);
     },
     async readAll(handle:object) {
       const siteId=await mine(handle);
       if(siteId===null)return null;
       const sections:TextSnapshot[]=[];
       // Keep the private transport bounded rather than fan out all RPC calls.
-      for(const section of textSections)sections.push(snapshot(await repository.read(handle,siteId,section),siteId,section));
+      for(const section of textSections)sections.push(resumeTextSnapshot(await repository.read(handle,siteId,section),siteId,section));
       return {siteId,sections};
     },
     async save(handle: object,value: unknown) {

@@ -9,6 +9,9 @@ import type {GuideOverrides} from '../../lib/editor/preview-model';
 import {resumePreviewSource,type PublishedPreview} from '../../lib/editor/resume-preview-source';
 import {parseSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../../lib/editor/saved-preview';
 import {previewSections} from '../../lib/editor/site-text';
+import {filesPath,parseCatalog,type Catalog} from '../../lib/assets/contract';
+import {watchFileReferenceChanges} from '../../lib/assets/reference-change';
+import type {AssetProjection} from './private-assets';
 import {FullSitePreview} from './full-site-preview';
 import {DashboardIcon} from './dashboard';
 import {previewZooms,viewportPresets,type PreviewPreset,type PreviewSize,type PreviewZoom} from '../../lib/editor/preview-viewport';
@@ -20,10 +23,10 @@ import './site-preview-dialog.css';
 
 export type PreviewPanel='preview'|'appearance';
 type Source='local'|'saved'|'published';
-type SavedState={state:'loading'|'unavailable'|'denied'|'no-site'|'changed'|'incomplete'}|{state:'ready';snapshot:SavedPreviewSnapshot};
+type SavedState={state:'loading'|'unavailable'|'denied'|'no-site'|'changed'|'incomplete'}|{state:'ready';snapshot:SavedPreviewSnapshot;catalog?:Catalog};
 const noPublication:PublishedPreview={state:'unavailable'};
 
-async function fetchSaved(scope:string,signal:AbortSignal):Promise<SavedState>{
+async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean):Promise<SavedState>{
   const options={headers:{[workspaceScopeHeader]:scope},cache:'no-store',credentials:'same-origin',redirect:'error',signal} as const;
   const reportStatus=(response:Response):SavedState|undefined=>{
     if([401,403].includes(response.status))return {state:'denied'};
@@ -31,7 +34,16 @@ async function fetchSaved(scope:string,signal:AbortSignal):Promise<SavedState>{
     if(response.status===409)return {state:response.headers.get(workspaceScopeHeader)===scope?'changed':'denied'};
     if(response.headers.get(workspaceScopeHeader)!==scope)return {state:'unavailable'};
   };
+  async function readFiles():Promise<{catalog:Catalog}|{problem:SavedState}>{
+    const response=await fetch(filesPath,options);
+    const problem=reportStatus(response);
+    if(problem||!response.ok)return {problem:problem??{state:'unavailable'}};
+    const catalog=parseCatalog(await response.json());
+    return catalog?{catalog}:{problem:{state:'incomplete'}};
+  }
   try {
+    const before=includeAssets?await readFiles():undefined;
+    if(before&&'problem'in before)return before.problem;
     const response=await fetch(savedPreviewPath,options);
     const problem=reportStatus(response);
     if(problem)return problem;
@@ -43,15 +55,23 @@ async function fetchSaved(scope:string,signal:AbortSignal):Promise<SavedState>{
     const confirmation=await fetch(savedPreviewPath,{...options,method:'HEAD'});
     const confirmProblem=reportStatus(confirmation);
     if(confirmProblem||!confirmation.ok)return confirmProblem??{state:'unavailable'};
-    return snapshot?{state:'ready',snapshot}:{state:'no-site'};
+    if(!snapshot)return {state:'no-site'};
+    if(!before)return {state:'ready',snapshot};
+    const after=await readFiles();
+    if('problem'in after)return after.problem;
+    const current=after.catalog;
+    const refs=(catalog:Catalog)=>JSON.stringify(Object.entries(catalog.references).sort());
+    if(before.catalog.siteId!==snapshot.siteId||current.siteId!==snapshot.siteId||
+      before.catalog.revision!==current.revision||refs(before.catalog)!==refs(current))return {state:'changed'};
+    return {state:'ready',snapshot,catalog:current};
   } catch {return {state:'unavailable'};}
 }
 
 export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExamples,savedEnabled,panel,appearance,onAppearance,onClose,
-  published=noPublication}:{
+  published=noPublication,assets}:{
   draft:LocalDraft;scope:string;dirty:boolean;guides:GuideOverrides;modified:readonly EditFeedback[];showExamples:boolean;savedEnabled:boolean;
   panel:PreviewPanel;appearance:PreviewAppearance;onAppearance:(value:PreviewAppearance)=>void;onClose:()=>void;
-  published?:PublishedPreview;
+  published?:PublishedPreview;assets?:AssetProjection;
 }){
   const {locale:ui}=useUiLocale();
   const text=(zh:string,en:string)=>ui==='zh'?zh:en;
@@ -76,6 +96,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   const [covered,setCovered]=useState(false);
   const [sessionChanged,setSessionChanged]=useState(false);
   const [saved,setSaved]=useState<SavedState>({state:'loading'});
+  const includeAssets=!!assets;
   useLayoutEffect(()=>{
     const dialog=modal.current;
     const origin=document.activeElement;
@@ -108,9 +129,13 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
     const controller=new AbortController();
     const deadline=AbortSignal.timeout(30_000);
     const signal=AbortSignal.any([controller.signal,deadline]);
-    void fetchSaved(scope,signal).then(value=>{if(!controller.signal.aborted)setSaved(value);});
-    return ()=>controller.abort();
-  },[source,savedEnabled,covered,sessionChanged,scope,request]);
+    const stop=includeAssets?watchFileReferenceChanges(scope,()=>{
+      controller.abort();
+      setSaved({state:'changed'});
+    }):undefined;
+    void fetchSaved(scope,signal,includeAssets).then(value=>{if(!controller.signal.aborted)setSaved(value);});
+    return ()=>{controller.abort();stop?.();};
+  },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets]);
 
   function select(next:Source){
     setSaved({state:'loading'});
@@ -123,6 +148,8 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       ?savedEnabled&&saved.state==='ready'?resumePreviewSource({kind:'saved',snapshot:saved.snapshot},language):undefined
       :resumePreviewSource({kind:'published',publication:published},language);
   const local=source==='local';
+  const previewAssets=local?assets:source==='saved'&&saved.state==='ready'&&saved.catalog?
+    {scope,catalog:saved.catalog}:undefined;
   const message=sessionChanged?text('账户会话已更改。请关闭预览并重新进入工作台。','The account session changed. Close the preview and open the workspace again.'):
     covered?text('预览已隐藏','Preview hidden'):
       source==='saved'?(!savedEnabled?text('已保存草稿读取尚未开放。','Saved drafts are unavailable.'):({
@@ -130,7 +157,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
         unavailable:text('暂时无法读取已保存草稿。','The saved draft is unavailable.'),
         denied:text('当前会话或业务资格无法读取已保存草稿。','This session is not authorized to read the saved draft.'),
         'no-site':text('当前账户没有可读取的站点。','This account has no readable website.'),
-        changed:text('读取期间草稿版本发生变化，请重新读取。','The saved draft changed during verification. Read it again.'),
+        changed:text('草稿或文件引用版本发生变化，请重新读取。','The draft or its file references changed. Read it again.'),
         incomplete:text('缺少完整的已保存栏目，无法展示全站草稿。','Some saved sections are missing. A full draft cannot be displayed.'),
         ready:text('已确认保存的私人草稿','Confirmed private saved draft'),
       }[saved.state])):
@@ -183,7 +210,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
         published={source==='published'} text={text}/>}
       <PreviewCanvas size={size} zoom={zoom} text={text}>
         {mapped&&<FullSitePreview key={source} preview={mapped.preview} module="profile" locale={language} onLocaleChange={setLanguage}
-          fullSite appearance={source==='published'?defaultPreviewAppearance:appearance}
+          fullSite assets={previewAssets} appearance={source==='published'?defaultPreviewAppearance:appearance}
           modified={local?modified:undefined} showExamples={local&&guidance}/>}
       </PreviewCanvas>
     </div>
