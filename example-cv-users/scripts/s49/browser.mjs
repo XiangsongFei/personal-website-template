@@ -38,11 +38,11 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
             close:()=>other.close(),
           };
         },
-        async privateDownload(section,assetId){
+        async privateDownload(section,assetId,label='私有下载'){
           const identity=page.locator('section.private-assets-slot').filter({has:page.getByRole('heading',{name:section,exact:true})});
           const [download,response]=await Promise.all([page.waitForEvent('download',{timeout:10000}),
             assetId?page.waitForResponse(r=>r.url()===origin+'/api/files/'+assetId+'/content'&&r.request().method()==='GET'):null,
-            identity.getByRole('button',{name:'私有下载',exact:true}).click()]);
+            identity.getByRole('button',{name:label,exact:true}).click()]);
           const bytes=await download.createReadStream();
           const chunks=[];
           for await(const part of bytes)chunks.push(part);

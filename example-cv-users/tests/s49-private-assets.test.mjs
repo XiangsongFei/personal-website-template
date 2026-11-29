@@ -162,7 +162,7 @@ test('asset routes and aliases remain closed outside an enabled isolated Worker'
     serviceBindings:{USERS_PRIVATE_ASSETS:()=>assert.fail('Production cannot reach the asset binding')},
   });
   t.after(()=>fixture.dispose());
-  for(const path of ['/api/files','/api/files/upload','/api/%66iles','/dashboard/files','/storage/v1/object']){
+  for(const path of ['/api/files','/api/files/upload','/api/%66iles','/dashboard/%66iles','/dashboard/files/','/dashboard/FILES','/dashboard//files','/storage/v1/object']){
     const result=await fixture.dispatchFetch(TEST_ORIGIN+path);
     assert.equal(result.status,404,path);
     assert.match(result.headers.get('cache-control'),/no-store/,path);

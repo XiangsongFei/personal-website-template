@@ -1,6 +1,6 @@
 'use client';
 
-import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
+import {useCallback,useEffect,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {
   assetId,assetLimit,assetMime,filesPath,filename,isPdf,parseCatalog,parseReceipt,slotKind,
   type Asset,type AssetKind,type Catalog,
@@ -8,6 +8,9 @@ import {
 import {announceFileReferenceChange} from '../../lib/assets/reference-change';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
+import {assignExperienceFile,clearFileExperience,experienceBlob,experienceProjectIds,experienceUrl,
+  readFileExperience,releaseExperienceUrl,selectExperienceFile,startFileExperience,subscribeFileExperience,type ExperienceAsset} from '../../lib/assets/local-experience';
+import {useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import './private-assets.css';
 
@@ -124,19 +127,55 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
     return submit('/reference',requestId,{method:'POST',headers:{'content-type':'application/json'},
       body:JSON.stringify({requestId,slot,assetId:asset,expectedRevision:visible.catalog.revision})});
   };
-  return {scope:enabled&&visible?.catalog?scope:undefined,catalog:enabled?visible?.catalog:undefined,
+  return {mode:'real' as const,scope:enabled&&visible?.catalog?scope:undefined,catalog:enabled?visible?.catalog:undefined,
     notice:enabled?visible?.notice:undefined,pending:visible?.pending,upload,assign,
     async refresh(){const signal=active.current?.signal;if(signal&&!signal.aborted)await load(signal);},
     check:()=>visible?.pending?submit('/operations/'+visible.pending,visible.pending,{},true):undefined};
 }
-export type AssetWorkspace=ReturnType<typeof usePrivateAssets>;
+type RealWorkspace=ReturnType<typeof usePrivateAssets>;
 
-export type AssetProjection=Pick<AssetWorkspace,'scope'|'catalog'>;
+export function useAssetWorkspace(scope:string|undefined,real:boolean,experience:boolean,projectIds:readonly string[]){
+  const remote=usePrivateAssets(scope,real);
+  const local=useSyncExternalStore(subscribeFileExperience,()=>readFileExperience(scope),()=>undefined);
+  if(real)return remote;
+  if(!experience||!scope||!local)return;
+  return {
+    mode:'experience' as const, scope:undefined, lifetime:local.lifetime, notice:local.notice,pending:undefined,
+    catalog:{files:Array.from(local.files.values(),entry=>entry.asset),references:local.references,projectIds,
+      capabilities:{png:true,pdf:true}},
+    assign:(slot:string,id:string|null)=>assignExperienceFile(scope,slot,id,projectIds),
+    async upload(kind:AssetKind,file:File,slot?:string){
+      const id=await selectExperienceFile(scope,kind,file);
+      if(id&&slot)assignExperienceFile(scope,slot,id,projectIds);
+    },
+    check:undefined,
+  };
+}
+export type AssetWorkspace=NonNullable<ReturnType<typeof useAssetWorkspace>>;
+type LocalWorkspace=Extract<AssetWorkspace,{mode:'experience'}>;
+export type AssetProjection=Pick<RealWorkspace,'mode'|'scope'|'catalog'>|
+  Pick<LocalWorkspace,'mode'|'scope'|'catalog'|'lifetime'>;
+type DisplayAsset=Asset|ExperienceAsset;
+export function experienceLifetime(workspace?:AssetProjection){
+  return workspace?.mode==='experience'?workspace.lifetime:undefined;
+}
+
+export function FileExperienceControls({scope,active}:{scope:string|undefined;active:boolean}){
+  const {t}=useAssetCopy();
+  if(!scope)return null;
+  return <div className="private-assets-notice">
+    {active?<><p>{t('本地体验模式，文件不会上传至服务器，刷新后体验数据可能清除。',
+      'Local experience mode. Files stay in this browser and may be cleared on refresh.')}</p>
+      <button className="dashboard-action" type="button" onClick={()=>{clearFileExperience();startFileExperience(scope);}}>{t('清除体验文件','Clear local files')}</button>
+      <button className="dashboard-action" type="button" onClick={clearFileExperience}>{t('退出体验','Exit experience')}</button>
+    </>:<button className="dashboard-action" type="button" onClick={()=>startFileExperience(scope)}>{t('进入本地文件体验','Start local file experience')}</button>}
+  </div>;
+}
 
 export function referencedAsset(workspace:AssetProjection|undefined,slot:string){
   const catalog=workspace?.catalog;
   const id=catalog?.references[slot];
-  return catalog?.files.find(file=>file.id===id&&file.state==='ready');
+  return catalog?.files.find(file=>file.id===id&&(file.state==='ready'||file.state==='local'));
 }
 
 type ImageRead={controller:AbortController;promise:Promise<Blob|undefined>;users:number};
@@ -163,12 +202,22 @@ function readImage(scope:string,id:string,key:string){
   }};
 }
 
-export function PrivateAssetImage({scope,asset,alt,fallback=null}:{scope:string|undefined;asset:Asset|undefined;alt:string;fallback?:ReactNode}){
+export function PrivateAssetImage({scope,asset,lifetime,alt,fallback=null}:{scope:string|undefined;asset:DisplayAsset|undefined;lifetime?:AbortController;alt:string;fallback?:ReactNode}){
   const [source,setSource]=useState<{key:string;url:string}>();
   const id=asset?.id, size=asset?.size, state=asset?.state, kind=asset?.kind;
-  const key=scope&&id?scope+':'+id:undefined;
+  const key=id&&state==='local'&&lifetime?'local:'+id:scope&&id?scope+':'+id:undefined;
   useEffect(()=>{
-    if(!scope||!id||!key||state!=='ready'||!kind||isPdf(kind))return;
+    if(!id||!key||!kind||isPdf(kind))return;
+    if(state==='local'){
+      if(!lifetime)return;
+      const blob=experienceBlob(lifetime,id);
+      const url=blob&&experienceUrl(lifetime,blob);
+      if(!url)return;
+      let active=true;
+      queueMicrotask(()=>{if(active&&!lifetime.signal.aborted)setSource({key,url});});
+      return ()=>{active=false;releaseExperienceUrl(url);};
+    }
+    if(!scope||state!=='ready')return;
     const read=readImage(scope,id,key);
     let url:string|undefined;
     let active=true;
@@ -185,12 +234,12 @@ export function PrivateAssetImage({scope,asset,alt,fallback=null}:{scope:string|
       setSource({key,url});
     }).catch(()=>{});
     return ()=>{stop?.();clear();};
-  },[scope,id,state,size,kind,key]);
+  },[scope,id,state,size,kind,key,lifetime]);
   // eslint-disable-next-line @next/next/no-img-element -- The optimizer must never fetch a private object.
-  return source&&source.key===key?<img className="private-asset-image" src={source.url} alt={alt} onError={()=>setSource(undefined)}/>:fallback;
+  return source&&source.key===key&&!lifetime?.signal.aborted?<img className="private-asset-image" src={source.url} alt={alt} onError={()=>setSource(undefined)}/>:fallback;
 }
 
-export function PrivatePdfDownload({scope,asset,label}:{scope:string;asset:Asset;label:string}){
+export function PrivatePdfDownload({scope,asset,lifetime,label}:{scope?:string;asset:DisplayAsset;lifetime?:AbortController;label:string}){
   const {t}=useAssetCopy();
   const [notice,setNotice]=useState(false);
   const active=useRef<AbortController|undefined>(undefined);
@@ -198,7 +247,22 @@ export function PrivatePdfDownload({scope,asset,label}:{scope:string;asset:Asset
     const stop=watchAccountSession(()=>active.current?.abort());
     return ()=>{stop?.();active.current?.abort();};
   },[scope,asset.id]);
+  function saveUrl(url:string,release:()=>void){
+    const link=document.createElement('a');
+    link.href=url;link.download=asset.name.toLowerCase().endsWith('.pdf')?asset.name:'resume.pdf';
+    link.click();
+    window.setTimeout(release,1000);
+  }
   async function download(){
+    if(asset.state==='local'){
+      if(!lifetime)return;
+      const blob=experienceBlob(lifetime,asset.id);
+      const url=blob&&experienceUrl(lifetime,blob.slice(0,blob.size,'application/octet-stream'));
+      if(url)saveUrl(url,()=>releaseExperienceUrl(url));
+      else setNotice(true);
+      return;
+    }
+    if(!scope)return;
     active.current?.abort();
     const controller=new AbortController();
     active.current=controller;
@@ -210,10 +274,7 @@ export function PrivatePdfDownload({scope,asset,label}:{scope:string;asset:Asset
       if(controller.signal.aborted||bytes.byteLength!==asset.size)return;
       // An octet-stream Blob is downloadable and is never mounted as a PDF document.
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
-      const link=document.createElement('a');
-      link.href=url;link.download=asset.name.endsWith('.pdf')?asset.name:'resume.pdf';
-      link.click();
-      window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+      saveUrl(url,()=>URL.revokeObjectURL(url));
     }catch{if(!controller.signal.aborted)setNotice(true);}
   }
   return <span><button type="button" className="dashboard-action" onClick={()=>void download()}>{label}</button>
@@ -224,12 +285,21 @@ export function PrivatePdfDownload({scope,asset,label}:{scope:string;asset:Asset
 function useAssetCopy(){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
-  return {t,labels:{avatar:t('头像','Portrait'),image:t('私有图片','Private image'),
+  return {t,locale,labels:{avatar:t('头像','Portrait'),image:t('私有图片','Private image'),
     'pdf-zh':t('中文简历 PDF','Chinese résumé PDF'),'pdf-en':t('英文简历 PDF','English résumé PDF')}};
 }
 
 export function AssetNotice({workspace}:{workspace:AssetWorkspace}){
   const {t}=useAssetCopy();
+  if(workspace.mode==='experience'){
+    const message=workspace.notice&&{
+      checking:t('正在本地检查文件','Checking file locally'),
+      selected:t('文件已加入本地体验','File added to the local experience'),
+      invalid:t('文件格式无效或超过大小、页数限制','Invalid file or size or page limit exceeded'),
+      full:t('体验文件已达到数量或内存限制，请清除后重试','Local file or memory limit reached. Clear the files to try again.'),
+    }[workspace.notice];
+    return message?<p role="status" className="private-assets-notice">{message}</p>:null;
+  }
   const notices:Record<Notice,string>={
     loading:t('正在读取文件','Reading files'),uploading:t('正在提交文件操作','Submitting file operation'),
     pending:t('待验证','Awaiting verification'),unknown:t('结果待核对，请勿重新提交','Outcome unknown. Check the original operation.'),
@@ -243,16 +313,17 @@ export function AssetNotice({workspace}:{workspace:AssetWorkspace}){
   </div>;
 }
 
-function UploadFile({workspace,kind}:{workspace:AssetWorkspace;kind:AssetKind}){
+function UploadFile({workspace,kind,slot}:{workspace:AssetWorkspace;kind:AssetKind;slot?:string}){
   const {t,labels}=useAssetCopy();
   const capabilities=workspace.catalog?.capabilities;
   const enabled=!!capabilities&&(isPdf(kind)?capabilities.pdf:capabilities.png);
-  return <label className="private-assets-upload">{t('上传','Upload')} {labels[kind]}
-    <span>{isPdf(kind)?t('静态 PDF · 5 MiB','Static PDF · 5 MiB'):'PNG · 64 KiB'}</span>
-    <input type="file" accept={assetMime(kind)} aria-label={t('上传','Upload')+' '+labels[kind]}
-      disabled={!enabled||!!workspace.pending} onChange={event=>{
+  const action=workspace.mode==='experience'?t('选择','Choose'):t('上传','Upload');
+  return <label className="private-assets-upload">{action} {labels[kind]}
+    <span>{isPdf(kind)?t('静态 PDF · 5 MiB · 最多 20 页','Static PDF · 5 MiB · Up to 20 pages'):'PNG · 64 KiB'}</span>
+    <input type="file" accept={assetMime(kind)} aria-label={action+' '+labels[kind]}
+      disabled={!enabled||!!workspace.pending||workspace.notice==='checking'} onChange={event=>{
         const file=event.currentTarget.files?.[0];
-        if(file)void workspace.upload(kind,file);
+        if(file)void workspace.upload(kind,file,slot);
         event.currentTarget.value='';
       }}/>
   </label>;
@@ -264,12 +335,15 @@ export function AssetSlot({workspace,slot}:{workspace:AssetWorkspace;slot:string
   if(!kind)return null;
   if(kind==='image'&&!workspace.catalog?.projectIds.includes(slot.slice(8)))return <p>{t('保存项目后可关联图片。','Save the project before attaching an image.')}</p>;
   const file=referencedAsset(workspace,slot);
-  const options=workspace.catalog?.files.filter(asset=>asset.state==='ready'&&asset.kind===kind)??[];
+  const local=workspace.mode==='experience';
+  const lifetime=experienceLifetime(workspace);
+  const options=workspace.catalog?.files.filter(asset=>(asset.state==='ready'||asset.state==='local')&&asset.kind===kind)??[];
   return <section className="private-assets-slot" aria-label={labels[kind]}>
     <h3>{labels[kind]}</h3>
-    {file&&!isPdf(kind)&&<PrivateAssetImage key={file.id} scope={workspace.scope} asset={file} alt={file.name}/>}
-    {file&&isPdf(kind)&&workspace.scope&&<PrivatePdfDownload scope={workspace.scope} asset={file} label={t('私有下载','Private download')}/>}
-    <label>{t('选择已验证文件','Choose a verified file')}
+    {local&&file&&isPdf(kind)&&<span>{file.name} · {file.size} B</span>}
+    {file&&!isPdf(kind)&&<PrivateAssetImage key={file.id} scope={workspace.scope} lifetime={lifetime} asset={file} alt={file.name}/>}
+    {file&&isPdf(kind)&&(workspace.scope||local)&&<PrivatePdfDownload scope={workspace.scope} lifetime={lifetime} asset={file} label={local?t('下载本地文件','Download local file'):t('私有下载','Private download')}/>}
+    <label>{local?t('选择体验文件','Choose a local file'):t('选择已验证文件','Choose a verified file')}
       <select value={file?.id??''} disabled={!workspace.catalog||!!workspace.pending||(!options.length&&!file)}
         onChange={event=>void workspace.assign(slot,event.target.value||null)}>
         <option value="">{t('无引用','No reference')}</option>
@@ -278,17 +352,22 @@ export function AssetSlot({workspace,slot}:{workspace:AssetWorkspace;slot:string
     </label>
     {file&&<button type="button" className="dashboard-action" disabled={!!workspace.pending}
       onClick={()=>void workspace.assign(slot,null)}>{t('移除引用','Remove reference')}</button>}
-    <UploadFile workspace={workspace} kind={kind}/>
+    <UploadFile workspace={workspace} kind={kind} slot={slot}/>
   </section>;
 }
 
-export function FilesWorkspace({scope,enabled}:{scope:string|undefined;enabled:boolean}){
-  const workspace=usePrivateAssets(scope,enabled);
+export function FilesWorkspace({scope,enabled,experience}:{scope:string|undefined;enabled:boolean;experience:boolean}){
+  const projects=useWorkspaceSnapshot()?.draft.projects??[];
+  const projectIds=experienceProjectIds(projects);
+  const workspace=useAssetWorkspace(scope,enabled,experience,projectIds);
+  const local=workspace?.mode==='experience';
+  const lifetime=experienceLifetime(workspace);
   const [inspecting,inspect]=useState<string>();
-  const {t,labels}=useAssetCopy();
+  const {t,locale,labels}=useAssetCopy();
   return <div className="private-assets-workspace">
     <h1>{t('文件与媒体','Files & media')}</h1>
-    {!enabled?<p>{t('私人文件业务尚未开放。','Private files are unavailable.')}</p>:<>
+    {experience&&<FileExperienceControls scope={scope} active={local}/>}
+    {workspace&&<>
       <AssetNotice workspace={workspace}/>
       <div className="private-assets-grid">
         <AssetSlot workspace={workspace} slot="avatar"/>
@@ -296,17 +375,21 @@ export function FilesWorkspace({scope,enabled}:{scope:string|undefined;enabled:b
         <AssetSlot workspace={workspace} slot="pdf-en"/>
         <section className="private-assets-slot"><h3>{labels.image}</h3><UploadFile workspace={workspace} kind="image"/></section>
       </div>
+      {local&&projectIds.map(id=><div key={id}>
+        <p>{projects.find(row=>row.clientId==='local-'+id)?.translations[locale]?.title||t('本地项目','Local project')}</p>
+        <AssetSlot workspace={workspace} slot={'project:'+id}/>
+      </div>)}
       <ul className="private-assets-list">{workspace.catalog?.files.map(asset=><li key={asset.id}>
         <strong>{asset.name}</strong> <span>{labels[asset.kind]} · {asset.size} B · {
-          {ready:t('可用','Ready'),pending:t('待验证','Awaiting verification'),failed:t('失败','Failed')}[asset.state]}</span>
+          {local:t('本地体验','Local experience'),ready:t('可用','Ready'),pending:t('待验证','Awaiting verification'),failed:t('失败','Failed')}[asset.state]}</span>
         <span>{Object.values(workspace.catalog?.references??{}).includes(asset.id)?t('已被当前草稿引用','Referenced by current draft'):t('未被当前草稿引用','No current draft reference')}</span>
-        {asset.state==='ready'&&workspace.scope&&(isPdf(asset.kind)
-          ?<PrivatePdfDownload scope={workspace.scope} asset={asset} label={t('私有下载','Private download')}/>
+        {(asset.state==='ready'||asset.state==='local')&&(workspace.scope||local)&&(isPdf(asset.kind)
+          ?<PrivatePdfDownload scope={workspace.scope} lifetime={lifetime} asset={asset} label={local?t('下载本地文件','Download local file'):t('私有下载','Private download')}/>
           :<div>
             <button type="button" className="dashboard-action" aria-expanded={inspecting===asset.id}
               aria-label={t('查看图片','View image')+' '+asset.name}
               onClick={()=>inspect(current=>current===asset.id?undefined:asset.id)}>{t('查看图片','View image')}</button>
-            {inspecting===asset.id&&<PrivateAssetImage scope={workspace.scope} asset={asset} alt={asset.name}/>}
+            {inspecting===asset.id&&<PrivateAssetImage scope={workspace.scope} lifetime={lifetime} asset={asset} alt={asset.name}/>}
           </div>)}
       </li>)}</ul>
     </>}

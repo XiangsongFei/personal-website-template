@@ -96,7 +96,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   const [covered,setCovered]=useState(false);
   const [sessionChanged,setSessionChanged]=useState(false);
   const [saved,setSaved]=useState<SavedState>({state:'loading'});
-  const includeAssets=!!assets;
+  const includeAssets=assets?.mode==='real';
   useLayoutEffect(()=>{
     const dialog=modal.current;
     const origin=document.activeElement;
@@ -149,7 +149,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       :resumePreviewSource({kind:'published',publication:published},language);
   const local=source==='local';
   const previewAssets=local?assets:source==='saved'&&saved.state==='ready'&&saved.catalog?
-    {scope,catalog:saved.catalog}:undefined;
+    {mode:'real' as const,scope,catalog:saved.catalog}:undefined;
   const message=sessionChanged?text('账户会话已更改。请关闭预览并重新进入工作台。','The account session changed. Close the preview and open the workspace again.'):
     covered?text('预览已隐藏','Preview hidden'):
       source==='saved'?(!savedEnabled?text('已保存草稿读取尚未开放。','Saved drafts are unavailable.'):({

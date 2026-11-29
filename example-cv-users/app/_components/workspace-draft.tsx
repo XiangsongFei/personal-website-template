@@ -1,6 +1,7 @@
 'use client';
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
+import {clearFileExperience, readFileExperience} from '../../lib/assets/local-experience';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
 import {cancelModule, editorModules, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
@@ -63,6 +64,7 @@ function forgetTextScope(scope?: string) {
   if (scope) try {removePendingScope(window.localStorage,scope);} catch { /* Storage may be disabled. */ }
 }
 export function leaveWorkspace() {
+  clearFileExperience();
   forgetTextScope(currentScope);
   currentScope = undefined;
   clearWorkspaceDraft();
@@ -70,6 +72,7 @@ export function leaveWorkspace() {
 }
 
 export function reloadInvalidWorkspace() {
+  clearFileExperience();
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();
@@ -80,6 +83,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, children}: {
   scope?: string; path?: string; unavailable?: boolean; children: ReactNode;
 }) {
   useLayoutEffect(() => {
+    if (unavailable || !readFileExperience(scope))clearFileExperience();
     if (!unavailable) {
       if (currentScope !== scope) { forgetTextScope(currentScope); clearWorkspaceDraft(); }
       currentScope = scope;
