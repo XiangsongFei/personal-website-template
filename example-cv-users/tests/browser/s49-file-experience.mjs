@@ -738,6 +738,26 @@ try{
   await button('下一页',dialog);
   await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 3"');
   await native.escape();
+  const smallPdf=await PDFDocument.create();
+  for(let n=1;n<=6;n++){
+    const sheet=smallPdf.addPage([400,160]);
+    sheet.drawText('Visible page '+n,{x:14,y:140,size:12});
+    sheet.drawRectangle({x:150,y:48,width:100,height:64,color:rgb(.8,.1,.05)});
+    sheet.node.delete(PDFName.of('Annots'));
+  }
+  await attachPdf(zh,'替换文件',await smallPdf.save({useObjectStreams:false}),'同屏六页.pdf');
+  await fileName(zh,'同屏六页.pdf');
+  await startView(zh);
+  await ready('return document.querySelector(".local-pdf-toolbar select")?.disabled===false');
+  await chooseValue(dialog+' select','50');
+  await ready(`const canvases=[...document.querySelectorAll('.local-pdf-sheet canvas')];
+    return canvases.length===6&&canvases.every(canvas=>{
+      if(canvas.hidden||canvas.width*canvas.height>2000000)return false;
+      const pixel=canvas.getContext('2d').getImageData(canvas.width>>1,canvas.height>>1,1,1).data;
+      return pixel[0]>170&&pixel[1]<90;
+    })&&canvases.reduce((pixels,c)=>pixels+c.width*c.height,0)<=12000000;`);
+  await screenshot('pdf-six-visible-pages');
+  await native.escape();
   const longPdf=await samplePdf(Array.from({length:20},(_,i)=>'Synthetic page '+(i+1)),
     Array.from({length:20},(_,i)=>i%2?rgb(.8,.1,.1):rgb(.1,.1,.8)));
   await attachPdf(zh,'替换文件',longPdf,'20 页连续阅读.pdf');
@@ -849,7 +869,8 @@ try{
     verifiedWorkspaceHeads:headCount(),imageLimit,pdfLimit,totalLimit:100*mib,fileCount:64,pdfViewer:true,projectNativePicker:true,portraitFallback:true,previewPalettes:5,projectRenameDelete:true,
     formats:['PNG','JPEG','WebP','HEIC','HEIF','PDF'],exifOrientation:true,nativeHeif,
     heifWasm:true,heifRotated:true,heifInvalidRejected:true,heifViewerFullResolution:true,imagePan:true,
-    genericPdf:true,siteTextFiles:true,popoverDismiss:true,pdfMaxActivePages:3,pdfVirtualizedPages:20,pdfMixedPageNavigation:true,
+    genericPdf:true,siteTextFiles:true,popoverDismiss:true,pdfMaxCanvasPixels:4000000,pdfTotalCanvasPixels:12000000,
+    pdfVirtualizedPages:20,pdfMixedPageNavigation:true,pdfAllVisiblePages:true,
     zoomInput:kind==='chrome'?'CDP mouse wheel with Control':'Safari GestureEvent path with simulated events',
     physicalTrackpadPinch:'NOT_RUN',accountSwitch:true,refresh:true,passed:true};
   if(evidence)writeFileSync(join(evidence,kind+'-experience.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600});

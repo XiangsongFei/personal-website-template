@@ -11,7 +11,7 @@ type Reader=Awaited<ReturnType<typeof openLocalPdf>>;
 type Size={width:number;height:number};
 type Zoom='page'|'width'|number;
 type PageLayout=Size&{page:number;scale:number};
-const maxActivePages=3,maxPagePixels=4_000_000;
+const nearbyRasterTarget=3,maxPagePixels=4_000_000,maxTotalPagePixels=12_000_000;
 const fixedZoom=[50,75,100,125,150,175,200];
 const constrain=(scale:number)=>Math.round(1000*Math.max(.5,Math.min(2,scale)))/1000;
 
@@ -55,8 +55,11 @@ function getViewportPages(pane:HTMLDivElement){
   });
   const ordered=bands.sort((a,b)=>b.visible-a.visible||a.distance-b.distance||a.page-b.page);
   const page=current??ordered[0]?.page;
-  return {page,paint:page===undefined?[]:[page,...ordered.filter(item=>item.page!==page)
-    .slice(0,maxActivePages-1).map(item=>item.page)]};
+  if(page===undefined)return {page,paint:[]};
+  const paint=[page,...ordered.filter(item=>item.visible>0&&item.page!==page).map(item=>item.page)];
+  if(paint.length<nearbyRasterTarget)
+    paint.push(...ordered.filter(item=>!paint.includes(item.page)).slice(0,nearbyRasterTarget-paint.length).map(item=>item.page));
+  return {page,paint};
 }
 
 function PdfDialog({id,name,lifetime,dismiss,download}:{
@@ -77,6 +80,7 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
   const total=loaded?.sizes.length??0;
   const current=loaded? pageLayout(loaded.sizes[page-1],page,zoom,area):undefined;
   const layout=loaded?.sizes.map((size,index)=>pageLayout(size,index+1,zoom,area))??[];
+  const pixelBudget=continuous?Math.min(maxPagePixels,Math.floor(maxTotalPagePixels/Math.max(1,paintedPages.length))):maxPagePixels;
 
   useEffect(()=>{
     const controller=new AbortController(),signal=AbortSignal.any([lifetime.signal,controller.signal]);
@@ -210,7 +214,7 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
               return <section key={frame.page} className="local-pdf-sheet" data-viewer-page={frame.page} aria-label={label}
                 style={{width:frame.width,height:frame.height}}>
                 {(continuous?paintedPages.includes(frame.page):true)&&
-                  <PdfCanvas reader={loaded.reader} frame={frame} label={label} enqueue={enqueue} fail={fail}/>}
+                  <PdfCanvas reader={loaded.reader} frame={frame} label={label} pixelBudget={pixelBudget} enqueue={enqueue} fail={fail}/>}
               </section>;
             })}
           </div>}
@@ -223,13 +227,13 @@ function alignPage(pane:HTMLDivElement,page:number){
   if(target)pane.scrollTop+=target.getBoundingClientRect().top-pane.getBoundingClientRect().top-14;
 }
 
-function PdfCanvas({reader,frame,label,enqueue,fail}:{
-  reader:Reader;frame:PageLayout;label:string;enqueue:(job:()=>Promise<void>)=>void;fail:()=>void;
+function PdfCanvas({reader,frame,label,pixelBudget,enqueue,fail}:{
+  reader:Reader;frame:PageLayout;label:string;pixelBudget:number;enqueue:(job:()=>Promise<void>)=>void;fail:()=>void;
 }){
   const canvas=useRef<HTMLCanvasElement>(null);
   const [painted,setPainted]=useState<string>();
   const {page,width,height,scale}=frame;
-  const key=page+':'+width+':'+height;
+  const key=page+':'+width+':'+height+':'+pixelBudget;
   useEffect(()=>{
     const element=canvas.current;
     if(!element)return;
@@ -247,7 +251,7 @@ function PdfCanvas({reader,frame,label,enqueue,fail}:{
         try{
           if(controller.signal.aborted)return;
           const viewport=source.getViewport({scale});
-          const ratio=Math.min(window.devicePixelRatio||1,2,4096/width,4096/height,Math.sqrt(maxPagePixels/(width*height)));
+          const ratio=Math.min(window.devicePixelRatio||1,2,4096/width,4096/height,Math.sqrt(pixelBudget/(width*height)));
           element.width=Math.max(1,Math.floor(width*ratio));
           element.height=Math.max(1,Math.floor(height*ratio));
           const task=source.render({canvas:element,viewport,transform:[ratio,0,0,ratio,0,0],annotationMode:reader.annotationMode});
@@ -264,6 +268,6 @@ function PdfCanvas({reader,frame,label,enqueue,fail}:{
       cancel();
       element.width=element.height=0;
     };
-  },[height,key,page,width,scale,reader,enqueue,fail]);
-  return <canvas ref={canvas} aria-label={label} hidden={painted!==key}/>;
+  },[height,key,page,width,scale,pixelBudget,reader,enqueue,fail]);
+  return <canvas ref={canvas} width={0} height={0} aria-label={label} hidden={painted!==key}/>;
 }
