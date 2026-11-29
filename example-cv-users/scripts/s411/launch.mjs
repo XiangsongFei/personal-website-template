@@ -3,7 +3,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {chmodSync,copyFileSync,mkdirSync,readFileSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
-import {publicationTargets,verifyPublicationInputs} from './preflight.mjs';
+import {publicationTargets,verifyPublicationInputs,verifyReauthorizedPublication} from './preflight.mjs';
 
 const [project,rehearsalPath]=process.argv.slice(2);
 assert.ok(publicationTargets.runs.includes(project)&&rehearsalPath);
@@ -17,7 +17,9 @@ assert.equal(rehearsal.sourceHead,inventory.sourceHead);
 assert.equal(rehearsal.buildSHA256,inventory.buildSHA256);
 assert.deepEqual(rehearsal.browsers,['chrome','safari']);
 
-const stage=join(realpathSync('.runtime/s4-11'),project);
+const runtimeDir=realpathSync('.runtime/s4-11');
+verifyReauthorizedPublication(project,runtimeDir);
+const stage=join(runtimeDir,project);
 mkdirSync(stage,{mode:0o700});
 const build=join(stage,'build');
 mkdirSync(build,{mode:0o700});

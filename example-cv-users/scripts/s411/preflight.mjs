@@ -18,9 +18,15 @@ const localExec=(file,args)=>execFileSync(file,args,{cwd:app,encoding:'utf8',tim
   env:{PATH:'/usr/bin:/bin',LC_ALL:'C'},stdio:['ignore','pipe','pipe']}).trim();
 
 export const baseline='c10cb169f6d9f5bbcdfb4030c19c16f2887e0984';
+export const reauthorizedPublication=Object.freeze({
+  run:'s411-publication-reauth-r01',
+  base:'f9df6373a8800899d98ad203cae56b2b25afb5ea',
+  prior:'s411-publication-acceptance-r01',
+  priorReceiptSha256:'fb31d129e7320737f3747105a0deb55990e4a5a1798135b6f568bdec3d75e2ad',
+});
 export const publicationTargets=Object.freeze({
   dependencies:'ecv_s49_r02',publication:'ecv_s411_local',
-  runs:Object.freeze(['s411-publication-acceptance-r01','s411-publication-acceptance-r02']),
+  runs:Object.freeze(['s411-publication-acceptance-r01','s411-publication-acceptance-r02',reauthorizedPublication.run]),
 });
 export const publicationSources=Object.freeze([
   's411/01-closed-publication-basis.sql',
@@ -28,6 +34,22 @@ export const publicationSources=Object.freeze([
   's411/03-closed-publication-projection.sql',
   's411/04-closed-publication-history.sql',
 ]);
+
+export function verifyReauthorizedPublication(project,runtimeDir){
+  if(project!==reauthorizedPublication.run)return undefined;
+  const scope=reauthorizedPublication;
+  localExec('/usr/bin/git',['merge-base','--is-ancestor',scope.base,'HEAD']);
+  const priorPath=join(runtimeDir,scope.prior,'receipt.json');
+  assert.equal(fileSha(priorPath),scope.priorReceiptSha256);
+  const prior=JSON.parse(read(priorPath));
+  assert.equal(prior.outcome,'STOPPED_AND_CLEANED');
+  assert.equal(prior.securityStop,true);
+  assert.equal(prior.publicationPending?.length,1);
+  assert.ok(prior.cleanup.dbDirectoryRemoved&&prior.cleanup.postgresSocketRemoved&&prior.cleanup.postgrestExited);
+  assert.ok(prior.publicationClosed.publicationClosed&&prior.publicationClosed.publicAndOutboxClosed);
+  assert.equal(prior.publicationClosed.activeConnections,0);
+  return scope;
+}
 
 export function verifyPublicationInputs(){
   assert.equal(realpathSync(process.cwd()),realpathSync(app),'S411_WRONG_WORKING_DIRECTORY');

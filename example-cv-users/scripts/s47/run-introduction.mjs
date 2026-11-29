@@ -27,7 +27,7 @@ import {chargeHistory,checkHistoryPlan,historyPlan,historyReserves,remainingHist
 import {openS49UsersWorker} from '../s49/users-worker.mjs';
 import {textCommand,textCommandDigest} from '../../lib/editor/resume-text.ts';
 import {limits as publicationLimits,publicationBudget} from '../s411/budget.mjs';
-import {baseline as publicationBaseline,publicationTargets,verifyPublicationInputs} from '../s411/preflight.mjs';
+import {baseline as publicationBaseline,publicationTargets,verifyPublicationInputs,verifyReauthorizedPublication} from '../s411/preflight.mjs';
 import {anonymousRole,installBoundPublicationSql,observeClosedPublication,makePublicationRpcsCallable,
   bindPublicationOwners,closePublicationScope,observePublicationClose} from '../s411/native-scope.mjs';
 import {bindPublicationRpc} from '../s411/native-rpc.mjs';
@@ -601,6 +601,8 @@ function validateBoundary() {
   assert.equal(execute('/usr/bin/git',['rev-parse','origin/main']),baseline);
   if(publication){
     publicationInventory=verifyPublicationInputs();
+    const reauthorization=verifyReauthorizedPublication(project,runtimeDir);
+    if(reauthorization)publicationInventory.reauthorization=reauthorization;
     assert.ok(publicationInventory.worktreeClean);
     const rehearsal=JSON.parse(read(join(stageDir,'rehearsal.json')));
     assert.equal(rehearsal.sourceHead,sourceHead);
