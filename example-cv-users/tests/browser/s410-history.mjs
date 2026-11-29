@@ -39,6 +39,10 @@ try{
     await ready('return !!document.querySelector(arguments[0])',selector);
     await native.pointerClick(selector);
   }
+  async function navigateSidebar(selector){
+    await ready('return !!document.querySelector(arguments[0])',selector);
+    await exec('document.querySelector(arguments[0]).click()',selector);
+  }
   async function login(email){
     if(!await exec('return location.pathname==="/login"'))await native.navigate('/login');
     await ready('return location.pathname==="/login"&&!!document.querySelector(".account-form")');
@@ -66,71 +70,171 @@ try{
   const editorLink='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor#introduction"]';
   const draftField='.editor-introduction textarea[data-edit-locale="zh"]';
   const draftText='未保存的合成草稿';
-  await activate(editorLink);
+  await native.navigate('/dashboard/editor#introduction');
   await ready('return !!document.querySelector(arguments[0])',draftField);
   await input(draftField,draftText);
   await ready('return !!document.querySelector(".dashboard-sidebar [data-unsaved-dot]")');
-  await activate('.dashboard-sidebar .dashboard-nav-item[href="/dashboard/history"]');
+  const historyLink='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/history"]';
+  await navigateSidebar(historyLink);
   await ready('return location.pathname==="/dashboard/history"&&document.querySelectorAll(".history-row").length===6');
   assert.equal(await exec('return document.querySelector(".history-note").textContent.includes("示例数据")'),true);
+  const heights=async()=>exec(`return [...document.querySelectorAll('.history-filters input,.history-filter-actions button,.history-filter-menu .media-menu-trigger')]
+    .map(el=>Math.round(el.getBoundingClientRect().height));`);
+  const openMenu=async(name)=>{
+    const selector='.history-filter-menu button[aria-label="'+name+'"]';
+    await activate(selector);
+    await ready('return !!document.querySelector(".history-filter-menu :popover-open")').catch(async error=>{
+      const geometry=await exec(`const button=document.querySelector(arguments[0]), box=button.getBoundingClientRect();
+        const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2);
+        return {x,y,hit:document.elementFromPoint(x,y)===button,target:button.getAttribute('popovertarget'),
+          panel:!!button.popoverTargetElement};`,selector);
+      if(browserName!=='safari'||!geometry.hit||!geometry.panel)throw Error(JSON.stringify(geometry),{cause:error});
+      await native.clickAt(geometry.x,geometry.y);
+    });
+    await ready('return !!document.querySelector(".history-filter-menu [data-positioned]:popover-open")');
+    const stats=await exec(`const p=document.querySelector(".media-action-panel:popover-open"),r=p.getBoundingClientRect();
+      return {height:r.height,content:[...p.querySelectorAll('button')].map(e=>e.getBoundingClientRect().height),bottom:r.bottom,vh:innerHeight};`);
+    assert.ok(stats.height>0&&stats.height<=stats.content.reduce((sum,h)=>sum+h,0)+40&&stats.bottom<=stats.vh);
+    return stats;
+  };
+  const chooseDate=async(index)=>{
+    await openMenu('日期 (UTC)');
+    await activate('.media-action-panel:popover-open button:nth-of-type('+index+')');
+    await ready('return !document.querySelector(".media-action-panel:popover-open")');
+  };
+  const submit='.history-filter-actions button[type=submit]';
+  const reset='.history-filter-actions button[type=button]';
+  const first='.history-list > li:first-child > .history-row';
+  const close='.history-dialog header button';
+  const buttonText=(text)=>exec(`const node=[...document.querySelectorAll('.history-dialog button')]
+    .find(e=>e.textContent.trim()===arguments[0]); if(node)node.click();return !!node;`,text);
+  const metrics={desktop:await heights()};
+  assert.ok(metrics.desktop.length>=6&&metrics.desktop.every(h=>h===38));
+  assert.equal(await exec('return document.querySelectorAll(".history-filters input[type=date]").length'),0);
+  metrics.dateMenu=await openMenu('日期 (UTC)');
+  await screenshot('date-menu');
+  await native.escape();
+  await ready('return !document.querySelector(".media-action-panel:popover-open")');
+  await openMenu('栏目');
+  await activate('.history-workspace h1');
+  await ready('return !document.querySelector(".media-action-panel:popover-open")');
+  metrics.actionMenu=await openMenu('操作');
+  await native.escape();
+  await ready('return !document.querySelector(".media-action-panel:popover-open")');
+  await chooseDate(2);
+  await activate(submit);
+  assert.ok(await exec('return !document.querySelector(".history-filters input[type=date]")'));
+  await chooseDate(3);
+  await activate(submit);
+  await chooseDate(4);
+  metrics.custom=await heights();
+  assert.equal(metrics.custom.length,metrics.desktop.length+2);
+  assert.ok(metrics.custom.every(h=>h===38));
+  await screenshot('custom-date-controls');
+  await input('.history-date:has(+.history-date) input','2026-11-29');
+  await input('.history-date:not(:has(+.history-date)) input','2026-11-27');
+  await ready('return !!document.querySelector(".history-workspace [role=alert]")&&document.querySelector(".history-filter-actions button").disabled');
+  await input('.history-date:has(+.history-date) input','2026-11-28');
+  await input('.history-date:not(:has(+.history-date)) input','2026-11-28');
+  await activate(submit);
+  assert.equal(await exec('return document.querySelector(".history-pagination")===null'),false);
+  await activate(reset);
+  await ready('return !document.querySelector(".history-filters input[type=date]")');
   await screenshot('activity-zh');
   await activate('.history-pagination button:last-child');
   await ready('return document.querySelectorAll(".history-row").length===5');
   await activate('.history-pagination button:first-child');
+  await activate(first);
+  await ready('return !!document.querySelector(".history-dialog .history-changes")');
+  assert.match(await exec('return document.querySelector(".history-dialog").textContent'),/梳理了社区步行路线/);
+  await screenshot('activity-detail-direct');
+  assert.equal(await buttonText('查看完整版本'),true);
+  await ready('return !!document.querySelector(".history-dialog .history-language-columns")');
+  assert.equal(await buttonText('返回活动详情'),true);
+  await ready('return !!document.querySelector(".history-dialog .history-changes")');
+  await activate(close);
+  metrics.pointerOutline=await exec('return getComputedStyle(document.querySelector(arguments[0])).outlineStyle',first);
+  assert.equal(metrics.pointerOutline,'none');
+  assert.equal(await exec('return document.activeElement===document.querySelector(arguments[0])',first),true);
+  await activate('.history-list > li:nth-child(2) > .history-row');
+  await ready('return document.querySelector(".history-difference")?.textContent.includes("portrait-updated.png")');
+  await screenshot('activity-file-reference');
+  await native.escape();
   await input('.history-filters input[type=search]','技能');
-  await activate('.history-filters button');
+  await activate(submit);
   await ready('return document.querySelectorAll(".history-row").length===1&&document.querySelector(".history-row").textContent.includes("技能")');
   await activate('.history-row');
-  await ready('return !!document.querySelector(".history-dialog[open]")');
-  assert.equal(await exec('return document.activeElement===document.querySelector(".history-dialog header button")'),true);
+  await ready('return document.querySelector(".history-dialog[open]")?.textContent.includes("没有可查看的关联修订")');
+  metrics.shortDialog=await exec('return Math.round(document.querySelector(".history-dialog").getBoundingClientRect().height)');
+  await screenshot('activity-detail-compact');
+  assert.ok(metrics.shortDialog<320,`short activity dialog measured ${metrics.shortDialog}px`);
+  assert.equal(await exec('return document.activeElement===document.querySelector(arguments[0])',close),true);
   await native.escape();
   await ready('return document.activeElement===document.querySelector(".history-row")');
+  assert.notEqual(await exec('return getComputedStyle(document.activeElement).outlineStyle'),'none');
+  await native.tab();
+  await ready('return document.activeElement!==document.querySelector(".history-row")');
   await activate('.history-tabs button:nth-child(2)');
-  await ready('return document.querySelectorAll(".history-row").length===2');
-  await activate('.history-list > li:last-child > .history-row');
-  await ready('return !!document.querySelector(".history-dialog[open]")');
-  await input('.history-dialog select','current');
+  await ready('return document.querySelectorAll(".history-versions .history-row").length===4');
+  await screenshot('versions-zh');
+  await activate(first);
+  await ready('return document.querySelector(".history-dialog h2").textContent.includes("作品集更新")');
+  await activate('.history-dialog .history-language-columns section:nth-child(2) .history-disclosure summary');
+  assert.equal(await exec('return !!document.querySelector(".history-disclosure[open]")'),true);
+  await screenshot('version-bilingual');
+  assert.equal(await buttonText('比较差异'),true);
+  const older=await exec('return [...document.querySelector(".history-dialog select").options].find(e=>e.textContent==="初版作品集").value');
+  await input('.history-dialog select',older);
   await ready('return !!document.querySelector(".history-difference")');
+  assert.match(await exec('return document.querySelector(".history-comparison-sources p:first-child strong").textContent'),/^初版作品集/);
   await screenshot('compare-zh');
   await native.escape();
   await ready('return !document.querySelector(".history-dialog[open]")');
   await activate('.history-version-actions button');
+  metrics.createDialog=await exec('return Math.round(document.querySelector(".history-dialog").getBoundingClientRect().height)');
+  assert.ok(metrics.createDialog<390,`create sample dialog measured ${metrics.createDialog}px`);
   const longName='求职版本测试 '.repeat(12).slice(0,74).trim();
   await input('.history-create input',longName);
   await input('.history-create textarea','合成演示备注');
   await activate('.history-create button');
   await ready('return document.querySelector(".history-row").textContent.includes(arguments[0])',longName);
   await native.viewport({width:390,height:844});
+  metrics.narrow=await heights();
+  assert.ok(metrics.narrow.every(h=>h===44));
   assert.ok(await noOverflow());
   const english=await exec(`const button=[...document.querySelectorAll('.dashboard-header button')].find(item=>item.textContent.trim()==='English');
     if(!button)return false;button.click();return true;`);
   assert.equal(english,true);
   await ready('return document.querySelector(".history-workspace h1").textContent==="History"');
   await screenshot('version-en-narrow');
-  await activate('.history-list > li:first-child > .history-row');
-  await ready('return !!document.querySelector(".history-dialog[open]")');
-  await activate('.history-dialog .history-version-actions button');
+  await activate(first);
+  metrics.scroll=await exec(`const b=document.querySelector('.history-dialog-body'),h=document.querySelector('.history-dialog header'),
+    y=h.getBoundingClientRect().y;b.scrollTop=b.scrollHeight;return {top:b.scrollTop,headerMoves:h.getBoundingClientRect().y!==y};`);
+  assert.ok(metrics.scroll.top>0&&!metrics.scroll.headerMoves);
+  await screenshot('sticky-close-en-narrow');
+  await exec('document.querySelector(".history-dialog-body").scrollTop=0');
+  assert.equal(await buttonText('Preview sample restore'),true);
   await ready('return !!document.querySelector(".history-confirm")');
   await screenshot('restore-en-narrow');
-  await activate('.history-confirm button:first-of-type');
+  assert.equal(await buttonText('Cancel'),true);
   await ready('return !document.querySelector(".history-confirm")');
-  await activate('.history-dialog .history-version-actions button');
+  assert.equal(await buttonText('Preview sample restore'),true);
   await ready('return document.querySelector(".history-confirm")?.textContent.includes("unsaved edits")');
-  await activate('.history-confirm button:last-of-type');
+  assert.equal(await buttonText('Confirm sample'),true);
   await ready('return document.querySelector(".history-dialog [role=status]")?.textContent.includes("Sample confirmed")');
   await native.escape();
   await ready('return !document.querySelector(".history-dialog[open]")');
   await native.viewport({width:1440,height:940});
-  await activate(editorLink);
+  await navigateSidebar(editorLink);
   await ready('return document.querySelector(arguments[0])?.value===arguments[1]',draftField,draftText);
-  await activate('.dashboard-sidebar .dashboard-nav-item[href="/dashboard/history"]');
+  await navigateSidebar(historyLink);
   await ready('return document.querySelector(".history-tabs button[aria-selected=true]")?.textContent==="Activity log"');
   await native.reload();
   await ready('return document.querySelector(".history-tabs button[aria-selected=true]")?.textContent==="Activity log"');
   await activate('.history-tabs button:nth-child(2)');
-  await ready('return document.querySelectorAll(".history-row").length===2');
+  await ready('return document.querySelectorAll(".history-row").length===4');
   await native.viewport({width:1440,height:940});
-  await activate(editorLink);
+  await navigateSidebar(editorLink);
   await ready('return !!document.querySelector(arguments[0])&&document.querySelector(arguments[0]).value===""',draftField);
   const logout=await exec(`
     void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(response=>{
@@ -145,8 +249,9 @@ try{
   assert.equal(requests.filter(r=>r.path.startsWith('/api/sites/')||r.path.startsWith('/api/files')).length,0);
   assert.ok(requests.filter(r=>r.body).every(r=>['/api/account/login','/api/account/logout'].includes(r.path)));
   writeFileSync(join(evidence,browserName+'-result.json'),JSON.stringify({browser:native.info,synthetic:true,
-    zoomViewport:[390,844],historyNetworkRequests:0,realWrites:0,requests:requests.length,passed:true},null,2)+'\n',{mode:0o600});
+    zoomViewport:[390,844],metrics,historyNetworkRequests:0,realWrites:0,requests:requests.length,passed:true},null,2)+'\n',{mode:0o600});
 }catch(error){
+  await browser?.screenshot('diagnostic-failure').catch(()=>undefined);
   writeFileSync(join(evidence,browserName+'-failure.json'),JSON.stringify({message:error.message,requests,
     page:await browser?.exec(`return {path:location.pathname,failed:document.documentElement.dataset.failed,
       active:document.activeElement?.className,hasDialog:!!document.querySelector('dialog[open]')};`).catch(()=>undefined)},null,2));
@@ -170,6 +275,6 @@ async function openBrowser(name,origin){
     return {exec,ready,screenshot:label=>page.screenshot({path:join(evidence,name+'-'+label+'.png')}),
       native:{info:browser.version(),navigate:path=>page.goto(origin+path),reload:()=>page.reload(),
         pointerClick:selector=>page.locator(selector).click(),viewport:size=>page.setViewportSize(size),
-        escape:()=>page.keyboard.press('Escape')},close:()=>browser.close()};
+        escape:()=>page.keyboard.press('Escape'),tab:()=>page.keyboard.press('Tab')},close:()=>browser.close()};
   }catch(error){await browser.close();throw error;}
 }
