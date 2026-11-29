@@ -3,28 +3,122 @@ import assert from 'node:assert/strict';
 import {realAuthority,TEST_KEY,TEST_ORIGIN} from '../auth-fixture.mjs';
 import {runtime} from '../runtime.mjs';
 import {exampleDraft} from '../../lib/publication/model.ts';
-import {preparePublication,publicationBasis} from '../../lib/publication/transaction.ts';
+import {candidatePublication,publicationBasis,reconcilePublication} from '../../lib/publication/transaction.ts';
+import {createResumeTextRpc} from './resume-text-rpc.mjs';
+import {privateAssetsFixture} from './private-assets.mjs';
+import {BusinessError} from '../../lib/business/protocol.mjs';
 
-export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime}={}){
+const empty=()=>({pointer:{revision:0,snapshotId:null},snapshots:[],events:[],outbox:[],receipts:[]});
+const failure=(code,status)=>Response.json({code},{status});
+const at=revision=>new Date(Date.UTC(2026,10,28,10,15,revision)).toISOString();
+
+function wireMaterial(saved){
+  const profile=structuredClone(saved.sections.find(row=>row.section==='profile'));
+  profile.content.translations.en.avatarLabel='Non-public field';
+  return {introduction:{schema_version:1,entries:saved.introduction.record?[saved.introduction.record]:[]},
+    profile:{revision:profile.revision,content:profile.content}};
+}
+
+export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime,history=true,publicRead=true,combined=false,onRequest=()=>{}}={}){
   const auth=await realAuthority();
   const siteA=crypto.randomUUID(),siteB=crypto.randomUUID();
   const sites=new Map([[auth.ids.A,siteA],[auth.ids.B,siteB]]);
-  const draft=exampleDraft(1);
+  const domains=new Map([['alice.sites.example.test',siteA],['bob.sites.example.test',siteB]]);
+  const drafts=new Map([...sites.values()].map(site=>{
+    const item=exampleDraft(1);
+    item.siteId=site;
+    item.introduction.siteId=site;
+    if(site===siteB)item.introduction.record.translations.en='Independent Bob publication';
+    for(const section of item.sections)section.siteId=site;
+    return [site,item];
+  }));
+  const draft=drafts.get(siteA);
   const basis=publicationBasis(draft);
-  const nativeHits=[], receipts=new Map(), pointers=new Map();
-  const controls={deny:false,corrupt:false,lose:false,hideSite:false,badStatus:false};
+  const nativeHits=[],historyHits=[],publicHits=[],pointers=new Map(),committed=new Map(),tails=new Map();
+  const controls={deny:false,corrupt:false,lose:false,hideSite:false,badStatus:false,failAfterWrite:false,
+    historyDenied:false,publicDisabled:false,publicMalformed:false,deniedSubjects:new Set()};
+  const repo={
+    async transaction(siteId,run){
+      const previous=tails.get(siteId);
+      let free;
+      tails.set(siteId,new Promise(resolve=>{free=resolve;}));
+      await previous;
+      try{
+        const staged=structuredClone(committed.get(siteId)??empty());
+        const tx={
+          authorize:async scope=>sites.get(scope.uid)===scope.siteId&&!controls.deny&&!controls.deniedSubjects.has(scope.uid),
+          pointer:async()=>staged.pointer,
+          verifiedAddress:async()=>({siteId,origin:'https://'+[...domains].find(([,site])=>site===siteId)[0]}),
+          saved:async()=>structuredClone(drafts.get(siteId)),
+          snapshot:async id=>staged.snapshots.find(item=>item.id===id)??null,
+          existingSnapshot:async saved=>staged.snapshots.find(item=>JSON.stringify(item.saved)===JSON.stringify(saved))??null,
+          receipt:async (uid,sid,id)=>staged.receipts.find(item=>item.requestId===id)?.receipt??null,
+          async persist({receipt,snapshot,event,outbox}){
+            staged.receipts.push({requestId:receipt.requestId,receipt});
+            staged.pointer=receipt.pointer;
+            if(snapshot)staged.snapshots.push(snapshot);
+            if(event){staged.events.push(event);staged.outbox.push(outbox);}
+            if(controls.failAfterWrite)throw Error('injected before commit');
+          },
+        };
+        const result=await run(tx);
+        committed.set(siteId,staged);
+        pointers.set(siteId,staged.pointer);
+        return result;
+      }finally{free();}
+    },
+  };
+  const state=site=>structuredClone(committed.get(site)??empty());
+
+  function historySource(site,activity){
+    const events=state(site).events;
+    return events.flatMap(event=>{
+      const first=events.find(row=>row.snapshotId!==null&&row.snapshotId===event.snapshotId);
+      if(activity)return [{
+        id:'publication-event:'+event.revision,section:'publication',at:at(event.revision),revision:event.revision,
+        action:event.action==='update'?'update-publication':event.action==='withdraw'?'unpublish':event.action,
+        ...(first?{versionId:'publication:'+first.revision}:{}),
+      }];
+      if(first?.revision===event.revision)return [{id:'publication:'+event.revision,section:'publication',
+        at:at(event.revision),number:event.revision,kind:'published'}];
+      return [];
+    }).reverse();
+  }
+  const texts=combined?createResumeTextRpc(auth,sites,undefined,[...drafts.values()].flatMap(row=>row.sections)):null;
+  const assets=combined?privateAssetsFixture({auth,accounts:[auth.ids.A,auth.ids.B],siteIds:[siteA,siteB],
+    projectIdsFor:site=>texts.projectIds(site)}):null;
   const base={USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
     USERS_SUPABASE_URL:'https://users.auth.example.invalid',USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_APP_ORIGIN:origin,
-    USERS_INTRODUCTION_MODE:'synthetic',USERS_PUBLICATION_MODE:'candidate'};
-  const miniflare=makeRuntime({bindings:base,outboundService:request=>auth.fetch(request),serviceBindings:{
+    USERS_INTRODUCTION_MODE:'synthetic',USERS_PUBLICATION_MODE:'candidate',
+    ...(history?{USERS_HISTORY_MODE:'synthetic',USERS_PUBLICATION_HISTORY_MODE:'candidate'}:{}),
+    ...(publicRead?{USERS_PUBLICATION_PUBLIC_MODE:'candidate'}:{}),
+    ...(combined?{USERS_RESUME_TEXT_MODE:'synthetic',USERS_PRIVATE_ASSETS_MODE:'candidate'}:{})};
+  const miniflare=makeRuntime({bindings:base,outboundService:request=>{onRequest('auth',request);return auth.fetch(request);},serviceBindings:{
     USERS_INTRODUCTION_RPC:request=>{
+      onRequest('site',request);
       assert.equal(new URL(request.url).pathname,'/rpc/get_my_site');
       const subject=auth.principal(request);
       assert.ok(subject);
       const site=controls.hideSite?null:{id:sites.get(subject.id),draft_revision:1};
       return Response.json({schema_version:1,site,capabilities:{read:true,edit:false,publish:false}});
     },
+    ...(combined?{
+      USERS_RESUME_TEXT_RPC:async request=>{
+        onRequest('text',request);
+        const save=new URL(request.url).pathname==='/rpc/save_resume_text';
+        if(save)onRequest('nativeSave',request);
+        const result=await texts.rpc(request);
+        if(save&&result.ok){
+          const {snapshot}=await result.clone().json();
+          const draft=drafts.get(snapshot.siteId);
+          draft.sections=draft.sections.map(row=>row.section===snapshot.section?snapshot:row);
+        }
+        return result;
+      },
+      USERS_PRIVATE_ASSETS:request=>{onRequest('files',request);return assets.handle(request);},
+    }:{}),
     USERS_PUBLICATION_RPC:async request=>{
+      onRequest('publication',request);
       assert.equal(request.url,'https://users.publication.example.invalid/rpc/s411_owner_publication');
       assert.equal(request.headers.has('Cookie'),false);
       const subject=auth.principal(request);
@@ -32,35 +126,65 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
       const {target,view_key:view,command}=await request.json();
       assert.equal(target,sites.get(subject.id));
       nativeHits.push({target,view,requestId:command?.requestId});
-      if(controls.deny)return Response.json({code:'42501'},{status:403});
-      const current=pointers.get(target)??{revision:0,snapshotId:null};
+      if(view==='submit')onRequest('nativeMutation',request);
+      if(view==='receipt')onRequest('nativeLookup',request);
+      if(controls.deny||controls.deniedSubjects.has(subject.id))return failure('42501',403);
       if(view==='status'){
         assert.equal(command,null);
         if(controls.badStatus)return Response.json({siteId:target,revision:0});
-        const profile=structuredClone(draft.sections.find(row=>row.section==='profile'));
-        profile.content.translations.en.avatarLabel='Non-public field';
-        const material={introduction:{schema_version:1,entries:[draft.introduction.record]},
-          profile:{revision:profile.revision,content:profile.content}};
-        return Response.json({siteId:target,...current,savedBasis:basis,verifiedOrigin:'https://owner.sites.example.test',
-          review:material,pinned:current.snapshotId?{basis,material}:null});
+        const {pointer,snapshots}=state(target);
+        const saved=drafts.get(target);
+        const pinned=snapshots.find(item=>item.id===pointer.snapshotId);
+        return Response.json({siteId:target,...pointer,savedBasis:publicationBasis(saved),
+          verifiedOrigin:'https://'+[...domains].find(([,site])=>site===target)[0],
+          review:wireMaterial(saved),pinned:pinned?{basis:publicationBasis(pinned.saved),material:wireMaterial(pinned.saved)}:null});
       }
-      const attempt=await preparePublication({uid:subject.id,sid:subject.sid,siteId:target},command);
-      const key=target+'/'+command.requestId;
-      let row=receipts.get(key);
-      if(row&&row.digest!==attempt.digest)return Response.json({code:'PT409'},{status:409});
-      if(!row&&view==='receipt')return Response.json({state:'unknown'});
-      if(!row){
-        if(current.revision!==command.publicationRevision)return Response.json({code:'PT409'},{status:409});
-        const active=command.action==='withdraw'?null:command.snapshotId??current.snapshotId??crypto.randomUUID();
-        const changed=active!==current.snapshotId;
-        const next={revision:current.revision+Number(changed),snapshotId:active};
-        row={site_id:target,requestId:command.requestId,digest:attempt.digest,changed,pointer:next};
-        receipts.set(key,row);
-        pointers.set(target,next);
+      const scope={siteId:target,uid:subject.id,sid:subject.sid};
+      try{
+        const result=view==='receipt'?await reconcilePublication(repo,scope,command):
+          {state:'confirmed',receipt:await candidatePublication(repo,scope,command)};
+        if(result.state==='unknown')return Response.json(result);
+        if(controls.lose){controls.lose=false;return failure('TRANSPORT_LOST',503);}
+        const {siteId,...row}=result.receipt;
+        return Response.json({state:'confirmed',receipt:{...row,site_id:siteId,...(controls.corrupt?{digest:'incorrect'}:{})}});
+      }catch(error){
+        if(error instanceof BusinessError)return failure({400:'22023',403:'42501',409:'PT409'}[error.status],error.status);
+        return failure('INJECTED_ROLLBACK',503);
       }
-      if(controls.lose){controls.lose=false;return Response.json({code:'TRANSPORT_LOST'},{status:503});}
-      return Response.json({state:'confirmed',receipt:controls.corrupt?{...row,digest:'incorrect'}:row});
     },
+    ...(history?{USERS_HISTORY_RPC:async request=>{
+      onRequest('history',request);
+      assert.equal(new URL(request.url).pathname,'/rpc/s410_read_history');
+      const subject=auth.principal(request);
+      if(!subject||controls.historyDenied)return failure('42501',403);
+      const site=sites.get(subject.id);
+      const {view_key:view,args}=await request.json();
+      assert.equal(args.include_publication,'yes');
+      historyHits.push({site,view,args});
+      if(view==='version'){
+        const version=historySource(site,false).find(item=>item.id===args.id);
+        if(!version)return failure('42501',403);
+        const {events,snapshots}=state(site);
+        const snapshot=snapshots.find(item=>item.id===events.find(event=>event.revision===version.number)?.snapshotId);
+        return Response.json({version,content:snapshot.publicText,current:null});
+      }
+      const items=historySource(site,view==='activity').filter(item=>
+        (!args.section||args.section===item.section)&&(!args.action||args.action===item.action));
+      return Response.json({items,next:null});
+    }}:{}),
+    ...(publicRead?{USERS_PUBLICATION_PUBLIC_RPC:async request=>{
+      onRequest('public-rpc',request);
+      assert.equal(request.url,'https://users.public-projection.example.invalid/rpc/s411_public_snapshot');
+      for(const name of ['Cookie','Authorization','If-None-Match','If-Modified-Since'])assert.equal(request.headers.has(name),false);
+      const {hostname}=await request.json();
+      publicHits.push(hostname);
+      if(controls.publicDisabled||!domains.has(hostname))return failure('PT404',404);
+      if(controls.publicMalformed)return Response.json({wrong:'scope'});
+      const {pointer,snapshots}=state(domains.get(hostname));
+      const active=snapshots.find(item=>item.id===pointer.snapshotId);
+      return active?Response.json({...active.publicText,internal:'filtered'},
+        {headers:{'Cache-Control':'public','Set-Cookie':'discarded=true','ETag':'"discarded"'}}):failure('PT404',404);
+    }}:{}),
   }});
-  return {miniflare,siteA,siteB,draft,basis,nativeHits,pointers,controls};
+  return {miniflare,auth,siteA,siteB,draft,drafts,basis,nativeHits,historyHits,publicHits,pointers,state,controls,domains,assets,texts};
 }

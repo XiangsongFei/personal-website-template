@@ -21,12 +21,13 @@ const emptyFilters:Filters={search:'',section:'',action:'',from:'',through:''};
 const sectionLabels:Record<string,[string,string]>={
   profile:['个人资料','Profile'],introduction:['个人介绍','Introduction'],education:['教育经历','Education'],
   experience:['工作经历','Experience'],projects:['项目经历','Projects'],skills:['技能','Skills'],awards:['荣誉奖项','Awards'],
-  contact:['联系信息','Contact'],links:['链接','Links'],'site-text':['网站文字','Website text'],files:['文件','Files'],
+  contact:['联系信息','Contact'],links:['链接','Links'],'site-text':['网站文字','Website text'],files:['文件','Files'],publication:['网站发布','Publication'],
 };
 const actionLabels:Record<string,[string,string]>={
   save:['保存','Saved'],upload:['上传文件','Uploaded file'],assign:['更新文件引用','Updated file reference'],
   remove:['移除文件引用','Removed file reference'],'create-version':['创建版本','Created version'],
   restore:['恢复为草稿','Restored to draft'],publish:['发布网站','Published'],unpublish:['撤回发布','Unpublished'],
+  'update-publication':['更新发布','Updated publication'],republish:['重新发布','Republished'],
 };
 const labels:Record<string,[string,string]>={
   ...sectionLabels,...actionLabels,title:['标题','Title'],description:['说明','Description'],name:['名称','Name'],
@@ -46,7 +47,8 @@ const dateTime=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?
 const clockTime=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{timeStyle:'short',timeZone:'UTC'}).format(new Date(at));
 const dayLabel=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{dateStyle:'long',timeZone:'UTC'}).format(new Date(at));
 const versionName=(version:Version,locale:Locale)=>exampleVersionName(version.id,locale)??version.name??
-  (locale==='zh'?label(version.section,locale)+' · 第 '+version.number+' 次保存':label(version.section,locale)+' · Save '+version.number);
+  (version.kind==='published'?(locale==='zh'?'发布快照 '+version.number:'Publication snapshot '+version.number):
+  locale==='zh'?label(version.section,locale)+' · 第 '+version.number+' 次保存':label(version.section,locale)+' · Save '+version.number);
 const slotLabel=(slot:string,locale:Locale)=>labels[slot]||slot.startsWith('project:')?label(slot,locale):label('files',locale);
 const pageSize=6;
 
@@ -190,6 +192,7 @@ function activityTitle(item:Activity,locale:Locale){
     assign:['更新了'+target+'引用','Updated '+target+' reference'],remove:['移除了'+target+'引用','Removed '+target+' reference'],
     'create-version':['创建了版本','Created a version'],restore:['恢复了草稿','Restored the draft'],
     publish:['发布了网站','Published the site'],unpublish:['撤回了网站发布','Unpublished the site'],
+    'update-publication':['更新了网站发布','Updated the publication'],republish:['重新发布了网站','Republished the site'],
   };
   return text[item.action][locale==='zh'?0:1];
 }
@@ -268,7 +271,7 @@ function Comparison({before,after,sources,activity=false}:{before:Content;after:
   </div>;
 }
 
-export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
+export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;scope:string;publishing?:boolean}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const [tab,setTab]=useState<Tab>('activity');
@@ -310,7 +313,7 @@ export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
   const examples=[...versionsCreated,...exampleDetails];
   const detail=remote?(detailRead&&'result' in detailRead?detailRead.result:undefined):examples.find(entry=>entry.version.id===selected);
   const matchingActivityDetail=activity&&detail?.version.id===activityRevision&&detail?.version.section===activity.section&&
-    detail.version.number===activity.revision?detail:undefined;
+    (activity.section==='publication'||detail.version.number===activity.revision)?detail:undefined;
   const activityBefore=mode==='example'&&activity&&matchingActivityDetail?exampleActivityBefore(activity):undefined;
   const compared=remote?(compareRead&&'result' in compareRead?compareRead.result:undefined):examples.find(entry=>entry.version.id===comparison);
   const endDate=applied.through, startDate=applied.from;
@@ -357,9 +360,12 @@ export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
   const setFilter=(key:keyof Filters,value:string)=>setFilters(current=>({...current,[key]:value}));
   const dateConflict=dateFilter==='custom'&&!!filters.from&&!!filters.through&&filters.from>filters.through;
   const items=accountEnded?[]:data?.items??[];
-  const important=mode==='example'?examples.filter(entry=>entry.version.kind==='named'):[];
+  const important=mode==='example'?examples.filter(entry=>entry.version.kind==='named').map(entry=>entry.version):
+    items.filter((item):item is Version=>!('action' in item)&&item.kind==='published');
+  if(relatedVersion?.kind==='published'&&!important.some(version=>version.id===relatedVersion.id)&&(!state||state==='loading'))
+    important.unshift(relatedVersion);
   const revisions=items.filter((item):item is Version=>!('action' in item)&&item.kind==='revision');
-  const versionRows=relatedVersion&&!revisions.some(version=>version.id===relatedVersion.id)
+  const versionRows=relatedVersion?.kind==='revision'&&!revisions.some(version=>version.id===relatedVersion.id)
     &&(!state||state==='loading')?[relatedVersion,...revisions]:revisions;
   return <HistorySamples.Provider value={mode==='example'}><section className="history-workspace">
     <h1>{t('历史记录','History')}</h1>
@@ -386,9 +392,9 @@ export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
             onChange={event=>setFilter('search',event.target.value)}/></span>
         </label>
         <FilterMenu title={t('栏目','Section')} value={filters.section} onChange={value=>setFilter('section',value)}
-          options={[[ '',t('全部栏目','All sections')],...sections.map(section=>[section,label(section,locale)] as const)]}/>
+          options={[[ '',t('全部栏目','All sections')],...sections.filter(section=>publishing||section!=='publication').map(section=>[section,label(section,locale)] as const)]}/>
         {tab==='activity'&&<FilterMenu title={t('操作','Action')} value={filters.action} onChange={value=>setFilter('action',value)}
-          options={[[ '',t('全部操作','All actions')],...actions.map(action=>[action,label(action,locale)] as const)]}/>}
+          options={[[ '',t('全部操作','All actions')],...actions.filter(action=>publishing||!['update-publication','republish'].includes(action)).map(action=>[action,label(action,locale)] as const)]}/>}
         <FilterMenu title={t('日期 (UTC)','Date (UTC)')} value={dateFilter} onChange={value=>setDateFilter(value as DateFilter)}
           options={[['all',t('全部日期','All dates')],['week',t('最近 7 天','Last 7 days')],['month',t('最近 30 天','Last 30 days')],
             ['custom',t('自定义日期','Custom range')]]}/>
@@ -411,12 +417,15 @@ export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
           </div>
           <p className="history-note">{mode==='example'?
             t('整站示例 · 包含示例栏目和文件。真实整站版本尚未开放。','Site samples contain sample sections and files. Live site snapshots are unavailable.'):
-            t('整站版本尚未开放。','Site snapshots are unavailable.')}</p>
-          {!!important.length&&<ol className="history-list history-important">{important.map(({version})=><li key={version.id}>
-            <button className="history-row" onClick={event=>{event.currentTarget.focus();openVersion(version.id);}}>
+            publishing?t('记录已发布的不可变快照。','View immutable publication snapshots.'):
+              t('整站版本尚未开放。','Site snapshots are unavailable.')}</p>
+          {!!important.length&&<ol className="history-list history-important">{important.map(version=><li key={version.id}>
+            <button className="history-row" ref={relatedVersion?.id===version.id?relatedButton:undefined}
+              data-related={relatedVersion?.id===version.id?'':undefined}
+              onClick={event=>{event.currentTarget.focus();openVersion(version.id);}}>
               <span className="history-row-icon"><ActionIcon/></span>
               <span className="history-row-copy"><strong>{versionName(version,locale)}</strong>
-                <span className="history-note">{t('整站示例','Site sample')}</span></span>
+                <span className="history-note">{version.kind==='published'?t('已发布快照','Published snapshot'):t('整站示例','Site sample')}</span></span>
               <time dateTime={version.at}>{dateTime(version.at,locale)} UTC</time>
               <span className="history-row-cta">{t('查看版本','View version')}</span>
             </button>
@@ -445,11 +454,11 @@ export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
         {items.map((item,index)=>{
           if(!('action' in item))return null;
           const newDay=index===0||utcDay(item.at)!==utcDay(items[index-1].at);
-          const description=item.slot?t('文件引用变更','File reference changed'):
+          const description=item.section==='publication'?t('发布修订 ','Publication revision ')+item.revision:item.slot?t('文件引用变更','File reference changed'):
             item.revision!==undefined?t('第 '+item.revision+' 次保存','Save '+item.revision):label(item.section,locale);
           return <li key={item.id}>
             {newDay&&<h3 className="history-day">{dayLabel(item.at,locale)}</h3>}
-            <button className="history-row" onClick={event=>{event.currentTarget.focus();setModal({kind:'activity',item});}}>
+            <button className="history-row" data-history-id={item.id} onClick={event=>{event.currentTarget.focus();setModal({kind:'activity',item});}}>
               <span className="history-row-icon"><ActionIcon action={item.action}/></span>
               <span className="history-row-copy"><strong>{activityTitle(item,locale)}</strong>
                 <span className="history-note">{description}</span>
@@ -480,8 +489,8 @@ export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
           activityBefore?<><h3>{t('本次变化','Changes in this activity')}</h3>
             <Comparison before={activityBefore.content} after={matchingActivityDetail.content}
               sources={[versionName(activityBefore.version,locale),versionName(matchingActivityDetail.version,locale)]} activity/>
-          </>:<><h3>{t('相关修订','Related revision')}</h3>
-            <p className="history-note">{t('无法确认本次操作的前一修订，以下为已知的相关修订。','The preceding revision for this activity could not be verified. The related revision is shown below.')}</p>
+          </>:<><h3>{activity.section==='publication'?t('关联发布快照','Related published snapshot'):t('相关修订','Related revision')}</h3>
+            {activity.section!=='publication'&&<p className="history-note">{t('无法确认本次操作的前一修订，以下为已知的相关修订。','The preceding revision for this activity could not be verified. The related revision is shown below.')}</p>}
             <ContentView content={matchingActivityDetail.content}/>
           </>:
           <p className="history-note" role="status">{!activityRevision?

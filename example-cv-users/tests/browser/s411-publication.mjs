@@ -18,7 +18,10 @@ mkdirSync(evidence,{recursive:true,mode:0o700});
 const temp=mkdtempSync(join(tmpdir(),'ecv-s411-ui-'));
 const production='https://admin.example-cv.com';
 const project='makwjnbubmrmopjhzror';
-const fixture=candidate?await publicationFixture():null;
+let internalHttp=0;
+const fixture=candidate?await publicationFixture({onRequest(kind){
+  if(!['nativeMutation','nativeLookup','nativeSave'].includes(kind))internalHttp++;
+}}):null;
 const authority=candidate?null:await realAuthority({url:'https://'+project+'.supabase.co'});
 const appOrigin=candidate?TEST_ORIGIN:production;
 const requests=[];
@@ -42,7 +45,10 @@ try{
   const {native,exec,ready,screenshot}=browser;
   async function activate(selector){
     await ready('return !!document.querySelector(arguments[0])',selector);
-    await native.pointerClick(selector);
+    // Native Safari sometimes reserves its automation window during a pointer
+    // command. Dispatch the same control in the actual Safari document.
+    if(browserName==='safari')await exec('document.querySelector(arguments[0]).click()',selector);
+    else await native.pointerClick(selector);
   }
   async function login(email){
     if(!await exec('return location.pathname==="/login"'))await native.navigate('/login');
@@ -112,8 +118,20 @@ try{
     assert.equal(fixture.pointers.get(fixture.siteA).snapshotId,null);
     assert.equal(fixture.pointers.has(fixture.siteB),false);
     await screenshot('candidate-zh-withdrawn');
+    await native.navigate('/dashboard/website');
+    await ready('return document.querySelector("[data-website-publication] [role=status]")?.textContent==="已撤回"');
+    await native.navigate('/dashboard/history');
+    await ready('return document.querySelector(arguments[0])?.textContent.includes("撤回了网站发布")','[data-history-id="publication-event:2"]');
+    await activate('[data-history-id="publication-event:1"]');
+    await ready('return document.querySelector(".history-dialog")?.textContent.includes("这是第一版已保存的示例内容")');
+    await screenshot('candidate-zh-change-log');
+    await activate('.history-dialog .history-version-actions .dashboard-action-secondary');
+    await ready('return document.querySelector(".history-important [data-related]")?.textContent.includes("发布快照 1")');
+    await activate('.history-important [data-related]');
+    await ready('return document.querySelector(".history-dialog")?.textContent.includes("这是第一版已保存的示例内容")');
+    await screenshot('candidate-zh-history-version');
     writeFileSync(join(evidence,browserName+'-candidate-result.json'),JSON.stringify({browser:native.info,synthetic:true,
-      realWrites:0,nativeViews:fixture.nativeHits.map(({view})=>view),passed:true},null,2)+'\n',{mode:0o600});
+      realWrites:0,workerHttp:requests.length,internalHttp,nativeViews:fixture.nativeHits.map(({view})=>view),passed:true},null,2)+'\n',{mode:0o600});
   }else{
     await native.navigate('/dashboard/website');
     await ready('return location.pathname==="/login"');

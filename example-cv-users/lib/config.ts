@@ -23,6 +23,9 @@ export interface UsersEnv {
     USERS_HISTORY_MODE?: string;
     USERS_HISTORY_RPC?: Fetcher;
     USERS_PUBLICATION_MODE?: string;
+    USERS_PUBLICATION_HISTORY_MODE?: string;
+    USERS_PUBLICATION_PUBLIC_MODE?: string;
+    USERS_PUBLICATION_PUBLIC_RPC?: Fetcher;
     USERS_PUBLICATION_RPC?: Fetcher;
     USERS_PRIVATE_ASSETS_MODE?: string;
     USERS_PRIVATE_ASSETS?: Fetcher;

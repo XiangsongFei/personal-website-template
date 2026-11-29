@@ -125,6 +125,24 @@ $fn$;
 ALTER FUNCTION site_private.s410_file_projection(uuid,bigint) OWNER TO ecv_s3_command_writer;
 REVOKE ALL ON FUNCTION site_private.s410_file_projection(uuid,bigint) FROM PUBLIC,anon,authenticated,authenticator,service_role;
 
+-- S4.11 may install this source independently. Before it is installed,
+-- the history endpoint keeps its existing activities and version set.
+CREATE FUNCTION site_private.s410_publication_events(target uuid, activity boolean)
+RETURNS TABLE(row_id text,row_at timestamptz,row_action text,row_revision bigint,related text)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+  SELECT NULL::text,NULL::timestamptz,NULL::text,NULL::bigint,NULL::text WHERE false;
+$fn$;
+ALTER FUNCTION site_private.s410_publication_events(uuid,boolean) OWNER TO ecv_s3_command_writer;
+REVOKE ALL ON FUNCTION site_private.s410_publication_events(uuid,boolean) FROM PUBLIC,anon,authenticated,authenticator,service_role;
+
+CREATE FUNCTION site_private.s410_publication_detail(target uuid, requested bigint)
+RETURNS TABLE(row_at timestamptz, body jsonb)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+  SELECT NULL::timestamptz,NULL::jsonb WHERE false;
+$fn$;
+ALTER FUNCTION site_private.s410_publication_detail(uuid,bigint) OWNER TO ecv_s3_command_writer;
+REVOKE ALL ON FUNCTION site_private.s410_publication_detail(uuid,bigint) FROM PUBLIC,anon,authenticated,authenticator,service_role;
+
 CREATE FUNCTION site_api.s410_read_history(view_key text,args jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $fn$
 DECLARE
@@ -146,6 +164,7 @@ DECLARE
   content jsonb;
   saved jsonb;
   response jsonb;
+  include_publication boolean;
 BEGIN
   IF session_user<>'ecv_s3_internal_api_login' OR current_setting('role',true) IS DISTINCT FROM 'authenticated'
      OR current_setting('transaction_isolation')<>'read committed' THEN RAISE insufficient_privilege; END IF;
@@ -176,15 +195,22 @@ BEGIN
     RAISE EXCEPTION 'INVALID_INPUT' USING ERRCODE='22023';
   END IF;
 
+  IF args?'include_publication' AND args->'include_publication' IS DISTINCT FROM '"yes"'::jsonb
+    THEN RAISE EXCEPTION 'INVALID_INPUT' USING ERRCODE='22023'; END IF;
+  include_publication:=coalesce(args->>'include_publication'='yes',false);
+
   IF view_key='version' THEN
-    IF NOT args?'id' OR (args-'id')<>'{}'::jsonb OR
-      coalesce(args->>'id','') !~ '^(profile|introduction|education|experience|projects|skills|awards|contact|links|site-text|files):[1-9][0-9]{0,15}$'
+    IF NOT args?'id' OR (args-'id'-'include_publication')<>'{}'::jsonb OR
+      coalesce(args->>'id','') !~ '^(profile|introduction|education|experience|projects|skills|awards|contact|links|site-text|files|publication):[1-9][0-9]{0,15}$'
     THEN RAISE EXCEPTION 'INVALID_INPUT' USING ERRCODE='22023'; END IF;
     selected_section:=split_part(args->>'id',':',1);
     revision_no:=split_part(args->>'id',':',2)::bigint;
     IF revision_no>9007199254740991 THEN RAISE EXCEPTION 'INVALID_INPUT' USING ERRCODE='22023'; END IF;
 
-    IF selected_section='introduction' THEN
+    IF selected_section='publication' THEN
+      IF NOT include_publication THEN RAISE insufficient_privilege; END IF;
+      SELECT d.row_at,d.body INTO row_at,content FROM site_private.s410_publication_detail(target,revision_no) d;
+    ELSIF selected_section='introduction' THEN
       SELECT h.created_at,h.payload INTO row_at,content FROM site_data.draft_revisions h
         WHERE h.site_id=target AND h.section_key='introduction' AND h.section_revision=revision_no;
       IF FOUND THEN SELECT h.payload INTO saved FROM site_data.draft_revisions h WHERE h.site_id=target AND h.section_key='introduction' ORDER BY h.section_revision DESC LIMIT 1; END IF;
@@ -202,9 +228,9 @@ BEGIN
     END IF;
     IF row_at IS NULL OR content IS NULL THEN RAISE insufficient_privilege; END IF;
     response:=jsonb_build_object('version',jsonb_build_object('id',args->>'id','at',row_at,
-      'kind','revision','section',selected_section,'number',revision_no),'content',content,'current',saved);
+      'kind',CASE WHEN selected_section='publication' THEN 'published' ELSE 'revision' END,'section',selected_section,'number',revision_no),'content',content,'current',saved);
   ELSE
-    IF EXISTS(SELECT FROM jsonb_object_keys(args) AS k(key) WHERE k.key NOT IN ('section','action','search','from','through','cursor'))
+    IF EXISTS(SELECT FROM jsonb_object_keys(args) AS k(key) WHERE k.key NOT IN ('section','action','search','from','through','cursor','include_publication'))
       OR EXISTS(SELECT FROM jsonb_each(args) AS e(key,value) WHERE jsonb_typeof(e.value)<>'string')
       OR length(coalesce(args->>'search',''))>80
       OR (view_key='versions' AND args?'action') THEN RAISE EXCEPTION 'INVALID_INPUT' USING ERRCODE='22023'; END IF;
@@ -223,23 +249,26 @@ BEGIN
       END IF;
     END IF;
     WITH events AS (
-      SELECT v.section||':'||v.revision AS id,v.occurred_at AS at,'save' AS action,v.section,v.revision,NULL::text AS slot
+      SELECT v.section||':'||v.revision AS id,v.occurred_at AS at,'save' AS action,v.section,v.revision,NULL::text AS slot,v.section||':'||v.revision AS related
       FROM site_private.resume_text_revisions v
       JOIN site_private.resume_text_receipts d USING(site_id,section,revision,request_id)
       WHERE v.site_id=target
       UNION ALL
-      SELECT 'introduction:'||h.section_revision,h.created_at,'save','introduction',h.section_revision,NULL
+      SELECT 'introduction:'||h.section_revision,h.created_at,'save','introduction',h.section_revision,NULL,'introduction:'||h.section_revision
       FROM site_data.draft_revisions h
       JOIN site_private.text_publication_audit a ON (a.site_id,a.operation_id)=(h.site_id,h.operation_id)
       WHERE h.site_id=target AND h.section_key='introduction' AND h.section_revision>0 AND a.action='save_text_draft'
       UNION ALL
-      SELECT 'files:'||r.revision,a.occurred_at,CASE WHEN r.asset_id IS NULL THEN 'remove' ELSE 'assign' END,'files',r.revision,r.slot
+      SELECT 'files:'||r.revision,a.occurred_at,CASE WHEN r.asset_id IS NULL THEN 'remove' ELSE 'assign' END,'files',r.revision,r.slot,'files:'||r.revision
       FROM site_private.s49_file_revisions r JOIN site_private.s49_file_audit a USING(site_id,revision,request_id)
       WHERE r.site_id=target
       UNION ALL
-      SELECT 'upload:'||r.request_id,r.received_at,'upload','files',NULL,NULL
+      SELECT 'upload:'||r.request_id,r.received_at,'upload','files',NULL,NULL,NULL
       FROM site_private.s49_file_receipts r JOIN site_private.s49_file_operations o USING(site_id,request_id)
       WHERE view_key='activity' AND r.site_id=target AND r.state='ready' AND o.kind='upload' AND r.asset_id=o.asset_id
+      UNION ALL
+      SELECT e.row_id,e.row_at,e.row_action,'publication',e.row_revision,NULL,e.related
+      FROM site_private.s410_publication_events(target,view_key='activity') e WHERE include_publication
     ), candidates AS (
       SELECT * FROM events e WHERE (args->>'section' IS NULL OR e.section=args->>'section')
         AND (args->>'action' IS NULL OR e.action=args->>'action')
@@ -249,17 +278,19 @@ BEGIN
         AND (term='' OR strpos(lower(concat_ws(' ',e.section,e.action,e.slot,e.revision,
           CASE e.section WHEN 'profile' THEN '个人资料' WHEN 'introduction' THEN '个人介绍' WHEN 'education' THEN '教育经历'
           WHEN 'experience' THEN '工作经历' WHEN 'projects' THEN '项目经历' WHEN 'skills' THEN '技能' WHEN 'awards' THEN '荣誉奖项'
-          WHEN 'contact' THEN '联系信息' WHEN 'links' THEN '链接' WHEN 'site-text' THEN '网站文字 website text' ELSE '文件' END,
+          WHEN 'contact' THEN '联系信息' WHEN 'links' THEN '链接' WHEN 'site-text' THEN '网站文字 website text' WHEN 'publication' THEN '网站发布 website publication' ELSE '文件' END,
           CASE e.action WHEN 'save' THEN '保存 saved' WHEN 'assign' THEN '更新文件引用 updated file reference'
-          WHEN 'remove' THEN '移除文件引用 removed file reference' ELSE '上传文件 uploaded file' END)),term)>0)
+          WHEN 'remove' THEN '移除文件引用 removed file reference' WHEN 'publish' THEN '发布 published'
+          WHEN 'update-publication' THEN '更新发布 updated publication' WHEN 'republish' THEN '重新发布 republished'
+          WHEN 'unpublish' THEN '撤回发布 withdrew publication' ELSE '上传文件 uploaded file' END)),term)>0)
       ORDER BY e.at DESC,e.id DESC LIMIT 7
     ), page AS (
       SELECT * FROM candidates ORDER BY at DESC,id DESC LIMIT 6
     )
     SELECT jsonb_build_object('items',coalesce(jsonb_agg(
       CASE WHEN view_key='activity' THEN jsonb_strip_nulls(jsonb_build_object('id',id,'at',at,'section',section,'action',action,
-        'slot',slot,'revision',revision,'versionId',CASE WHEN revision IS NOT NULL THEN id END))
-      ELSE jsonb_build_object('id',id,'at',at,'section',section,'kind','revision','number',revision) END
+        'slot',slot,'revision',revision,'versionId',related))
+      ELSE jsonb_build_object('id',id,'at',at,'section',section,'kind',CASE WHEN section='publication' THEN 'published' ELSE 'revision' END,'number',revision) END
       ORDER BY at DESC,id DESC),'[]'::jsonb),'next',
       CASE WHEN (SELECT count(*) FROM candidates)=7 THEN (SELECT replace(encode(convert_to(
         jsonb_build_object('at',at,'id',id,'query',query_key)::text,'UTF8'),'base64'),chr(10),'') FROM page ORDER BY at,id LIMIT 1)

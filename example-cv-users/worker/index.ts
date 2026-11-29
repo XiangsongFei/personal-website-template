@@ -6,10 +6,11 @@ import {introductionAPI, introductionEnabled, introductionPath, readIntroduction
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
 import {assetsEnabled,privateAssetsAPI} from '../lib/assets/server';
 import {filesPath} from '../lib/assets/contract';
-import {historyEnabled,historyAPI} from '../lib/history/server';
+import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
 import {historyPath} from '../lib/history/model';
 import {publicationEnabled,ownerPublicationAPI} from '../lib/publication/server';
 import {publicationPath} from '../lib/publication/model';
+import {isolatedPublicPublication} from '../lib/publication/public-server';
 import { requestContext } from '../lib/context';
 export { RecoveryState } from './recovery-state';
 
@@ -30,8 +31,9 @@ function closedFileRoute(status = 404) {
 export default {
     async fetch(request: Request, env: UsersEnv, ctx: ExecutionContext) {
         const url = new URL(request.url);
-        if (url.origin !== env.USERS_APP_ORIGIN)
-            return closedFileRoute(421);
+        if (url.origin !== env.USERS_APP_ORIGIN) {
+            return await isolatedPublicPublication(request,url,env)??closedFileRoute(421);
+        }
         // Reserve noncanonical aliases and all production file access before static assets.
         let pagePath: string;
         try { pagePath = decodeURIComponent(url.pathname).replace(/[\\/]+/g, '/'); }
@@ -113,7 +115,7 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'?'appearance':undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, historyRead, publicationCandidate, historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

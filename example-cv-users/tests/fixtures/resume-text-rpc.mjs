@@ -3,8 +3,8 @@ import {realAuthority,TEST_KEY,TEST_ORIGIN} from '../auth-fixture.mjs';
 import {runtime} from '../runtime.mjs';
 import {emptyTextContent, textCommand, textCommandDigest,textSections,wireRecordScopes} from '../../lib/editor/resume-text.ts';
 
-export function createResumeTextRpc(auth,sites,onRpc) {
-  const states=new Map(), receipts=new Map(), records=new Map();
+export function createResumeTextRpc(auth,sites,onRpc,seed=[]) {
+  const states=new Map(seed.map(row=>[row.siteId+':'+row.section,structuredClone(row)])), receipts=new Map(), records=new Map();
   const controls={lost:false, delay:0, denied:new Set()};
   let writes=0;
   const rpc=async request=>{

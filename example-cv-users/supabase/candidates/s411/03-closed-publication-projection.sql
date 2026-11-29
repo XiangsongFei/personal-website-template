@@ -13,6 +13,7 @@ BEGIN
         WHERE singleton AND NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled)
     OR has_function_privilege('anon','public.read_public_text(text,text)','EXECUTE')
     OR has_schema_privilege('ecv_s36_public_reader','public','CREATE')
+    OR has_schema_privilege('ecv_s36_public_reader','site_private','CREATE')
   THEN RAISE EXCEPTION 'S411_CLOSED_LOCAL_TARGET_REQUIRED' USING ERRCODE='42501'; END IF;
 END;
 $guard$;
@@ -28,6 +29,26 @@ CREATE POLICY s411_current_public_material ON site_private.s411_snapshot_text
         AND p.state='published'));
 
 GRANT CREATE ON SCHEMA public TO ecv_s36_public_reader;
+GRANT CREATE ON SCHEMA site_private TO ecv_s36_public_reader;
+CREATE FUNCTION site_private.s411_project_public_snapshot(approved jsonb,legacy jsonb,draft_revision bigint) RETURNS jsonb
+LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path='' AS $fn$
+  SELECT jsonb_build_object(
+      'zh',jsonb_build_object('name',coalesce(approved #>> '{zh,name}',''),
+        'introduction',coalesce(approved #>> '{zh,introduction}',
+          CASE WHEN draft_revision=0 AND legacy #>> '{entries,0,translations,zh}'='请填写个人介绍。'
+            AND legacy #>> '{entries,0,translations,en}'='Add your introduction.' THEN ''
+          ELSE legacy #>> '{entries,0,translations,zh}' END,'')),
+      'en',jsonb_build_object('name',coalesce(approved #>> '{en,name}',''),
+        'introduction',coalesce(approved #>> '{en,introduction}',
+          CASE WHEN draft_revision=0 AND legacy #>> '{entries,0,translations,zh}'='请填写个人介绍。'
+            AND legacy #>> '{entries,0,translations,en}'='Add your introduction.' THEN ''
+          ELSE legacy #>> '{entries,0,translations,en}' END,'')));
+$fn$;
+ALTER FUNCTION site_private.s411_project_public_snapshot(jsonb,jsonb,bigint) OWNER TO ecv_s36_public_reader;
+REVOKE ALL ON FUNCTION site_private.s411_project_public_snapshot(jsonb,jsonb,bigint) FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT EXECUTE ON FUNCTION site_private.s411_project_public_snapshot(jsonb,jsonb,bigint) TO ecv_s3_command_writer;
+REVOKE CREATE ON SCHEMA site_private FROM ecv_s36_public_reader;
+
 CREATE FUNCTION public.s411_public_snapshot(hostname text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE result jsonb;
@@ -36,17 +57,7 @@ BEGIN
   THEN RAISE EXCEPTION 'PUBLIC_NOT_FOUND' USING ERRCODE='PT404'; END IF;
   -- Join to the live pointer each time. A withdrawn or remapped site immediately
   -- loses access through this lookup, regardless of pending delivery state.
-  SELECT jsonb_build_object(
-      'zh',jsonb_build_object('name',coalesce(x.public_text #>> '{zh,name}',''),
-        'introduction',coalesce(x.public_text #>> '{zh,introduction}',
-          CASE WHEN n.source_draft_revision=0 AND n.payload #>> '{entries,0,translations,zh}'='请填写个人介绍。'
-            AND n.payload #>> '{entries,0,translations,en}'='Add your introduction.' THEN ''
-          ELSE n.payload #>> '{entries,0,translations,zh}' END,'')),
-      'en',jsonb_build_object('name',coalesce(x.public_text #>> '{en,name}',''),
-        'introduction',coalesce(x.public_text #>> '{en,introduction}',
-          CASE WHEN n.source_draft_revision=0 AND n.payload #>> '{entries,0,translations,zh}'='请填写个人介绍。'
-            AND n.payload #>> '{entries,0,translations,en}'='Add your introduction.' THEN ''
-          ELSE n.payload #>> '{entries,0,translations,en}' END,'')))
+  SELECT site_private.s411_project_public_snapshot(x.public_text,n.payload,n.source_draft_revision)
     INTO result
     FROM site_data.site_domains d
     JOIN site_data.site_publications p ON p.site_id=d.site_id AND p.state='published'

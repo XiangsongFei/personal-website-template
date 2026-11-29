@@ -79,11 +79,13 @@ test('default Worker and production even with candidate bindings hold publicatio
   const production='https://admin.example-cv.com';
   const prod=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:'makwjnbubmrmopjhzror',
     USERS_SUPABASE_URL:'https://makwjnbubmrmopjhzror.supabase.co',USERS_APP_ORIGIN:production,USERS_PUBLISHABLE_KEY:TEST_KEY,
-    USERS_INTRODUCTION_MODE:'synthetic',USERS_PUBLICATION_MODE:'candidate'},serviceBindings:{
+    USERS_INTRODUCTION_MODE:'synthetic',USERS_PUBLICATION_MODE:'candidate',USERS_PUBLICATION_PUBLIC_MODE:'candidate'},serviceBindings:{
     USERS_INTRODUCTION_RPC:()=>assert.fail('production dispatched introduction'),
     USERS_PUBLICATION_RPC:()=>assert.fail('production dispatched publication'),
+    USERS_PUBLICATION_PUBLIC_RPC:()=>assert.fail('production dispatched public publication'),
   }});
   t.after(async()=>{await defaultWorker.dispose();await prod.dispose();});
+  assert.equal((await prod.dispatchFetch('https://alice.sites.example.test/')).status,421);
   for(const [worker,origin] of [[defaultWorker,TEST_ORIGIN],[prod,production]]){
     const result=await worker.dispatchFetch(origin+root);
     assert.equal(result.status,404);

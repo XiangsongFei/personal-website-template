@@ -2,9 +2,41 @@
 import {WorkspaceLink} from './workspace-link';
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {useUiLocale} from './ui-locale';
+import {watchAccountSession} from '../../lib/account/session-change';
+import {readPublication} from './use-publication-candidate';
 import {siteStatusTitle, validSiteSlug, type SiteCreationIntent, type SiteViewModel} from '../../lib/site/model';
 
-export function WebsiteWorkspace({model}: {model: SiteViewModel}) {
+function WebsitePublication({scope,siteId}:{scope:string;siteId:string}){
+  const {locale}=useUiLocale();
+  const text=(zh:string,en:string)=>locale==='zh'?zh:en;
+  const [read,setRead]=useState<Awaited<ReturnType<typeof readPublication>>>({state:'loading'});
+  useEffect(()=>{
+    const controller=new AbortController();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15_000)]);
+    const stop=watchAccountSession(()=>{controller.abort();setRead({state:'denied'});});
+    void readPublication(scope,signal).then(value=>{
+      if(!controller.signal.aborted)setRead(value.state==='ready'&&value.data.siteId!==siteId?{state:'unavailable'}:value);
+    });
+    return ()=>{controller.abort();stop();};
+  },[scope,siteId]);
+  const status=read.state==='ready'?read.data.status:read.state;
+  const labels={
+    loading:text('正在读取发布状态。','Reading publication status.'),
+    unavailable:text('当前无法确认发布状态。','Publication status cannot be confirmed.'),
+    denied:text('当前会话没有发布读取资格。','This session cannot read publication status.'),
+    'no-site':text('当前无法确认本站的发布状态。','Publication status cannot be confirmed for this website.'),
+    unpublished:text('未发布','Unpublished'),published:text('已发布','Published'),
+    'pending-update':text('已发布 · 有待发布变化','Published · Saved changes pending'),
+    withdrawn:text('已撤回','Withdrawn'),
+  };
+  return <div data-website-publication>
+    <p role="status">{labels[status]}</p>
+    {read.state==='ready'&&read.data.verifiedOrigin&&
+      <p>{text('已验证公开地址','Verified public address')} <code>{read.data.verifiedOrigin}</code></p>}
+  </div>;
+}
+
+export function WebsiteWorkspace({model,publicationScope}: {model: SiteViewModel;publicationScope?:string}) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const [guide, setGuide] = useState(false);
@@ -25,7 +57,8 @@ export function WebsiteWorkspace({model}: {model: SiteViewModel}) {
         <h3>{site.name ?? text('网站名称暂不可用', 'Website name unavailable')}</h3>
         <dl><div><dt>Slug</dt><dd>{site.slug ?? text('暂不可用', 'Unavailable')}</dd></div><div><dt>{text('内容语言', 'Content language')}</dt><dd>{site.contentLanguage === 'zh' ? '中文' : site.contentLanguage === 'en' ? 'English' : text('暂不可用', 'Unavailable')}</dd></div></dl>
         <details><summary>{text('站点标识', 'Website identifier')}</summary><code>{site.siteId}</code></details>
-        <p>{text('当前无法确认真实发布状态。', 'The real publication status cannot be confirmed.')}</p>
+        {publicationScope?<WebsitePublication key={publicationScope} scope={publicationScope} siteId={site.siteId}/>:
+          <p>{text('当前无法确认真实发布状态。', 'The real publication status cannot be confirmed.')}</p>}
       </div>)}
       {guideAvailable && !guide && <button ref={trigger} type="button" className="dashboard-action dashboard-action-primary" onClick={()=>setGuide(true)}>{text('查看首次建站引导', 'Explore the setup guide')}</button>}
       {model.state === 'unavailable' && !guide && <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>location.reload()}>{text('重新读取状态', 'Reload status')}</button>}
@@ -33,7 +66,9 @@ export function WebsiteWorkspace({model}: {model: SiteViewModel}) {
     {guide && guideAvailable && <WebsiteGuide onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
     <section className="website-boundary">
       <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-text">{text('完整网站预览','Full website preview')} →</WorkspaceLink>
-      <h2>{text('公开地址与域名', 'Public address and domains')}</h2><p>{text('当前没有可显示的已验证公开地址。可在完整预览的发布管理中查看示例。', 'There is no verified public address to display. Open Manage publication in full site preview to explore an example.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
+      <h2>{text('公开地址与域名', 'Public address and domains')}</h2>
+      <p>{publicationScope?text('发布检查在完整预览的发布管理中。','Review publication in Manage publication in the full preview.'):
+        text('当前没有可显示的已验证公开地址。可在完整预览的发布管理中查看示例。', 'There is no verified public address to display. Open Manage publication in full site preview to explore an example.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
   </div>;
 }
 

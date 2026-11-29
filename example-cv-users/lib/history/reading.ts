@@ -17,5 +17,9 @@ export function historicalOrder(open: Version, other: Version) {
 
 export function activityRevisionId(item: Activity, example: boolean) {
   if (!item.versionId || !Number.isSafeInteger(item.revision) || (item.revision ?? 0) < 1) return null;
+  if(item.section==='publication'){
+    const match=/^publication:([1-9][0-9]{0,15})$/.exec(item.versionId);
+    return match&&Number(match[1])<=item.revision!?item.versionId:null;
+  }
   return example || item.versionId === item.section + ':' + item.revision ? item.versionId : null;
 }

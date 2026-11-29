@@ -2,6 +2,7 @@ import {filename} from '../assets/contract.ts';
 import {BusinessError,uuid} from '../business/protocol.mjs';
 import {textPayload} from '../business/text-publication.mjs';
 import {isTextSection,validateTextContent} from '../editor/resume-text.ts';
+import {readPublicationPublicText} from '../publication/public-text.ts';
 import {actions,sections,type Activity,type Content,type Field,type HistoryPage,type Section,type Version,type VersionDetail} from './model.ts';
 
 export type HistoryView='activity'|'versions'|'version';
@@ -15,10 +16,10 @@ const validTime=(value:unknown):value is string=>typeof value==='string'&&value.
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value));
 const validRevision=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;
 const validSlot=(value:unknown):value is string=>typeof value==='string'&&(['avatar','pdf-zh','pdf-en'].includes(value)||value.startsWith('project:')&&uuid(value.slice(8)));
-const versionId=(value:unknown):value is string=>{
+const versionId=(value:unknown,publishing=false):value is string=>{
   if(typeof value!=='string')return false;
   const [section,revision]=value.split(':');
-  return isSection(section)&&/^[1-9]\d{0,15}$/.test(revision??'')&&validRevision(Number(revision))&&value===section+':'+revision;
+  return isSection(section)&&(publishing||section!=='publication')&&/^[1-9]\d{0,15}$/.test(revision??'')&&validRevision(Number(revision))&&value===section+':'+revision;
 };
 const cursorFormat=(value:unknown):value is string=>typeof value==='string'&&/^[A-Za-z0-9+/_=-]{1,320}$/.test(value);
 
@@ -28,9 +29,9 @@ function date(value:string){
   if(!Number.isFinite(+parsed)||parsed.toISOString().slice(0,10)!==value)return invalid();
   return value;
 }
-export function historyQuery(view:HistoryView,query:URLSearchParams,id?:string){
+export function historyQuery(view:HistoryView,query:URLSearchParams,id?:string,publishing=false){
   if(view==='version'){
-    if(query.size||!versionId(id))return invalid();
+    if(query.size||!versionId(id,publishing))return invalid();
     return {id};
   }
   if(id)return invalid();
@@ -42,8 +43,9 @@ export function historyQuery(view:HistoryView,query:URLSearchParams,id?:string){
       if(!boundedString(value,80)||Array.from(value).some(character=>character.charCodeAt(0)<32))return invalid();
       result.search=value.trim();
     }
-    if(key==='section'&&!isSection(value))return invalid();
-    if(key==='action'&&!actions.some(action=>value===action))return invalid();
+    if(key==='section'&&(!isSection(value)||(!publishing&&value==='publication')))return invalid();
+    if(key==='action'&&(!actions.some(action=>value===action)||
+      (!publishing&&['republish','update-publication'].includes(value))))return invalid();
     if(key==='cursor'&&!cursorFormat(value))return invalid();
     if(key!=='search')result[key]=key==='from'||key==='through'?date(value):value;
   }
@@ -51,14 +53,24 @@ export function historyQuery(view:HistoryView,query:URLSearchParams,id?:string){
   return result;
 }
 
-function parseVersion(value:unknown):Version{
+function parseVersion(value:unknown,publishing:boolean):Version{
   const {id,at,section,number,kind}=object(value);
-  if(!versionId(id)||!validTime(at)||!isSection(section)||!validRevision(number)||
-    kind!=='revision'||id!==section+':'+number)return unavailable();
-  return {id,at,section,number,kind};
+  if(!versionId(id,publishing)||!validTime(at)||!isSection(section)||!validRevision(number)||
+    id!==section+':'+number||kind!==(section==='publication'?'published':'revision'))return unavailable();
+  return {id,at,section,number,kind:section==='publication'?'published':'revision'};
 }
-function parseActivity(value:unknown):Activity{
+function parseActivity(value:unknown,publishing:boolean):Activity{
   const {id,at,section,revision,slot,action,versionId:related}=object(value);
+  if(section==='publication'){
+    if(!publishing||!validTime(at)||!validRevision(revision)||revision<1||id!=='publication-event:'+revision||slot!==undefined)
+      return unavailable();
+    if(action==='unpublish'){
+      if(related!==undefined)return unavailable();
+    }else if(!(action==='publish'||action==='update-publication'||action==='republish')||
+      !versionId(related,true)||!related.startsWith('publication:')||Number(related.slice('publication:'.length))>revision)
+      return unavailable();
+    return {id,at,section,action,revision,versionId:related as string|undefined};
+  }
   if(!boundedString(id,100)||!id||!validTime(at)||!isSection(section)||
     !(action==='save'||action==='assign'||action==='remove'||action==='upload'||action==='publish'||action==='unpublish')||
     revision!==undefined&&!validRevision(revision)||related!==undefined&&!versionId(related)||
@@ -66,10 +78,10 @@ function parseActivity(value:unknown):Activity{
   return {id,at,section,revision,slot,action,versionId:related};
 }
 
-export function parseHistoryPage(value:unknown,view:Exclude<HistoryView,'version'>):HistoryPage<Activity|Version>{
+export function parseHistoryPage(value:unknown,view:Exclude<HistoryView,'version'>,publishing=false):HistoryPage<Activity|Version>{
   const {items,next}=object(value);
   if(!Array.isArray(items)||items.length>20||next!==null&&!cursorFormat(next))return unavailable();
-  const output=items.map((row:unknown)=>view==='activity'?parseActivity(row):parseVersion(row));
+  const output=items.map((row:unknown)=>view==='activity'?parseActivity(row,publishing):parseVersion(row,publishing));
   if(new Set(output.map(row=>row.id)).size!==output.length||
     output.some((row,index)=>index>0&&Date.parse(output[index-1].at)<Date.parse(row.at)))return unavailable();
   return {items:output,next};
@@ -83,6 +95,15 @@ const translations=(value:unknown)=>value===undefined?[]:(['zh','en'] as const).
 
 export function contentFromRevision(section:Section,value:unknown):Content{
   const result:Content={fields:[],groups:[],files:[]};
+  if(section==='publication'){
+    const content=readPublicationPublicText(value);
+    if(!content)return unavailable();
+    for(const locale of ['zh','en'] as const){
+      const {name,introduction}=content[locale];
+      result.fields.push({key:'name',locale,value:name},{key:'introduction',locale,value:introduction});
+    }
+    return result;
+  }
   if(section==='files'){
     if(!Array.isArray(value)||value.length>100)return unavailable();
     result.files=value.map(file=>{
@@ -124,10 +145,10 @@ export function contentFromRevision(section:Section,value:unknown):Content{
   return result;
 }
 
-export function parseVersionDetail(value:unknown,id?:string):VersionDetail{
+export function parseVersionDetail(value:unknown,id?:string,publishing=false):VersionDetail{
   const {version:raw,content,current}=object(value);
-  const version=parseVersion(raw);
-  if(version.id!==id)return unavailable();
+  const version=parseVersion(raw,publishing);
+  if(version.id!==id||(version.kind==='published'&&current!==null))return unavailable();
   return {version,content:contentFromRevision(version.section,content),
     current:current===null?null:contentFromRevision(version.section,current)};
 }

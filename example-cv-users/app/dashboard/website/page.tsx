@@ -10,5 +10,5 @@ export default async function WebsitePage() {
   const ctx = requestContext.getStore();
   if (!ctx?.user) return <VerifiedWorkspace><section className="dashboard-unavailable"><h1>Example CV</h1><AccountUnavailable failure={ctx?.failure}/></section></VerifiedWorkspace>;
   const model = await (ctx.readSite?.() ?? readCurrentSiteStatus(ctx.user.id));
-  return <VerifiedWorkspace><DashboardShell section="website" fileNavigation={ctx.privateAssets||ctx.fileExperience}><WebsiteWorkspace model={model}/></DashboardShell></VerifiedWorkspace>;
+  return <VerifiedWorkspace><DashboardShell section="website" fileNavigation={ctx.privateAssets||ctx.fileExperience}><WebsiteWorkspace model={model} publicationScope={ctx.publicationCandidate?ctx.workspaceDraftScope:undefined}/></DashboardShell></VerifiedWorkspace>;
 }

@@ -24,7 +24,7 @@ function getPending(scope:string):Basis|null {
   return parsed;
 }
 
-async function readPublication(scope:string,signal:AbortSignal):Promise<Read>{
+export async function readPublication(scope:string,signal:AbortSignal):Promise<Read>{
   try{
     const response=await fetch(publicationPath,{headers:{[workspaceScopeHeader]:scope},cache:'no-store',
       credentials:'same-origin',redirect:'error',signal});

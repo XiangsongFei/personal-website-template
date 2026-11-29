@@ -7,6 +7,7 @@ export const requestContext = new AsyncLocalStorage<{
     privateAssets?: boolean;
     fileExperience?: boolean;
     historyRead?: boolean;
+    historyPublication?: boolean;
     publicationCandidate?: boolean;
     historyExample?: boolean;
     previewPanel?: 'preview'|'appearance';

@@ -14,6 +14,10 @@ export function historyEnabled(env:UsersEnv){
   return env.USERS_MODE==='isolated'&&env.USERS_HISTORY_MODE==='synthetic'&&typeof env.USERS_HISTORY_RPC?.fetch==='function';
 }
 
+export function historyPublicationEnabled(env:UsersEnv){
+  return historyEnabled(env)&&env.USERS_PUBLICATION_HISTORY_MODE==='candidate';
+}
+
 export async function historyAPI(request:Request,env:UsersEnv){
   const headers=new Headers({
     'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
@@ -27,7 +31,8 @@ export async function historyAPI(request:Request,env:UsersEnv){
     const [view,id]=suffix.split('/');
     if(!url.pathname.startsWith(historyPath+'/')||!(view==='activity'||view==='versions'||view==='version')||
       suffix!==(id?view+'/'+id:view))return deny('NOT_FOUND',404);
-    const input=historyQuery(view,url.searchParams,id);
+    const publishing=historyPublicationEnabled(env);
+    const input=historyQuery(view,url.searchParams,id,publishing);
     const session=createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false});
     const auth=await authorizeDraft(env,session);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
@@ -38,8 +43,8 @@ export async function historyAPI(request:Request,env:UsersEnv){
       mtls:env.USERS_HISTORY_RPC!,enabled:true,identity:auth.identity,
       checkRpc(name:string){if(name!=='s410_read_history')deny('INVALID_INPUT',400);},
       rpcResponseLimit:()=>1_600_000});
-    const result=await rpc(auth.handle,'s410_read_history',{view_key:view,args:input});
-    const projected=view==='version'?parseVersionDetail(result,id):parseHistoryPage(result,view as Exclude<HistoryView,'version'>);
+    const result=await rpc(auth.handle,'s410_read_history',{view_key:view,args:publishing?{...input,include_publication:'yes'}:input});
+    const projected=view==='version'?parseVersionDetail(result,id,publishing):parseHistoryPage(result,view as Exclude<HistoryView,'version'>,publishing);
     headers.set(workspaceScopeHeader,auth.scope);
     return Response.json(projected,{headers});
   }catch(error){
