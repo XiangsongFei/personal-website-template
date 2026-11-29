@@ -62,8 +62,8 @@ export function checkPreviewReferences({stage,readOnly,saveEvidence,projects}){
       WHERE site_id=${site} AND section='projects'),
     'references',(SELECT json_agg(json_build_object('revision',v.revision,'slot',v.slot,'asset',v.asset_id,
       'request',v.request_id,'receipt',r.state,'receiptRevision',r.revision,'auditRevision',a.revision) ORDER BY v.revision)
-      FROM site_private.s49_file_revisions v JOIN site_private.s49_file_receipts r USING(site_id,request_id)
-      JOIN site_private.s49_file_audit a USING(site_id,request_id) WHERE v.site_id=${site}),
+      FROM site_private.s49_file_revisions v LEFT JOIN site_private.s49_file_receipts r USING(site_id,request_id)
+      LEFT JOIN site_private.s49_file_audit a USING(site_id,request_id) WHERE v.site_id=${site}),
     'objects',(SELECT jsonb_object_agg(f.asset_id,jsonb_build_object('version',o.version,'bytes',f.byte_size,'sha256',f.sha256))
       FROM site_private.s49_files f JOIN site_private.s49_ready_files ready USING(site_id,asset_id)
       JOIN storage.objects o ON o.bucket_id='users-site-assets-private'

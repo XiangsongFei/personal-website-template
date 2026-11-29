@@ -18,7 +18,7 @@ import {setupJointPortrait,editProjectsWithImage,verifyJointPreviewChrome,verify
 import {checkPreviewReferences,jointPreviewObservation,reconcileProjectIntents} from './joint-preview-observation.mjs';
 import {verifyJointSecurity} from './joint-preview-security.mjs';
 import {openS49Browser} from './browser.mjs';
-import {privateTextCandidate} from './private-text-scope.mjs';
+import {jointRpcs,privateTextCandidate,textCandidatePath} from './private-text-scope.mjs';
 
 // Each allowance includes the Worker, Auth, PostgREST and Storage calls
 // made by the case. Business headroom excludes original-key and close reserve.
@@ -79,8 +79,8 @@ if(joint){
   if(jointRehearsal?.mode!=='synthetic'||jointRehearsal.jointDriver!=='PASS'||!jointRehearsal.loopbackListenerClosed||
      JSON.stringify(jointRehearsal.binding)!==JSON.stringify(binding))failures.push('BOUND_JOINT_BROWSER');
   else{
-    const {assets,batchedCollections,loginProtected,previewProtected}=jointRehearsal;
-    const browser=modeledJointBrowserHttp(jointRehearsal);
+    const {assets={},batchedCollections,loginProtected,previewProtected}=jointRehearsal;
+    const browser=modeledJointBrowserHttp({...jointRehearsal,assets},{complete:true});
     if(!Number.isSafeInteger(browser)||!Number.isSafeInteger(loginProtected)||loginProtected<4||loginProtected>browser||
       batchedCollections!==6||assets.upload!==2||assets.reference!==3||
       (finalJoint&&(!Number.isSafeInteger(previewProtected)||previewProtected<1||previewProtected>=browser-loginProtected)))
@@ -127,7 +127,7 @@ for(let index=4;index<Number(s49RunNumber.slice(1));index++){
   const earlier=join(runRoot,'s49-private-assets-acceptance-r0'+index,'receipt.json');
   const previous=existsSync(earlier)?JSON.parse(readFileSync(earlier,'utf8')):null;
   if(!previous?.cleanupPassed||previous.revoked?.closed!==true||
-    (index>=8&&!previous.privateTextRestored?.restored))failures.push('EARLIER_RUN_NOT_CLOSED');
+    (index>=8&&!previous.privateTextRestored?.restored&&!previous.privateTextNeverInstalled))failures.push('EARLIER_RUN_NOT_CLOSED');
 }
 if(!offline.nativeStorageServiceAclReady)failures.push('STORAGE_SERVICE_ACL_UNBOUND');
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
@@ -400,8 +400,17 @@ if(command==='--check'||failures.length){
       }
       return 'TARGETED_NATIVE_RESULTS';
     },
-    verifyBeforeDatabaseStop({evidence}){
+    verifyBeforeDatabaseStop({evidence,readOnly}){
       if(control)evidence.revoked=control.observeRevoked();
+      if(finalJoint&&evidence.revoked?.closed&&!evidence.privateTextRestored?.restored){
+        assert.ok(!evidence.applicationSql.some(row=>row.file==='s49/'+textCandidatePath.split('/').at(-1)));
+        budget.take('independentSqlObservations');
+        assert.equal(readOnly(`SELECT to_regnamespace('s49_text_bridge') IS NULL
+          AND NOT EXISTS(SELECT FROM unnest(ARRAY[${jointRpcs.map(name=>"'"+name+"'").join(',')}]) signature
+            WHERE to_regprocedure(signature) IS NOT NULL)
+          AND EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND NOT enabled);`),'t');
+        evidence.privateTextNeverInstalled=true;
+      }
       evidence.budget=budget.snapshot();
     },
   }).finally(()=>rmdirSync(serialLock));

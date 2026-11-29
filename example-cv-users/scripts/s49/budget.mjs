@@ -19,7 +19,11 @@ const reserve={totalProtectedHttp:s49Budget.closeAndOriginalKeyReserve,originalK
   independentSqlObservations:joint?8:6};
 const phases=['setup','business','reconcile','close'];
 
-export function modeledJointBrowserHttp({workerHttp,auth,textRpc,assets}){
+export function modeledJointBrowserHttp({workerHttp,auth,textRpc,assets},{complete=false}={}){
+  const counts=[workerHttp,auth,textRpc];
+  for(const route of ['catalog','content','upload','reference'])
+    if(complete||Object.hasOwn(assets,route))counts.push(assets[route]);
+  if(!counts.every(count=>Number.isSafeInteger(count)&&count>=0))return NaN;
   // Catalog uses one RPC. Content uses admission, versioned GET and
   // post-read qualification. An upload uses its bound native workflow.
   return workerHttp+auth+textRpc+(assets.catalog??0)+(assets.content??0)*3+

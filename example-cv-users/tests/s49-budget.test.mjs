@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createS49Budget,planS49JointHttp,s49Budget} from '../scripts/s49/budget.mjs';
+import {createS49Budget,modeledJointBrowserHttp,planS49JointHttp,s49Budget} from '../scripts/s49/budget.mjs';
 
 const businessHttp=s49Budget.totalProtectedHttp-s49Budget.closeAndOriginalKeyReserve;
 
@@ -59,4 +59,13 @@ test('r08 cold start and measured browser chain fit while retaining the full clo
   const excessive=planS49JointHttp({...input,browser:284});
   assert.ok(excessive.spareBusinessHttp<excessive.browserVariance);
   assert.throws(()=>planS49JointHttp({...input,loginProtected:284}));
+});
+
+test('completed joint rehearsals must account for every protected route category',()=>{
+  const measured={workerHttp:85,auth:87,textRpc:32,assets:{catalog:18,content:15,upload:2,reference:3}};
+  assert.equal(modeledJointBrowserHttp(measured,{complete:true}),283);
+  const {content,...partial}=measured.assets;
+  assert.ok(Number.isNaN(modeledJointBrowserHttp({...measured,assets:partial},{complete:true})));
+  assert.equal(modeledJointBrowserHttp({...measured,assets:partial}),283-content*3);
+  assert.ok(Number.isNaN(modeledJointBrowserHttp({...measured,assets:{...measured.assets,content:-1}},{complete:true})));
 });
