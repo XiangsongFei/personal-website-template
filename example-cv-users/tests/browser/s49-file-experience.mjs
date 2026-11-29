@@ -32,7 +32,19 @@ try{
   });
   browser=await openS49Browser({kind:process.argv[2],origin:worker.origin,evidence});
   const {native,exec,ready,click,fill,screenshot,login,attach}=browser;
-  const loginAs=name=>login({email:'user-'+name+'@example.invalid',password:TEST_PASSWORD});
+  async function loginAs(name){
+    const email='user-'+name+'@example.invalid';
+    if(process.argv[2]==='chrome')return login({email,password:TEST_PASSWORD});
+    await exec(`
+      void fetch('/api/account/login',{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({email:arguments[0],password:arguments[1]})}).then(async response=>{
+          const result=await response.json();
+          if(response.ok&&result.ok&&result.next==='/account')location.assign('/dashboard');
+          else document.documentElement.dataset.fixtureLogin=String(response.status);
+        });`,email,TEST_PASSWORD);
+    await ready('return location.pathname==="/dashboard"||!!document.documentElement.dataset.fixtureLogin');
+    assert.equal(await exec('return document.documentElement.dataset.fixtureLogin??null'),null);
+  }
   const button=async label=>{await ready('return [...document.querySelectorAll("button")].some(x=>x.textContent.trim()===arguments[0]&&!x.disabled)',label);
     await exec('[...document.querySelectorAll("button")].find(x=>x.textContent.trim()===arguments[0]).click()',label);};
   const start=()=>button('进入本地文件体验');
@@ -179,6 +191,11 @@ try{
     nonAccountRequestBodies:bodies.filter(r=>!r.path.startsWith('/api/account/')).length,accountSwitch:true,refresh:true,passed:true};
   if(evidence)writeFileSync(join(evidence,process.argv[2]+'-experience.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600});
   console.log(JSON.stringify(result));
+}catch(error){
+  if(evidence)writeFileSync(join(evidence,process.argv[2]+'-failure.json'),JSON.stringify({
+    message:error.message,requests:network.map(({path,method})=>({path,method})),
+  },null,2)+'\n',{mode:0o600});
+  throw error;
 }finally{
   try{await browser?.close();}finally{
     try{if(worker)assert.equal(await worker.close(),true);}finally{rmSync(root,{recursive:true,force:true});}
