@@ -490,7 +490,11 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
               unavailable={email?.href ? emailExampleHint : contactHint}>
               {profile.emailActionLabel.trim() ? profile.emailActionLabel : text('联系我', 'Get in touch')}</Action>
             {pdf&&assets&&(assets.scope||assets.mode==='experience')?<PrivatePdfDownload scope={assets.scope} lifetime={experienceLifetime(assets)} asset={pdf}
-              label={pdfLabel?.trim()||text('下载简历 PDF','Download résumé PDF')}/>:
+              buttonClass="public-action" label={<>
+                <PreviewIcon kind="file"/><span><PreviewText field="portfolioLabel" example={example('site-text','portfolioLabel')}>
+                  {pdfLabel?.trim()||text('下载简历 PDF','Download résumé PDF')}
+                </PreviewText></span><PreviewIcon kind="external"/>
+              </>}/>:
               pdfLabel?.trim() && <span data-preview-pdf-label>
               <Action kind="file" valueKey="portfolioLabel" unavailable={pdfUnavailable} exampleLabel={example('site-text', 'portfolioLabel')}
                 status={text('未开放', 'Unavailable')}>

@@ -1,10 +1,10 @@
-import {assetId, filename, maxFiles, slotKind, type AssetKind} from './contract.ts';
+import {assetId, filename, maxFiles, slotKind} from './contract.ts';
 import {watchAccountSession} from '../account/session-change.ts';
 import {workspaceScopeHeader} from '../editor/introduction-dto.ts';
-import {localFileLimit,localFileMime,localStorageLimit,type LocalMime} from './local-file-contract.ts';
+import {localFileFitsSlot,localFileLimit,localFileMime,localStorageLimit,type LocalMime,type LocalFileKind} from './local-file-contract.ts';
 
-export type ExperienceAsset = {id:string; name:string; kind:AssetKind; mime:LocalMime; size:number; state:'local'};
-type Notice = 'checking'|'invalid'|'full';
+export type ExperienceAsset = {id:string; name:string; kind:LocalFileKind; mime:LocalMime; size:number; state:'local'};
+type Notice = 'checking'|'invalid'|'full'|'heif-unsupported'|'heif-unavailable';
 type Entry = {asset:ExperienceAsset; blob:Blob; thumbnail?:Blob};
 type Experience = {
   scope:string;
@@ -96,12 +96,13 @@ export async function verifyFileExperience(scope:string,resume=false){
   }
 }
 
-export function experienceBlob(lifetime:AbortController,id:string,usage:'thumbnail'|'download'|'pdf-preview'){
+export function experienceBlob(lifetime:AbortController,id:string,usage:'thumbnail'|'download'|'pdf-preview'|'image-preview'){
   if(lifetime.signal.aborted||current?.lifetime!==lifetime)return;
   const entry=current.files.get(id);
   if(!entry)return;
   if(usage==='thumbnail')return entry.thumbnail;
   if(usage==='pdf-preview')return entry.asset.mime==='application/pdf'?entry.blob:undefined;
+  if(usage==='image-preview')return entry.asset.mime!=='application/pdf'?entry.blob:undefined;
   let download=downloadCopies.get(entry.blob);
   if(!download){
     download=entry.blob.slice(0,entry.blob.size,'application/octet-stream');
@@ -129,7 +130,7 @@ export function releaseExperienceUrl(url:string){
   }
 }
 
-export async function selectExperienceFile(scope:string,kind:AssetKind,file:File,slot?:string){
+export async function selectExperienceFile(scope:string,kind:LocalFileKind,file:File,slot?:string){
   const start=readFileExperience(scope);
   if(!start||validating)return;
   const name=filename(file.name),mime=localFileMime(kind,file);
@@ -143,7 +144,7 @@ export async function selectExperienceFile(scope:string,kind:AssetKind,file:File
   }
   validating=true;
   publish({...start,notice:'checking',checkingSlot:slot});
-  let result:Blob|true|undefined;
+  let result:Blob|true|'heif-unsupported'|'heif-unavailable'|undefined;
   try{
     const {checkExperienceFile}=await import('./local-file-validation.ts');
     result=await checkExperienceFile(file,mime,start.lifetime.signal);
@@ -151,7 +152,9 @@ export async function selectExperienceFile(scope:string,kind:AssetKind,file:File
   finally{validating=false;}
   const latest=readFileExperience(scope);
   if(!latest||latest.lifetime!==start.lifetime||start.lifetime.signal.aborted)return;
-  if(!result){publish({...latest,notice:'invalid',checkingSlot:undefined});return;}
+  if(!result||typeof result==='string'){
+    publish({...latest,notice:result??'invalid',checkingSlot:undefined});return;
+  }
   const asset:ExperienceAsset={id:crypto.randomUUID(),name,kind,mime,size:file.size,state:'local'};
   const files=new Map(latest.files);
   files.set(asset.id,{asset,blob:file.slice(0,file.size,mime),thumbnail:result===true?undefined:result});
@@ -162,8 +165,9 @@ export async function selectExperienceFile(scope:string,kind:AssetKind,file:File
 export function assignExperienceFile(scope:string,slot:string,id:string|null,projectIds:readonly string[]){
   const state=readFileExperience(scope);
   const kind=slotKind(slot);
+  const entry=id&&state?.files.get(id);
   if(!state||!kind||state.checkingSlot===slot||kind==='image'&&!projectIds.includes(slot.slice(8))||
-    (id!==null&&(!assetId(id)||state.files.get(id)?.asset.kind!==kind)))return;
+    (id!==null&&(!assetId(id)||!entry||!localFileFitsSlot(entry.asset.kind,kind))))return;
   const references={...state.references};
   if(id===null)delete references[slot];
   else references[slot]=id;

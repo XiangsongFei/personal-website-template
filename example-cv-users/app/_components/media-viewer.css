@@ -1,0 +1,28 @@
+.local-media-viewer {
+  box-sizing: border-box; width: min(960px, calc(100% - 28px)); height: min(850px, calc(100% - 28px));
+  max-width: none; max-height: none; padding: 0; border: 1px solid #d9e2da; border-radius: 10px;
+  background: #fff; color: #222;
+}
+.local-media-viewer[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+.local-media-viewer::backdrop { background: rgb(19 30 23 / 35%); }
+.local-media-heading, .local-media-tools { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #e3e9e4; }
+.local-media-heading { justify-content: space-between; }
+.local-media-heading h2 { margin: 0; overflow-wrap: anywhere; min-width: 0; font-size: 1rem; }
+.local-media-tools { flex-wrap: wrap; }
+.local-media-tools .media-select { width: auto; }
+.local-media-tools [aria-pressed="true"] { background: #edf3ee; border-color: #89a28f; }
+.local-media-zoom { display: inline-flex; align-items: center; gap: 5px; }
+.local-media-zoom > .media-button { min-width: 38px; }
+.local-media-zoom > output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
+.local-media-dimensions { color: #47544c; font-size: .78rem; }
+.local-media-pane { position: relative; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; background: #f6f8f6; }
+.local-media-pane:focus-visible { outline: 2px solid #315841; outline-offset: -2px; }
+.local-media-pane > [role="alert"], .local-media-pane > [role="status"] { margin: 12px auto; max-width: 42em; color: #47544c; padding-inline: 14px; }
+.local-image-stage { box-sizing: border-box; display: grid; justify-items: center; align-items: center; min-width: max-content; min-height: 100%; padding: 14px; }
+.local-image-stage img { display: block; max-width: none; }
+.local-image-pane[data-pannable] { cursor: grab; }
+.local-image-pane[data-dragging] { cursor: grabbing; user-select: none; }
+@media (max-width: 620px) {
+  .local-media-viewer { width: calc(100% - 12px); height: calc(100% - 12px); }
+  .local-media-heading, .local-media-tools { padding: 8px; }
+}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chmodSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {chmodSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openS49Browser} from '../../scripts/s49/browser.mjs';
@@ -54,7 +54,7 @@ try{
     assert.equal(await exec('return document.documentElement.dataset.fixtureLogin??null'),null);
   }
   async function button(label,scope='body'){
-    await ready(`return [...document.querySelector(arguments[1]).querySelectorAll('button')]
+    await ready(`return [...(document.querySelector(arguments[1])?.querySelectorAll('button')??[])]
       .some(x=>x.textContent.trim()===arguments[0]&&!x.disabled&&x.getClientRects().length);`,label,scope);
     await exec(`[...document.querySelector(arguments[1]).querySelectorAll('button')]
       .find(x=>x.textContent.trim()===arguments[0]&&!x.disabled&&x.getClientRects().length).click();`,label,scope);
@@ -62,7 +62,15 @@ try{
   async function nav(href){
     const selector='.dashboard-nav-item[href="'+href+'"]';
     await ready('return !!document.querySelector(arguments[0])',selector);
+    const expected=await exec('const u=new URL(arguments[0],location.href);return [u.pathname,u.hash];',href);
     await click(selector);
+    await ready('return location.pathname===arguments[0]&&location.hash===arguments[1]',...expected);
+  }
+  async function siteText(){
+    const editor=await exec('return location.pathname==="/dashboard/editor"');
+    await nav(editor?'#contact':'/dashboard/editor#contact');
+    await button('网站文字','.editor-contact-areas');
+    await ready('return location.hash==="#site-text"');
   }
   const readyFiles=()=>ready(`return !!document.querySelector('section[aria-label="头像"] input[type=file]')&&
     !document.querySelector('.media-workspace [role=status]');`);
@@ -74,7 +82,59 @@ try{
   const portrait='section[aria-label="头像"]';
   const zh='section[aria-label="中文简历 PDF"]';
   const en='section[aria-label="英文简历 PDF"]';
-  const menu=()=>click('.media-session-options summary');
+  const menu=()=>button('本地文件选项');
+  const menuOpen='.media-action-panel:popover-open';
+  async function nativeInput(scope,label,path){
+    const selectors=await exec(`const [scope,label]=arguments;
+      const root=document.querySelector(scope);
+      const input=[...root.querySelectorAll('input[type=file]')].find(node=>node.getAttribute('aria-label')===label);
+      if(!input)throw Error('missing file input: '+label);
+      input.dataset.testChooser='active';
+      input.previousElementSibling.dataset.testChooser='trigger';
+      return ['button[data-test-chooser=trigger]','input[data-test-chooser=active]'];`,scope,label);
+    await native.fileFromDisk(...selectors,path);
+    await exec(`for(const node of document.querySelectorAll('[data-test-chooser]'))delete node.dataset.testChooser;`);
+  }
+  async function downloadBytes(scope,name,bytes,buttonLabel='下载'){
+    if(kind==='chrome'){
+      const [heading,scopeName]=await exec(`const area=document.querySelector(arguments[0]);
+        return [area.querySelector('h2,h3')?.textContent??'',arguments[0]];`,scope);
+      if(heading){
+        const result=await native.privateDownload(heading,undefined,buttonLabel,scopeName);
+        assert.equal(result.name,name);
+        assert.deepEqual(result.bytes,Buffer.from(bytes));
+        return;
+      }
+    }
+    await exec(`window.s49LocalDownload=undefined;
+      const original=HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click=function(){
+        if(!this.href.startsWith('blob:'))return original.call(this);
+        HTMLAnchorElement.prototype.click=original;
+        const name=this.download;
+        fetch(this.href).then(r=>r.arrayBuffer()).then(bytes=>{
+          window.s49LocalDownload=[name,btoa(String.fromCharCode(...new Uint8Array(bytes)))];
+        });
+      };`);
+    await button(buttonLabel,scope);
+    await ready('return window.s49LocalDownload?.[0]===arguments[0]',name);
+    assert.deepEqual(Buffer.from(await exec('return window.s49LocalDownload[1]'),'base64'),Buffer.from(bytes));
+  }
+  async function zoomGesture(pane,factor=1.28){
+    const before=await exec('return Number.parseInt(document.querySelector("dialog[open] output").textContent)');
+    if(kind==='chrome')await native.wheel(pane,-65,'Control');
+    else{
+      assert.equal(await exec(`const node=document.querySelector(arguments[0]);
+        if(!('GestureEvent' in window))return false;
+        const rect=node.getBoundingClientRect();
+        return ['gesturestart','gesturechange','gestureend'].map((type,index)=>{
+          const event=new Event(type,{bubbles:true,cancelable:true});
+          Object.defineProperties(event,{scale:{value:index?arguments[1]:1},clientX:{value:rect.x+rect.width/2},clientY:{value:rect.y+rect.height/2}});
+          return node.dispatchEvent(event);
+        }).every(result=>result===false);`,pane,factor),true);
+    }
+    await ready('return Number.parseInt(document.querySelector("dialog[open] output").textContent)>arguments[0]',before);
+  }
   async function chooseValue(selector,value){
     await ready('return !!document.querySelector(arguments[0])',selector);
     await exec(`const input=document.querySelector(arguments[0]);input.value=arguments[1];
@@ -92,16 +152,18 @@ try{
   async function profilePhoto(navigate=true){
     if(navigate)await nav('/dashboard/editor#profile');
     await previewPortrait('.editor-preview .public-portrait',true);
-    assert.equal(await exec(`
+    const actual=await exec(`
       const slot=document.querySelector('.media-slot-portrait');
       const button=slot.querySelector('button').getBoundingClientRect(),select=slot.querySelector('select').getBoundingClientRect();
-      return getComputedStyle(slot).backgroundColor==='rgba(0, 0, 0, 0)'&&
-        Math.abs(button.height-select.height)<1&&Math.abs(button.top-select.top)<1&&
-        getComputedStyle(slot.querySelector('select')).appearance==='none';
-    `),true);
+      return {clear:getComputedStyle(slot).backgroundColor==='rgba(0, 0, 0, 0)',
+        height:Math.round(button.height-select.height),top:Math.round(button.top-select.top),
+        appearance:getComputedStyle(slot.querySelector('select')).appearance,format:!!slot.querySelector('.media-format'),
+        right:Math.round(slot.getBoundingClientRect().right-slot.querySelector('.media-slot-actions').getBoundingClientRect().right)};
+    `);
+    assert.deepEqual(actual,{clear:true,height:0,top:0,appearance:'none',format:false,right:0});
   }
   async function clear(){
-    if(!await exec('return document.querySelector(".media-session-options").open'))await menu();
+    if(!await exec('return !!document.querySelector(".media-action-panel:popover-open")'))await menu();
     await button('清除本地文件');
     await count(0);
   }
@@ -173,6 +235,7 @@ try{
   await previewPortrait('.editor-preview .public-portrait',false);
   const emptyBounds=await exec('const r=document.querySelector(".editor-preview .public-portrait").getBoundingClientRect();return [r.width,r.height];');
   await screenshot('profile-no-portrait');
+  assert.ok(await exec('return document.querySelector(arguments[0]+" .media-format")?.textContent.includes("HEIC/HEIF")',portrait));
   await attach('选择头像',fixturePng,'原头像.png','image/png');
   await profilePhoto(false);
   const loadedBounds=await exec('const r=document.querySelector(".editor-preview .public-portrait").getBoundingClientRect();return [r.width,r.height];');
@@ -245,6 +308,12 @@ try{
       input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));`,scope,label,Buffer.from(bytes).toString('base64'),name);
   };
   const fileName=async(scope,name)=>ready(`return document.querySelector(arguments[0]+' strong')?.textContent===arguments[1];`,scope,name);
+  const siteRows='.media-resumes-editor';
+  await siteText();
+  await ready('return document.querySelectorAll(arguments[0]+" .media-format").length===2',siteRows);
+  assert.equal(await exec('return !!document.querySelector(".editor-preview .public-actions button.public-action")'),false);
+  await screenshot('site-text-no-pdfs');
+  await nav('/dashboard/files');
   await attachPdf(zh,'选择文件',pdfZh,'本地简历.pdf');
   await fileName(zh,'本地简历.pdf');
   await attachPdf(en,'选择文件',pdfEn,'Resume.pdf');
@@ -257,7 +326,7 @@ try{
       terminate(){if(this.evidence)this.evidence.stopped=true;super.terminate();}
     };`);
   async function renderedPage(page,color){
-    await ready(`const node=document.querySelector('.local-pdf-dialog[open] canvas');
+    await ready(`const node=[...document.querySelectorAll('.local-pdf-dialog[open] canvas')].find(canvas=>canvas.getAttribute('aria-label')===arguments[0]);
       if(!node||node.hidden||node.getAttribute('aria-label')!==arguments[0])return false;
       const pixel=node.getContext('2d').getImageData(Math.floor(node.width/2),Math.floor(node.height/2),1,1).data;
       return pixel[arguments[1]]>125&&pixel[arguments[1]]>pixel[(arguments[1]+1)%3]+80&&node.width*node.height<=4000000;`,'PDF 第 '+page+' 页',color);
@@ -270,26 +339,48 @@ try{
   await startView(zh);
   await renderedPage(1,0);
   await screenshot('pdf-chinese-page-1');
-  await button('下一页',dialog);
+  const pdfPane=dialog+' .local-pdf-pane';
+  if(kind==='chrome')await native.wheel(pdfPane,820);
+  else{
+    await exec('document.querySelector(arguments[0]).focus()',pdfPane);
+    await native.scrollKey();
+    await ready('return document.querySelector(arguments[0]).scrollTop>0',pdfPane);
+    for(let i=0;i<3;i++){
+      if(await exec('return document.querySelector(".local-pdf-page").textContent==="2 / 2"'))break;
+      await native.scrollKey();
+    }
+  }
+  await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 2"');
   await renderedPage(2,2);
-  await exec(`const zoom=document.querySelector('.local-pdf-dialog select');zoom.value='150';zoom.dispatchEvent(new Event('change',{bubbles:true}));`);
+  await click(dialog+' button[aria-label="连续阅读"]');
+  await ready('return document.querySelectorAll(".local-pdf-sheet").length===1&&document.querySelector(".local-pdf-sheet").dataset.viewerPage==="2"');
+  await click(dialog+' button[aria-label="连续阅读"]');
+  await ready('return document.querySelectorAll(".local-pdf-sheet").length===2&&document.querySelector(".local-pdf-page").textContent==="2 / 2"');
+  await chooseValue(dialog+' select','125');
+  await zoomGesture(pdfPane);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 2"');
+  await click(dialog+' button[aria-label="缩小"]');
+  await chooseValue(dialog+' select','150');
   await renderedPage(2,2);
-  await ready('return parseFloat(document.querySelector(".local-pdf-dialog canvas").style.width)===600');
+  await ready(`return parseFloat(document.querySelector('.local-pdf-sheet[data-viewer-page="2"]').style.width)===600`);
   if(kind==='chrome'){
-    const pane='.local-pdf-dialog .local-pdf-pane';
-    await ready('const p=document.querySelector(arguments[0]);return p.offsetWidth-p.clientWidth>=24&&p.scrollHeight>p.clientHeight;',pane);
+    await ready('const p=document.querySelector(arguments[0]);return p.offsetWidth-p.clientWidth>=24&&p.scrollHeight>p.clientHeight;',pdfPane);
     const retainedHeight=await exec(`const p=document.querySelector(arguments[0]),c=p.querySelector('canvas');
       c.hidden=true;
       const height=c.getBoundingClientRect().height;
       c.hidden=false;
-      return height;`,pane);
+      return height;`,pdfPane);
     assert.ok(retainedHeight>0,'Hiding a PDF during repaint must preserve its layout');
   }
   await screenshot('pdf-chinese-page-2');
-  await chooseValue(dialog+' select','width');
+  await button('适应宽度',dialog);
+  await renderedPage(2,2);
+  await button('适应页面',dialog);
   await renderedPage(2,2);
   await button('上一页',dialog);
   await renderedPage(1,0);
+  await button('下一页',dialog);
+  await renderedPage(2,2);
   if(kind==='chrome'){
     const download=await native.privateDownload('本地简历.pdf',undefined,'下载',dialog);
     assert.equal(download.name,'本地简历.pdf');
@@ -344,14 +435,81 @@ try{
   await fileName(zh,'新版中文简历.pdf');
   await attachPdf(en,'替换文件',pdfEn,'Resume revised.pdf');
   await fileName(en,'Resume revised.pdf');
-  await click(en+' .media-action-menu summary');
+  await click(en+' .media-menu-trigger');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
   await button('移除简历',en);
   await ready(`return !document.querySelector(arguments[0]+' strong');`,en);
   await assign(en,'Resume revised.pdf');
   await fileName(en,'Resume revised.pdf');
 
-  await attach('添加素材',fixtureWebp,'项目素材.webp','image/webp');
-  await count(9);
+  await button('添加素材','.media-directory');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
+  await native.escape();
+  await ready('return !document.querySelector(arguments[0])',menuOpen);
+  await button('添加素材','.media-directory');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
+  await native.pointerClick('.media-workspace h1');
+  await ready('return !document.querySelector(arguments[0])',menuOpen);
+  await button('添加素材','.media-directory');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
+  await click(en+' .media-menu-trigger');
+  await ready('return document.querySelectorAll(arguments[0]).length===1&&!!document.querySelector(arguments[1]+" "+arguments[0])',menuOpen,en);
+  await native.escape();
+  await ready('return !document.querySelector(arguments[0])',menuOpen);
+  const genericPdf=await samplePdf(['Unassigned sample'],[rgb(.65,.1,.6)]);
+  const pdfPath=join(root,'目录素材.pdf');
+  writeFileSync(pdfPath,genericPdf,{mode:0o644});
+  await button('添加素材','.media-directory');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
+  await nativeInput('.media-directory','添加 PDF 文件',pdfPath);
+  await ready('return !document.querySelector(arguments[0])',menuOpen);
+  await ready('return [...document.querySelectorAll(".media-directory li strong")].some(node=>node.textContent==="目录素材.pdf")');
+  const directoryRow=await exec(`const row=[...document.querySelectorAll('.media-directory li')].find(e=>e.querySelector('strong')?.textContent==='目录素材.pdf');
+    row.dataset.testDirectoryPdf='yes';return '.media-directory li[data-test-directory-pdf]';`);
+  assert.equal(await exec('return document.querySelector(arguments[0]+" .media-use").textContent',directoryRow),'未引用');
+  await fileName(zh,'新版中文简历.pdf');
+  await fileName(en,'Resume revised.pdf');
+  await click(directoryRow+' button[aria-haspopup=dialog]');
+  await renderedPage(1,0);
+  await downloadBytes(dialog,'目录素材.pdf',genericPdf);
+  await native.escape();
+  const originalUsage=await exec('return document.querySelector(".media-directory h2").parentElement.querySelector("p").textContent');
+  await assign(zh,'目录素材.pdf');
+  await fileName(zh,'目录素材.pdf');
+  await fileName(en,'Resume revised.pdf');
+  await assign(en,'目录素材.pdf');
+  await fileName(en,'目录素材.pdf');
+  assert.equal(await exec('return document.querySelector(arguments[0]+" .media-use").textContent',directoryRow),'中文简历 PDF · 英文简历 PDF');
+  assert.equal(await exec('return document.querySelector(".media-directory h2").parentElement.querySelector("p").textContent'),originalUsage);
+  await assign(zh,'新版中文简历.pdf');
+  await assign(en,'Resume revised.pdf');
+  await fileName(zh,'新版中文简历.pdf');
+  await fileName(en,'Resume revised.pdf');
+  await attach('添加图片',fixtureWebp,'项目素材.webp','image/webp');
+  await count(10);
+  await siteText();
+  await fileName(siteRows+' '+zh,'新版中文简历.pdf');
+  await fileName(siteRows+' '+en,'Resume revised.pdf');
+  const cleanRows=await exec(`const group=document.querySelector(arguments[0]);
+    return [...group.querySelectorAll('.media-slot')].every(row=>{
+      const actions=row.querySelector('.media-slot-actions');
+      return !row.querySelector('.media-format')&&[...actions.children].length===3&&
+        Math.abs(actions.getBoundingClientRect().right-row.getBoundingClientRect().right)<2;
+    });`,siteRows);
+  assert.equal(cleanRows,true);
+  assert.equal(await exec('return document.querySelector(arguments[0]+" .media-slot + .media-slot")&&getComputedStyle(document.querySelector(arguments[0]+" .media-slot + .media-slot")).borderTopWidth',siteRows),'1px');
+  await screenshot('site-text-bilingual-pdfs');
+  await button('English','.ui-locale-switch');
+  await ready('return document.querySelectorAll(arguments[0]+" .media-slot[aria-label$=PDF]").length===2&&!document.querySelector(arguments[0]+" .media-format")',siteRows);
+  if(kind==='chrome'){
+    await native.viewport({width:390,height:844});
+    assert.equal(await exec('return document.documentElement.scrollWidth<=innerWidth'),true);
+    await screenshot('site-text-mobile-en');
+    await native.viewport({width:1440,height:940});
+  }
+  await button('中文','.ui-locale-switch');
+  await nav('/dashboard/files');
+  await ready('return getComputedStyle(document.querySelector(".media-resumes .media-slot")).borderBottomWidth==="0px"');
   await screenshot('media-center-and-bilingual-pdfs');
   await nav('/dashboard/editor#profile');
   await ready('return location.pathname==="/dashboard/editor"&&!!document.querySelector(".editor-preview img.private-asset-image")');
@@ -359,12 +517,27 @@ try{
   await click('.dashboard-header .dashboard-preview-button');
   await ready('return [...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===384&&i.naturalHeight===640)');
   const fullPortrait='.site-preview-dialog[open] .public-portrait';
+  const portfolio=(root)=>ready(`const actions=document.querySelector(arguments[0]+' .public-actions');
+    const download=actions?.querySelector('button.public-action'),other=actions?.querySelector('.public-action:not(button)');
+    if(!download||!other)return false;
+    const a=getComputedStyle(download),b=getComputedStyle(other);
+    return a.borderTopWidth==='1px'&&a.paddingInlineStart===b.paddingInlineStart&&a.fontSize===b.fontSize&&download.querySelectorAll('svg').length===2;`,root);
+  await portfolio('.editor-preview');
+  await portfolio('.site-preview-dialog[open]');
+  async function portfolioDownload(name,bytes){
+    const actions='.site-preview-dialog[open] .public-actions';
+    const label=await exec('return document.querySelector(arguments[0]+" button.public-action").textContent.trim()',actions);
+    await downloadBytes(actions,name,bytes,label);
+  }
+  await portfolioDownload('新版中文简历.pdf',pdfZh);
   await previewPortrait(fullPortrait,true);
   await screenshot('jpeg-full-preview');
   await chooseValue('dialog[open] select[aria-label="设备"]','mobile');
   await chooseValue('dialog[open] select[aria-label="内容语言"]','en');
   await ready('return document.querySelector(".site-preview-dialog[open] .public-preview")?.lang==="en"');
   await previewPortrait(fullPortrait,true);
+  await portfolio('.site-preview-dialog[open]');
+  await portfolioDownload('Resume revised.pdf',pdfEn);
   await screenshot('jpeg-mobile-full-preview');
   const widthInput='dialog[open] input[aria-label="宽度"]';
   await exec('document.querySelector(arguments[0]).focus()',widthInput);
@@ -376,6 +549,7 @@ try{
     await exec('document.querySelectorAll(".site-preview-palettes input")[arguments[0]].click()',index);
     await ready('return document.querySelector(".site-preview-dialog[open] .public-preview").dataset.previewPalette===arguments[0]',palette);
     await previewPortrait(fullPortrait,true);
+    await portfolio('.site-preview-dialog[open]');
   }
   await screenshot('jpeg-custom-theme');
   await chooseValue('dialog[open] select[aria-label="内容语言"]','zh');
@@ -392,8 +566,8 @@ try{
   await fill('[data-edit-field=title][data-edit-locale=zh]','本地地图项目');
   const projectSelector='[data-entry-id="'+project1+'"] .media-slot';
   await screenshot('project-before');
-  await click(projectSelector+' .media-action-menu summary');
-  const device=projectSelector+' .media-action-menu > div > button:first-of-type';
+  await click(projectSelector+' .media-menu-trigger');
+  const device=projectSelector+' .media-action-panel > button:first-of-type';
   const projectPng=join(root,'设备选图.png');
   writeFileSync(projectPng,fixtureReplacementPng);
   // Safari WebDriver requires the selected synthetic fixture to be world-readable.
@@ -419,7 +593,7 @@ try{
   await click('dialog[open] .site-preview-close');
   await ready('return !document.querySelector("dialog[open]")');
   await nav('/dashboard/files');
-  await count(10);
+  await count(11);
   await ready(`return [...document.querySelectorAll('.media-file-list li')].some(row=>
     row.textContent.includes('项目素材.webp')&&row.textContent.includes('本地地图项目'));`);
   assert.equal(headCount(),1);
@@ -432,9 +606,10 @@ try{
   }else{
     await screenshot('media-center-full');
   }
-  const imageView=await exec('return document.querySelector(".media-directory button[aria-expanded]")?.getAttribute("aria-label")');
+  const imageView=await exec('return document.querySelector(".media-directory li button[aria-haspopup=dialog]")?.getAttribute("aria-label")');
   await click('.media-directory button[aria-label='+JSON.stringify(imageView)+']');
-  await ready('return !!document.querySelector(".media-inspection img")');
+  await ready('return !!document.querySelector(".local-image-dialog[open] img")');
+  await native.escape();
   await nav('/dashboard/editor#projects');
   const row='[data-entry-id="'+project1+'"]';
   await ready('return !!document.querySelector(arguments[0]+" .record-title")',row);
@@ -452,7 +627,7 @@ try{
   await ready('return !document.querySelector(arguments[0])',row);
   await nav('/dashboard/files');
   await used('未引用');
-  await count(10);
+  await count(11);
 
   await ready('return !document.querySelector(".media-section[aria-labelledby=media-projects] > header > button")');
   const blobUrl=await exec('return document.querySelector(arguments[0]+" img").src',portrait);
@@ -460,6 +635,149 @@ try{
   await exec('void fetch(arguments[0]).then(()=>window.s49Revoked=false,()=>window.s49Revoked=true)',blobUrl);
   await ready('return window.s49Revoked===true');
   assert.equal(headCount(),1);
+
+  const heic=readFileSync(new URL('../fixtures/heif/s49-apple-p3-rotate.heic',import.meta.url));
+  const heif=readFileSync(new URL('../fixtures/heif/s49-apple-p3-landscape.heic',import.meta.url));
+  const nativeDecode=await exec(`window.s49NativeHeif=null;
+    const bytes=Uint8Array.from(atob(arguments[0]),c=>c.charCodeAt(0));
+    const url=URL.createObjectURL(new Blob([bytes],{type:'image/heic'}));
+    const image=new Image();
+    image.src=url;
+    image.decode().then(()=>{window.s49NativeHeif=[image.naturalWidth,image.naturalHeight];},
+      ()=>{window.s49NativeHeif=false;}).finally(()=>URL.revokeObjectURL(url));
+    return true;`,heic.toString('base64'));
+  assert.equal(nativeDecode,true);
+  await ready('return window.s49NativeHeif!==null');
+  const nativeHeif=await exec('return window.s49NativeHeif');
+  const portraitPath=join(root,'苹果方向.HEIC'),libraryPath=join(root,'苹果素材.HEIF');
+  writeFileSync(portraitPath,heic,{mode:0o644});
+  writeFileSync(libraryPath,heif,{mode:0o644});
+  await nativeInput(portrait,'选择头像',portraitPath);
+  await image('苹果方向.HEIC',512,768,portrait);
+  await count(1);
+  assert.equal(await exec(`const img=document.querySelector(arguments[0]+' img'), canvas=document.createElement('canvas');
+    canvas.width=512;canvas.height=768;const g=canvas.getContext('2d');g.drawImage(img,0,0);
+    const blue=g.getImageData(30,30,1,1).data,red=g.getImageData(480,30,1,1).data;
+    return blue[2]>155&&blue[0]<95&&red[0]>175&&red[2]<95;`,portrait),true);
+  await screenshot('heic-portrait');
+  await attach('更换头像',heic.subarray(0,-6),'损坏 HEIF.HEIC','image/heic');
+  await status('文件无法使用');
+  await attach('更换头像',heic,'类型不符.HEIC','image/png');
+  await status('文件无法使用');
+  const unsupported=Buffer.from(heic);unsupported.write('msf1',8);
+  await attach('更换头像',unsupported,'序列.HEIF','image/heif');
+  await status('变体');
+  await generatedFile('更换头像','(n)=>new File([new Uint8Array(n)],"超限.HEIC",{type:"image/heic"})',imageLimit+1);
+  await status('文件无法使用');
+  await image('苹果方向.HEIC',512,768,portrait);
+  await count(1);
+  await button('添加素材','.media-directory');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
+  await nativeInput('.media-directory','添加图片',libraryPath);
+  await count(2);
+  await image('苹果方向.HEIC',512,768,portrait);
+  await ready(`return [...document.querySelectorAll('.media-file-list li')].some(row=>
+    row.querySelector('strong')?.textContent==='苹果素材.HEIF'&&row.querySelector('.media-use')?.textContent==='未引用');`);
+  const heicButton='.media-file-list button[aria-label="查看图片 苹果方向.HEIC"]';
+  await click(heicButton);
+  const imageDialog='.local-image-dialog[open]', imagePane=imageDialog+' .local-image-pane';
+  await image('苹果方向.HEIC',800,1200,imageDialog);
+  assert.equal(await exec('return !!document.querySelector(".media-inspection")'),false);
+  await zoomGesture(imagePane);
+  await button('100%',imageDialog);
+  await ready('return document.querySelector("dialog[open] output").textContent==="100%"');
+  await click(imageDialog+' button[aria-label="放大"]');
+  await click(imageDialog+' button[aria-label="放大"]');
+  await ready('const p=document.querySelector(arguments[0]);return p.scrollWidth>p.clientWidth&&p.scrollHeight>p.clientHeight;',imagePane);
+  await exec('const p=document.querySelector(arguments[0]);p.scrollLeft=p.scrollTop=0;',imagePane);
+  await native.drag(imagePane,-90,-110);
+  await ready('const p=document.querySelector(arguments[0]);return p.scrollLeft>50&&p.scrollTop>70;',imagePane);
+  await screenshot('heic-image-viewer');
+  await downloadBytes(imageDialog,'苹果方向.HEIC',heic);
+  const openedImage=await exec('return document.querySelector(arguments[0]+" img").src',imageDialog);
+  await native.escape();
+  await ready('return !document.querySelector(arguments[0])',imageDialog);
+  assert.equal(await exec('return document.activeElement?.getAttribute("aria-label")'),'查看图片 苹果方向.HEIC');
+  await exec(`void fetch(arguments[0]).then(()=>window.s49ImageReleased=false,()=>window.s49ImageReleased=true);`,openedImage);
+  await ready('return window.s49ImageReleased===true');
+  await nav('/dashboard/editor#projects');
+  const remaining='[data-entry-id="'+other+'"]';
+  await ready('return !!document.querySelector(arguments[0]+" .record-title")',remaining);
+  await click(remaining+' .record-title');
+  const otherSlot=remaining+' .media-slot';
+  await ready('return !!document.querySelector(arguments[0]+" .media-menu-trigger")',otherSlot);
+  await click(otherSlot+' .media-menu-trigger');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
+  await nativeInput(otherSlot,'从设备选择',libraryPath);
+  await image('苹果素材.HEIF',768,512,otherSlot);
+  await click(otherSlot+' .media-menu-trigger');
+  await ready('return !!document.querySelector(arguments[0])',menuOpen);
+  await button('查看图片',otherSlot);
+  await image('苹果素材.HEIF',1200,800,imageDialog);
+  await screenshot('heif-project-viewer');
+  await native.escape();
+  assert.equal(await exec('return document.activeElement?.classList.contains("media-menu-trigger")'),true);
+  await nav('/dashboard/files');
+  await count(3);
+  const mixedPdf=await PDFDocument.create();
+  for(const height of [160,740,220])mixedPdf.addPage([400,height]).node.delete(PDFName.of('Annots'));
+  await attachPdf(zh,'选择文件',await mixedPdf.save({useObjectStreams:false}),'混合页高.pdf');
+  await fileName(zh,'混合页高.pdf');
+  await startView(zh);
+  await ready('return document.querySelector(".local-pdf-toolbar select")?.disabled===false');
+  await chooseValue(dialog+' select','100');
+  await ready('return document.querySelector(".local-pdf-toolbar output").textContent==="100%"');
+  await button('下一页',dialog);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 3"');
+  await button('上一页',dialog);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="1 / 3"');
+  await ready(`const pane=document.querySelector('.local-pdf-pane').getBoundingClientRect(),
+    first=document.querySelector('[data-viewer-page="1"]').getBoundingClientRect(),
+    second=document.querySelector('[data-viewer-page="2"]').getBoundingClientRect();
+    return first.top>=pane.top&&Math.min(second.bottom,pane.bottom)-second.top>first.height;`);
+  await button('下一页',dialog);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 3"');
+  await native.escape();
+  const smallPdf=await PDFDocument.create();
+  for(let n=1;n<=6;n++){
+    const sheet=smallPdf.addPage([400,160]);
+    sheet.drawText('Visible page '+n,{x:14,y:140,size:12});
+    sheet.drawRectangle({x:150,y:48,width:100,height:64,color:rgb(.8,.1,.05)});
+    sheet.node.delete(PDFName.of('Annots'));
+  }
+  await attachPdf(zh,'替换文件',await smallPdf.save({useObjectStreams:false}),'同屏六页.pdf');
+  await fileName(zh,'同屏六页.pdf');
+  await startView(zh);
+  await ready('return document.querySelector(".local-pdf-toolbar select")?.disabled===false');
+  await chooseValue(dialog+' select','50');
+  await ready(`const canvases=[...document.querySelectorAll('.local-pdf-sheet canvas')];
+    return canvases.length===6&&canvases.every(canvas=>{
+      if(canvas.hidden||canvas.width*canvas.height>2000000)return false;
+      const pixel=canvas.getContext('2d').getImageData(canvas.width>>1,canvas.height>>1,1,1).data;
+      return pixel[0]>170&&pixel[1]<90;
+    })&&canvases.reduce((pixels,c)=>pixels+c.width*c.height,0)<=12000000;`);
+  await screenshot('pdf-six-visible-pages');
+  await native.escape();
+  const longPdf=await samplePdf(Array.from({length:20},(_,i)=>'Synthetic page '+(i+1)),
+    Array.from({length:20},(_,i)=>i%2?rgb(.8,.1,.1):rgb(.1,.1,.8)));
+  await attachPdf(zh,'替换文件',longPdf,'20 页连续阅读.pdf');
+  await fileName(zh,'20 页连续阅读.pdf');
+  await startView(zh);
+  await renderedPage(1,2);
+  assert.equal(await exec('return document.querySelectorAll(".local-pdf-sheet").length'),20);
+  const bounded=()=>exec(`const canvases=[...document.querySelectorAll('.local-pdf-sheet canvas')];
+    return canvases.length<=3&&canvases.every(c=>c.width*c.height<=4000000)&&
+      canvases.reduce((pixels,c)=>pixels+c.width*c.height,0)<=12000000;`);
+  assert.equal(await bounded(),true);
+  await exec(`const pane=document.querySelector('dialog[open] .local-pdf-pane'), page=document.querySelector('[data-viewer-page="20"]');
+    pane.scrollTop+=page.getBoundingClientRect().top-pane.getBoundingClientRect().top-14;`);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="20 / 20"');
+  await renderedPage(20,0);
+  assert.equal(await bounded(),true);
+  assert.equal(await exec(`return !!document.querySelector('.local-pdf-sheet[data-viewer-page="1"] canvas')`),false);
+  await screenshot('pdf-continuous-page-20');
+  await native.escape();
+  await clear();
 
   for(let i=0;i<5;i++){
     const label=i<2?'选择文件':'替换文件';
@@ -496,7 +814,7 @@ try{
   await count(64);
   await status('数量或总容量上限');
 
-  if(!await exec('return document.querySelector(".media-session-options").open'))await menu();
+  if(!await exec('return !!document.querySelector(".media-action-panel:popover-open")'))await menu();
   await button('结束本地文件会话');
   await ready('return !document.querySelector(".media-workspace input[type=file]")');
   await nav('/account');
@@ -549,7 +867,12 @@ try{
   const result={browser:native.info,mode:'production-shaped local fixture',fileRequests:forbidden.length,
     nonAccountRequestBodies:bodies.filter(r=>!r.path.startsWith('/api/account/')).length,
     verifiedWorkspaceHeads:headCount(),imageLimit,pdfLimit,totalLimit:100*mib,fileCount:64,pdfViewer:true,projectNativePicker:true,portraitFallback:true,previewPalettes:5,projectRenameDelete:true,
-    formats:['PNG','JPEG','WebP','PDF'],exifOrientation:true,accountSwitch:true,refresh:true,passed:true};
+    formats:['PNG','JPEG','WebP','HEIC','HEIF','PDF'],exifOrientation:true,nativeHeif,
+    heifWasm:true,heifRotated:true,heifInvalidRejected:true,heifViewerFullResolution:true,imagePan:true,
+    genericPdf:true,siteTextFiles:true,popoverDismiss:true,pdfMaxCanvasPixels:4000000,pdfTotalCanvasPixels:12000000,
+    pdfVirtualizedPages:20,pdfMixedPageNavigation:true,pdfAllVisiblePages:true,
+    zoomInput:kind==='chrome'?'CDP mouse wheel with Control':'Safari GestureEvent path with simulated events',
+    physicalTrackpadPinch:'NOT_RUN',accountSwitch:true,refresh:true,passed:true};
   if(evidence)writeFileSync(join(evidence,kind+'-experience.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600});
   console.log(JSON.stringify(result));
 }catch(error){
@@ -558,6 +881,10 @@ try{
     location:await browser?.exec(`return {path:location.pathname,hash:location.hash,
       notice:document.querySelector('.media-feedback')?.textContent,
       pdf:document.querySelector('.local-pdf-dialog')?.textContent,
+      pdfGeometry:(()=>{const p=document.querySelector('.local-pdf-pane');return p&&{
+        top:p.scrollTop,viewport:p.clientHeight,total:p.scrollHeight,focus:document.activeElement?.className,
+        pages:[...p.querySelectorAll('[data-viewer-page]')].map(n=>[n.dataset.viewerPage,n.getBoundingClientRect().top-p.getBoundingClientRect().top,n.getBoundingClientRect().height])
+      };})(),
       canvas:(()=>{const c=document.querySelector('.local-pdf-dialog canvas');return c?[c.hidden,c.width,c.height,c.width&&c.height?[...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data]:[]]:null;})(),
       workers:window.s49Renderers?.map(x=>({stopped:x.stopped})),
       heading:document.querySelector('.editor-heading h1')?.textContent};`).catch(()=>undefined),
