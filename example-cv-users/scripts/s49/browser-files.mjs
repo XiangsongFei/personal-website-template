@@ -51,7 +51,7 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
   assert.equal(ids.size,2);
   budget.take('independentSqlObservations');
   const result=JSON.parse(readOnly(`SELECT json_agg(json_build_object('kind',f.kind,'asset',f.asset_id,
-    'ready',r.state,'version',v.native_version,'nativeVersion',o.version,'sha256',v.verifier_sha256) ORDER BY f.kind)
+    'ready',r.state,'version',v.native_version,'nativeVersion',o.version,'sha256',f.sha256,'sealProofHash',v.verifier_sha256) ORDER BY f.kind)
     FROM site_private.s49_files f
     JOIN site_private.s49_ready_files v ON (v.site_id,v.asset_id)=(f.site_id,f.asset_id)
     JOIN site_private.s49_file_receipts r ON (r.site_id,r.request_id)=(v.site_id,v.upload_request_id)
@@ -65,6 +65,7 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
     assert.equal(row.asset,download.id);
     assert.equal(row.version,row.nativeVersion);
     assert.equal(row.sha256,download.sha256);
+    assert.match(row.sealProofHash,/^[a-f0-9]{64}$/);
     assert.equal(row.ready,'ready');
   }
   await aliceBrowser.screenshot('real-separate-pdf');
@@ -134,7 +135,7 @@ export async function verifyPdfReplacement({stage,readOnly,saveEvidence,original
   const history=JSON.parse(readOnly(`SELECT json_build_object(
     'references',(SELECT array_agg(asset_id ORDER BY revision) FROM site_private.s49_file_revisions
       WHERE site_id='${siteId}' AND slot='pdf-zh'),
-    'assets',(SELECT jsonb_object_agg(f.asset_id,jsonb_build_object('hash',ready.verifier_sha256,'version',obj.version))
+    'assets',(SELECT jsonb_object_agg(f.asset_id,jsonb_build_object('hash',f.sha256,'sealProofHash',ready.verifier_sha256,'version',obj.version))
       FROM site_private.s49_files f JOIN site_private.s49_ready_files ready USING(site_id,asset_id)
       JOIN storage.objects obj ON obj.bucket_id='users-site-assets-private'
         AND obj.name=f.site_id::text||'/'||f.asset_id::text||'/'||f.object_version::text||'.pdf'
@@ -148,6 +149,8 @@ export async function verifyPdfReplacement({stage,readOnly,saveEvidence,original
   assert.equal(history.revisionAudited,true);
   assert.equal(history.assets[original]?.hash,observed.oldHash);
   assert.equal(history.assets[replacement]?.hash,observed.newHash);
+  assert.match(history.assets[original].sealProofHash,/^[a-f0-9]{64}$/);
+  assert.match(history.assets[replacement].sealProofHash,/^[a-f0-9]{64}$/);
   const versions=[history.assets[original].version,history.assets[replacement].version];
   assert.ok(versions.every(uuid)&&versions[0]!==versions[1]);
   await aliceBrowser.screenshot('real-replaced-pdf');

@@ -98,3 +98,15 @@ r02 后的候选将 Stock Storage 配置为 S4.9 专用内部角色 `ecv_s49_sto
 最小真实补验使用下一次单独批准的新本机隔离环境。继续采用原预算及收尾合同，首先验证一个合法 PNG 的 create-only POST、原生版本回读、哈希、Seal、持久回执及 Chrome 刷新，再按剩余额度验证权限和其他文件能力。闭态回归只覆盖 SQL 角色和语句，正式原键仍须由实际 GoTrue、Users Worker 和 Storage HTTP 生成。
 
 `closed-grant-bootstrap-r15` 额外核对了 PostgreSQL 原生登记日志。实际候选 RLS 在回滚夹具中发出 Storage 内部角色、请求追踪 ID、对象版本和事务号。独立查询确认该事务为 `aborted`，对象表为空，并核验新增策略执行权已撤销。正式观察器等待同一请求的调用者与内部执行角色日志匹配，再用一次独立只读查询核对已提交事务、对象版本、归属和 `xmin`。回归覆盖日志异步到达和错误角色、重复登记、对象未提交等拒绝情形。受保护 HTTP 和实际对象创建仍为 0。[原生登记回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r15/receipt.json)
+
+## 正式 r03 结果
+
+`s49-private-assets-acceptance-r03` 绑定提交 `5de4d92659f37ce23abc32aed671c728a4ab9847`，复用 r13/r15 闭态证据与同一构建，另外核对三项绑定的合成浏览器预演及当前 SQL 摘要。新运行使用独立 PostgreSQL 17.12、GoTrue 2.198.0、PostgREST 16.6、Storage 1.98.0 原生文件后端和实际 Users Worker。r01、r02 回执保持原样，r03 原始终态为 `STOPPED_AND_CLEANED`，原始 `nativePng` 用例为 `FAIL`。[正式回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r03/receipt.json) · [独立观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r03/observations.json)
+
+- **原生创建及最小权限修复 PASS。** 独立 PostgreSQL 只读见证核对调用者 `authenticated` 与内部角色 `ecv_s49_storage_service` 的同请求证据，提交事务与对象 `xmin` 均为 `1012`。原生创建 HTTP 200，追踪 ID 为 `1b329004-2d89-4a67-9e45-6791f98732ce`，对象版本为 `38a4039f-ca8c-4cdb-a990-94092d03c0cd`，资产为 `d378da9d-6be0-4813-8395-f653246a920e`。
+- **指定版本回读、字节、Verifier、Seal 和持久上传回执 PASS。** Verifier 以原生版本请求 `1ed3ea36-ed50-40ee-bc33-7f503ab8f242`，得到 HTTP 200、392 字节的 PNG。适配器核对字节 SHA-256，Seal 的上传原键 `2f950eb8-d7f0-4c45-92c1-9d6ae5f3b915` 查回 ready。claim 原键为 `315ccd78-3b20-443c-adc6-c7d1205e2093`，authorize-verify 原键为 `723cca01-9ec7-45a9-a1ce-45e285a4f317`。Owner 受保护回读为 HTTP 200、`no-store`，与原上传夹具逐字节一致，内容 SHA-256 为 `49a4c525ac23c1d23abfa80a05994bcdd931888da58888190989ce6f43d5466c`。
+- **Owner 目录、pending 拒绝及 Chrome 初次头像显示 PASS。** Chrome 确认真实头像解码后，验收驱动才发送上传原键查询和独立 Owner 字节回读。头像引用原键 `ec711c61-e0ca-4bc2-b971-c6a20d656f81` 以同一身份对账，HTTP ready 与独立 PostgreSQL revision 1 一致。首次头像截图及刷新均在失败断言之后，未执行。已有真实截图为 Owner 目录。
+- **验收驱动断言 FAIL。** 驱动从 `ready.verifier_sha256` 读取 Seal 证明摘要，却与文件内容 SHA-256 比较。运行期间未保留该断言的实际字段值和行号，原始 FAIL 保留。后续已在本地修正，使用 `s49_files.sha256` 核对内容，按原键、原生版本与 Verifier 租约独立重算 Seal 证明摘要。PNG、PDF 和上传原键对账采用相同区分。验证只覆盖修复后的本地回归，本轮一次正式运行机会已用，未启动 r04。
+- **NOT_RUN。** 对象级跨站、匿名、错误路径或版本、重复 Permit、覆盖拒绝、隔离撤权及过期、已有连接上的新请求、头像替换和移除、项目 UUID 图片、双语 PDF、替换及 CAS、历史引用、完整预览、Safari 实际业务。本轮故障关闭前仅执行目录级匿名与错绑拒绝，二者通过。
+
+实际用量为受保护 HTTP 88/240、操作入口 2/14、原生创建尝试 1/6、原生回读 3/32、原键查询 4/12（外层 Worker 与内部 PostgREST 各两次）、独立 SQL 观察 7/28、登录 3/4、Grant 2/4、Permit 1/6、短代次 1/1，云费 US$0。独立核对确认关闸、临时 ACL 和执行角色撤回，资格、Session、刷新令牌及连接归零，所有本轮专用进程、监听、socket 和目录已清理。GitHub、Cloudflare 写入均为 0，只读核对生产 Version 18 仍承接 100% 流量。S4.9 尚未达到交付准入。

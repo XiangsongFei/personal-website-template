@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {createPrivateAssetAdapter} from '../lib/assets/adapter.node.mjs';
 import {createS49Budget} from '../scripts/s49/budget.mjs';
@@ -85,4 +85,38 @@ test('a ready HTTP reply alone cannot confirm a prepared upload without native o
   assert.equal(result.http,200);
   assert.equal(result.httpReceiptState,'ready');
   assert.equal(result.database,null);
+});
+
+test('reconciles a sealed upload only when the separate content and proof digests both match',async()=>{
+  const requestId=randomUUID(), assetId=randomUUID(), nativeVersion=randomUUID(), permitId=randomUUID();
+  const createTrace=randomUUID(),verifyTrace=randomUUID(),verifyLeaseId=randomUUID(),committedXid='1012';
+  const digest='a'.repeat(64),size=392;
+  const sealProofHash=createHash('sha256').update(JSON.stringify([
+    's49-native-v1',permitId,requestId,createTrace,committedXid,verifyTrace,verifyLeaseId,nativeVersion,size,digest,
+  ])).digest('hex');
+  const expected={
+    assetId,nativeVersion,permitId,createTrace,verifyTrace,verifyLeaseId,committedXid,sha256:digest,sealProofHash,
+  };
+  assert.notEqual(digest,sealProofHash);
+
+  async function run(database){
+    const budget=createS49Budget();
+    const journal=createWriteJournal({origin:'https://localhost:1',budget,saveEvidence:()=>{},
+      readOnly(sql){
+        assert.match(sql,/ready\.upload_request_id/);
+        assert.match(sql,/pg_xact_status\(cmd\.effect_xid\)='committed'/);
+        assert.doesNotMatch(sql,/ready\.verifier_sha256\s*=\s*f\.sha256/);
+        return JSON.stringify(database);
+      },
+      readHttp:async()=>({status:200,body:Buffer.from(JSON.stringify({requestId,assetId,state:'ready'}))}),
+    });
+    journal.setCredentials(()=>({}));
+    journal.observeWrite({operation:'upload',actor,intent:{requestId,digest,size,fingerprint:'b'.repeat(64)}})('unknown');
+    budget.reconcile();
+    return (await journal.reconcile(Error('lost upload response'))).state;
+  }
+  assert.equal(await run(expected),'COMMITTED_ORIGINAL_KEY');
+  assert.equal(await run({...expected,sealProofHash:digest}),'UNKNOWN');
+  assert.equal(await run({...expected,sha256:'c'.repeat(64)}),'UNKNOWN');
+  assert.equal(await run({...expected,verifyTrace:randomUUID()}),'UNKNOWN');
 });

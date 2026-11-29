@@ -21,6 +21,13 @@ function validateWitness(evidence,key,operation){
   if(operation==='verify'&&evidence.noCache!==true)fail();
 }
 
+export function nativeSealFingerprint(asset,create,verify){
+  return sha256(Buffer.from(JSON.stringify([
+    's49-native-v1',asset.permitId,asset.requestId,create.requestId,create.committedXid,
+    verify.requestId,verify.leaseId,verify.nativeVersion,asset.size,asset.sha256,
+  ])));
+}
+
 // The supplied executor is the separate verifier-login connection. Only
 // evidence already correlated with the two native logs reaches this adapter.
 export function createVerifierControl({execute}){
@@ -64,10 +71,7 @@ export function createVerifierControl({execute}){
       if(!held||held.actor!==actor||held.permit!==asset.permitId)fail();
       sealedEvidence.delete(proof);
       const {create,verify}=held;
-      const fingerprint=await sha256(Buffer.from(JSON.stringify([
-        's49-native-v1',asset.permitId,asset.requestId,create.requestId,create.committedXid,
-        verify.requestId,verify.leaseId,verify.nativeVersion,asset.size,asset.sha256,
-      ])));
+      const fingerprint=await nativeSealFingerprint(asset,create,verify);
       const raw=await command(sealSql,[
         asset.permitId,asset.requestId,verify.requestId,verify.nativeVersion,asset.size,asset.sha256,fingerprint,
       ]);

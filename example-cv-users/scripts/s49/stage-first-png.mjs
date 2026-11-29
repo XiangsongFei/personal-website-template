@@ -79,7 +79,9 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   bridgeState='retained';
   const nativeHttp=[];
   cleanupTasks.push(()=>saveEvidence('storageHttp',nativeHttp));
-  const first=firstPngAcceptance({origin:usersWorker.origin,readOnly,budget,saveEvidence,workerUid:qualification.worker.uid});
+  const nativeWitness=[];
+  const first=firstPngAcceptance({origin:usersWorker.origin,readOnly,budget,saveEvidence,
+    workerUid:qualification.worker.uid,nativeWitness});
   const [alice]=qualification.owners;
   const ownerHeaders=await browserFileAuth(usersWorker.origin,aliceBrowser);
   const bobHeaders=await browserFileAuth(usersWorker.origin,bobBrowser);
@@ -89,7 +91,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     const index=qualification.owners.findIndex(owner=>['siteId','uid','sid','grantId'].every(key=>owner[key]===actor[key]));
     return [ownerHeaders,bobHeaders][index];
   });
-  const nativePlans=[],ownerRpc=[],nativeWitness=[];
+  const nativePlans=[],ownerRpc=[];
   cleanupTasks.push(()=>{
     saveEvidence('nativeOwnerRpc',ownerRpc);
     saveEvidence('nativeWitness',nativeWitness);

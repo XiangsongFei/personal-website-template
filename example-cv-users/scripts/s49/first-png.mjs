@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {request} from 'node:https';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {fixturePng} from '../../tests/fixtures/private-assets.mjs';
+import {nativeSealFingerprint} from '../../lib/assets/verifier-control.node.mjs';
 
 const scopeHeader='x-workspace-draft-scope';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -49,7 +50,7 @@ export async function browserFileAuth(origin,browser){
   return {...requestCookie,[scopeHeader]:scope};
 }
 
-export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUid}){
+export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUid,nativeWitness}){
   let ownerHeaders,expectedOwner,admitted;
   const observe=sql=>{
     budget.take('independentSqlObservations');
@@ -105,19 +106,25 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
       await browser.selectFile(name);
       const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96&&i.src.startsWith("blob:"))';
       await browser.ready(loaded,name);
+      await browser.screenshot('real-first-png');
+      saveEvidence('firstPngChromeDisplayed',true);
       assert.ok(admitted);
       const {asset,request,permit,site}=admitted;
       const receiptResponse=await localWorkerRequest(origin,'/api/files/operations/'+request,{headers:ownerHeaders});
       assert.equal(receiptResponse.status,200);
       const receipt=JSON.parse(receiptResponse.body.toString('utf8'));
-      assert.deepEqual(receipt,{assetId:asset,requestId:request,state:'ready'});
+      assert.deepEqual(receipt,{assetId:asset,requestId:request,state:'ready'},'S49_PNG_UPLOAD_RECEIPT');
+      saveEvidence('firstPngUploadReceipt',receipt);
       const content=await localWorkerRequest(origin,assetRoute(asset),{headers:ownerHeaders});
       assert.equal(content.status,200);
       assert.equal(content.headers['content-type'],'image/png');
       assert.match(content.headers['cache-control'],/no-store/);
-      assert.deepEqual(content.body,fixturePng);
+      assert.deepEqual(content.body,fixturePng,'S49_PNG_OWNER_BYTES');
+      const http={status:content.status,sha256:digest(content.body),size:content.body.length,noStore:true};
+      saveEvidence('firstPngOwnerRead',http);
       const proof=observe(`SELECT json_build_object(
-        'nativeVersion',obj.version,'verifiedVersion',ready.native_version,'contentHash',ready.verifier_sha256,
+        'nativeVersion',obj.version,'verifiedVersion',ready.native_version,'contentHash',f.sha256,
+        'sealProofHash',ready.verifier_sha256,
         'committedObjectXid',creation.registry_xid::text,'registryXmin',obj.xmin::text,
         'nativeCommitStatus',pg_xact_status(creation.registry_xid),'objectOwner',obj.owner_id,
         'metaSize',obj.metadata->'size','metaMime',obj.metadata->>'mimetype','receipt',r.state,
@@ -126,13 +133,25 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
         'ownReference',(SELECT count(*) FROM site_private.s49_file_revisions h WHERE h.site_id=r.site_id AND h.asset_id=r.asset_id AND h.slot='avatar'),
         'otherReferences',(SELECT count(*) FROM site_private.s49_file_revisions h WHERE h.site_id<>r.site_id))
         FROM site_private.s49_ready_files ready
+        JOIN site_private.s49_files f USING(site_id,asset_id,object_version)
         JOIN site_private.s49_file_receipts r ON (r.site_id,r.request_id)=(ready.site_id,ready.upload_request_id)
         JOIN site_private.s49_native_creations creation ON creation.permit_id=${queryId(permit)}
         JOIN storage.objects obj ON obj.bucket_id='users-site-assets-private'
           AND obj.name=ready.site_id::text||'/'||ready.asset_id::text||'/'||ready.object_version::text||'.png'
         WHERE (ready.site_id,ready.asset_id)=(${queryId(site)},${queryId(asset)}) AND obj.archived_at IS NULL AND NOT obj.is_delete_marker;`);
-      assert.ok(uuid(proof.nativeVersion)&&proof.nativeVersion===proof.verifiedVersion);
-      assert.equal(proof.contentHash,digest(fixturePng));
+      saveEvidence('firstPngDatabaseObservation',proof);
+      assert.ok(uuid(proof?.nativeVersion)&&proof.nativeVersion===proof.verifiedVersion,'S49_PNG_DATABASE_VERSION');
+      assert.equal(proof.contentHash,digest(fixturePng),'S49_PNG_DATABASE_CONTENT_HASH');
+      const create=nativeWitness.find(row=>row.operation==='create'&&row.requestId===admitted.trace);
+      const verify=nativeWitness.find(row=>row.operation==='verify'&&row.objectKey===create?.objectKey);
+      assert.ok(create&&verify,'S49_PNG_WITNESS_PAIR');
+      assert.equal(create.nativeVersion,proof.nativeVersion,'S49_PNG_CREATE_VERSION');
+      assert.equal(verify.nativeVersion,proof.nativeVersion,'S49_PNG_VERIFY_VERSION');
+      assert.equal(create.committedXid,proof.committedObjectXid,'S49_PNG_WITNESS_XID');
+      const expectedSeal=await nativeSealFingerprint({
+        permitId:permit,requestId:request,size:fixturePng.length,sha256:proof.contentHash,
+      },create,verify);
+      assert.equal(proof.sealProofHash,expectedSeal,'S49_PNG_SEAL_PROOF_HASH');
       assert.equal(proof.objectOwner,workerUid);
       assert.equal(proof.metaSize,fixturePng.length);
       assert.equal(proof.metaMime,'image/png');
@@ -142,11 +161,11 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
       assert.deepEqual(proof.keys,{prepare:request,claim:admitted.claim,'authorize-verify':admitted.verify});
       assert.equal(proof.ownReference,1);
       assert.equal(proof.otherReferences,0);
-      saveEvidence('firstPngCommitted',{...proof,http:{status:content.status,sha256:digest(content.body),size:content.body.length,noStore:true}});
-      await browser.screenshot('real-first-png');
+      saveEvidence('firstPngCommitted',{...proof,http});
       await browser.native.reload();
       await browser.ready(loaded,name);
       await browser.screenshot('real-first-png-refresh');
+      saveEvidence('firstPngChromeRefresh',true);
       return {asset,request,nativeVersion:proof.nativeVersion};
     },
   };
