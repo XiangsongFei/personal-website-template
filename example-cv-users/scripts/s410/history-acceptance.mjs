@@ -21,6 +21,42 @@ function project(position, zhTitle, enTitle) {
     methods:{zh:[],en:[]}};
 }
 
+export function projectHistoryFixture() {
+  const firstProject = project(0,'第一个项目','First project');
+  const secondProject = project(1,'稳定的项目','Stable project');
+  const addedProject = project(2,'新增的项目','Added project');
+  const renamed = {...firstProject,position:1,translations:{
+    zh:{title:'改名的项目',description:'新的项目说明'},en:{title:'Renamed project',description:'New project details'},
+  }};
+  const projectRows = [
+    [firstProject,secondProject],
+    [{...secondProject,position:0},renamed,addedProject],
+    [{...renamed,position:0},{...addedProject,position:1}],
+  ];
+  return {firstProject,secondProject,addedProject,projectRows};
+}
+
+export function verifyProjectHistory(details, expected, {firstProject,secondProject,addedProject,projectRows}) {
+  const [one,two,three] = details;
+  for(const [index,detail] of details.entries()){
+    const {version,content} = detail;
+    assert.equal(version.number,index+1);
+    assert.equal(Date.parse(version.at),Date.parse(expected[index].at));
+    const records = content.groups.find(group=>group.key==='records');
+    assert.ok(records,'PROJECT_HISTORY_RECORDS_MISSING');
+    assert.deepEqual(records.items.map(record=>record.id),projectRows[index].map(record=>record.id));
+  }
+  assert.deepEqual(one.current,three.content);
+  const changed = compareHistory(one.content,two.content);
+  for(const locale of ['zh','en']) for(const field of ['title','description'])
+    assert.ok(changed.some(c=>c.item===firstProject.id&&c.kind==='changed'&&c.locale===locale&&c.field===field));
+  assert.ok(changed.some(c=>c.item===firstProject.id&&c.kind==='moved'));
+  assert.ok(changed.some(c=>c.item===addedProject.id&&c.kind==='added'));
+  assert.ok(!changed.some(c=>c.item===secondProject.id&&c.kind==='changed'));
+  assert.ok(compareHistory(two.content,three.content).some(c=>c.item===secondProject.id&&c.kind==='removed'));
+  assert.deepEqual(compareHistory(three.content,three.current),[]);
+}
+
 function fixtureFiles(sql, owner, projectId) {
   const fixtures = [
     {slot:'avatar', name:'alice-before.png', kind:'avatar', at:'2026-11-27T23:59:58Z'},
@@ -180,17 +216,7 @@ export async function runHistory(ctx) {
   assert.equal(independentlyCommitted(a,first.original),true);
   assert.equal(independentlyCommitted(a,unchanged.original),true);
 
-  const firstProject = project(0,'第一个项目','First project');
-  const secondProject = project(1,'稳定的项目','Stable project');
-  const addedProject = project(2,'新增的项目','Added project');
-  const renamed = {...firstProject,position:1,translations:{
-    zh:{title:'改名的项目',description:'新的项目说明'},en:{title:'Renamed project',description:'New project details'},
-  }};
-  const projectRows = [
-    [firstProject,secondProject],
-    [{...secondProject,position:0},renamed,addedProject],
-    [{...renamed,position:0},{...addedProject,position:1}],
-  ];
+  const {firstProject,secondProject,addedProject,projectRows} = projectHistoryFixture();
   const projectReceipts = [];
   const command = (revision,entries) => textCommand({siteId:a.site,section:'projects',requestId:randomUUID(),
     expectedRevision:revision,content:{entries}});
@@ -266,20 +292,7 @@ export async function runHistory(ctx) {
   const one = await read(a,'version/projects:1');
   const two = await read(a,'version/projects:2');
   const three = await read(a,'version/projects:3');
-  for(const [index,result] of [one,two,three].entries()){
-    assert.equal(result.value.version.number,index+1);
-    assert.equal(Date.parse(result.value.version.at),Date.parse(exactRevisions[index].at));
-    assert.deepEqual(result.value.content.groups[0].items.map(v=>v.id),projectRows[index].map(v=>v.id));
-  }
-  assert.deepEqual(one.value.current,three.value.content);
-  const changed = compareHistory(one.value.content,two.value.content);
-  for(const locale of ['zh','en']) for(const field of ['title','description'])
-    assert.ok(changed.some(c=>c.item===firstProject.id&&c.kind==='changed'&&c.locale===locale&&c.field===field));
-  assert.ok(changed.some(c=>c.item===firstProject.id&&c.kind==='moved'));
-  assert.ok(changed.some(c=>c.item===addedProject.id&&c.kind==='added'));
-  assert.ok(!changed.some(c=>c.item===secondProject.id&&c.kind==='changed'));
-  assert.ok(compareHistory(two.value.content,three.value.content).some(c=>c.item===secondProject.id&&c.kind==='removed'));
-  assert.deepEqual(compareHistory(three.value.content,three.value.current),[]);
+  verifyProjectHistory([one.value,two.value,three.value],exactRevisions,{firstProject,secondProject,addedProject,projectRows});
   mark('historical-to-historical and current differences identify bilingual fields by stable project UUID',
     {projectIds:projectRows.map(entries=>entries.map(row=>row.id))});
 

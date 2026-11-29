@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {projectHistoryFixture,verifyProjectHistory} from '../scripts/s410/history-acceptance.mjs';
 import {compareHistory} from '../lib/history/model.ts';
 import {contentFromRevision,historyQuery,parseHistoryPage,parseVersionDetail} from '../lib/history/projection.ts';
 
@@ -49,4 +50,22 @@ test('projection handles empty data, limits, sorting and rejects the wrong versi
   const result=parseVersionDetail({version:{...good,actorEmail:'never'},content:{entries:[]},current:null},'skills:2');
   assert.equal(result.current,null);
   assert.equal('actorEmail' in result.version,false);
+});
+
+
+test('native acceptance checks the keyed project records group after locale method groups',()=>{
+  const fixture=projectHistoryFixture();
+  const current={entries:fixture.projectRows.at(-1)};
+  const details=fixture.projectRows.map((entries,index)=>{
+    const number=index+1;
+    const version={id:'projects:'+number,section:'projects',kind:'revision',number,at:time};
+    return parseVersionDetail({version,content:{entries},current},version.id);
+  });
+  const expected=details.map(({version})=>({at:version.at}));
+  assert.equal(details[0].content.groups[0].key.startsWith('methods:'),true);
+  assert.equal(details[0].content.groups[0].items.length,0);
+  verifyProjectHistory(details,expected,fixture);
+  const reordered=structuredClone(details);
+  reordered[0].content.groups.find(group=>group.key==='records').items.reverse();
+  assert.throws(()=>verifyProjectHistory(reordered,expected,fixture),{code:'ERR_ASSERTION'});
 });
