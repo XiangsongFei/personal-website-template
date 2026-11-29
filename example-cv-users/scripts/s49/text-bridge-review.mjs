@@ -89,6 +89,7 @@ export function textBridgeReview({site,run,owner,ownerSid,worker,workerSid,grant
     ${callAs(owner,ownerSid)}
     ${denied(mine)}
     ${denied(files)}
+    ${denied(save())}
     ${resetSession}
     ROLLBACK TO bridge_expiry;
     SAVEPOINT bridge_revocation;
@@ -96,6 +97,7 @@ export function textBridgeReview({site,run,owner,ownerSid,worker,workerSid,grant
     ${callAs(owner,ownerSid)}
     ${denied(mine)}
     ${denied(files)}
+    ${denied(save())}
     ${resetSession}
     ROLLBACK TO bridge_revocation;
     SAVEPOINT bridge_close;

@@ -66,12 +66,15 @@ for(const kind of joint?[]:['chrome','safari']){
 }
 let jointRehearsal;
 let jointPlan;
+let jointRehearsalHash;
 if(joint){
   const bound=(name)=>{
     const path=join(runRoot,'development','r08-'+name,'receipt.json');
     return existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   };
   jointRehearsal=bound('bound-joint-browser');
+  if(jointRehearsal)jointRehearsalHash=createHash('sha256').update(
+    readFileSync(join(runRoot,'development','r08-bound-joint-browser','receipt.json'))).digest('hex');
   if(jointRehearsal?.mode!=='synthetic'||jointRehearsal.jointDriver!=='PASS'||!jointRehearsal.loopbackListenerClosed||
      JSON.stringify(jointRehearsal.binding)!==JSON.stringify(binding))failures.push('BOUND_JOINT_BROWSER');
   else{
@@ -79,7 +82,7 @@ if(joint){
     // Catalog uses one SQL RPC. Content uses one admission RPC, one
     // version-qualified Storage GET and one post-read qualification RPC.
     const browser=workerHttp+auth+textRpc+assets.catalog+assets.content*3+assets.upload*5+assets.reference*2;
-    jointPlan={browser,additionalSetup:20,security:51,contingency:4};
+    jointPlan={browser,additionalSetup:20,security:53,contingency:4};
     const total=Object.values(jointPlan).reduce((sum,count)=>sum+count,0);
     if(!Number.isSafeInteger(browser)||!Number.isSafeInteger(loginProtected)||loginProtected<4||
       batchedCollections!==6||assets.upload!==2||assets.reference!==3||
@@ -88,12 +91,15 @@ if(joint){
   const matrixPath=join(runRoot,'closed-private-text-matrix-r08-bound','receipt.json');
   const matrix=existsSync(matrixPath)?JSON.parse(readFileSync(matrixPath,'utf8')):null;
   if(matrix?.result!=='S49_PRIVATE_TEXT_MATRIX_PASS'||matrix.candidateSha256!==privateTextCandidate().sha256||
+    JSON.stringify(matrix.applicationSql)!==JSON.stringify(offline.actualSql)||
     matrix.protectedHttp!==0||matrix.objectCreates!==0||!matrix.cleanupPassed||!matrix.privateTextRestored?.restored||
     matrix.privateTextSchema?.functions!==24||!matrix.matrix?.fixturesRolledBack||
     !['closed','textOnly','fileOnly','joint','exceptions'].every(key=>matrix.matrix?.privateText?.[key]===true))
     failures.push('PRIVATE_TEXT_ROLLBACK_MATRIX');
   const review=bound('independent-review');
-  if(review?.head!==binding.head||review.result!=='PASS'||!review.outputSha256)failures.push('INDEPENDENT_LOCAL_REVIEW');
+  const reviewLog=join(runRoot,'development','r08-independent-review','run.log');
+  if(review?.head!==binding.head||review.result!=='PASS'||!existsSync(reviewLog)||
+    review.outputSha256!==createHash('sha256').update(readFileSync(reviewLog)).digest('hex'))failures.push('INDEPENDENT_LOCAL_REVIEW');
 }
 if(!offline.historicalR01Verified)failures.push('HISTORICAL_R01_EVIDENCE');
 if(!offline.historicalR02Verified)failures.push('HISTORICAL_R02_EVIDENCE');
@@ -136,7 +142,7 @@ function diagnosticValue(value){
 }
 
 const report={runId:s49Project,binding,failures,formalRunsStarted:offline.formalRunsStarted,...(joint?{jointPlan}:{}),
-  rehearsalSha256:rehearsal?createHash('sha256').update(readFileSync(rehearsalPath)).digest('hex'):null};
+  rehearsalSha256:joint?jointRehearsalHash??null:rehearsal?createHash('sha256').update(readFileSync(rehearsalPath)).digest('hex'):null};
 if(command==='--check'||failures.length){
   console.log(JSON.stringify(report,null,2));
   if(failures.length)process.exitCode=2;
@@ -208,7 +214,7 @@ if(command==='--check'||failures.length){
           // The bound browser totals include the counted synthetic Alice login.
           assert.ok(budget.canFitBusiness({totalProtectedHttp:
             jointPlan.browser-jointRehearsal.loginProtected+jointPlan.security+jointPlan.contingency,
-            operationEntrances:10,storageCreates:2,workerPermits:2,storageOwnerReadsAndVerifierReads:22,
+            operationEntrances:12,storageCreates:2,workerPermits:2,storageOwnerReadsAndVerifierReads:22,
             independentSqlObservations:11}),'S49_JOINT_RUN_BUDGET_UNAVAILABLE');
           stage.writeJournal.beginCase();
           const projects=await editProjectsWithImage(stage.aliceBrowser,jointPreviewObservation({stage,readOnly,saveEvidence}));
@@ -338,9 +344,18 @@ if(command==='--check'||failures.length){
         let recovery=progress.evidence.writeReconciliation;
         if(stage){
           budget.reconcile();
-          recovery=await stage.writeJournal.reconcile(error);
+          try{recovery=await stage.writeJournal.reconcile(error);}
+          catch(problem){
+            saveEvidence('fileReconciliationError',problem.code??problem.name);
+            recovery={state:'UNKNOWN'};
+          }
           if(joint){
-            const texts=reconcileProjectIntents(stage,readOnly);
+            let texts;
+            try{texts=reconcileProjectIntents(stage,readOnly);}
+            catch(problem){
+              saveEvidence('projectReconciliationError',problem.code??problem.name);
+              texts=stage.textIntents.filter(row=>!row.rejected).map(row=>({...row,state:'UNKNOWN'}));
+            }
             saveEvidence('projectReconciliation',texts);
             if(texts.some(row=>row.state==='UNKNOWN'))recovery={state:'UNKNOWN',request:texts.find(row=>row.state==='UNKNOWN').requestId};
           }

@@ -55,13 +55,14 @@ export function jointPreviewObservation({stage,readOnly,saveEvidence}){
 }
 
 export function reconcileProjectIntents(stage,readOnly){
-  if(!stage.textIntents.length)return [];
-  const keys=stage.textIntents.map(row=>id(row.requestId)).join(',');
+  const pending=stage.textIntents.filter(row=>!row.rejected);
+  if(!pending.length)return [];
+  const keys=pending.map(row=>id(row.requestId)).join(',');
   stage.budget.take('independentSqlObservations');
   const rows=JSON.parse(readOnly(`SELECT coalesce(json_agg(json_build_object(
     'site',r.site_id,'requestId',r.request_id,'basis',r.basis_revision,'digest',r.digest,'revision',r.revision)), '[]')
     FROM site_private.resume_text_receipts r WHERE section='projects' AND request_id IN (${keys});`));
-  return stage.textIntents.map(intent=>{
+  return pending.map(intent=>{
     const actual=rows.find(row=>row.site===intent.site&&row.requestId===intent.requestId);
     return {...intent,state:actual&&actual.basis===intent.basis&&actual.digest===intent.digest?'saved':'UNKNOWN'};
   });

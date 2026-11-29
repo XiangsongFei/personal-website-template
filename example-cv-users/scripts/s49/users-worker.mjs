@@ -56,8 +56,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       if(label){
         const writing=label==='file_upload'||label==='file_reference'||label==='project_save';
         const original=label==='file_original'||label==='project_original';
-        budget.http('worker',label,...(writing?['operationEntrances']:original?['originalKeyReads']:[]),
-          ...(label==='project_save'&&authorizeTextRpc?['explicitProjectSaves']:[]));
+        budget.http('worker',label,...(writing?['operationEntrances']:original?['originalKeyReads']:[]));
         if(label==='file_upload'){
           const key=headers.get('x-request-id');
           if(uuid(key))recordDispatched({label,key});

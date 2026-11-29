@@ -39,6 +39,17 @@ export async function verifyJointSecurity({stage,sql,readOnly,control,safari,sav
     }));
     return {status:response.status,body:await response.json()};
   }
+  async function deniedProjectSave(owner,token,basis){
+    const input={siteId:owner.siteId,section:'projects',expectedRevision:basis,requestId:randomUUID(),
+      content:{entries:[]}};
+    const response=await stage.authorizeTextRpc(new Request('https://users.resume.example.invalid/rpc/save_resume_text',{
+      method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+      body:JSON.stringify({input,canonical:JSON.stringify(input)}),
+    }));
+    assert.equal(response.status,403,'S49_JOINT_PROJECT_SAVE_MUST_BE_DENIED');
+    assert.equal((await response.json()).code,'42501');
+    return {request:input.requestId,status:403,code:'42501'};
+  }
   function qualifiedText(text,owner,revision){
     assert.equal(text.status,200);
     assert.deepEqual([json(text).siteId,json(text).revision],[owner.siteId,revision]);
@@ -79,11 +90,12 @@ export async function verifyJointSecurity({stage,sql,readOnly,control,safari,sav
   const expiredNative=await textNative(ownerTokens[1],bob.siteId);
   assert.equal(expiredNative.status,403);
   assert.equal(expiredNative.body.code,'42501');
+  const expiredWrite=await deniedProjectSave(bob,ownerTokens[1],0);
   assert.equal(sql(`UPDATE auth.sessions SET not_after='${bobTime.deadline}'::timestamptz
     WHERE (id,user_id)=(${id(bob.sid)},${id(bob.uid)}) AND not_after='${aged}'::timestamptz
       AND '${bobTime.deadline}'::timestamptz>clock_timestamp() RETURNING true;`),'t');
   saveEvidence('jointExpiry',{text:expiredText.status,files:expiredFiles.status,nativeCode:expiredNative.body.code,
-    grantActive:true,syntheticDeadlineRestored:true});
+    write:expiredWrite,grantActive:true,syntheticDeadlineRestored:true});
 
   const agent=new Agent({keepAlive:true,maxSockets:1,maxFreeSockets:1});
   let aliceRead;
@@ -101,7 +113,8 @@ export async function verifyJointSecurity({stage,sql,readOnly,control,safari,sav
     assert.match(text.headers['cache-control'],/no-store/);
     const file=await denied(asset,ownerHeaders,[403],agent);
     assert.ok(text.reusedSocket&&file.reusedSocket);
-    saveEvidence('jointRevocation',{text:text.status,files:file.status,sessionActive:true,sameConnection:true});
+    const revokedWrite=await deniedProjectSave(alice,ownerTokens[0],2);
+    saveEvidence('jointRevocation',{text:text.status,files:file.status,write:revokedWrite,sessionActive:true,sameConnection:true});
   }finally{agent.destroy();}
   await verifySafariAccountSwitch({stage,safari,saveEvidence});
   const bobRead=qualifiedText(await read(projects,bobHeaders),bob,0);

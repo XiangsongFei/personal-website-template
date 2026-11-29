@@ -22,6 +22,18 @@ for(const name of reviewedCandidates){
   sql.push({path,sha256:hash(resolve(root,path)),status:'review-only'});
 }
 sql.splice(7,0,{path:'archived s36-text-only/01-text-publication.sql',sha256:hash(archivalText)});
+sql.push({
+  path:'supabase/candidates/s49/08-private-text-bridge-review.sql',
+  sha256:hash(resolve(root,'supabase/candidates/s49/08-private-text-bridge-review.sql')),
+  status:'joint-candidate',
+});
+const {m7Adaptation}=JSON.parse(readFileSync(resolve(root,'docs/s3/S3.6-HOSTED-TARGET-MANIFEST.PG17.12.json'),'utf8'));
+const actualSql=sql.map(row=>{
+  const file=row.path.replace(/^(?:supabase\/(?:migrations|candidates)\/|archived )/,'');
+  const digest=file===m7Adaptation.file?createHash('sha256').update(
+    readFileSync(resolve(root,row.path),'utf8').replace(m7Adaptation.before,m7Adaptation.after)).digest('hex'):row.sha256;
+  return {file,sha256:digest};
+});
 
 const git = (...args) => execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const componentPath=resolve(root,'.runtime/s4-9/closed-storage-component/receipt.json');
@@ -52,7 +64,7 @@ const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLO
   closedServices.closedNativeServices?.authClosed&&closedServices.closedNativeServices?.restClosed&&
   closedServices.closedNativeServices?.temporaryLoginClosed&&closedServices.storageExited&&
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
-  sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
+  sql.filter(file=>/^supabase\/candidates\/s49\/0[1-7]-/.test(file.path)).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
 const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r15/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
@@ -79,7 +91,7 @@ const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&
   bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.revoked?.storageServiceAccess===false&&bootstrap.cleanupPassed===true&&
   bootstrap.protectedHttp===0&&bootstrap.objectCreates===0&&bootstrap.businessGateOpened===false&&
   bootstrap.closedNativeServices?.temporaryLoginClosed&&bootstrap.databaseStopped&&bootstrap.storageExited&&bootstrap.temporaryRootRemoved&&
-  sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
+  sql.filter(file=>/^supabase\/candidates\/s49\/0[1-7]-/.test(file.path)).every(file=>
     bootstrap.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
 const historicalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r01/receipt.json');
 const historicalR01=existsSync(historicalPath)?JSON.parse(readFileSync(historicalPath,'utf8')):undefined;
@@ -111,11 +123,7 @@ const state = {
   clean:git('status','--porcelain')==='',
   node:process.version,
   workerEntrySha256:hash(resolve(root,'dist/server/index.js')),
-  sql:[...sql,{
-    path:'supabase/candidates/s49/08-private-text-bridge-review.sql',
-    sha256:hash(resolve(root,'supabase/candidates/s49/08-private-text-bridge-review.sql')),
-    status:'joint-candidate',
-  }],
+  sql,actualSql,
   budget,
   gate:'BLOCKED_UNBOUND',
   missing,

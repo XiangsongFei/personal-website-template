@@ -55,9 +55,16 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     onWrite({input,canonical}){
       assert.ok([input.siteId,input.requestId].every(uuid)&&Number.isSafeInteger(input.expectedRevision));
       assert.equal(typeof canonical,'string');
-      textIntents.push({site:input.siteId,requestId:input.requestId,basis:input.expectedRevision,
-        digest:createHash('sha256').update(canonical).digest('hex')});
+      const intent={site:input.siteId,requestId:input.requestId,basis:input.expectedRevision,
+        digest:createHash('sha256').update(canonical).digest('hex')};
+      textIntents.push(intent);
       saveEvidence('textIntents',textIntents);
+      return ({status,value})=>{
+        if((status===403&&value.code==='42501')||(status===409&&value.code==='PT409')){
+          intent.rejected=true;
+          saveEvidence('textIntents',textIntents);
+        }
+      };
     },
   }):undefined;
   const usersWorker=await openS49UsersWorker({root,auth:usernameSecrets,budget,

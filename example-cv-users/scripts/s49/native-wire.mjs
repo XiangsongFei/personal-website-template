@@ -147,11 +147,12 @@ export function createS49TextWire({socketPath,budget,observed,onWrite}){
     const args=await request.json();
     if(writing&&args?.input?.section!=='projects'||reconciling&&args?.section_key!=='projects')
       return Response.json({code:'42501'},{status:403});
-    budget.http('postgrest',command,...(writing?['operationEntrances']:reconciling?['originalKeyReads']:[]));
-    if(writing)onWrite(args);
+    budget.http('postgrest',command,...(writing?['operationEntrances','explicitProjectSaves']:reconciling?['originalKeyReads']:[]));
+    const settle=writing?onWrite(args):undefined;
     const native=await callRpc({socketPath,name:'s49_private_text',token,args:{command,args},
       maximum:command==='read_resume_text_preview'?2_000_000:210_000,
       observed:entry=>observed({...entry,rpc:command})});
+    settle?.(native);
     return Response.json(native.value,{status:native.status});
   };
 }
