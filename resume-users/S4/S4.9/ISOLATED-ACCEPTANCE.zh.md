@@ -176,3 +176,25 @@ r07 安全退场通过。独立连接确认各业务门、文本和文件写入�
 本地变更 `8ac4081` 在同一工作区的文件引用变动时清除旧私人预览并中止正在进行的读取，`30283fa` 修正验收驱动在登录页尚未初始化时提交和 Safari 合成回归的页面定位。构建、TypeScript、变更文件的 ESLint 及文件与私人预览的 24 项定向测试均通过。复核了新增跨标签页消息的工作区范围、重新读取时的会话检查及差异中未修改候选 SQL。
 
 **交付阻断。** S4.7 `resume_text_authorize` 的真实项目读写要求 `business_runtime.enabled`、`proof_verifier_ready` 和 `text_publication_runtime.write_enabled` 为真。S4.9 Owner、原生 Storage 及 Verifier 资格都要求三者为假。保存后的私人预览在正常请求链中依次读文件目录、读文本并确认资格、再次读文件目录。当前两份安全合同没有能让这条请求链完整执行的共同配置。单独分阶段读写仍无法验证用户刷新后的同屏匹配与私人预览重读。最小修复是为项目写入与私有预览设计逐项限定的兼容资格，复用现有 Owner、实时会话、Grant、Permit 和审计检查，继续关闭公开读取和 Outbox，再进行同链路实跑。r08 保持未启动。当前三项交付准入标记均未授予。
+
+## r08 联合资格候选与正式运行
+
+候选 SQL 08 增加默认关闭的兼容窗口。入口按 S4.9 原有 Owner、UID、SID、站点、Grant、短代次和真实 Session 核验资格，将授权范围绑定到 PostgreSQL 后端及当前事务。内部调用继续使用 S4.7 已有的项目保存、CAS、记录 ID、版本及持久回执。只允许写入 Projects，九个文本栏目及 Introduction 仅允许私人预览所需读取。文件准备、Permit、Storage RLS、Verifier 和 Seal 继续使用既有合同。关闸关闭原生运行并撤销兼容窗口，公开业务和 Outbox 无激活路径。项目读、整页双轮读取和受保护文件目录／读取合并了重复 RPC，文件字节返回前仍须重新验证当前资格。两轮分别核对文本与引用变化。[实际 SQL](../../../example-cv-users/supabase/candidates/s49/08-private-text-bridge-review.sql)
+
+| 组合与验证 | 本地结果 |
+| --- | --- |
+| 全闭态 | 文本、文件及未获授权的 RPC 均拒绝 |
+| 仅文本 | 原有 S4.7 项目读取和保存允许，文件请求拒绝 |
+| 仅文件 | 合法 Owner 文件目录可读，联合文本入口拒绝 |
+| 联合 | 项目保存、同键回执、九栏目及 Introduction 读取、文件目录和版本限定授权通过 |
+| 异常 | 匿名、错误 Owner 或站点、过期及撤权后的读写、紧急关闸、未授权栏目和发布拒绝。独立核对上下文退场，并复核 Storage 原有错绑、错误路径及版本相关策略 |
+
+矩阵在已绑定的 PostgreSQL 17.12 中回滚，受保护 HTTP 和原生对象创建均为 0。Chrome 与 Safari 18.6 的合成联合演练覆盖两次项目保存、图片关联与排序、当前及已保存私人预览和跨标签页引用失效。TypeScript、变更 ESLint、Build、263 项 Users 回归通过。独立审查指出的对账、拒绝写入及证据绑定问题已修复，复查通过。[回滚矩阵](../../../example-cv-users/.runtime/s4-9/closed-private-text-matrix-r08-bound/receipt.json) · [合成浏览器回执](../../../example-cv-users/.runtime/s4-9/development/r08-bound-joint-browser/receipt.json) · [独立复查回执](../../../example-cv-users/.runtime/s4-9/development/r08-independent-review/receipt.json)
+
+正式 r08 在候选 `137acc49cfd0f99e58de2e468911bfe3b5f3e0e6` 上执行一次。全套 SQL 及构建摘要已绑定，24 个 PostgREST 函数成功加载，闭态探测返回 HTTP 403／SQLSTATE `42501`。两套合成 Owner 及专用 Worker 的真实会话建立。项目联动阶段在发出业务请求前触发 `S49_JOINT_RUN_BUDGET_UNAVAILABLE`。启动实际消耗 27 次 HTTP，模型按 26 次计算，加上自行预留的 4 次后总计划为 361 次，超过 360 次业务上限。运行终态为 `STOPPED_AND_CLEANED`，原始回执保留 `jointProjects: FAIL`。真实项目保存、图片联动、完整私人预览、联合权限回归和 r08 浏览器截图均为 `NOT_RUN`。对账结论为 `NO_EFFECT_DISPATCH`。[r08 原始回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r08/receipt.json) · [r08 观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r08/observations.json)
+
+r08 实际消耗 HTTP 27/420、操作入口 0/18、创建 0/6、原生回读 0/48、原键查询 0/16、独立 SQL 7/36、登录 3/4、Grant 2/4、Permit 0/6、代次 1/1、显式项目保存 0/4，云费 US$0。独立连接确认兼容窗口、请求上下文、业务门、授权、登录、令牌和连接均关闭或归零。三个既有资格函数恢复原签名、函数体和 ACL。全部专用服务、进程、监听、socket 和临时目录已退场。GitHub 与 Cloudflare 写入为 0，生产 Version 18 仍承接 100% 流量。
+
+本地提交 `c41a789` 用实测启动 27 次、浏览器 283 次扣除其中 6 次重叠启动、权限尾段 53 次计算。预计业务及启动共 357 次，业务空间余 3 次，退场预留仍为 60 次。增加边界回归覆盖预计 357、360 和 361 次的判定。本轮正式额度已消耗，修正后的判定仍须由后续另行批准的联合实跑核对。原有 r04–r07 的文件和浏览器证据仍适用。三个 S4.9 完成标识暂不授予。
+
+S4.10 记录历史读取与恢复、S4.11 发布及私人分享应各自使用独立的能力资格，并复用资格撤销和紧急关闸的共同约束。Issue #84 保留至 S4.11-SHARE。
