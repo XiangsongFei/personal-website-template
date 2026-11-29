@@ -8,7 +8,7 @@ const allowedRpc=new Set([
   's49_file_catalog','s49_file_ready','s49_file_read_lease','s49_file_reference',
 ]);
 
-export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc}){
+export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc,observeNativeWitness}){
   const {socketPath,endpoint,sql,output,database,pgSocket,source,label,cleanupTasks}=stack;
   const filename=sql("SELECT pg_current_logfile('jsonlog');");
   assert.match(filename,/^log\/postgresql-[0-9_-]+[.]json$/);
@@ -18,7 +18,7 @@ export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,wo
   const worker={...qualification.worker,withCredential:callback=>callback(workerToken)};
   const handler=createStandaloneAssetAdapter({
     socketPath,storageOrigin:endpoint,publishableKey:auth.publishableKey,storageLog:join(output,'storage.log'),
-    postgresLog:join(database,filename),tenant:label,worker,beforeNativeCreate,observeWrite,observeOwnerRpc,
+    postgresLog:join(database,filename),tenant:label,worker,beforeNativeCreate,observeWrite,observeOwnerRpc,observeNativeWitness,
     readOnlyQuery:db.readOnlyQuery,executeVerifier:db.executeVerifier,
     admitPostgrestRequest(name){
       assert.ok(allowedRpc.has(name));

@@ -1,6 +1,7 @@
 import {ASSET_BUCKET,assetObjectKey} from '../business/asset-protocol.mjs';
 import {deny,sha256,uuid} from '../business/protocol.mjs';
 import {assetMime,parseReceipt} from './contract.ts';
+import {nativeStorageRegistryRole} from './postgres-native-witness.node.mjs';
 
 const fail=()=>deny('NATIVE_STORAGE_UNPROVEN',503);
 const authoriseSql='SELECT site_private.s49_authorize_verify($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::xid8,$6::uuid) AS result';
@@ -15,7 +16,8 @@ function validateWitness(evidence,key,operation){
   if(!evidence||evidence.objectKey!==key||evidence.operation!==operation||evidence.bucket!==ASSET_BUCKET||
     evidence.allowed!==true||evidence.role!=='authenticated'||evidence.sessionUser!=='supabase_storage_admin'||
     evidence.effectiveRole!=='authenticated'||![evidence.uid,evidence.sid,evidence.leaseId,evidence.requestId,evidence.nativeVersion].every(uuid))fail();
-  if(operation==='create'&&(evidence.committed!==true||!/^[1-9][0-9]{0,19}$/.test(evidence.committedXid)))fail();
+  if(operation==='create'&&(evidence.committed!==true||evidence.registryRole!==nativeStorageRegistryRole||
+    !/^[1-9][0-9]{0,19}$/.test(evidence.committedXid)))fail();
   if(operation==='verify'&&evidence.noCache!==true)fail();
 }
 

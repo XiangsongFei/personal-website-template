@@ -119,7 +119,7 @@ export function createS49RunControl({sql,readOnly,countObservation}){
         REVOKE EXECUTE ON FUNCTION ${verifierRpc.join(',\n')} FROM ecv_s49_verifier_login;
         REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_object(text,text,text,boolean) FROM authenticated;
         REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text),
-          s49_storage_gate.allow_bucket_settings(text,boolean) FROM ${s49StorageServiceRole};
+          s49_storage_gate.attest_registry_insert(text,text,text,text),s49_storage_gate.allow_bucket_settings(text,boolean) FROM ${s49StorageServiceRole};
         REVOKE ALL ON storage.objects FROM ${s49StorageServiceRole};
         REVOKE SELECT(id,public,file_size_limit,allowed_mime_types,versioning_status),UPDATE(versioning_status)
           ON storage.buckets FROM ${s49StorageServiceRole};
@@ -157,6 +157,7 @@ export function createS49RunControl({sql,readOnly,countObservation}){
           OR has_any_column_privilege('${s49StorageServiceRole}','storage.buckets','SELECT,INSERT,UPDATE')
           OR has_any_column_privilege('${s49StorageServiceRole}','storage.objects','SELECT,INSERT,UPDATE')
           OR has_function_privilege('${s49StorageServiceRole}','s49_storage_gate.allow_registry_create(text,text,text)','EXECUTE')
+          OR has_function_privilege('${s49StorageServiceRole}','s49_storage_gate.attest_registry_insert(text,text,text,text)','EXECUTE')
           OR has_function_privilege('${s49StorageServiceRole}','s49_storage_gate.allow_bucket_settings(text,boolean)','EXECUTE'));`);
       assert.deepEqual(check,{closed:true,runs:0,scopes:0,contexts:0,grants:0,permits:0,leases:0,generations:0,sessions:0,
         refreshTokens:0,activeLogins:0,activeConnections:0,rpcs:0,storagePolicyExecute:false,storageServiceAccess:false});

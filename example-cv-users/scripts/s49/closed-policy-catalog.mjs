@@ -4,10 +4,11 @@ import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {s49Issuer} from './grant-bootstrap.mjs';
+import {nativeStorageRegistryRole} from '../../lib/assets/postgres-native-witness.node.mjs';
 
 // Stock Storage uses this role for bucket metadata and the outer registry
 // transaction, and reapplies the authenticated caller for the RLS probes.
-export const s49StorageServiceRole='ecv_s49_storage_service';
+export const s49StorageServiceRole=nativeStorageRegistryRole;
 export const storageServiceAclReady=acl=>acl?.role===s49StorageServiceRole&&
   acl.scopeBound===true&&acl.schemaUsage===true&&acl.bucketMetadata===true&&
   acl.bucketLock===true&&acl.registryRead===true&&acl.registryInsert===true&&acl.registryLock===true;

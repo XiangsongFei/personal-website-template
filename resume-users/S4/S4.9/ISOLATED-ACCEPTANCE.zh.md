@@ -96,3 +96,5 @@ r02 后的候选将 Stock Storage 配置为 S4.9 专用内部角色 `ecv_s49_sto
 `closed-grant-bootstrap-r13` 使用 PostgreSQL 17.12 和 Stock Storage 1.98.0，对实际候选 SQL 做了闭态回滚验证。用 Stock 查询形状核对私有 bucket 元数据、`FOR SHARE`、现有版本查询、`FOR UPDATE`、空归档语句与新版本 `INSERT … RETURNING`。普通调用者无法读取 bucket 设置。错误路径、错误追踪 ID、覆盖请求和已过期的 Worker 会话均无法登记对象。回滚后无原生对象、受保护 HTTP 或持久版本。独立退场核对内部角色的切换权、schema ACL、表 ACL 和策略执行权均已撤销。r02 的 PNG 状态仍为 `UNKNOWN`。[闭态回归回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r13/receipt.json)
 
 最小真实补验使用下一次单独批准的新本机隔离环境。继续采用原预算及收尾合同，首先验证一个合法 PNG 的 create-only POST、原生版本回读、哈希、Seal、持久回执及 Chrome 刷新，再按剩余额度验证权限和其他文件能力。闭态回归只覆盖 SQL 角色和语句，正式原键仍须由实际 GoTrue、Users Worker 和 Storage HTTP 生成。
+
+`closed-grant-bootstrap-r15` 额外核对了 PostgreSQL 原生登记日志。实际候选 RLS 在回滚夹具中发出 Storage 内部角色、请求追踪 ID、对象版本和事务号。独立查询确认该事务为 `aborted`，对象表为空，并核验新增策略执行权已撤销。正式观察器等待同一请求的调用者与内部执行角色日志匹配，再用一次独立只读查询核对已提交事务、对象版本、归属和 `xmin`。回归覆盖日志异步到达和错误角色、重复登记、对象未提交等拒绝情形。受保护 HTTP 和实际对象创建仍为 0。[原生登记回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r15/receipt.json)

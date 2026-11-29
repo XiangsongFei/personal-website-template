@@ -4,69 +4,87 @@ import {ASSET_BUCKET} from '../business/asset-protocol.mjs';
 import {deny,uuid} from '../business/protocol.mjs';
 import {matchingLogEntries} from './local-jsonlog.node.mjs';
 
-const marker='S49_NATIVE_SCOPE ';
+const callerMarker='S49_NATIVE_SCOPE ';
+const registryMarker='S49_NATIVE_REGISTRY ';
+export const nativeStorageRegistryRole='ecv_s49_storage_service';
+
 const fail=()=>deny('NATIVE_STORAGE_UNPROVEN',503);
 const xid=value=>typeof value==='string'&&/^[1-9][0-9]{0,19}$/.test(value);
 const xid32=full=>(BigInt(full)%4_294_967_296n).toString();
 const operations=new Set(['create','verify','read']);
 const registryRead=`
-SELECT obj.version AS version, obj.owner_id AS "ownerUid", obj.xmin::text AS xmin,
-       txn.full AS "committedXid"
+SELECT obj.version AS version, obj.owner_id AS "ownerUid", obj.xmin::text AS xmin
 FROM storage.objects obj
-JOIN unnest($3::text[]) AS txn(full) ON obj.xmin::text=(txn.full::numeric % 4294967296)::text
 WHERE current_database()='ecv_s49_r02' AND inet_server_addr() IS NULL
   AND session_user='ecv_s49_witness_login' AND current_user=session_user
   AND current_setting('transaction_read_only')='on'
-  AND obj.bucket_id=$1 AND obj.name=$2 AND obj.archived_at IS NULL AND NOT obj.is_delete_marker
-  AND pg_catalog.pg_xact_status(txn.full::xid8)='committed'
+  AND obj.bucket_id=$1 AND obj.name=$2 AND obj.version=$3 AND obj.archived_at IS NULL AND NOT obj.is_delete_marker
+  AND obj.xmin::text=($4::numeric % 4294967296)::text
+  AND pg_catalog.pg_xact_status($4::text::xid8)='committed'
 LIMIT 2`;
 
-function policyRecords(entries,context){
-  const seen=[];
-  for(const entry of entries){
-    const row=JSON.parse(entry.message.slice(marker.length));
-    if(row.trace!==context.requestId)continue;
-    if(entry.error_severity!=='LOG'||entry.user!=='supabase_storage_admin'||entry.dbname!=='ecv_s49_r02'||
-      row.sessionUser!==entry.user||row.effectiveRole!=='authenticated'||
-      row.action!==context.operation||row.key!==context.objectKey||row.bucket!==ASSET_BUCKET||
-      !uuid(row.uid)||!uuid(row.sid)||(seen.length&&(row.uid!==seen[0].uid||row.sid!==seen[0].sid)))fail();
-    const create=context.operation==='create';
-    if(create ? row.version!==null||!xid(row.xid) : row.version!==context.nativeVersion||!uuid(row.version)||row.xid!==null)fail();
-    seen.push(row);
-  }
-  return seen;
+function nativeMarker(message){
+  if(typeof message!=='string')return;
+  if(message.startsWith(callerMarker))return callerMarker;
+  if(message.startsWith(registryMarker))return registryMarker;
 }
 
-// readOnlyQuery uses a separate Unix-socket login and a read-only transaction.
-// A policy probe alone can never attest a create. The committed registry xmin
-// has to match one of the native SQL decisions made for this exact HTTP trace.
+function nativeRecords(entries,context){
+  const callers=[];
+  let registry;
+  for(const entry of entries){
+    const kind=nativeMarker(entry.message);
+    const row=JSON.parse(entry.message.slice(kind.length));
+    if(row.trace!==context.requestId)continue;
+    if(entry.error_severity!=='LOG'||entry.user!=='supabase_storage_admin'||entry.dbname!=='ecv_s49_r02'||
+      row.sessionUser!==entry.user||row.key!==context.objectKey||row.bucket!==ASSET_BUCKET||!uuid(row.uid))fail();
+
+    const create=context.operation==='create';
+    if(kind===registryMarker){
+      if(!create||registry||row.effectiveRole!==nativeStorageRegistryRole||!uuid(row.version)||!xid(row.xid))fail();
+      registry=row;
+      continue;
+    }
+
+    if(row.effectiveRole!=='authenticated'||row.action!==context.operation||!uuid(row.sid)||
+      (callers.length&&(row.uid!==callers[0].uid||row.sid!==callers[0].sid)))fail();
+    if(create ? row.version!==null||!xid(row.xid) : row.version!==context.nativeVersion||row.xid!==null)fail();
+    callers.push(row);
+  }
+  if(callers.length>4)fail();
+  return {callers,registry};
+}
+
+// The first caller probe can reach disk before the final probe and registry
+// decision. Wait for the matching pair before spending a SQL observation.
 export function createPostgresNativeWitness({logPath,readOnlyQuery}){
   if(!isAbsolute(logPath)||typeof readOnlyQuery!=='function')fail();
   return async function readDatabaseWitness(context){
     const {requestId,operation,objectKey,nativeVersion,leaseId,signal}=context;
     if(!uuid(requestId)||!uuid(leaseId)||!operations.has(operation)||typeof objectKey!=='string'||objectKey.length>128)fail();
-    if(operation==='create' ? nativeVersion!==undefined : !uuid(nativeVersion))fail();
-    let records=[];
-    for(let i=0;i<20&&!records.length;i++){
+    const create=operation==='create';
+    if(create ? nativeVersion!==undefined : !uuid(nativeVersion))fail();
+    let caller,registry;
+    for(let i=0;i<20&&!caller;i++){
       signal?.throwIfAborted();
-      const logs=await matchingLogEntries(logPath,requestId,entry=>typeof entry.message==='string'&&entry.message.startsWith(marker));
-      records=policyRecords(logs,context);
-      if(!records.length)await wait(25,undefined,{signal});
+      const logs=await matchingLogEntries(logPath,requestId,entry=>Boolean(nativeMarker(entry.message)));
+      const records=nativeRecords(logs,context);
+      registry=records.registry;
+      caller=create?records.callers.find(row=>row.xid===registry?.xid):records.callers[0];
+      if(!caller)await wait(25,undefined,{signal});
     }
-    if(!records.length)fail();
-    const first=records[0];
+    if(!caller)fail();
     const result={
-      requestId,operation,objectKey,leaseId,bucket:ASSET_BUCKET,uid:first.uid,sid:first.sid,
-      sessionUser:first.sessionUser,effectiveRole:first.effectiveRole,role:'authenticated',allowed:true,
+      requestId,operation,objectKey,leaseId,bucket:ASSET_BUCKET,uid:caller.uid,sid:caller.sid,
+      sessionUser:caller.sessionUser,effectiveRole:caller.effectiveRole,role:'authenticated',allowed:true,
     };
-    if(operation!=='create')return {...result,nativeVersion:first.version,noCache:true};
+    if(!create)return {...result,nativeVersion:caller.version,noCache:true};
+    if(registry.uid!==caller.uid)fail();
 
-    const transactions=[...new Set(records.map(row=>row.xid))];
-    if(transactions.length>4)fail(); // pinned upstream uses an initial and a final policy probe
-    const registry=await readOnlyQuery(registryRead,[ASSET_BUCKET,objectKey,transactions],signal);
-    if(!Array.isArray(registry)||registry.length!==1)fail();
-    const row=registry[0];
-    if(!uuid(row.version)||row.ownerUid!==first.uid||!transactions.includes(row.committedXid)||xid32(row.committedXid)!==row.xmin)fail();
-    return {...result,nativeVersion:row.version,committedXid:row.committedXid,committed:true};
+    const rows=await readOnlyQuery(registryRead,[ASSET_BUCKET,objectKey,registry.version,registry.xid],signal);
+    if(!Array.isArray(rows)||rows.length!==1)fail();
+    const [row]=rows;
+    if(row.version!==registry.version||row.ownerUid!==caller.uid||xid32(registry.xid)!==row.xmin)fail();
+    return {...result,nativeVersion:row.version,registryRole:registry.effectiveRole,committedXid:registry.xid,committed:true};
   };
 }

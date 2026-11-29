@@ -116,6 +116,27 @@ REVOKE ALL ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text)
   FROM PUBLIC,anon,authenticated,authenticator,service_role;
 GRANT EXECUTE ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text) TO ecv_s49_storage_service;
 
+-- A registry role decision is separate from the caller's rolled-back probes.
+-- The witness only accepts this record if both roles share the same XID and
+-- an independent read finds the version in that committed transaction.
+CREATE FUNCTION s49_storage_gate.attest_registry_insert(bucket text, object_key text, registry_owner text, native_version text)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $fn$
+BEGIN
+  IF current_user<>'ecv_s49_storage_service'
+     OR NOT s49_storage_gate.allow_registry_create(bucket,object_key,registry_owner)
+  THEN RETURN false; END IF;
+
+  RAISE LOG 'S49_NATIVE_REGISTRY %', json_build_object(
+    'trace',current_setting('request.headers')::jsonb->>'sb-request-id',
+    'key',object_key,'bucket',bucket,'version',native_version,'uid',registry_owner,
+    'sessionUser',session_user,'effectiveRole',current_user,'xid',pg_current_xact_id()::text);
+  RETURN true;
+END;
+$fn$;
+REVOKE ALL ON FUNCTION s49_storage_gate.attest_registry_insert(text,text,text,text)
+  FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT EXECUTE ON FUNCTION s49_storage_gate.attest_registry_insert(text,text,text,text) TO ecv_s49_storage_service;
+
 CREATE FUNCTION s49_storage_gate.allow_bucket_settings(bucket text, public_bucket boolean)
 RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
   SELECT coalesce(
@@ -153,7 +174,7 @@ CREATE POLICY s49_registry_lock ON storage.objects FOR UPDATE TO ecv_s49_storage
 CREATE POLICY s49_registry_insert ON storage.objects FOR INSERT TO ecv_s49_storage_service
   WITH CHECK (archived_at IS NULL AND is_versioned AND NOT is_delete_marker
     AND owner::text=owner_id AND version~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    AND s49_storage_gate.allow_registry_create(bucket_id,name,owner_id));
+    AND s49_storage_gate.attest_registry_insert(bucket_id,name,owner_id,version));
 
 -- Start from a closed object ACL in this empty, single-bucket candidate.
 -- Upstream may have populated privileges for its installation role defaults.

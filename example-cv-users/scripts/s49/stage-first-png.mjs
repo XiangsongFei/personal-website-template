@@ -89,10 +89,13 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     const index=qualification.owners.findIndex(owner=>['siteId','uid','sid','grantId'].every(key=>owner[key]===actor[key]));
     return [ownerHeaders,bobHeaders][index];
   });
-  const nativePlans=[],ownerRpc=[];
-  cleanupTasks.push(()=>saveEvidence('nativeOwnerRpc',ownerRpc));
+  const nativePlans=[],ownerRpc=[],nativeWitness=[];
+  cleanupTasks.push(()=>{
+    saveEvidence('nativeOwnerRpc',ownerRpc);
+    saveEvidence('nativeWitness',nativeWitness);
+  });
   bindPrivateFiles({stack,budget,usersWorker,auth:usernameSecrets,qualification,workerToken,observeWrite:writeJournal.observeWrite,
-    observeOwnerRpc:entry=>ownerRpc.push(entry),
+    observeOwnerRpc:entry=>ownerRpc.push(entry),observeNativeWitness:entry=>nativeWitness.push(entry),
     async beforeNativeCreate(data){
       const {actor,asset,lease}=data;
       nativePlans.push({request:asset.requestId,asset:asset.id,site:actor.siteId,owner:actor.uid,ownerSession:actor.sid,

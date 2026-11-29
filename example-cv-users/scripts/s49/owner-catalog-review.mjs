@@ -172,6 +172,7 @@ export function reviewOwnerCatalog(sql,{delegated=false}={}){
     originalWrites:{referenceHistoryMatched:true,uploadWithoutNativeObjectUnconfirmed:true},
     ...(delegated?{delegatedPolicy:{boundCreateAllowed:true,ownerCreateDenied:true,wrongTraceDenied:true,overwriteDenied:true,
       wrongPathDenied:true,pendingReadDenied:true,missingRegistryDenied:true,expiredWorkerDenied:true,fixturesRolledBack:true,
-      stockBucketAndRegistry:true,stockInvalidWritesDenied:true}}:{}),
+      stockBucketAndRegistry:true,stockInvalidWritesDenied:true},
+      registryFixture:{trace,version:nativeVersion,key:site+'/'+asset+'/'+version+'.png',uid:worker}}:{}),
   };
 }

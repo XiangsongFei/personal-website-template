@@ -75,7 +75,7 @@ test('only the exact witnessed create and verified lease can seal the original o
   const role={bucket:'users-site-assets-private',role:'authenticated',allowed:true,sessionUser:'supabase_storage_admin',
     effectiveRole:'authenticated',uid:randomUUID(),sid:randomUUID(),objectKey:[ids.siteId,ids.id,ids.objectVersion+'.png'].join('/'),
     nativeVersion:randomUUID()};
-  const create={...role,operation:'create',requestId:randomUUID(),leaseId:randomUUID(),committed:true,committedXid:'480'};
+  const create={...role,operation:'create',requestId:randomUUID(),leaseId:randomUUID(),committed:true,committedXid:'480',registryRole:'ecv_s49_storage_service'};
   const verify={...role,operation:'verify',requestId:randomUUID(),leaseId:randomUUID(),noCache:true};
   const calls=[];
   const verifier=createVerifierControl({execute(sql,args){

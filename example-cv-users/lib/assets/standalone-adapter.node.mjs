@@ -8,7 +8,7 @@ import {createVerifierControl} from './verifier-control.node.mjs';
 
 export function createStandaloneAssetAdapter({
   socketPath, storageOrigin, publishableKey, storageLog, postgresLog, tenant,
-  admitPostgrestRequest, sendStorageRequest, readOnlyQuery, executeVerifier, worker, beforeNativeCreate, observeWrite, observeOwnerRpc,
+  admitPostgrestRequest, sendStorageRequest, readOnlyQuery, executeVerifier, worker, beforeNativeCreate, observeWrite, observeOwnerRpc, observeNativeWitness,
 }){
   if(!worker||!uuid(worker.uid)||!uuid(worker.sid)||typeof worker.withCredential!=='function')
     deny('NATIVE_STORAGE_UNPROVEN',503);
@@ -20,7 +20,12 @@ export function createStandaloneAssetAdapter({
   const transport=createNativeAssetStorage({
     deployment:'standalone-loopback',storageOrigin,publishableKey,
     nativeRoles:{create:nativeRole,verify:nativeRole,read:nativeRole},
-    fetcher:sendStorageRequest,observe,proof:verifier.proof,
+    fetcher:sendStorageRequest,proof:verifier.proof,
+    async observe(context){
+      const proof=await observe(context);
+      observeNativeWitness?.(proof);
+      return proof;
+    },
     async lease({actor,asset,operation,traceId,sourceProof,signal}){
       if(operation==='read')return owner.claimRead(actor,asset,traceId,signal);
       const lease=operation==='create'?await owner.claimUpload(actor,asset,traceId,signal):

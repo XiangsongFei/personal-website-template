@@ -38,7 +38,7 @@ const matchedClosedPolicy=closedPolicy?.result==='STORAGE_POLICY_CLOSED_PASS'&&
   closedPolicy.listenerClosed&&closedPolicy.databaseStopped&&closedPolicy.storageExited&&closedPolicy.temporaryRootRemoved&&
   sql.filter(file=>/^supabase\/candidates\/s49\/0[1-6]-/.test(file.path)).every(file=>
     closedPolicy.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const closedServicesPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r13/receipt.json');
+const closedServicesPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r15/receipt.json');
 const closedServices=existsSync(closedServicesPath)?JSON.parse(readFileSync(closedServicesPath,'utf8')):undefined;
 const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&
   closedServices.auth?.version==='v2.198.0'&&closedServices.postgrest?.version==='16.6'&&
@@ -53,7 +53,7 @@ const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLO
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r13/receipt.json');
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r15/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
 const delegatedChecks=['boundCreateAllowed','ownerCreateDenied','wrongTraceDenied','overwriteDenied',
   'wrongPathDenied','pendingReadDenied','missingRegistryDenied','expiredWorkerDenied','fixturesRolledBack',
@@ -71,6 +71,8 @@ const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&
   bootstrap.ownerCatalog?.originalWrites?.referenceHistoryMatched===true&&
   bootstrap.ownerCatalog?.originalWrites?.uploadWithoutNativeObjectUnconfirmed===true&&
   delegatedChecks.every(check=>bootstrap.ownerCatalog?.delegatedPolicy?.[check]===true)&&
+  bootstrap.registryWitness?.effectiveRole===bootstrap.storagePolicyCatalog?.storageServiceAcl?.role&&
+  bootstrap.registryWitness?.transactionStatus==='aborted'&&
   bootstrap.bucketFixture?.private===true&&bootstrap.bucketFixture?.versioning==='ENABLED'&&
   bootstrap.bucketFixture?.objects===0&&bootstrap.revoked?.closed===true&&bootstrap.revoked?.activeConnections===0&&
   bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.revoked?.storageServiceAccess===false&&bootstrap.cleanupPassed===true&&

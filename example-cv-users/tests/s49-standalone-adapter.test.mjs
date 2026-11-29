@@ -94,8 +94,13 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
     const row={trace,action:current.operation,key:objectKey(),bucket,version:isCreate?null:committed.version,
       uid:current.actor.uid,sid:current.actor.sid,sessionUser:'supabase_storage_admin',effectiveRole:'authenticated',
       xid:isCreate?committed.committedXid:null};
-    await appendFile(postgresLog,JSON.stringify({error_severity:'LOG',user:'supabase_storage_admin',dbname:'ecv_s49_r02',
-      message:'S49_NATIVE_SCOPE '+JSON.stringify(row)})+'\n');
+    const log=message=>appendFile(postgresLog,JSON.stringify({
+      error_severity:'LOG',user:'supabase_storage_admin',dbname:'ecv_s49_r02',message,
+    })+'\n');
+    await log('S49_NATIVE_SCOPE '+JSON.stringify(row));
+    if(isCreate)await log('S49_NATIVE_REGISTRY '+JSON.stringify({
+      ...row,version:committed.version,effectiveRole:'ecv_s49_storage_service',
+    }));
     const status=isCreate?201:200;
     await appendFile(storageLog,JSON.stringify({type:'request',tenantId:'s49-wire',sbReqId:trace,reqId:randomUUID(),
       req:{method:req.method,url:req.url},res:{statusCode:status},role:'authenticated',owner:current.actor.uid,
@@ -136,7 +141,7 @@ test('assembled standalone adapter completes a synthetic PNG lifecycle and recon
     },
     readOnlyQuery(sql,args){
       assert.match(sql,/pg_xact_status/);
-      assert.deepEqual(args,[bucket,objectKey(),[committed.committedXid]]);
+      assert.deepEqual(args,[bucket,objectKey(),committed.version,committed.committedXid]);
       return [committed];
     },
     executeVerifier(sql,args){
