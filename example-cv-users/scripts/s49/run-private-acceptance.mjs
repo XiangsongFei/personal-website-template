@@ -35,6 +35,7 @@ const projectImageCost={totalProtectedHttp:37,operationEntrances:4,storageCreate
   storageOwnerReadsAndVerifierReads:3,independentSqlObservations:2};
 const finalJoint=/^r(?:09|10)$/.test(s49RunNumber);
 const joint=s49RunNumber==='r08'||finalJoint;
+const bridgeSqlFile='s49/'+textCandidatePath.split('/').at(-1);
 
 const runRoot='.runtime/s4-9';
 const runOutput=join(runRoot,s49Project);
@@ -126,8 +127,10 @@ if(joint||s49RunNumber==='r07'){
 for(let index=4;index<Number(s49RunNumber.slice(1));index++){
   const earlier=join(runRoot,'s49-private-assets-acceptance-r0'+index,'receipt.json');
   const previous=existsSync(earlier)?JSON.parse(readFileSync(earlier,'utf8')):null;
-  if(!previous?.cleanupPassed||previous.revoked?.closed!==true||
-    (index>=8&&!previous.privateTextRestored?.restored&&!previous.privateTextNeverInstalled))failures.push('EARLIER_RUN_NOT_CLOSED');
+  const neverInstalled=previous?.privateTextNeverInstalled===true&&Array.isArray(previous.applicationSql)&&
+    !previous.applicationSql.some(row=>row.file===bridgeSqlFile);
+  if(previous?.cleanupPassed!==true||previous.revoked?.closed!==true||
+    (index>=8&&previous.privateTextRestored?.restored!==true&&!neverInstalled))failures.push('EARLIER_RUN_NOT_CLOSED');
 }
 if(!offline.nativeStorageServiceAclReady)failures.push('STORAGE_SERVICE_ACL_UNBOUND');
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
@@ -403,7 +406,7 @@ if(command==='--check'||failures.length){
     verifyBeforeDatabaseStop({evidence,readOnly}){
       if(control)evidence.revoked=control.observeRevoked();
       if(finalJoint&&evidence.revoked?.closed&&!evidence.privateTextRestored?.restored){
-        assert.ok(!evidence.applicationSql.some(row=>row.file==='s49/'+textCandidatePath.split('/').at(-1)));
+        assert.ok(!evidence.applicationSql.some(row=>row.file===bridgeSqlFile));
         budget.take('independentSqlObservations');
         assert.equal(readOnly(`SELECT to_regnamespace('s49_text_bridge') IS NULL
           AND NOT EXISTS(SELECT FROM unnest(ARRAY[${jointRpcs.map(name=>"'"+name+"'").join(',')}]) signature
