@@ -212,6 +212,7 @@ try {
     assert.equal(ownerAssets.references.avatar,undefined);
     assert.equal(fixture.assetFixture.hits.slice(before).filter(hit=>hit.method==='POST').length,3);
     safariLifecycle='PASS';
+    await native.navigate('/dashboard/files');
   }
   const writes=()=>fixture.assetFixture.hits.filter(hit=>hit.method==='POST').length;
   fixture.assetFixture.controls.lost=true;

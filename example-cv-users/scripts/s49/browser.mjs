@@ -106,7 +106,7 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
     const screenshot=name=>evidence?native.shot(join(evidence,kind+'-'+name+'.png')):undefined;
     async function login({email,password}){
       await native.navigate('/login');
-      await ready('return !!document.querySelector(".account-form button[type=submit]")');
+      await ready('return /^EXAMPLE_CV · (账户|Account)$/.test(document.title)&&!!document.querySelector(".account-form button[type=submit]")');
       await exec(`
         for (const [name,value] of [['email',arguments[0]],['password',arguments[1]]]) {
           const input=document.querySelector('[name='+name+']');
