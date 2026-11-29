@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
+import {mkdtemp,readFile,realpath,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
 import {replayPublication} from '../scripts/s411/acceptance-replay.mjs';
 import {limits,reserves,publicationBudget,preflightPublicationBudget} from '../scripts/s411/budget.mjs';
+import {openPublicationIngress,publicationHosts} from '../scripts/s411/public-ingress.mjs';
+import {openPublicationReceiver} from '../scripts/s411/outbox-receiver.mjs';
+import {bindPublicationRpc} from '../scripts/s411/native-rpc.mjs';
+import {preparePublication} from '../lib/publication/transaction.ts';
 import {publicationFixture} from './fixtures/publication-rpc.mjs';
 import {TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
 import {request} from './helpers.mjs';
 
 const scopeHeader='X-Workspace-Draft-Scope';
-const originFor=actor=>'https://'+actor.name+'.sites.example.test/';
+const hostnameFor=actor=>actor.name+'.sites.example.test';
 const ownerPath=TEST_ORIGIN+'/api/sites/publication';
 const historyPath=TEST_ORIGIN+'/api/sites/history/';
 
@@ -31,6 +38,14 @@ test('offline acceptance replay drives the built Worker through publication, ano
   let closed=false;
   const remaining=new Set();
   t.after(async()=>{if(!closed)await miniflare.dispose();});
+  const root=await mkdtemp(join(tmpdir(),'ecv-s411-offline-'));
+  t.after(()=>rm(root,{recursive:true}));
+  const publicRequests=[];
+  const ingress=await openPublicationIngress({root,dispatch:(...args)=>miniflare.dispatchFetch(...args),
+    take:()=>meter.charge(current,{http:1,publicRead:1}),
+    record:entry=>publicRequests.push(entry)});
+  let ingressClosed=false;
+  t.after(async()=>{if(!ingressClosed)await ingress.close();});
   function dispatch(current,url,{headers={},...init}={},extra={}){
     return inPhase(current,()=>{
       meter.charge(current,{http:1,...extra});
@@ -61,7 +76,7 @@ test('offline acceptance replay drives the built Worker through publication, ano
       lookup?{lookup:1}:{ownerMutation:1});
     },
     publicSite(actor,headers={}){
-      return dispatch('publicHistory',originFor(actor),{headers},{publicRead:1});
+      return inPhase('publicHistory',()=>ingress.read(hostnameFor(actor),{headers}));
     },
     history(actor,view){
       return dispatch('publicHistory',historyPath+view,{headers:{Cookie:actor.cookie,[scopeHeader]:actor.scope}});
@@ -106,13 +121,24 @@ test('offline acceptance replay drives the built Worker through publication, ano
         remaining.delete(actor);
       });
     },
-    async close(){await miniflare.dispose();closed=true;},
+    async close(){
+      await inPhase('cleanup',async()=>{
+        const wrongHost=await ingress.read(publicationHosts[0],{headers:{Host:publicationHosts[1]}});
+        assert.equal(wrongHost.status,421);
+        assert.deepEqual(publicRequests.at(-1),{status:421,forwarded:false});
+      });
+      await ingress.close();
+      ingressClosed=true;
+      await miniflare.dispose();
+      closed=true;
+    },
   });
   assert.equal(remaining.size,0);
   assert.equal(receipt.checks.length,19);
   const evidence=meter.evidence();
   assert.ok(evidence.counts.http>evidence.counts.ownerMutation+evidence.counts.publicRead);
   assert.equal(evidence.counts.lookup,4);
+  assert.equal(evidence.counts.publicRead,publicRequests.length);
   assert.ok(evidence.counts.ownerMutation>0);
   assert.ok(evidence.counts.nativeMutation>0);
   t.diagnostic(JSON.stringify({kind:'offline-replay',productionWrites:0,checks:receipt.checks,...evidence}));
@@ -132,6 +158,99 @@ test('budget preflight checks every nested counter and keeps recovery headroom i
   meter.charge('reconcile',{http:1,lookup:1});
   meter.charge('cleanup',{sql:1});
   assert.equal(meter.evidence().counts.lookup,limits.lookup-reserves.lookup+1);
+});
+
+test('native budgets count combined qualifications and individual Outbox actions before dispatch',()=>{
+  const meter=publicationBudget();
+  meter.charge('startup',{publicationGrant:4,historyGrant:4});
+  assert.throws(()=>meter.charge('security',{publicationGrant:1}),/S411_REQUEST_QUALIFICATION/);
+  assert.throws(()=>meter.charge('outbox',{outboxClaim:limits.outboxClaim+1}),/S411_REQUEST_OUTBOXCLAIM/);
+  assert.throws(()=>meter.charge('outbox',{outbox:1}),/USE_SPECIFIC/);
+  meter.charge('outbox',{outboxClaim:2,outboxStart:1,outboxUnknown:1,loopback:1});
+  const {counts}=meter.evidence();
+  assert.equal(counts.outbox,4);
+  assert.equal(counts.loopback,1);
+  assert.equal(counts.qualification,8);
+});
+
+test('local mTLS Outbox receiver durably records acknowledgement and reply loss without redelivery',async()=>{
+  const root=await mkdtemp(join(await realpath(tmpdir()),'ecv-s411-outbox-'));
+  const meter=publicationBudget();
+  let receiver;
+  try{
+    receiver=await openPublicationReceiver({root,journal:root,take:()=>meter.charge('outbox',{http:1,loopback:1})});
+    const event={event_id:crypto.randomUUID(),site_id:crypto.randomUUID(),publication_revision:1,event_type:'published'};
+    const removed={...event,event_id:crypto.randomUUID(),publication_revision:2,event_type:'unpublished'};
+    receiver.admit(event);
+    receiver.admit(removed,{loseReply:true});
+    const reply=await receiver.send(event.event_id);
+    assert.equal(reply.accepted,true);
+    await assert.rejects(receiver.send(removed.event_id));
+    assert.throws(()=>receiver.send(removed.event_id),/NOT_UNIQUELY_ADMITTED/);
+    const verified=JSON.parse(await readFile(join(root,'outbox-'+event.event_id+'.json')));
+    const lost=JSON.parse(await readFile(join(root,'outbox-'+removed.event_id+'.json')));
+    for(const [receipt,input] of [[verified,event],[lost,removed]]){
+      assert.equal(receipt.mutualTLS,true);
+      assert.deepEqual(Object.fromEntries(Object.keys(input).map(key=>[key,receipt[key]])),input);
+    }
+    assert.equal(verified.bodySHA256,reply.bodySHA256);
+    assert.equal(verified.replyInterrupted,false);
+    assert.equal(lost.replyInterrupted,true);
+    assert.equal(meter.evidence().counts.loopback,2);
+  }finally{
+    try{await receiver?.close();}
+    finally{await rm(root,{recursive:true});}
+  }
+});
+
+test('publication RPC binding freezes further writes until the same session and key have an independently observed receipt',async()=>{
+  const site=crypto.randomUUID(),actor={uid:crypto.randomUUID(),sid:crypto.randomUUID()};
+  const operation={action:'withdraw',requestId:crypto.randomUUID(),publicationRevision:2};
+  const attempt=await preparePublication({siteId:site,...actor},operation);
+  const receipt={site_id:site,requestId:operation.requestId,digest:attempt.digest,
+    pointer:{revision:3,snapshotId:null},changed:true};
+  const records=[],native=[];
+  let independentlyObserved=false;
+  const binding=bindPublicationRpc({
+    actorForToken:token=>token==='old'?actor:token==='new'?{...actor,sid:site}:null,
+    privateRpc(args,token){
+      native.push([args.view_key,token]);
+      return {status:200,value:{state:'confirmed',receipt}};
+    },
+    anonymousRpc(args){
+      assert.deepEqual(args,{hostname:'alice.sites.example.test'});
+      return {status:404,value:{code:'PT404'}};
+    },
+    independentReceipt(evidence,row){
+      assert.equal(evidence.digest,attempt.digest);
+      assert.deepEqual(row,receipt);
+      return independentlyObserved;
+    },
+    record:entry=>records.push(entry),
+  });
+  const call=(view,token='old',command=operation)=>binding.owner(new Request(
+    'https://users.publication.example.invalid/rpc/s411_owner_publication',
+    {method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify({target:site,view_key:view,command})},
+  ));
+  binding.loseNextReply(site);
+  assert.equal((await call('submit')).status,503);
+  assert.equal(binding.pending().length,1);
+  assert.equal((await call('submit')).status,503);
+  assert.equal((await call('receipt','new')).status,403);
+  assert.equal((await call('receipt','old',{...operation,requestId:site})).status,403);
+  assert.deepEqual(native,[['submit','old']]);
+  assert.equal((await call('receipt')).status,503);
+  assert.equal(binding.pending().length,1);
+  independentlyObserved=true;
+  assert.equal((await call('receipt')).status,200);
+  assert.equal(binding.pending().length,0);
+  assert.ok(records.some(record=>record.state==='reconciled'));
+  assert.equal(binding.submission(attempt.digest).receipt.requestId,operation.requestId);
+  const publicRequest=headers=>new Request('https://users.public-projection.example.invalid/rpc/s411_public_snapshot',{
+    method:'POST',headers,body:JSON.stringify({hostname:'alice.sites.example.test'}),
+  });
+  await assert.rejects(binding.publicSnapshot(publicRequest({Cookie:'private=fixture'})));
+  assert.equal((await binding.publicSnapshot(publicRequest({}))).status,404);
 });
 
 test('public Worker binding rejects unknown, malformed, conditional and noncanonical access without forwarding private headers',async t=>{

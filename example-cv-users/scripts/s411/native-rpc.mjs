@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import {uuid} from '../../lib/business/protocol.mjs';
+import {parsePublicationReceipt} from '../../lib/publication/owner-contract.ts';
+import {preparePublication} from '../../lib/publication/transaction.ts';
+
+const ownerURL='https://users.publication.example.invalid/rpc/s411_owner_publication';
+const publicURL='https://users.public-projection.example.invalid/rpc/s411_public_snapshot';
+
+// The private and anonymous hops have separate credentials and exposed
+// schemas. The native transport only receives the one declared RPC per hop.
+export function bindPublicationRpc({privateRpc,anonymousRpc,actorForToken,record,independentReceipt}){
+  let expectedLoss;
+  const history=new Map(),pending=new Map();
+
+  async function owner(request){
+    assert.equal(request.url,ownerURL);
+    assert.equal(request.method,'POST');
+    assert.equal(request.headers.has('cookie'),false);
+    const token=/^Bearer (\S+)$/.exec(request.headers.get('authorization')??'')?.[1];
+    assert.ok(token);
+    const actor=actorForToken(token);
+    assert.ok(actor&&uuid(actor.uid)&&uuid(actor.sid));
+    const args=await request.json();
+    assert.ok(uuid(args.target)&&Object.hasOwn(args,'command'));
+    assert.deepEqual(Object.keys(args).sort(),['command','target','view_key']);
+    const {target,view_key:view,command}=args;
+    assert.ok(['status','submit','receipt'].includes(view));
+    const attempt=view==='status'?null:await preparePublication({siteId:target,uid:actor.uid,sid:actor.sid},command);
+    if(view==='status')assert.equal(command,null);
+    const key=attempt?.digest;
+    if(view==='submit'&&pending.size)return Response.json({code:'PT503'},{status:503});
+    if(view==='receipt'&&pending.size&&!pending.has(key))return Response.json({code:'42501'},{status:403});
+
+    const evidence={view,site:target,...(attempt?{requestId:attempt.command.requestId,digest:attempt.digest,
+      revision:attempt.command.publicationRevision,action:attempt.command.action}:{})};
+    function unknown(){
+      if(view==='submit')pending.set(key,evidence);
+      record({...evidence,state:'unknown'});
+    }
+    let result;
+    try{result=await privateRpc(args,token);}
+    catch(error){unknown();throw error;}
+    const {status,value}=result;
+    if(status>=500&&value?.code!=='PT503')unknown();
+    else record({...evidence,status,code:value?.code,reusedSocket:result.reusedSocket});
+    if(view==='submit'&&status===200){
+      try{parsePublicationReceipt(value,attempt,false);}
+      catch{
+        unknown();
+        return Response.json({code:'UNVERIFIED_RECEIPT'},{status:503});
+      }
+      history.set(key,{...evidence,receipt:value.receipt,command,scope:attempt.scope});
+      if(expectedLoss===target){
+        expectedLoss=undefined;
+        unknown();
+        return Response.json({code:'LOCAL_RESPONSE_LOST'},{status:503});
+      }
+    }
+    if(view==='receipt'&&pending.has(key)&&status===200&&value.state==='confirmed'){
+      let confirmed=false;
+      try{
+        parsePublicationReceipt(value,attempt,true);
+        confirmed=await independentReceipt(evidence,value.receipt)===true;
+      }catch{/* The operation remains frozen when independent evidence is unavailable. */}
+      if(!confirmed){
+        record({...evidence,state:'receipt-not-independently-confirmed'});
+        return Response.json({code:'UNVERIFIED_RECEIPT'},{status:503});
+      }
+      record({...evidence,state:'reconciled'});
+      pending.delete(key);
+    }
+    return Response.json(value,{status});
+  }
+
+  async function publicSnapshot(request){
+    assert.equal(request.url,publicURL);
+    assert.equal(request.method,'POST');
+    for(const header of ['cookie','authorization','if-none-match','if-modified-since'])
+      assert.equal(request.headers.has(header),false);
+    const args=await request.json();
+    assert.deepEqual(Object.keys(args),['hostname']);
+    assert.match(args.hostname,/^[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$/);
+    const {status,value}=await anonymousRpc(args);
+    record({view:'public',hostname:args.hostname,status,code:value?.code});
+    return Response.json(value,{status});
+  }
+
+  return {owner,publicSnapshot,
+    pending:()=>structuredClone([...pending.values()]),
+    submission:digest=>structuredClone(history.get(digest)),
+    loseNextReply(site){
+      assert.ok(uuid(site)&&!expectedLoss&&!pending.size);
+      expectedLoss=site;
+    }};
+}
