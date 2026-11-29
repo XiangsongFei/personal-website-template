@@ -16,6 +16,20 @@ const reserve={totalProtectedHttp:s49Budget.closeAndOriginalKeyReserve,originalK
   independentSqlObservations:process.env.S49_ACCEPTANCE_RUN==='r08'?8:6};
 const phases=['setup','business','reconcile','close'];
 
+export function planS49JointHttp({browser,loginProtected,limit=s49Budget.totalProtectedHttp,
+  reserve=s49Budget.closeAndOriginalKeyReserve}){
+  for(const value of [browser,loginProtected,limit,reserve])assert.ok(Number.isSafeInteger(value)&&value>=0);
+  assert.ok(loginProtected<=browser);
+  // The formal cold start includes both Owner credentials, the Worker
+  // credential, their qualification RPCs, scope reads, and the closed probe.
+  const startup=27;
+  const security=53;
+  const remaining=browser-loginProtected+security;
+  const projected=startup+remaining;
+  return {browser,loginProtected,startup,security,remaining,projected,
+    spareBusinessHttp:limit-reserve-projected};
+}
+
 export function createS49Budget({now=Date.now}={}){
   const used=Object.fromEntries(Object.keys(limits).map(key=>[key,0]));
   const routes={};

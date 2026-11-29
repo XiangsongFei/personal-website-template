@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {s49BindingManifest} from './binding-manifest.mjs';
 import {readSafariAvatar,verifyPdfReplacement,verifySafariAccountSwitch,verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
-import {createS49Budget,s49Budget} from './budget.mjs';
+import {createS49Budget,planS49JointHttp} from './budget.mjs';
 import {s49Project,s49RunNumber} from './grant-bootstrap.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from './native-services.mjs';
@@ -82,11 +82,12 @@ if(joint){
     // Catalog uses one SQL RPC. Content uses one admission RPC, one
     // version-qualified Storage GET and one post-read qualification RPC.
     const browser=workerHttp+auth+textRpc+assets.catalog+assets.content*3+assets.upload*5+assets.reference*2;
-    jointPlan={browser,additionalSetup:20,security:53,contingency:4};
-    const total=Object.values(jointPlan).reduce((sum,count)=>sum+count,0);
     if(!Number.isSafeInteger(browser)||!Number.isSafeInteger(loginProtected)||loginProtected<4||
-      batchedCollections!==6||assets.upload!==2||assets.reference!==3||
-      total>s49Budget.totalProtectedHttp-s49Budget.closeAndOriginalKeyReserve)failures.push('JOINT_HTTP_PLAN');
+      batchedCollections!==6||assets.upload!==2||assets.reference!==3)failures.push('JOINT_HTTP_PLAN');
+    else{
+      jointPlan=planS49JointHttp({browser,loginProtected});
+      if(jointPlan.spareBusinessHttp<0)failures.push('JOINT_HTTP_PLAN');
+    }
   }
   const matrixPath=join(runRoot,'closed-private-text-matrix-r08-bound','receipt.json');
   const matrix=existsSync(matrixPath)?JSON.parse(readFileSync(matrixPath,'utf8')):null;
@@ -214,8 +215,7 @@ if(command==='--check'||failures.length){
         if(joint){
           activeCase='jointProjects';
           // The bound browser totals include the counted synthetic Alice login.
-          assert.ok(budget.canFitBusiness({totalProtectedHttp:
-            jointPlan.browser-jointRehearsal.loginProtected+jointPlan.security+jointPlan.contingency,
+          assert.ok(budget.canFitBusiness({totalProtectedHttp:jointPlan.remaining,
             operationEntrances:12,storageCreates:2,workerPermits:2,storageOwnerReadsAndVerifierReads:22,
             independentSqlObservations:11}),'S49_JOINT_RUN_BUDGET_UNAVAILABLE');
           stage.writeJournal.beginCase();

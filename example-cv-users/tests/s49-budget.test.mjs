@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createS49Budget} from '../scripts/s49/budget.mjs';
+import {createS49Budget,planS49JointHttp} from '../scripts/s49/budget.mjs';
 
 test('tracks each protected transport and releases only read and close reserve after the window',()=>{
   let ms=1_800_000_000_000;
@@ -46,4 +46,13 @@ test('retains qualification and close headroom before admitting an optional file
   assert.equal(budget.canFitBusiness({operationEntrances:2},tail),false);
   ms+=20*60_000;
   assert.equal(budget.canFitBusiness(tail),false);
+});
+
+test('r08 cold start and measured browser chain fit while retaining the full close reserve',()=>{
+  const input={browser:283,loginProtected:6,limit:420,reserve:60};
+  assert.deepEqual(planS49JointHttp(input),{
+    browser:283,loginProtected:6,startup:27,security:53,remaining:330,projected:357,spareBusinessHttp:3,
+  });
+  assert.equal(planS49JointHttp({...input,browser:286}).spareBusinessHttp,0);
+  assert.equal(planS49JointHttp({...input,browser:287}).spareBusinessHttp,-1);
 });
