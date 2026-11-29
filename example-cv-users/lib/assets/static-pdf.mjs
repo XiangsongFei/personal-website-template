@@ -10,8 +10,8 @@ const active = new Set([
 // Deliberately restricted static résumé PDFs. No viewer is embedded.
 // Require a conventional xref table and exclude compressed object indexes
 // before loading, so structural validation does not inflate object streams.
-export async function validateStaticPdf(bytes, decode, reject) {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 128 || bytes.length > pdfLimit) reject();
+export async function validateStaticPdf(bytes, decode, reject, maximum = pdfLimit) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 128 || bytes.length > maximum) reject();
   const text=decode(bytes);
   if (!/^%PDF-1\.[0-7][\r\n]/.test(text)) reject();
   const end = /startxref\s+(\d{1,8})\s+%%EOF[ \t\r\n]*$/.exec(text);

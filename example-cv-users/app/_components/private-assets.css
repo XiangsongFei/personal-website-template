@@ -12,3 +12,96 @@
 .public-portrait:has(.private-asset-image) { overflow: hidden; }
 .public-portrait > .private-asset-image { width: 100%; height: 100%; object-fit: cover; }
 .public-entry-copy > .private-asset-image { width: min(100%,420px); height: auto; display: block; margin-block: 8px; }
+
+/* Browser-local media workspace and the media controls reused in the editor. */
+.media-workspace {
+  --media-border: var(--dashboard-line, #e3e8e4);
+  --media-muted: #59665e;
+  --media-accent: #315841;
+  gap: 28px;
+}
+.media-page-heading, .media-section, .media-file-copy { min-width: 0; }
+.media-page-heading h1, .media-section h2, .media-slot h3, .media-page-heading p, .media-section p, .media-session p { margin: 0; }
+.media-page-heading > p { margin-block: 8px 15px; color: var(--media-muted, #59665e); }
+.media-session { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+.media-session p, .media-local-note, .media-feedback { color: var(--media-muted, #59665e); font-size: .82rem; line-height: 1.55; }
+.media-workspace .media-feedback { margin-block: -16px 0; color: var(--media-accent); }
+.media-session-options { position: relative; font-size: .82rem; }
+.media-session-options summary { cursor: pointer; color: var(--media-accent, #315841); }
+.media-session-options > div {
+  position: absolute; inset-inline-end: 0; top: calc(100% + 8px); z-index: 1;
+  display: grid; gap: 6px; width: max-content; padding: 8px;
+  border: 1px solid var(--media-border, #e3e8e4); border-radius: 8px; background: #fff;
+}
+.media-section { display: grid; gap: 14px; padding-block-start: 21px; border-block-start: 1px solid var(--media-border, #e3e8e4); }
+.media-section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; }
+.media-section h2 { font-size: 1.04rem; font-weight: 650; }
+.media-section-heading p, .media-empty { color: var(--media-muted, #59665e); font-size: .86rem; line-height: 1.55; }
+.media-section-heading p { margin-block-start: 4px; }
+.media-empty { padding-block: 12px; }
+.media-resumes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 18px; }
+.media-slot { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; padding-block: 9px; }
+.media-resumes .media-slot {
+  background: #f7f9f7; border-radius: 8px; padding: 16px;
+  display: grid; grid-template-rows: minmax(58px, auto) auto; align-content: start;
+}
+.media-slot-portrait { padding: 12px; border-radius: 8px; background: #f7f9f7; }
+.media-workspace > .media-slot-portrait { padding: 16px 20px; }
+.media-projects { display: grid; gap: 0; }
+.media-projects .media-slot + .media-slot { border-block-start: 1px solid var(--media-border, #e3e8e4); }
+.media-slot-identity, .media-directory-file { display: flex; align-items: center; min-width: 0; gap: 12px; }
+.media-file-copy { display: grid; gap: 3px; overflow-wrap: anywhere; font-size: .88rem; }
+.media-slot h3 { font-size: .92rem; font-weight: 650; }
+.media-file-copy strong { font-weight: 570; }
+.media-file-copy small { color: var(--media-muted, #59665e); font-size: .77rem; line-height: 1.45; }
+.media-thumbnail {
+  display: inline-grid; place-items: center; width: 42px; height: 42px;
+  flex: 0 0 auto; overflow: hidden; border-radius: 7px; background: #e9f0eb; color: #315841;
+}
+.media-thumbnail > svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.media-thumbnail > .private-asset-image { display: block; width: 100%; height: 100%; object-fit: cover; }
+.media-thumbnail.media-portrait { width: 58px; height: 58px; border-radius: 50%; font-size: .86rem; font-weight: 650; }
+.media-portrait > span { overflow-wrap: anywhere; max-width: 80%; text-align: center; }
+.media-slot-actions, .media-directory-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.media-workspace .media-slot-actions { gap: 8px; }
+.media-directory-actions { justify-content: flex-end; }
+.media-button, .media-library-picker select, .media-filter select {
+  box-sizing: border-box; min-height: 36px; max-width: 100%; padding: 6px 10px;
+  font: inherit; font-size: .81rem; line-height: 1.35; color: #315841;
+  background: #fff; border: 1px solid #d3dfd6; border-radius: 6px;
+}
+.media-button { cursor: pointer; }
+.media-file-input[type=file] { display: none; }
+.media-button-primary { font-weight: 650; color: #fff; background: #315841; border-color: #315841; }
+.media-button-subtle { background: transparent; border-color: transparent; color: #4c5951; }
+.media-button:not(:disabled):hover, .media-session-options summary:hover { text-decoration: underline; }
+.media-button:focus-visible, .media-library-picker select:focus-visible, .media-filter select:focus-visible, .media-session-options summary:focus-visible {
+  outline: 2px solid #315841; outline-offset: 2px;
+}
+.media-button:disabled, .media-library-picker select:disabled { opacity: .5; cursor: not-allowed; }
+.media-library-picker { min-width: 0; max-width: min(100%, 250px); }
+.media-library-picker select, .media-filter select { width: 100%; }
+.media-visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.media-workspace .media-file-list { gap: 0; margin: 0; }
+.media-workspace .media-file-list li {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 112px;
+  gap: 8px 16px; align-items: center; padding-block: 9px;
+}
+.media-workspace .media-file-list .media-thumbnail .private-asset-image { width: 100%; height: 100%; }
+.media-use { min-width: 0; color: var(--media-muted, #59665e); font-size: .82rem; overflow-wrap: anywhere; }
+.media-inspection { grid-column: 1 / -1; }
+.media-workspace .media-file-list .media-inspection .private-asset-image { width: min(360px, 100%); height: auto; display: block; }
+.media-workspace .media-section > .media-local-note { margin-block: -8px 0; }
+.editor-fields ~ .media-session, .editor-panel .media-session { margin-block: 6px; }
+
+@media (max-width: 620px) {
+  .media-workspace { gap: 22px; }
+  .media-workspace > .media-slot-portrait { padding: 12px; }
+  .media-slot { align-items: flex-start; }
+  .media-workspace .media-file-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .media-directory-file { grid-column: 1 / -1; }
+  .media-session-options > div { inset-inline-start: 0; inset-inline-end: auto; }
+}

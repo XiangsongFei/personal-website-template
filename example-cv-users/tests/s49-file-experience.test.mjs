@@ -1,25 +1,62 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {PDFDocument} from 'pdf-lib';
-import {checkExperienceFile} from '../lib/assets/local-file-validation.ts';
+import {localFileLimit,localFileMime,localImageLimit,localPdfLimit,localStorageLimit,validLocalDimensions} from '../lib/assets/local-file-contract.ts';
+import {inspectLocalImage} from '../lib/assets/local-image-structure.ts';
+import {validateStaticPdf} from '../lib/assets/static-pdf.mjs';
+import {assetLimit,assetMime,maxFiles} from '../lib/assets/contract.ts';
 import {fixturePdf,fixturePng} from './fixtures/private-assets.mjs';
+import {fixtureWebp,sizedPdfParts} from './fixtures/s49-local-media.mjs';
 
-test('local file checks keep the existing bounded PNG and static PDF contract',async()=>{
-  const signal=new AbortController().signal;
-  const png=bytes=>new File([bytes],'portrait.png',{type:'image/png'});
-  assert.equal(await checkExperienceFile('avatar',png(fixturePng),signal),true);
-  assert.equal(await checkExperienceFile('image',png(fixturePng.subarray(0,-1)),signal),false);
-  const damaged=Buffer.from(fixturePng);
-  damaged[31]^=1;
-  assert.equal(await checkExperienceFile('avatar',png(damaged),signal),false);
-  assert.equal(await checkExperienceFile('avatar',png(Buffer.alloc(65_537)),signal),false);
-  assert.equal(await checkExperienceFile('avatar',png(fixturePng),AbortSignal.abort()),false);
+test('the local file contract expands only the browser workspace',()=>{
+  assert.equal(localFileLimit('avatar'),10*1024*1024);
+  assert.equal(localFileLimit('image'),localImageLimit);
+  assert.equal(localFileLimit('pdf-zh'),20*1024*1024);
+  assert.equal(localStorageLimit,100*1024*1024);
+  assert.equal(maxFiles,64);
+  assert.equal(assetLimit('image'),64*1024);
+  assert.equal(assetLimit('pdf-zh'),5*1024*1024);
+  assert.equal(assetMime('image'),'image/png');
+  for(const [name,type] of [['phone.JPG','image/jpeg'],['photo.jpeg','image/jpeg'],['art.PNG','image/png'],['card.webp','image/webp']]){
+    assert.equal(localFileMime('avatar',{name,type}),type);
+    assert.equal(localFileMime('image',{name,type:''}),type);
+    assert.equal(localFileMime('pdf-en',{name,type}),undefined);
+  }
+  for(const [name,type] of [['card.webp','image/png'],['image.heic','image/heic'],['image.avif','image/avif'],['icon.svg','image/svg+xml'],['icon','image/png']])
+    assert.equal(localFileMime('avatar',{name,type}),undefined);
+  assert.equal(validLocalDimensions(6000,4000),true);
+  assert.equal(validLocalDimensions(6001,4000),false);
+  assert.equal(validLocalDimensions(8193,2),false);
+});
 
-  const pdf=bytes=>new File([bytes],'résumé.pdf',{type:'application/pdf'});
-  assert.equal(await checkExperienceFile('pdf-zh',pdf(await fixturePdf()),signal),true);
-  await assert.rejects(checkExperienceFile('pdf-en',pdf(await fixturePdf(true)),signal),/Invalid local PDF/);
+test('image structure rejects wrong formats, truncation, damage, and animation before decode',()=>{
+  const png=inspectLocalImage(fixturePng,'image/png');
+  assert.deepEqual([png.width,png.height],[96,96]);
+  assert.ok(png.png.strides.length>0);
+  assert.equal(inspectLocalImage(fixturePng.subarray(0,-1),'image/png'),undefined);
+  const damaged=Buffer.from(fixturePng);damaged[31]^=1;
+  assert.equal(inspectLocalImage(damaged,'image/png'),undefined);
+  assert.equal(inspectLocalImage(fixturePng,'image/jpeg'),undefined);
+  assert.deepEqual(inspectLocalImage(fixtureWebp,'image/webp'),{width:72,height:48});
+  assert.equal(inspectLocalImage(fixtureWebp.subarray(0,-1),'image/webp'),undefined);
+  const animated=Buffer.from(fixtureWebp);
+  animated.write('ANIM',12);
+  assert.equal(inspectLocalImage(animated,'image/webp'),undefined);
+});
+
+test('a local PDF at 20 MiB keeps static restrictions while the server default stays at 5 MiB',async()=>{
+  const decode=bytes=>Buffer.from(bytes).toString('latin1');
+  const invalid=()=>{throw Error('Invalid static PDF');};
+  const bytes=await fixturePdf();
+  await validateStaticPdf(bytes,decode,invalid);
+  await assert.rejects(validateStaticPdf(await fixturePdf(true),decode,invalid,localPdfLimit),/Invalid static PDF/);
   const long=await PDFDocument.create();
   for(let i=0;i<21;i++)long.addPage();
-  await assert.rejects(checkExperienceFile('pdf-zh',pdf(await long.save({useObjectStreams:false})),signal),/Invalid local PDF/);
-  await assert.rejects(checkExperienceFile('pdf-en',pdf(Buffer.alloc(5*1024*1024+1)),signal),/Invalid local PDF/);
+  await assert.rejects(validateStaticPdf(await long.save({useObjectStreams:false}),decode,invalid,localPdfLimit),/Invalid static PDF/);
+  const {before,contentLength,after}=sizedPdfParts(localPdfLimit);
+  const large=Buffer.concat([Buffer.from(before),Buffer.alloc(contentLength,32),Buffer.from(after)]);
+  assert.equal(large.length,localPdfLimit);
+  await validateStaticPdf(large,decode,invalid,localPdfLimit);
+  await assert.rejects(validateStaticPdf(large,decode,invalid),/Invalid static PDF/);
+  await assert.rejects(validateStaticPdf(Buffer.concat([large,Buffer.from(' ')]),decode,invalid,localPdfLimit),/Invalid static PDF/);
 });

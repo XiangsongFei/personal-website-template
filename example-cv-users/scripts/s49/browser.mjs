@@ -24,6 +24,8 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
       native={
         navigate:target=>page.goto(origin+target), reload:()=>page.reload(), execute:(script,args)=>page.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
         shot:path=>page.screenshot({path,animations:'disabled'}),
+        fullShot:path=>page.screenshot({path,fullPage:true,animations:'disabled'}),
+        viewport:size=>page.setViewportSize(size),
         info:browser.version(),
         cookies:()=>context.cookies(origin),
         setCookies:cookies=>context.addCookies(cookies),
@@ -38,8 +40,8 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
             close:()=>other.close(),
           };
         },
-        async privateDownload(section,assetId,label='私有下载'){
-          const identity=page.locator('section.private-assets-slot').filter({has:page.getByRole('heading',{name:section,exact:true})});
+        async privateDownload(section,assetId,label='私有下载',sectionSelector='section.private-assets-slot'){
+          const identity=page.locator(sectionSelector).filter({has:page.getByRole('heading',{name:section,exact:true})});
           const [download,response]=await Promise.all([page.waitForEvent('download',{timeout:10000}),
             assetId?page.waitForResponse(r=>r.url()===origin+'/api/files/'+assetId+'/content'&&r.request().method()==='GET'):null,
             identity.getByRole('button',{name:label,exact:true}).click()]);

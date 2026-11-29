@@ -243,11 +243,11 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               </fieldset>
             </FieldFeedbackContext.Provider>}
             {['profile','projects','site-text'].includes(module)&&<>
-              {fileExperience&&<FileExperienceControls scope={scope} active={assets?.mode==='experience'}/>}
+              {fileExperience&&!privateAssets&&<FileExperienceControls scope={scope}/>}
               {assets&&<AssetNotice workspace={assets}/>}
             </>}
-            {assets&&module==='profile'&&<AssetSlot workspace={assets} slot="avatar"/>}
-            {assets&&module==='site-text'&&<div className="private-assets-grid">
+            {assets&&module==='profile'&&<AssetSlot workspace={assets} slot="avatar" initials={draft.profile.shared.avatarInitials}/>}
+            {assets&&module==='site-text'&&<div className={assets.mode==='experience'?'media-resumes':'private-assets-grid'}>
               <AssetSlot workspace={assets} slot="pdf-zh"/><AssetSlot workspace={assets} slot="pdf-en"/>
             </div>}
             {module === 'profile' ? <ProfileFields profile={draft.profile}

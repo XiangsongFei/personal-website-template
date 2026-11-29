@@ -1,7 +1,7 @@
 'use client';
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
-import {clearFileExperience, readFileExperience} from '../../lib/assets/local-experience';
+import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
@@ -84,7 +84,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; children: ReactNode;
 }) {
   useLayoutEffect(() => {
-    if (unavailable || !readFileExperience(scope))clearFileExperience();
+    retainFileExperience(unavailable?undefined:scope);
     if (!unavailable) {
       if (currentScope !== scope) { forgetTextScope(currentScope); clearWorkspaceDraft(); }
       currentScope = scope;
