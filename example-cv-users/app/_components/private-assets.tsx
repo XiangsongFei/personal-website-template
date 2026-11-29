@@ -10,7 +10,7 @@ import {watchAccountSession} from '../../lib/account/session-change';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {assignExperienceFile,clearFileExperience,experienceBlob,experienceProjectIds,experienceUrl,
   readFileExperience,releaseExperienceUrl,selectExperienceFile,startFileExperience,subscribeFileExperience,type ExperienceAsset} from '../../lib/assets/local-experience';
-import {useWorkspaceSnapshot} from './workspace-draft';
+import {reloadInvalidWorkspace,useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import './private-assets.css';
 
@@ -141,11 +141,14 @@ export function useAssetWorkspace(scope:string|undefined,real:boolean,experience
   if(!experience||!scope||!local)return;
   return {
     mode:'experience' as const, scope:undefined, lifetime:local.lifetime, notice:local.notice,pending:undefined,
-    catalog:{files:Array.from(local.files.values(),entry=>entry.asset),references:local.references,projectIds,
+    checkingSlot:local.checkingSlot,
+    catalog:{files:Array.from(local.files.values(),entry=>entry.asset),projectIds,
+      references:Object.fromEntries(Object.entries(local.references)
+        .filter(([slot])=>!slot.startsWith('project:')||projectIds.includes(slot.slice(8)))),
       capabilities:{png:true,pdf:true}},
     assign:(slot:string,id:string|null)=>assignExperienceFile(scope,slot,id,projectIds),
     async upload(kind:AssetKind,file:File,slot?:string){
-      const id=await selectExperienceFile(scope,kind,file);
+      const id=await selectExperienceFile(scope,kind,file,slot);
       if(id&&slot)assignExperienceFile(scope,slot,id,projectIds);
     },
     check:undefined,
@@ -162,13 +165,42 @@ export function experienceLifetime(workspace?:AssetProjection){
 
 export function FileExperienceControls({scope,active}:{scope:string|undefined;active:boolean}){
   const {t}=useAssetCopy();
+  const verification=useRef<AbortController|undefined>(undefined);
+  const [checking,setChecking]=useState(false);
+  useEffect(()=>{
+    const abort=()=>verification.current?.abort();
+    const stop=watchAccountSession(abort,true);
+    return ()=>{stop();abort();};
+  },[scope]);
+  async function start(){
+    if(!scope||verification.current)return;
+    const request=new AbortController();
+    verification.current=request;
+    setChecking(true);
+    try{
+      const response=await fetch('/dashboard/files',{method:'HEAD',cache:'no-store',redirect:'manual',
+        signal:AbortSignal.any([request.signal,AbortSignal.timeout(12000)])});
+      if(request.signal.aborted)return;
+      if(response.ok&&response.headers.get(workspaceScopeHeader)===scope)startFileExperience(scope);
+      else reloadInvalidWorkspace();
+    }catch{
+      if(!request.signal.aborted)reloadInvalidWorkspace();
+    }finally{
+      if(verification.current===request){
+        verification.current=undefined;
+        setChecking(false);
+      }
+    }
+  }
   if(!scope)return null;
   return <div className="private-assets-notice">
     {active?<><p>{t('本地体验模式，文件不会上传至服务器，刷新后体验数据可能清除。',
       'Local experience mode. Files stay in this browser and may be cleared on refresh.')}</p>
       <button className="dashboard-action" type="button" onClick={()=>{clearFileExperience();startFileExperience(scope);}}>{t('清除体验文件','Clear local files')}</button>
       <button className="dashboard-action" type="button" onClick={clearFileExperience}>{t('退出体验','Exit experience')}</button>
-    </>:<button className="dashboard-action" type="button" onClick={()=>startFileExperience(scope)}>{t('进入本地文件体验','Start local file experience')}</button>}
+    </>:<button className="dashboard-action" type="button" disabled={checking} onClick={()=>void start()}>
+      {checking?t('正在核对工作区…','Checking workspace…'):t('进入本地文件体验','Start local file experience')}
+    </button>}
   </div>;
 }
 
@@ -336,6 +368,7 @@ export function AssetSlot({workspace,slot}:{workspace:AssetWorkspace;slot:string
   if(kind==='image'&&!workspace.catalog?.projectIds.includes(slot.slice(8)))return <p>{t('保存项目后可关联图片。','Save the project before attaching an image.')}</p>;
   const file=referencedAsset(workspace,slot);
   const local=workspace.mode==='experience';
+  const changing=!!workspace.pending||local&&workspace.checkingSlot===slot;
   const lifetime=experienceLifetime(workspace);
   const options=workspace.catalog?.files.filter(asset=>(asset.state==='ready'||asset.state==='local')&&asset.kind===kind)??[];
   return <section className="private-assets-slot" aria-label={labels[kind]}>
@@ -344,13 +377,13 @@ export function AssetSlot({workspace,slot}:{workspace:AssetWorkspace;slot:string
     {file&&!isPdf(kind)&&<PrivateAssetImage key={file.id} scope={workspace.scope} lifetime={lifetime} asset={file} alt={file.name}/>}
     {file&&isPdf(kind)&&(workspace.scope||local)&&<PrivatePdfDownload scope={workspace.scope} lifetime={lifetime} asset={file} label={local?t('下载本地文件','Download local file'):t('私有下载','Private download')}/>}
     <label>{local?t('选择体验文件','Choose a local file'):t('选择已验证文件','Choose a verified file')}
-      <select value={file?.id??''} disabled={!workspace.catalog||!!workspace.pending||(!options.length&&!file)}
+      <select value={file?.id??''} disabled={!workspace.catalog||changing||(!options.length&&!file)}
         onChange={event=>void workspace.assign(slot,event.target.value||null)}>
         <option value="">{t('无引用','No reference')}</option>
         {options.map(asset=><option key={asset.id} value={asset.id}>{asset.name}</option>)}
       </select>
     </label>
-    {file&&<button type="button" className="dashboard-action" disabled={!!workspace.pending}
+    {file&&<button type="button" className="dashboard-action" disabled={changing}
       onClick={()=>void workspace.assign(slot,null)}>{t('移除引用','Remove reference')}</button>}
     <UploadFile workspace={workspace} kind={kind} slot={slot}/>
   </section>;

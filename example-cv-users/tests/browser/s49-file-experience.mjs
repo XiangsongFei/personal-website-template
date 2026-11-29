@@ -64,7 +64,19 @@ try{
   await ready(count,0);
   await attach('选择 头像',fixturePng,'原头像.png','image/png');
   await ready(visible,'原头像.png',96);
+  await exec(`const original=File.prototype.arrayBuffer;
+    let finish;
+    const barrier=new Promise(resolve=>{finish=resolve;});
+    Object.defineProperty(File.prototype,'arrayBuffer',{configurable:true,value:async function(){
+      if(this.name==='体验头像.png')await barrier;
+      return original.call(this);
+    }});
+    window.s49FinishFileCheck=()=>{finish();delete File.prototype.arrayBuffer;};`);
   await attach('选择 头像',fixtureReplacementPng,'体验头像.png','image/png');
+  await ready(`const slot=document.querySelector('[aria-label=头像]');
+    return slot.querySelector('select').disabled&&[...slot.querySelectorAll('button')]
+      .some(button=>button.disabled&&button.textContent==='移除引用');`);
+  await exec('window.s49FinishFileCheck()');
   await ready(visible,'体验头像.png',48);
   const portraitId=await exec('return document.querySelector("[aria-label=头像] select").value');
   await button('移除引用');
@@ -116,7 +128,8 @@ try{
   await ready('return [...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===48)');
   await screenshot('local-portrait-full-preview');
   await click('dialog[open] .site-preview-close');
-  await ready('return !document.querySelector("dialog[open]")');
+  await ready(`return !document.querySelector('dialog[open]')&&
+    !!history.state?.exampleCvEditorMount&&!document.documentElement.hasAttribute('data-workspace-verifying');`);
   await click('.dashboard-nav-item[href="#projects"]');
   const add='.editor-records > button.record-add';
   await ready('return !!document.querySelector(arguments[0])&&!document.querySelector(arguments[0]).disabled',add);
@@ -149,6 +162,15 @@ try{
 
   await click('dialog[open] .site-preview-close');
   await ready('return !document.querySelector("dialog[open]")');
+  await click('[data-entry-id="'+project1+'"] .record-actions button.record-delete');
+  await button('确认删除');
+  await ready('return !document.querySelector(arguments[0])',projectSelector);
+  await nav('/dashboard/files');
+  await ready(count,8);
+  await ready(`return [...document.querySelectorAll('.private-assets-list li')]
+    .some(row=>row.textContent.includes('替换后地图.png')&&row.textContent.includes('未被当前草稿引用'));`);
+  await nav('/account');
+  await ready(`return location.pathname==='/account'&&!!document.querySelector('.dashboard-nav-item[href="/dashboard/files"]');`);
   await nav('/dashboard/files');
   await ready(count,8);
   const blobUrl=await exec('return document.querySelector("[aria-label=头像] img").src');
@@ -167,16 +189,26 @@ try{
   await ready(count,0);
   await attach('选择 头像',fixturePng,'换号后应清除.png','image/png');
   await ready(count,1);
-  await exec(`const channel=new BroadcastChannel('ecv-workspace-session');
+  await exec(`window.s49BeforeSessionChange=true;
+    const channel=new BroadcastChannel('ecv-workspace-session');
     channel.postMessage({type:'changed',source:'browser-session-test'});channel.close();`);
-  await ready('return !document.querySelector("input[type=file]")');
+  await ready('return !window.s49BeforeSessionChange&&!!document.querySelector(".private-assets-workspace")&&!document.querySelector("input[type=file]")');
   assert.equal(await exec('return Object.keys(sessionStorage).some(k=>k.startsWith("ecv-private-file-operation:"))'),false);
 
   await start();
   await attach('选择 头像',fixturePng,'登出后应清除.png','image/png');
   await ready(count,1);
-  await exec(`void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
-    .then(r=>{if(r.ok)location.assign('/login');});`);
+  if(process.argv[2]==='chrome'){
+    const tab=await native.openTab('/account');
+    try{
+      await tab.click('button:has-text("退出登录")');
+      await tab.waitFor('.account-form');
+      await ready('return location.pathname==="/login"&&!document.querySelector(".private-assets-workspace")');
+    }finally{await tab.close();}
+  }else{
+    await exec(`void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
+      .then(r=>{if(r.ok)location.assign('/login');});`);
+  }
   await ready('return location.pathname==="/login"');
   await loginAs('b');
   await nav('/dashboard/files');
@@ -194,6 +226,9 @@ try{
 }catch(error){
   if(evidence)writeFileSync(join(evidence,process.argv[2]+'-failure.json'),JSON.stringify({
     message:error.message,requests:network.map(({path,method})=>({path,method})),
+    location:await browser?.exec(`return {path:location.pathname,hash:location.hash,
+      heading:document.querySelector('.editor-heading h1')?.textContent,
+      verifying:document.documentElement.hasAttribute('data-workspace-verifying')};`).catch(()=>undefined),
   },null,2)+'\n',{mode:0o600});
   throw error;
 }finally{

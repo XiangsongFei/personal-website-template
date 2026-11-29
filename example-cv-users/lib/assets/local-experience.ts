@@ -10,6 +10,7 @@ type Experience = {
   files:ReadonlyMap<string,Entry>;
   references:Readonly<Record<string,string>>;
   notice?:Notice;
+  checkingSlot?:string;
 };
 
 const storageLimit=16*1024*1024;
@@ -60,7 +61,7 @@ export function releaseExperienceUrl(url:string){
   if(urls.delete(url))URL.revokeObjectURL(url);
 }
 
-export async function selectExperienceFile(scope:string,kind:AssetKind,file:File){
+export async function selectExperienceFile(scope:string,kind:AssetKind,file:File,slot?:string){
   const start=readFileExperience(scope);
   if(!start||start.notice==='checking')return;
   const name=filename(file.name);
@@ -73,7 +74,7 @@ export async function selectExperienceFile(scope:string,kind:AssetKind,file:File
     publish({...start,notice:'full'});
     return;
   }
-  publish({...start,notice:'checking'});
+  publish({...start,notice:'checking',checkingSlot:slot});
   let valid=false;
   try{
     const {checkExperienceFile}=await import('./local-file-validation.ts');
@@ -81,18 +82,18 @@ export async function selectExperienceFile(scope:string,kind:AssetKind,file:File
   }catch{/* Invalid files are reported in the experience only. */}
   const latest=readFileExperience(scope);
   if(!latest||latest.lifetime!==start.lifetime||start.lifetime.signal.aborted)return;
-  if(!valid){publish({...latest,notice:'invalid'});return;}
+  if(!valid){publish({...latest,notice:'invalid',checkingSlot:undefined});return;}
   const asset:ExperienceAsset={id:crypto.randomUUID(),name,kind,size:file.size,state:'local'};
   const files=new Map(latest.files);
   files.set(asset.id,{asset,blob:file.slice(0,file.size,assetMime(kind))});
-  publish({...latest,files,notice:'selected'});
+  publish({...latest,files,notice:'selected',checkingSlot:undefined});
   return asset.id;
 }
 
 export function assignExperienceFile(scope:string,slot:string,id:string|null,projectIds:readonly string[]){
   const state=readFileExperience(scope);
   const kind=slotKind(slot);
-  if(!state||!kind||kind==='image'&&!projectIds.includes(slot.slice(8))||
+  if(!state||!kind||state.checkingSlot===slot||kind==='image'&&!projectIds.includes(slot.slice(8))||
     (id!==null&&(!assetId(id)||state.files.get(id)?.asset.kind!==kind)))return;
   const references={...state.references};
   if(id===null)delete references[slot];

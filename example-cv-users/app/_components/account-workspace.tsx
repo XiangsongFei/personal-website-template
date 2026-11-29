@@ -5,10 +5,12 @@ import {ChangePasswordForm} from './change-password-form';
 import {DashboardIcon, DashboardShell} from './dashboard';
 import {useUiLocale} from './ui-locale';
 
-export function AccountWorkspace({section, email}: {section: 'account' | 'password'; email: string}) {
+export function AccountWorkspace({section, email, fileNavigation}: {
+  section: 'account' | 'password'; email: string; fileNavigation?: boolean;
+}) {
   const {t, locale} = useUiLocale();
   const password = section === 'password';
-  return <DashboardShell section={section}>
+  return <DashboardShell section={section} fileNavigation={fileNavigation}>
     <div className={`account-workspace account-workspace-${section}`}>
       <div className="account-layout">
         <section className="account-overview" aria-labelledby="account-title">
