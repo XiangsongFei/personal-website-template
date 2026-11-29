@@ -84,6 +84,7 @@ test('history date presets are inclusive UTC calendar days across midnight and m
 test('linked activity revisions stay in the event section and historical comparisons name their actual sources',async()=>{
   const {activityRevisionId,historicalOrder}=await import('../lib/history/reading.ts');
   const {exampleActivities,exampleDetails,exampleActivityBefore}=await import('../lib/history/examples.ts');
+  const {sampleMedia}=await import('../lib/history/sample-media.ts');
   const event={id:'projects:2',action:'save',at:'2026-11-28T10:15:00Z',section:'projects',revision:2,versionId:'projects:2'};
   assert.equal(activityRevisionId(event,false),'projects:2');
   for(const versionId of ['files:2','projects:9','../versions',undefined])
@@ -102,5 +103,16 @@ test('linked activity revisions stay in the event section and historical compari
     assert.equal(predecessor.version.number+1,target.version.number);
     assert.equal(predecessor.version.section,target.version.section);
     assert.ok(compareHistory(predecessor.content,target.content).length);
+    if(item.slot){
+      const changes=compareHistory(predecessor.content,target.content);
+      assert.deepEqual(changes.map(change=>[change.kind,change.field]),[['file',item.slot]]);
+      const file=target.content.files.find(entry=>entry.slot===item.slot);
+      assert.ok(sampleMedia(file)?.updated);
+      assert.equal(sampleMedia({...file,name:'unrelated.pdf'}),undefined);
+      assert.equal(sampleMedia({...file,slot:'avatar:other'}),undefined);
+    }
   }
+  const important=exampleDetails.filter(detail=>detail.version.kind==='named');
+  assert.ok(important.every(detail=>detail.content.groups.some(group=>group.key==='experience')&&
+    detail.content.files.some(file=>file.slot==='pdf-en')));
 });
