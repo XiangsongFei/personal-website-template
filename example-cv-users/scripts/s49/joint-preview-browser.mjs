@@ -4,7 +4,8 @@ import {fixturePng} from '../../tests/fixtures/private-assets.mjs';
 
 const rows='.editor-records > .record-list > li';
 const addProject='.editor-records > button.record-add';
-const picture='r08 城市地图.png';
+const run=process.env.S49_ACCEPTANCE_RUN??'r08';
+const picture=run+' 城市地图.png';
 const firstTitle={zh:'可访问性地图',en:'Accessibility Map'};
 const renamedTitle={zh:'无障碍城市地图',en:'Accessible City Map'};
 const otherTitle={zh:'另一项目',en:'Other Project'};
@@ -13,7 +14,7 @@ const saved='return document.querySelector("dialog[open] [role=status]")?.textCo
 const imageLoaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96)';
 
 export async function setupJointPortrait(browser){
-  const name='r08 验收头像.png';
+  const name=run+' 验收头像.png';
   await browser.click('.dashboard-nav-item[href="#profile"]');
   await browser.attach('上传 头像',fixturePng,name,'image/png');
   await browser.selectFile(name);
@@ -79,7 +80,7 @@ export async function editProjectsWithImage(browser,observe){
     rows,other+','+entry);
   const after=await observe({revision:2,projects:[other.slice(6),project],titles:[otherTitle,renamedTitle],image:true});
   assert.deepEqual(after,before);
-  await browser.screenshot('r08-project-text-image-after-refresh');
+  await browser.screenshot(run+'-project-text-image-after-refresh');
   return {entry,other,image:after};
 }
 
@@ -108,24 +109,24 @@ async function show(browser,{entry,other},language,{expectAvatar=true}={}){
 export async function verifyJointPreviewChrome(browser,projects){
   await browser.click('.dashboard-header .dashboard-preview-button');
   await show(browser,projects,'zh');
-  await browser.screenshot('r08-current-preview');
+  await browser.screenshot(run+'-current-preview');
   await option(browser,'dialog[open] select','saved');
   await browser.ready(saved);
   await show(browser,projects,'zh');
   await option(browser,'dialog[open] select[aria-label="内容语言"]','en');
   await show(browser,projects,'en');
-  await browser.screenshot('r08-saved-preview-en');
+  await browser.screenshot(run+'-saved-preview-en');
   const other=await browser.native.openTab('/dashboard/files');
   try{
     await other.click(avatarSlot+' button');
     await browser.ready('return document.body.textContent.includes("草稿或文件引用版本发生变化，请重新读取")');
     assert.equal(await browser.exec('return document.querySelectorAll("dialog[open] img.private-asset-image").length'),0);
-    await browser.screenshot('r08-saved-reference-changed');
+    await browser.screenshot(run+'-saved-reference-changed');
     await other.waitFor(avatarSlot+' select');
     await browser.click('.site-preview-retry');
     await browser.ready(saved);
     await show(browser,projects,'en',{expectAvatar:false});
-    await browser.screenshot('r08-saved-preview-after-removal');
+    await browser.screenshot(run+'-saved-preview-after-removal');
   }finally{
     await other.close();
   }
@@ -137,5 +138,5 @@ export async function verifyJointPreviewSafari(safari,projects){
   await option(safari,'dialog[open] select','saved');
   await safari.ready(saved);
   await show(safari,projects,'zh');
-  await safari.screenshot('r08-saved-preview-zh');
+  await safari.screenshot(run+'-saved-preview-zh');
 }

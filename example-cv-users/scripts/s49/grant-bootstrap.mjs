@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 
 export const s49RunNumber=process.env.S49_ACCEPTANCE_RUN??'r03';
-assert.match(s49RunNumber,/^r0[3-8]$/);
+assert.match(s49RunNumber,/^r(?:0[3-9]|10)$/);
 export const s49Project='s49-private-assets-acceptance-'+s49RunNumber;
 export const s49Issuer='https://users.auth.example.invalid/auth/v1';
 const oldProject='ecv-s33a-20261109-7dd22a81';

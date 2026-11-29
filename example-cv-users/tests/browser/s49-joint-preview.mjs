@@ -6,6 +6,7 @@ import {introductionRuntime} from '../fixtures/introduction-rpc.mjs';
 import {privateAssetsFixture} from '../fixtures/private-assets.mjs';
 import {TEST_KEY,TEST_PASSWORD} from '../auth-fixture.mjs';
 import {runtime as createWorker} from '../runtime.mjs';
+import {modeledJointBrowserHttp} from '../../scripts/s49/budget.mjs';
 import {s49BindingManifest} from '../../scripts/s49/binding-manifest.mjs';
 import {openS49Browser} from '../../scripts/s49/browser.mjs';
 import {setupJointPortrait,editProjectsWithImage,verifyJointPreviewChrome,verifyJointPreviewSafari} from '../../scripts/s49/joint-preview-browser.mjs';
@@ -17,7 +18,13 @@ const textRpc=[];
 const runtime=await introductionRuntime({receiptRecovery:true,combinedText:true,batchedPreview:true,
   onRpc:name=>textRpc.push(name),makeRuntime:options=>options,
   privateAssets:({textFixture,...options})=>privateAssetsFixture({...options,projectIdsFor:textFixture.projectIds})});
-let chrome,safari,worker,closed,loginProtected;
+let chrome,safari,worker,closed,loginProtected,throughProjects;
+function measuredBrowserTraffic(){
+  const hits=Object.groupBy(runtime.assetFixture.hits,({method,path})=>
+    path.endsWith('/content')?'content':method==='GET'?'catalog':path.endsWith('/reference')?'reference':'upload');
+  return {workerHttp:observed.length,auth:runtime.auth.events.length,textRpc:textRpc.length,
+    assets:Object.fromEntries(Object.entries(hits).map(([key,values])=>[key,values.length]))};
+}
 const observed=[];
 const root=mkdtempSync(join(realpathSync(tmpdir()),'ecv-s49-joint-rehearsal-'));
 try{
@@ -36,6 +43,7 @@ try{
     if(image)return {asset:site.references['project:'+projects.at(-1)],revision:site.revision};
   });
   await setupJointPortrait(chrome);
+  throughProjects=modeledJointBrowserHttp(measuredBrowserTraffic());
   safari=await openS49Browser({kind:'safari',origin,evidence});
   await safari.native.setCookies((await chrome.native.cookies()).filter(cookie=>cookie.name.startsWith('__Host-ecv-users-session')));
   await verifyJointPreviewSafari(safari,projects);
@@ -53,12 +61,10 @@ try{
 }
 assert.ok(closed);
 assert.ok(!observed.some(row=>row.route==='local_failure'));
-const assets=Object.groupBy(runtime.assetFixture.hits,({method,path})=>
-  path.endsWith('/content')?'content':method==='GET'?'catalog':path.endsWith('/reference')?'reference':'upload');
+const measured=measuredBrowserTraffic();
 const result={mode:'synthetic',jointDriver:'PASS',chrome:chrome.native.info,safari:safari.native.info,
-  textRpc:textRpc.length,batchedCollections:textRpc.filter(name=>name==='read_resume_text_preview').length,
-  auth:runtime.auth.events.length,workerHttp:observed.length,loginProtected,
-  assets:Object.fromEntries(Object.entries(assets).map(([key,values])=>[key,values.length])),
+  ...measured,batchedCollections:textRpc.filter(name=>name==='read_resume_text_preview').length,loginProtected,
+  previewProtected:modeledJointBrowserHttp(measured)-throughProjects,
   loopbackListenerClosed:true,binding:s49BindingManifest()};
 if(evidence)writeFileSync(join(evidence,'receipt.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx',mode:0o600});
 console.log(JSON.stringify(result));

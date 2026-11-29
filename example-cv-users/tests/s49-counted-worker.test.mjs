@@ -2,45 +2,17 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {request} from 'node:https';
 import {mkdtemp,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {createS49Budget} from '../scripts/s49/budget.mjs';
 import {openS49UsersWorker} from '../scripts/s49/users-worker.mjs';
 import {createS49BootstrapRpc} from '../scripts/s49/native-wire.mjs';
 import {verifyOwnerQualification} from '../scripts/s49/owner-isolation.mjs';
 import {fixturePng} from './fixtures/private-assets.mjs';
-import {realAuthority,TEST_KEY,TEST_PASSWORD} from './auth-fixture.mjs';
-
-function wire(origin,path,{method='GET',headers={},body}={}){
-  return new Promise((resolve,reject)=>{
-    const req=request(origin+path,{method,headers,rejectUnauthorized:false,agent:false},async reply=>{
-      try{
-        const parts=[];
-        for await(const part of reply)parts.push(part);
-        resolve({status:reply.statusCode,headers:reply.headers,body:Buffer.concat(parts)});
-      }catch(error){reject(error);}
-    });
-    req.once('error',reject);
-    req.end(body);
-  });
-}
-
-async function ownerHeaders(origin,email){
-  const body=JSON.stringify({email,password:TEST_PASSWORD});
-  const login=await wire(origin,'/api/account/login',{method:'POST',headers:{origin,'content-type':'application/json',
-    'content-length':Buffer.byteLength(body)},body});
-  assert.equal(login.status,200);
-  const cookie=login.headers['set-cookie'].find(row=>row.startsWith('__Host-ecv-users-session')).split(';')[0];
-  const head=await wire(origin,'/dashboard/files',{method:'HEAD',headers:{cookie}});
-  assert.equal(head.status,200);
-  const scope=head.headers[workspaceScopeHeader.toLowerCase()];
-  assert.match(scope,/^[a-f0-9]{64}$/);
-  return {cookie,[workspaceScopeHeader]:scope};
-}
+import {realAuthority,TEST_KEY} from './auth-fixture.mjs';
+import {wire,ownerHeaders} from './fixtures/s49-worker-wire.mjs';
 
 test('serves the built Worker through the counted TLS listener and keeps cookies and asset credentials separate',async()=>{
   const root=await mkdtemp(join(await realpath(tmpdir()),'s49-gateway-'));

@@ -1,20 +1,30 @@
 import assert from 'node:assert/strict';
 
-const expanded=/^r0[78]$/.test(process.env.S49_ACCEPTANCE_RUN??'');
+const run=process.env.S49_ACCEPTANCE_RUN??'';
+const expanded=/^r0[78]$/.test(run);
+const final=/^r(?:09|10)$/.test(run);
+const joint=run==='r08'||final;
 export const s49Budget=Object.freeze({
   businessMinutes:20,
-  totalProtectedHttp:expanded?420:240, closeAndOriginalKeyReserve:expanded?60:40,
-  operationEntrances:expanded?18:14, storageCreates:6, storageOwnerReadsAndVerifierReads:expanded?48:32,
-  originalKeyReads:expanded?16:12, independentSqlObservations:expanded?36:28, passwordLogins:4,
+  totalProtectedHttp:final?600:expanded?420:240, closeAndOriginalKeyReserve:final?100:expanded?60:40,
+  operationEntrances:final?24:expanded?18:14, storageCreates:6, storageOwnerReadsAndVerifierReads:final?64:expanded?48:32,
+  originalKeyReads:final?24:expanded?16:12, independentSqlObservations:final?48:expanded?36:28, passwordLogins:4,
   shortGrants:4, workerPermits:6, generations:1, cloudCostUsd:0,
-  ...(process.env.S49_ACCEPTANCE_RUN==='r08'?{explicitProjectSaves:4}:{}),
+  ...(joint?{explicitProjectSaves:4}:{}),
 });
 
 const limits=Object.fromEntries(Object.entries(s49Budget).filter(([key])=>
   !['businessMinutes','closeAndOriginalKeyReserve','cloudCostUsd'].includes(key)));
 const reserve={totalProtectedHttp:s49Budget.closeAndOriginalKeyReserve,originalKeyReads:4,
-  independentSqlObservations:process.env.S49_ACCEPTANCE_RUN==='r08'?8:6};
+  independentSqlObservations:joint?8:6};
 const phases=['setup','business','reconcile','close'];
+
+export function modeledJointBrowserHttp({workerHttp,auth,textRpc,assets}){
+  // Catalog uses one RPC. Content uses admission, versioned GET and
+  // post-read qualification. An upload uses its bound native workflow.
+  return workerHttp+auth+textRpc+(assets.catalog??0)+(assets.content??0)*3+
+    (assets.upload??0)*5+(assets.reference??0)*2;
+}
 
 export function planS49JointHttp({browser,loginProtected,limit=s49Budget.totalProtectedHttp,
   reserve=s49Budget.closeAndOriginalKeyReserve}){

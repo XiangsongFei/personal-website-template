@@ -5,7 +5,7 @@ import {preparePrivateTextScope,privateTextCandidate} from './private-text-scope
 import {s49SourceManifest} from './binding-manifest.mjs';
 
 const label=process.argv[2];
-assert.match(label,/^closed-private-text-matrix-r08-[a-z0-9-]+$/);
+assert.match(label,/^closed-private-text-matrix-r(?:0[89]|10)-[a-z0-9-]+$/);
 const binding=s49SourceManifest();
 assert.ok(binding.clean);
 const {evidence,failure}=await withS49IsolatedStack({mode:'closed-bootstrap-review',label,async perform(stack){

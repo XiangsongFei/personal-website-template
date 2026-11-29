@@ -97,25 +97,31 @@ export async function verifyJointSecurity({stage,sql,readOnly,control,safari,sav
   saveEvidence('jointExpiry',{text:expiredText.status,files:expiredFiles.status,nativeCode:expiredNative.body.code,
     write:expiredWrite,grantActive:true,syntheticDeadlineRestored:true});
 
-  const agent=new Agent({keepAlive:true,maxSockets:1,maxFreeSockets:1});
+  // A HEAD response can end its connection. Keep the text and file
+  // before/after pairs on independent pools so HEAD cannot evict the file socket.
+  const textAgent=new Agent({keepAlive:true,maxSockets:1,maxFreeSockets:1});
+  const fileAgent=new Agent({keepAlive:true,maxSockets:1,maxFreeSockets:1});
   let aliceRead;
   try{
-    aliceRead=qualifiedText(await read(projects,ownerHeaders,agent),alice,2);
-    const warmFile=await read(asset,ownerHeaders,agent);
+    aliceRead=qualifiedText(await read(projects,ownerHeaders,textAgent),alice,2);
+    const warmFile=await read(asset,ownerHeaders,fileAgent);
     assert.equal(warmFile.status,200);
     assert.match(warmFile.headers['cache-control'],/no-store/);
     assert.equal(sql(`UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout'
       WHERE id=${id(alice.grantId)} AND revoked_at IS NULL AND expires_at>clock_timestamp() RETURNING true;`),'t');
     const stillLive=observe(`SELECT to_json(EXISTS(SELECT FROM auth.sessions WHERE id=${id(alice.sid)} AND not_after>clock_timestamp()));`);
     assert.equal(stillLive,true);
-    const text=await localWorkerRequest(origin,'/api/sites/resume-text/preview',{method:'HEAD',headers:ownerHeaders,agent});
+    const text=await localWorkerRequest(origin,'/api/sites/resume-text/preview',{method:'HEAD',headers:ownerHeaders,agent:textAgent});
     assert.equal(text.status,403);
     assert.match(text.headers['cache-control'],/no-store/);
-    const file=await denied(asset,ownerHeaders,[403],agent);
-    assert.ok(text.reusedSocket&&file.reusedSocket);
+    const file=await denied(asset,ownerHeaders,[403],fileAgent);
+    assert.deepEqual([text.reusedSocket,file.reusedSocket],[true,true],'S49_JOINT_WARM_CONNECTION_CHANGED');
     const revokedWrite=await deniedProjectSave(alice,ownerTokens[0],2);
     saveEvidence('jointRevocation',{text:text.status,files:file.status,write:revokedWrite,sessionActive:true,sameConnection:true});
-  }finally{agent.destroy();}
+  }finally{
+    textAgent.destroy();
+    fileAgent.destroy();
+  }
   await verifySafariAccountSwitch({stage,safari,saveEvidence,verifyEndedSession(){
     const proof=observe(`SELECT json_build_object(
       'sessionEnded',NOT EXISTS(SELECT FROM auth.sessions WHERE (id,user_id)=(${id(alice.sid)},${id(alice.uid)})),

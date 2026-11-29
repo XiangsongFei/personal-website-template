@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {s49BindingManifest} from './binding-manifest.mjs';
 import {readSafariAvatar,verifyPdfReplacement,verifySafariAccountSwitch,verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
-import {createS49Budget,planS49JointHttp} from './budget.mjs';
+import {createS49Budget,modeledJointBrowserHttp,planS49JointHttp} from './budget.mjs';
 import {s49Project,s49RunNumber} from './grant-bootstrap.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from './native-services.mjs';
@@ -15,7 +15,7 @@ import {createS49RunControl} from './run-control.mjs';
 import {stageFirstPng} from './stage-first-png.mjs';
 import {prepareProjectFixtures,verifyProjectImage} from './project-image.mjs';
 import {setupJointPortrait,editProjectsWithImage,verifyJointPreviewChrome,verifyJointPreviewSafari} from './joint-preview-browser.mjs';
-import {jointPreviewObservation,reconcileProjectIntents} from './joint-preview-observation.mjs';
+import {checkPreviewReferences,jointPreviewObservation,reconcileProjectIntents} from './joint-preview-observation.mjs';
 import {verifyJointSecurity} from './joint-preview-security.mjs';
 import {openS49Browser} from './browser.mjs';
 import {privateTextCandidate} from './private-text-scope.mjs';
@@ -33,14 +33,15 @@ const safariLifecycleCost={totalProtectedHttp:110,operationEntrances:3,storageCr
 const safariAccountSwitchCost={totalProtectedHttp:18};
 const projectImageCost={totalProtectedHttp:37,operationEntrances:4,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:3,independentSqlObservations:2};
-const joint=s49RunNumber==='r08';
+const finalJoint=/^r(?:09|10)$/.test(s49RunNumber);
+const joint=s49RunNumber==='r08'||finalJoint;
 
 const runRoot='.runtime/s4-9';
 const runOutput=join(runRoot,s49Project);
 const rehearsalPath=join(runRoot,'development',s49RunNumber+'-bound-assembled-browser','receipt.json');
 const command=process.argv[2];
 assert.ok(['--check','--run'].includes(command));
-assert.match(s49RunNumber,/^r0[4-8]$/);
+assert.match(s49RunNumber,/^r(?:0[4-9]|10)$/);
 const expectedMain='07cae5e1911482e217f86a69596242075e89dca6';
 const binding=s49BindingManifest();
 const offline=JSON.parse(execFileSync(process.execPath,['scripts/s49/preflight.mjs'],{encoding:'utf8'}));
@@ -69,27 +70,28 @@ let jointPlan;
 let jointRehearsalHash;
 if(joint){
   const bound=(name)=>{
-    const path=join(runRoot,'development','r08-'+name,'receipt.json');
+    const path=join(runRoot,'development',s49RunNumber+'-'+name,'receipt.json');
     return existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   };
   jointRehearsal=bound('bound-joint-browser');
   if(jointRehearsal)jointRehearsalHash=createHash('sha256').update(
-    readFileSync(join(runRoot,'development','r08-bound-joint-browser','receipt.json'))).digest('hex');
+    readFileSync(join(runRoot,'development',s49RunNumber+'-bound-joint-browser','receipt.json'))).digest('hex');
   if(jointRehearsal?.mode!=='synthetic'||jointRehearsal.jointDriver!=='PASS'||!jointRehearsal.loopbackListenerClosed||
      JSON.stringify(jointRehearsal.binding)!==JSON.stringify(binding))failures.push('BOUND_JOINT_BROWSER');
   else{
-    const {workerHttp,auth,textRpc,assets,batchedCollections,loginProtected}=jointRehearsal;
-    // Catalog uses one SQL RPC. Content uses one admission RPC, one
-    // version-qualified Storage GET and one post-read qualification RPC.
-    const browser=workerHttp+auth+textRpc+assets.catalog+assets.content*3+assets.upload*5+assets.reference*2;
+    const {assets,batchedCollections,loginProtected,previewProtected}=jointRehearsal;
+    const browser=modeledJointBrowserHttp(jointRehearsal);
     if(!Number.isSafeInteger(browser)||!Number.isSafeInteger(loginProtected)||loginProtected<4||loginProtected>browser||
-      batchedCollections!==6||assets.upload!==2||assets.reference!==3)failures.push('JOINT_HTTP_PLAN');
+      batchedCollections!==6||assets.upload!==2||assets.reference!==3||
+      (finalJoint&&(!Number.isSafeInteger(previewProtected)||previewProtected<1||previewProtected>=browser-loginProtected)))
+      failures.push('JOINT_HTTP_PLAN');
     else{
       jointPlan=planS49JointHttp({browser,loginProtected});
+      if(finalJoint)jointPlan.previewProtected=previewProtected;
       if(jointPlan.spareBusinessHttp<jointPlan.browserVariance)failures.push('JOINT_HTTP_PLAN');
     }
   }
-  const matrixPath=join(runRoot,'closed-private-text-matrix-r08-bound','receipt.json');
+  const matrixPath=join(runRoot,'closed-private-text-matrix-'+s49RunNumber+'-bound','receipt.json');
   const matrix=existsSync(matrixPath)?JSON.parse(readFileSync(matrixPath,'utf8')):null;
   const sourceBinding={head:binding.head,main:binding.main,branch:binding.branch,clean:binding.clean,harnessSha256:binding.harnessSha256};
   if(matrix?.result!=='S49_PRIVATE_TEXT_MATRIX_PASS'||matrix.candidateSha256!==privateTextCandidate().sha256||
@@ -100,20 +102,21 @@ if(joint){
     !['closed','textOnly','fileOnly','joint','exceptions'].every(key=>matrix.matrix?.privateText?.[key]===true))
     failures.push('PRIVATE_TEXT_ROLLBACK_MATRIX');
   const review=bound('independent-review');
-  const reviewLog=join(runRoot,'development','r08-independent-review','run.log');
+  const reviewLog=join(runRoot,'development',s49RunNumber+'-independent-review','run.log');
   if(review?.head!==binding.head||review.result!=='PASS'||!existsSync(reviewLog)||
     review.outputSha256!==createHash('sha256').update(readFileSync(reviewLog)).digest('hex'))failures.push('INDEPENDENT_LOCAL_REVIEW');
 }
 if(!offline.historicalR01Verified)failures.push('HISTORICAL_R01_EVIDENCE');
 if(!offline.historicalR02Verified)failures.push('HISTORICAL_R02_EVIDENCE');
 if(!offline.historicalR03Verified)failures.push('HISTORICAL_R03_EVIDENCE');
-if(/^r0[78]$/.test(s49RunNumber)){
+if(joint||s49RunNumber==='r07'){
   const baselineHashes=[
     '4dbb1a5653fc786c5960072ec2cacc26bbb7d93eb52512554a0452b19186ed73',
     '316fbca4d8b833408747e7994f46f08041f5ef2dd5d7dff79a67802792a61bdf',
     '63b022226f0ef928ac835f894834409bb91dcbc89055a453f866cc78467c7a2e',
   ];
   if(joint)baselineHashes.push('c3b21d6ca6cc2d4d2cb0f3e7d2ab120489c198ed86b3038b418a7c90b729e3b5');
+  if(finalJoint)baselineHashes.push('7a37fc163af9586a2c34f12c0d05533ab2dd29e0b78c5d7fff9f6cc59e582a3e');
   for(const [offset,sha] of baselineHashes.entries()){
     const path=join(runRoot,'s49-private-assets-acceptance-r0'+(4+offset),'receipt.json');
     if(!existsSync(path)||createHash('sha256').update(readFileSync(path)).digest('hex')!==sha)
@@ -123,7 +126,8 @@ if(/^r0[78]$/.test(s49RunNumber)){
 for(let index=4;index<Number(s49RunNumber.slice(1));index++){
   const earlier=join(runRoot,'s49-private-assets-acceptance-r0'+index,'receipt.json');
   const previous=existsSync(earlier)?JSON.parse(readFileSync(earlier,'utf8')):null;
-  if(!previous?.cleanupPassed||previous.revoked?.closed!==true)failures.push('EARLIER_RUN_NOT_CLOSED');
+  if(!previous?.cleanupPassed||previous.revoked?.closed!==true||
+    (index>=8&&!previous.privateTextRestored?.restored))failures.push('EARLIER_RUN_NOT_CLOSED');
 }
 if(!offline.nativeStorageServiceAclReady)failures.push('STORAGE_SERVICE_ACL_UNBOUND');
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
@@ -214,10 +218,14 @@ if(command==='--check'||failures.length){
         }
         if(joint){
           activeCase='jointProjects';
+          const securityCost={totalProtectedHttp:jointPlan.security,operationEntrances:3,
+            explicitProjectSaves:2,storageOwnerReadsAndVerifierReads:1,independentSqlObservations:6};
+          const admission=name=>saveEvidence(name,budget.snapshot().used);
           // The bound browser totals include the counted synthetic Alice login.
           assert.ok(budget.canFitBusiness({totalProtectedHttp:jointPlan.remaining+jointPlan.browserVariance,
             operationEntrances:12,storageCreates:2,workerPermits:2,storageOwnerReadsAndVerifierReads:22,
-            independentSqlObservations:11}),'S49_JOINT_RUN_BUDGET_UNAVAILABLE');
+            independentSqlObservations:15,explicitProjectSaves:4}),'S49_JOINT_RUN_BUDGET_UNAVAILABLE');
+          if(finalJoint)admission('jointProjectsAtAdmission');
           stage.writeJournal.beginCase();
           const projects=await editProjectsWithImage(stage.aliceBrowser,jointPreviewObservation({stage,readOnly,saveEvidence}));
           stage.png=await setupJointPortrait(stage.aliceBrowser);
@@ -225,6 +233,12 @@ if(command==='--check'||failures.length){
           cases.projectImage='PASS';
           persist();
           activeCase='jointPrivatePreview';
+          if(finalJoint){
+            assert.ok(budget.canFitBusiness({totalProtectedHttp:jointPlan.previewProtected+jointPlan.browserVariance,
+              operationEntrances:1,storageOwnerReadsAndVerifierReads:16,independentSqlObservations:1},securityCost),
+            'S49_JOINT_PREVIEW_BUDGET_UNAVAILABLE');
+            admission('jointPreviewAtAdmission');
+          }
           stage.writeJournal.beginCase();
           const safariDriver=await startSafari();
           safari=await openS49Browser({kind:'safari',origin:stage.usersWorker.origin,evidence:join(output,'screenshots'),safariDriver});
@@ -232,10 +246,15 @@ if(command==='--check'||failures.length){
           await safari.native.setCookies((await stage.aliceBrowser.native.cookies()).filter(cookie=>cookie.name.startsWith('__Host-ecv-users-session')));
           await verifyJointPreviewSafari(safari,projects);
           await verifyJointPreviewChrome(stage.aliceBrowser,projects);
+          if(finalJoint)checkPreviewReferences({stage,readOnly,saveEvidence,projects});
           cases.jointPrivatePreview='PASS';
           cases.currentPreview='PASS';
           persist();
           activeCase='jointSecurity';
+          if(finalJoint){
+            assert.ok(budget.canFitBusiness(securityCost),'S49_JOINT_SECURITY_BUDGET_UNAVAILABLE');
+            admission('jointSecurityAtAdmission');
+          }
           stage.writeJournal.beginCase();
           await verifyJointSecurity({stage,sql,readOnly,control,safari,saveEvidence});
           cases.jointSecurity='PASS';
