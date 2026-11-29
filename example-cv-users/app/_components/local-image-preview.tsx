@@ -23,15 +23,20 @@ export function LocalImagePreviewButton({asset,lifetime,download,label}:{
     }
   },[lifetime,focusMenu]);
   const fileLifetime=open?experienceFileLifetime(lifetime,asset.id):undefined;
+  const read=useCallback(()=>experienceBlob(lifetime,asset.id,'image-preview'),[asset.id,lifetime]);
+  const acquire=useCallback((blob:Blob)=>experienceUrl(lifetime,asset.id,blob),[asset.id,lifetime]);
   return <>
     <button ref={button} className="media-button" type="button" aria-haspopup="dialog"
       aria-label={(locale==='zh'?'查看图片 ':'View image ')+asset.name} onClick={()=>setOpen(true)}>{label}</button>
-    {fileLifetime&&<ImageDialog key={asset.id} asset={asset} lifetime={lifetime} fileLifetime={fileLifetime} dismiss={dismiss} download={download}/>}
+    {fileLifetime&&<ImagePreviewDialog key={asset.id} name={asset.name} mime={asset.mime} lifetime={fileLifetime} read={read}
+      acquire={acquire} release={releaseExperienceUrl} dismiss={dismiss} download={download}/>}
   </>;
 }
 
-function ImageDialog({asset,lifetime,fileLifetime,dismiss,download}:{
-  asset:ExperienceAsset;lifetime:AbortController;fileLifetime:AbortController;dismiss:()=>void;download:ReactNode;
+export function ImagePreviewDialog({name,mime,lifetime,read,acquire,release,dismiss,download}:{
+  name:string;mime:ExperienceAsset['mime'];lifetime:AbortController;
+  read:()=>Blob|undefined;
+  acquire:(blob:Blob)=>string|undefined;release:(url:string)=>void;dismiss:()=>void;download:ReactNode;
 }){
   const {locale}=useUiLocale(),text=(zh:string,en:string)=>locale==='zh'?zh:en;
   const pane=useRef<HTMLDivElement>(null),anchor=useRef<ReturnType<typeof captureScrollAnchor>>(undefined);
@@ -47,25 +52,24 @@ function ImageDialog({asset,lifetime,fileLifetime,dismiss,download}:{
   const pannable=width+28>area.width||height+28>area.height;
 
   useEffect(()=>{
-    if(asset.mime==='application/pdf')return;
-    const stop=new AbortController(), signal=AbortSignal.any([fileLifetime.signal,stop.signal]);
-    const mime=asset.mime;
+    if(mime==='application/pdf')return;
+    const stop=new AbortController(), signal=AbortSignal.any([lifetime.signal,stop.signal]);
     let url:string|undefined;
     void (async()=>{
       try{
-        const input=experienceBlob(lifetime,asset.id,'image-preview');
+        const input=read();
         if(!input)throw Error('Image unavailable');
         const {createImagePreview}=await import('../../lib/assets/local-file-validation');
         const decoded=await createImagePreview(input,mime,3072,signal);
         if(signal.aborted)return;
         if(!decoded||typeof decoded==='string')throw Error('Image unavailable');
-        url=experienceUrl(lifetime,asset.id,decoded.blob);
+        url=acquire(decoded.blob);
         if(!url)throw Error('Image unavailable');
         setReady({...decoded,url});
       }catch{if(!signal.aborted)setFailure(true);}
     })();
-    return ()=>{stop.abort();if(url)releaseExperienceUrl(url);};
-  },[asset.id,asset.mime,lifetime,fileLifetime]);
+    return ()=>{stop.abort();if(url)release(url);};
+  },[acquire,lifetime,mime,read,release]);
 
   function change(next:'fit'|number,point?:{x:number;y:number}){
     if(!ready||next===zoom)return;
@@ -92,7 +96,7 @@ function ImageDialog({asset,lifetime,fileLifetime,dismiss,download}:{
     {ready&&(ready.width!==ready.originalWidth||ready.height!==ready.originalHeight)&&
       <span className="local-media-dimensions">{text('预览','Preview')} {ready.width} × {ready.height} · {text('原图','Original')} {ready.originalWidth} × {ready.originalHeight}</span>}
   </div>;
-  return <ViewerDialog className="local-image-dialog" name={asset.name} lifetime={fileLifetime} dismiss={dismiss} tools={buttons}>
+  return <ViewerDialog className="local-image-dialog" name={name} lifetime={lifetime} dismiss={dismiss} tools={buttons}>
     {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The scroll area accepts keyboard pan and zoom. */}
     <div ref={pane} className="local-media-pane local-image-pane" role="region" tabIndex={0} aria-label={text('图片画布','Image canvas')}
       data-pannable={pannable?'':undefined}
@@ -114,7 +118,7 @@ function ImageDialog({asset,lifetime,fileLifetime,dismiss,download}:{
         !ready?<p role="status">{text('正在读取图片…','Loading image…')}</p>:
           <div className="local-image-stage">
             {/* eslint-disable-next-line @next/next/no-img-element -- Private Blob URLs are rendered locally. */}
-            <img data-viewer-page="image" src={ready.url} alt={asset.name} width={width} height={height} draggable={false}
+            <img data-viewer-page="image" src={ready.url} alt={name} width={width} height={height} draggable={false}
               onError={()=>setFailure(true)}/>
           </div>}
     </div>

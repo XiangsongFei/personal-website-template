@@ -40,7 +40,8 @@ const intro = version('introduction',1,9);
 const projects = projectRows.map((_,index)=>version('projects',index+1,10+index));
 const files = Array.from({length:6},(_,index)=>version('files',index+1,index));
 const timeline = [...projects.slice().reverse(),intro,...files.slice().reverse()];
-const avatar = {slot:'avatar',name:'alice-after.png',version:crypto.randomUUID()};
+const avatar = {slot:'avatar',name:'portrait.png',version:'73e9ad7e-6352-4557-b1ba-108a46712a41'};
+const pdf = {slot:'pdf-zh',name:'alice-private.pdf',version:crypto.randomUUID()};
 const denied = () => Response.json({code:'42501'},{status:403});
 
 async function introduction(request) {
@@ -77,7 +78,7 @@ async function history(request) {
     }
     if(section==='projects')
       return Response.json({version:detail,content:{entries:projectRows[number-1]},current:{entries:projectRows.at(-1)}});
-    return Response.json({version:detail,content:number===6?[]:[avatar],current:[]});
+    return Response.json({version:detail,content:number===6?[]:[avatar,pdf],current:[]});
   }
   const rows = owned.filter(item=>(!args.section||args.section===item.section)&&
     (!args.search||args.search==='项目经历'&&item.section==='projects'));
@@ -151,10 +152,22 @@ try {
   assert.deepEqual(calls.filter(x=>x.view==='version').map(x=>x.args.id),['projects:3']);
   await screenshot('authorized-related-revision');
   await native.pointerClick('.history-dialog-body > .history-version-actions button');
-  await ready('return document.querySelector(".history-dialog h2").textContent.includes("修订 3")');
+  await ready('return !document.querySelector("dialog[open]")&&document.activeElement?.matches(".history-versions [data-related]")');
+  assert.ok(await exec('return document.activeElement.textContent.includes("第 3 次保存")'));
   assert.deepEqual(calls.filter(x=>x.view==='version').map(x=>x.args.id),['projects:3']);
-  await native.pointerClick('.history-back');
-  await ready('return document.querySelector(".history-dialog h2").textContent.includes("保存了项目经历")');
+  await native.pointerClick('.history-versions [data-related]');
+  await ready('return document.querySelector(".history-content")?.textContent.includes("改名的项目")');
+  assert.deepEqual(calls.filter(x=>x.view==='version').map(x=>x.args.id),['projects:3','projects:3']);
+  await native.pointerClick(close);
+  await native.pointerClick('.history-tabs button:first-child');
+  await ready('return document.querySelectorAll(".history-timeline .history-row").length===6');
+  await native.pointerClick('.history-timeline li:nth-child(6) .history-row');
+  await ready('return document.querySelector(".history-content")?.textContent.includes("alice-private.pdf")');
+  assert.deepEqual(await exec(`return {
+    unavailable:[...document.querySelectorAll('.history-file .history-note')].filter(node=>node.textContent==='历史文件不可预览').length,
+    controls:document.querySelectorAll('.history-file-trigger,.history-file img,.local-media-viewer').length,
+  }`),{unavailable:2,controls:0});
+  await screenshot('authorized-metadata-unavailable');
   await native.pointerClick(close);
 
   for(const [result,message] of [['denied','没有权限'],['unavailable','暂不可用']]){
@@ -194,6 +207,7 @@ try {
   await ready('return document.querySelector(".history-status")?.textContent.includes("没有权限")');
   assert.equal(await exec('return document.querySelectorAll(".history-row").length'),0);
   assert.ok(http.filter(row=>row.route==='site_data').every(row=>row.noStore));
+  assert.equal(http.some(row=>row.route==='files'),false);
   assert.equal(text.writes,0);
   assert.equal(mutations.length,1);
   assert.ok(http.some(row=>row.route==='site_data'&&row.status===403&&row.noStore));
