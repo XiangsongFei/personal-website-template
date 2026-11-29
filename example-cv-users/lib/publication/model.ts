@@ -3,6 +3,7 @@ import {emptyTextContent,textContent,textSections} from '../editor/resume-text.t
 import type {SavedPreviewSnapshot} from '../editor/saved-preview.ts';
 import type {PublishedPreview} from '../editor/resume-preview-source.ts';
 
+export const publicationPath='/api/sites/publication';
 export type PublicationAction = 'publish'|'update'|'withdraw'|'republish';
 
 export const domainExamples = [

@@ -98,7 +98,9 @@ test('full source vector, CAS, idempotency and history/outbox effects share one 
   assert.equal(removed.pointer.snapshotId,null);
   assert.equal(publicationStatus(removed.pointer,f.saved,null),'withdrawn');
   assert.equal((await f.run(f.withdraw())).changed,false);
-  const republished=await f.run(f.write({snapshotId:committed.pointer.snapshotId}));
+  await assert.rejects(f.run(f.write({snapshotId:committed.pointer.snapshotId,snapshotBasis:publicationBasis(f.saved)})),/BUSINESS_DENIED/);
+  const republished=await f.run(f.write({snapshotId:committed.pointer.snapshotId,
+    snapshotBasis:publicationBasis(f.db().snapshots[0].saved)}));
   assert.equal(republished.pointer.snapshotId,committed.pointer.snapshotId);
   assert.deepEqual(f.db().event.map(event=>event.action),['publish','update','withdraw','republish']);
   assert.equal(f.db().snapshots.length,2);
@@ -112,7 +114,7 @@ test('fails closed before replay and rolls back effects on failure or expired au
     f.authority[gate]=true;
   }
   for(const identity of ['uid','sid','siteId'])await assert.rejects(f.run(command,{...f.scope,[identity]:crypto.randomUUID()}),/BUSINESS_DENIED/);
-  await assert.rejects(f.run({...command,snapshotId:crypto.randomUUID()}),/BUSINESS_DENIED/);
+  await assert.rejects(f.run({...command,snapshotId:crypto.randomUUID(),snapshotBasis:command.expected}),/BUSINESS_DENIED/);
   const before=f.db();
   f.fail();
   await assert.rejects(f.run(command),/INJECTED/);

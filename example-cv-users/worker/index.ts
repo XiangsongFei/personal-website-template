@@ -8,6 +8,8 @@ import {assetsEnabled,privateAssetsAPI} from '../lib/assets/server';
 import {filesPath} from '../lib/assets/contract';
 import {historyEnabled,historyAPI} from '../lib/history/server';
 import {historyPath} from '../lib/history/model';
+import {publicationEnabled,ownerPublicationAPI} from '../lib/publication/server';
+import {publicationPath} from '../lib/publication/model';
 import { requestContext } from '../lib/context';
 export { RecoveryState } from './recovery-state';
 
@@ -70,6 +72,10 @@ export default {
         const introduction = introductionEnabled(env);
         if (introduction && (url.pathname === introductionPath || url.pathname === introductionPath + '/operation'))
             return introductionAPI(request, env);
+        const publicationCandidate=publicationEnabled(env);
+        if(publicationCandidate&&pagePath===url.pathname&&namespace===pagePath&&
+            (pagePath===publicationPath||pagePath===publicationPath+'/receipt'))
+            return ownerPublicationAPI(request,env);
         const historyRead=historyEnabled(env);
         if(historyRead&&url.pathname.startsWith(historyPath+'/')&&pagePath===url.pathname&&namespace===pagePath)
             return historyAPI(request,env);
@@ -107,7 +113,7 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'?'appearance':undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, historyRead, historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, historyRead, publicationCandidate, historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

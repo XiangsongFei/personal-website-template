@@ -52,25 +52,36 @@ CREATE POLICY s411_subject_read ON site_private.s411_publication_grants FOR SELE
   USING (session_user='ecv_s3_internal_api_login' AND current_setting('role',true)='authenticated'
          AND owner_uid=site_private.request_uid());
 
+-- Column UPDATE privilege permits SELECT FOR SHARE. The policies reject
+-- UPDATE itself. Operator revocation and shutdown acquire conflicting locks.
+GRANT UPDATE(enabled) ON site_private.s411_publication_runtime TO ecv_s3_command_writer;
+GRANT UPDATE(revoked_at) ON site_private.s411_publication_grants TO ecv_s3_command_writer;
+CREATE POLICY s411_config_lock ON site_private.s411_publication_runtime FOR UPDATE TO ecv_s3_command_writer
+  USING (singleton) WITH CHECK (false);
+CREATE POLICY s411_subject_lock ON site_private.s411_publication_grants FOR UPDATE TO ecv_s3_command_writer
+  USING (session_user='ecv_s3_internal_api_login' AND current_setting('role',true)='authenticated'
+         AND owner_uid=site_private.request_uid()) WITH CHECK (false);
+
 CREATE FUNCTION site_private.s411_assert_publication(target uuid, owner_uid uuid, owner_sid uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $fn$
 BEGIN
   IF session_user<>'ecv_s3_internal_api_login' OR current_setting('role',true) IS DISTINCT FROM 'authenticated'
      OR NOT site_private.business_site_complete(target)
   THEN RAISE EXCEPTION 'BUSINESS_DENIED' USING ERRCODE='42501'; END IF;
-  IF NOT EXISTS (SELECT FROM site_private.s411_publication_runtime WHERE singleton AND enabled)
-  THEN RAISE EXCEPTION 'PUBLICATION_DISABLED' USING ERRCODE='PT503'; END IF;
-  IF NOT EXISTS (SELECT FROM site_private.s411_publication_grants g
+  PERFORM 1 FROM site_private.s411_publication_runtime WHERE singleton AND enabled FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PUBLICATION_DISABLED' USING ERRCODE='PT503'; END IF;
+  PERFORM 1 FROM site_private.s411_publication_grants g
     WHERE (g.site_id,g.owner_uid,g.owner_sid)=(target,s411_assert_publication.owner_uid,s411_assert_publication.owner_sid)
       AND g.revoked_at IS NULL AND g.opened_at<=clock_timestamp() AND g.expires_at>clock_timestamp()
-      AND site_private.s410_exact_parent_grant(g.business_grant_id,g.owner_uid,g.owner_sid))
-  THEN RAISE EXCEPTION 'BUSINESS_DENIED' USING ERRCODE='42501'; END IF;
+      AND site_private.s410_exact_parent_grant(g.business_grant_id,g.owner_uid,g.owner_sid)
+    FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'BUSINESS_DENIED' USING ERRCODE='42501'; END IF;
 END;
 $fn$;
 
 -- S3.6 Introduction and S4.7 text writers take this same site lock. The vector
--- and payload are read in one SQL statement after acquiring it. A future writer
--- must validate this basis and persist the snapshot before releasing the lock.
+-- and payload are read in one SQL statement after acquiring it. The writer must
+-- validate this basis and persist the snapshot before releasing the lock.
 CREATE FUNCTION site_private.s411_capture_publication_basis(target uuid) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $fn$
 DECLARE who record; capture jsonb;
