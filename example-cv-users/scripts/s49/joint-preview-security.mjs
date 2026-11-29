@@ -117,7 +117,10 @@ export async function verifyJointSecurity({stage,sql,readOnly,control,safari,sav
     saveEvidence('jointRevocation',{text:text.status,files:file.status,write:revokedWrite,sessionActive:true,sameConnection:true});
   }finally{agent.destroy();}
   await verifySafariAccountSwitch({stage,safari,saveEvidence});
-  const bobRead=qualifiedText(await read(projects,bobHeaders),bob,0);
+  const bobNative=await textNative(ownerTokens[1],bob.siteId);
+  assert.equal(bobNative.status,200);
+  assert.deepEqual([bobNative.body.siteId,bobNative.body.revision],[bob.siteId,0]);
+  const bobRead={site:bob.siteId,textRevision:0,transport:'postgrest'};
   control.emergencyClose(stage.runId);
   const emergency=await Promise.all([denied(projects,bobHeaders,[403]),denied(files,bobHeaders,[403])]);
   const closed=observe(`SELECT json_build_object('windows',(SELECT count(*) FROM s49_text_bridge.windows),

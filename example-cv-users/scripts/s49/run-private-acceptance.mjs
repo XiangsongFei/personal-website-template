@@ -82,11 +82,11 @@ if(joint){
     // Catalog uses one SQL RPC. Content uses one admission RPC, one
     // version-qualified Storage GET and one post-read qualification RPC.
     const browser=workerHttp+auth+textRpc+assets.catalog+assets.content*3+assets.upload*5+assets.reference*2;
-    if(!Number.isSafeInteger(browser)||!Number.isSafeInteger(loginProtected)||loginProtected<4||
+    if(!Number.isSafeInteger(browser)||!Number.isSafeInteger(loginProtected)||loginProtected<4||loginProtected>browser||
       batchedCollections!==6||assets.upload!==2||assets.reference!==3)failures.push('JOINT_HTTP_PLAN');
     else{
       jointPlan=planS49JointHttp({browser,loginProtected});
-      if(jointPlan.spareBusinessHttp<0)failures.push('JOINT_HTTP_PLAN');
+      if(jointPlan.spareBusinessHttp<jointPlan.browserVariance)failures.push('JOINT_HTTP_PLAN');
     }
   }
   const matrixPath=join(runRoot,'closed-private-text-matrix-r08-bound','receipt.json');
@@ -215,7 +215,7 @@ if(command==='--check'||failures.length){
         if(joint){
           activeCase='jointProjects';
           // The bound browser totals include the counted synthetic Alice login.
-          assert.ok(budget.canFitBusiness({totalProtectedHttp:jointPlan.remaining,
+          assert.ok(budget.canFitBusiness({totalProtectedHttp:jointPlan.remaining+jointPlan.browserVariance,
             operationEntrances:12,storageCreates:2,workerPermits:2,storageOwnerReadsAndVerifierReads:22,
             independentSqlObservations:11}),'S49_JOINT_RUN_BUDGET_UNAVAILABLE');
           stage.writeJournal.beginCase();

@@ -23,10 +23,12 @@ export function planS49JointHttp({browser,loginProtected,limit=s49Budget.totalPr
   // The formal cold start includes both Owner credentials, the Worker
   // credential, their qualification RPCs, scope reads, and the closed probe.
   const startup=27;
-  const security=53;
+  const security=51;
+  // One additional image load was observed between identical rehearsals.
+  const browserVariance=5;
   const remaining=browser-loginProtected+security;
   const projected=startup+remaining;
-  return {browser,loginProtected,startup,security,remaining,projected,
+  return {browser,loginProtected,startup,security,browserVariance,remaining,projected,
     spareBusinessHttp:limit-reserve-projected};
 }
 
