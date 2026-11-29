@@ -63,7 +63,7 @@
 .media-slot-actions, .media-directory-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .media-workspace .media-slot-actions { gap: 8px; }
 .media-directory-actions { justify-content: flex-end; }
-.media-button, .media-select, .resume-editor .media-library-picker > .media-select {
+.media-button, .media-select {
   box-sizing: border-box; height: 38px; min-height: 38px; max-width: 100%; padding: 0 11px;
   font: inherit; font-size: .81rem; line-height: 1.2; color: #315841;
   background: #fff; border: 1px solid #d3dfd6; border-radius: 6px;
@@ -72,7 +72,7 @@
 .media-file-input[type=file] { display: none; }
 .media-button-primary { font-weight: 650; color: #fff; background: #315841; border-color: #315841; }
 .media-button-subtle { border-color: transparent; color: #4c5951; }
-.media-select, .resume-editor .media-library-picker > .media-select {
+.media-select {
   appearance: none; -webkit-appearance: none; padding-inline-end: 29px;
   background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23315841' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 9px center;
   width: 100%; text-overflow: ellipsis; white-space: nowrap;
@@ -82,31 +82,58 @@
   outline: 2px solid #315841; outline-offset: 2px;
 }
 .media-button:disabled, .media-select:disabled { opacity: .55; cursor: not-allowed; }
-.media-library-picker, .media-filter, .media-slot-actions > span, .media-directory-actions > span {
-  display: flex; align-items: center; margin: 0;
-}
-.media-library-picker { min-width: 0; max-width: min(100%, 190px); }
+.media-slot-actions > span, .media-directory-actions > span { display: flex; align-items: center; margin: 0; }
 .media-menu-trigger { display: inline-flex; align-items: center; gap: 7px; }
 .media-menu-trigger::after {
   content: ''; width: 6px; height: 6px; border-inline-end: 1px solid; border-block-end: 1px solid;
   transform: translateY(-2px) rotate(45deg);
 }
-.media-menu-link { cursor: pointer; padding: 5px 0; background: transparent; border: 0; color: var(--media-accent, #315841); font: inherit; font-size: .82rem; }
+.media-menu-link { cursor: pointer; padding: 5px 8px; background: transparent; border: 0; color: var(--media-accent, #315841); font: inherit; font-size: .82rem; }
 .media-action-panel {
   box-sizing: border-box; position: fixed; inset: auto; margin: 0; overflow: auto;
-  border: 1px solid #d3dfd6; border-radius: 7px; background: #fff; color: #315841; padding: 8px;
+  border: 1px solid #d3dfd6; border-radius: 7px; background: #fff; color: #315841; padding: 5px;
+  height: max-content; min-height: 0;
   width: max-content; min-width: 150px; max-width: calc(100vw - 16px);
 }
-.media-action-panel:popover-open { display: grid; align-items: stretch; gap: 6px; }
+.media-action-panel:popover-open { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; }
 .media-action-panel:popover-open:not([data-positioned]) { visibility: hidden; }
-.media-action-panel > .media-library-picker { max-width: 100%; }
-.media-visually-hidden {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap;
+.media-action-panel > .media-button {
+  flex: 0 0 auto; justify-content: flex-start; border-color: transparent; text-align: start;
+  min-width: 0; height: auto; padding-block: 6px; white-space: normal; overflow-wrap: anywhere;
 }
+.media-action-panel > .media-button:is(:hover,[aria-pressed="true"]) { background: #f0f5f1; }
+.media-action-panel > .media-button:focus-visible { outline-offset: -2px; }
+.media-format-limit > span { white-space: nowrap; }
+.media-project-limits { margin-block-start: -8px; }
+.media-file-dialog {
+  box-sizing: border-box; width: min(440px, calc(100% - 28px)); max-height: calc(100% - 28px);
+  padding: 18px; overflow: auto; border: 1px solid #d3dfd6; border-radius: 8px;
+  background: #fff; color: #20382b; overflow-wrap: anywhere;
+}
+.media-file-dialog::backdrop { background: rgb(25 40 32 / .26); }
+.media-file-dialog h3 { margin: 0 0 12px; font-size: 1.02rem; }
+.media-file-dialog p, .media-delete-positions { font-size: .88rem; line-height: 1.5; }
+.media-delete-positions { padding-inline-start: 20px; }
+.media-file-dialog .record-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-block-start: 14px; }
+.media-delete-confirm { color: #872d2d; border-color: #ddbebe; }
+.media-library-list { display: grid; gap: 4px; }
+.media-library-item {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px;
+  padding: 6px 8px; background: #fff; border: 1px solid transparent; border-radius: 5px;
+  color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.media-library-item:is(:hover,[aria-pressed="true"]) { background: #f0f5f1; border-color: #d3dfd6; }
+.media-library-item:focus-visible { outline: 2px solid #315841; outline-offset: -2px; }
+.media-library-selected { color: #315841; font-size: .77rem; }
+.media-failures { padding-block-start: 10px; }
+.media-failures h3 { margin: 0; font-size: .89rem; font-weight: 620; }
+.media-directory-file.media-failed-file { display: grid; gap: 3px; }
+.media-failure-reason { color: #785137; font-size: .82rem; }
+.media-licenses { padding-block-start: 12px; border-block-start: 1px solid #e3e8e4; font-size: .8rem; }
+.media-licenses a { color: #59665e; text-underline-offset: 2px; }
 .media-workspace .media-file-list { gap: 0; margin: 0; }
 .media-workspace .media-file-list li {
-  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 112px;
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(150px, auto);
   gap: 8px 16px; align-items: center; padding-block: 9px;
 }
 .media-workspace .media-file-list .media-thumbnail .private-asset-image { width: 100%; height: 100%; }
@@ -121,9 +148,11 @@
   .media-slot { align-items: flex-start; }
   .media-workspace .media-file-list li { grid-template-columns: minmax(0, 1fr) auto; }
   .media-directory-file { grid-column: 1 / -1; }
+  .media-failures .media-file-list li { grid-template-columns: minmax(0, 1fr); }
+  .media-failures .media-directory-actions { justify-content: flex-start; }
 
 }
 
 @media (pointer: coarse) {
-  .media-button, .media-select, .resume-editor .media-library-picker > .media-select { height: 44px; min-height: 44px; }
+  .media-button, .media-select { height: 44px; min-height: 44px; }
 }

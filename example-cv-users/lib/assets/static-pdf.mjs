@@ -1,6 +1,7 @@
 import {PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream} from 'pdf-lib';
 import {pdfLimit} from './contract.ts';
 
+const pageLimit=Symbol('static PDF page limit');
 const active = new Set([
   'A', 'AA', 'AF', 'AcroForm', 'Action', 'Annots', 'Collection', 'EmbeddedFile', 'EmbeddedFiles',
   'EF', 'Encrypt', 'GoToR', 'ImportData', 'JavaScript', 'JS', 'Launch', 'Movie', 'Names',
@@ -50,7 +51,7 @@ export async function validateStaticPdf(bytes, decode, reject, maximum = pdfLimi
       const type = page.get(PDFName.of('Type'));
       if (!(type instanceof PDFName)) reject();
       if (type.decodeText() === 'Page') {
-        if (++count > 20) reject();
+        if (++count > 20) throw pageLimit;
       } else {
         const kids = pdf.context.lookup(page.get(PDFName.of('Kids')));
         if (type.decodeText() !== 'Pages' || !(kids instanceof PDFArray) || kids.size() > 256) reject();
@@ -58,7 +59,7 @@ export async function validateStaticPdf(bytes, decode, reject, maximum = pdfLimi
       }
     }
     if (count === 0) reject();
-  } catch {
-    reject();
+  } catch (error) {
+    reject(error===pageLimit?'pages':undefined);
   }
 }

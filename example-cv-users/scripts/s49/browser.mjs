@@ -28,8 +28,10 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         viewport:size=>page.setViewportSize(size),
         info:browser.version(),
         escape:()=>page.keyboard.press('Escape'),
+        arrowDown:()=>page.keyboard.press('ArrowDown'),
         scrollKey:()=>page.keyboard.press('PageDown'),
         pointerClick:selector=>page.locator(selector).click(),
+        clickAt:(x,y)=>page.mouse.click(x,y),
         async wheel(selector,delta,modifier){
           const rect=await page.locator(selector).boundingBox();
           assert.ok(rect);
@@ -105,6 +107,10 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
           writeFileSync(path,Buffer.from(capture,'base64'),{mode:0o600});
         },
         info:capabilities.browserName+' '+capabilities.browserVersion,
+        viewport:({width,height})=>wire(session+'/window/rect','POST',{width,height,x:0,y:0}),
+        arrowDown:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
+          {type:'keyDown',value:'\uE015'},{type:'keyUp',value:'\uE015'},
+        ]}]}),
         escape:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE00C'},{type:'keyUp',value:'\uE00C'},
         ]}]}),
@@ -112,6 +118,9 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
           {type:'keyDown',value:'\uE00F'},{type:'keyUp',value:'\uE00F'},
         ]}]}),
         pointerClick:async selector=>wire(session+'/element/'+await element(selector)+'/click','POST',{}),
+        clickAt:(x,y)=>wire(session+'/actions','POST',{actions:[{type:'pointer',id:'viewport-mouse',parameters:{pointerType:'mouse'},actions:[
+          {type:'pointerMove',duration:0,origin:'viewport',x,y},{type:'pointerDown',button:0},{type:'pointerUp',button:0},
+        ]}]}),
         async drag(selector,dx,dy){
           const target=await element(selector);
           await wire(session+'/actions','POST',{actions:[{type:'pointer',id:'viewer-mouse',parameters:{pointerType:'mouse'},actions:[

@@ -41,7 +41,7 @@ function crc(bytes:Uint8Array){
   return (value^0xffffffff)>>>0;
 }
 
-function inspectPng(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
+function inspectPng(bytes:Uint8Array,data:DataView,dimensionsRejected:()=>undefined):ImageStructure|undefined{
   if(bytes.length<45||!pngSignature.every((value,index)=>bytes[index]===value))return;
   const chunks:BlobPart[]=[bytes.slice(0,8)];
   const segments:BlobPart[]=[];
@@ -56,7 +56,8 @@ function inspectPng(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
       if(count!==1||size!==13)return;
       width=data.getUint32(pos); height=data.getUint32(pos+4);
       const depth=bytes[pos+8],color=bytes[pos+9],interlace=bytes[pos+12];
-      if(!validLocalDimensions(width,height)||!pngDepths[color]?.includes(depth)||
+      if(!validLocalDimensions(width,height))return dimensionsRejected();
+      if(!pngDepths[color]?.includes(depth)||
         bytes[pos+10]!==0||bytes[pos+11]!==0||interlace>1)return;
       bits=depth*channels[color]; interlaced=interlace===1;
       chunks.push(bytes.slice(start,end+4));
@@ -87,7 +88,7 @@ function inspectPng(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
   }
 }
 
-function inspectJpeg(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
+function inspectJpeg(bytes:Uint8Array,data:DataView,dimensionsRejected:()=>undefined):ImageStructure|undefined{
   if(bytes.length<20||data.getUint16(0)!==0xffd8)return;
   let width=0,height=0,scans=0,keep=0,orientation:number|undefined;
   const source:BlobPart[]=[];
@@ -112,7 +113,7 @@ function inspectJpeg(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
     if(marker>=0xc0&&marker<=0xcf&&![0xc4,0xc8,0xcc].includes(marker)){
       if(width||marker>0xc2||size<8)return;
       height=data.getUint16(pos+3); width=data.getUint16(pos+5);
-      if(!validLocalDimensions(width,height))return;
+      if(!validLocalDimensions(width,height))return dimensionsRejected();
     }
     pos+=size;
     if(marker!==0xda)continue;
@@ -131,7 +132,7 @@ function inspectJpeg(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
   }
 }
 
-function inspectWebp(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
+function inspectWebp(bytes:Uint8Array,data:DataView,dimensionsRejected:()=>undefined):ImageStructure|undefined{
   if(bytes.length<26||fourcc(bytes,0)!=='RIFF'||fourcc(bytes,8)!=='WEBP'||data.getUint32(4,true)+8!==bytes.length)return;
   let frame:Dimensions|undefined,canvas:Dimensions|undefined,count=0,pos=12,orientation:number|undefined;
   const retained:{start:number;end:number}[]=[];
@@ -143,7 +144,7 @@ function inspectWebp(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
     if(name==='VP8X'){
       if(pos!==12||size!==10||(bytes[body]&2)!==0)return;
       canvas={width:u24(body+4)+1,height:u24(body+7)+1};
-      if(!validLocalDimensions(canvas.width,canvas.height))return;
+      if(!validLocalDimensions(canvas.width,canvas.height))return dimensionsRejected();
     }else if(name==='VP8 '||name==='VP8L'){
       if(frame)return;
       if(name==='VP8 '){
@@ -155,7 +156,7 @@ function inspectWebp(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
         if(info>>>29)return;
         frame={width:(info&0x3fff)+1,height:((info>>>14)&0x3fff)+1};
       }
-      if(!validLocalDimensions(frame.width,frame.height))return;
+      if(!validLocalDimensions(frame.width,frame.height))return dimensionsRejected();
     }
     const next=end+(size%2);
     if(name==='EXIF'){
@@ -177,9 +178,9 @@ function inspectWebp(bytes:Uint8Array,data:DataView):ImageStructure|undefined{
   return {...frame,orientation,source};
 }
 
-export function inspectLocalImage(bytes:Uint8Array,mime:LocalImageMime){
+export function inspectLocalImage(bytes:Uint8Array,mime:LocalImageMime,dimensionsRejected:()=>undefined=()=>undefined){
   const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-  if(mime==='image/png')return inspectPng(bytes,data);
-  if(mime==='image/jpeg')return inspectJpeg(bytes,data);
-  return inspectWebp(bytes,data);
+  if(mime==='image/png')return inspectPng(bytes,data,dimensionsRejected);
+  if(mime==='image/jpeg')return inspectJpeg(bytes,data,dimensionsRejected);
+  return inspectWebp(bytes,data,dimensionsRejected);
 }

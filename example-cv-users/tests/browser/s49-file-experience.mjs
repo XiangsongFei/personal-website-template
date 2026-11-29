@@ -76,13 +76,13 @@ try{
     !document.querySelector('.media-workspace [role=status]');`);
   const image=async(name,width,height,scope='body')=>ready(`return [...document.querySelector(arguments[3]).querySelectorAll('img')]
     .some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===arguments[1]&&i.naturalHeight===arguments[2]&&i.src.startsWith('blob:'));`,name,width,height,scope);
-  const count=n=>ready('return document.querySelectorAll(".media-file-list li").length===arguments[0]',n);
+  const count=n=>ready('return document.querySelectorAll(".media-directory > .media-file-list > li").length===arguments[0]',n);
   const status=text=>ready(`return document.querySelector('.media-feedback')?.textContent.includes(arguments[0]);`,text);
   const choose=label=>ready('return [...document.querySelectorAll("input[type=file]")].some(i=>i.getAttribute("aria-label")===arguments[0]&&!i.disabled)',label);
   const portrait='section[aria-label="头像"]';
   const zh='section[aria-label="中文简历 PDF"]';
   const en='section[aria-label="英文简历 PDF"]';
-  const menu=()=>button('本地文件选项');
+  const menu=()=>button('本地文件管理');
   const menuOpen='.media-action-panel:popover-open';
   async function nativeInput(scope,label,path){
     const selectors=await exec(`const [scope,label]=arguments;
@@ -92,6 +92,7 @@ try{
       input.dataset.testChooser='active';
       input.previousElementSibling.dataset.testChooser='trigger';
       return ['button[data-test-chooser=trigger]','input[data-test-chooser=active]'];`,scope,label);
+    await ready('return !!document.querySelector(arguments[0])?.getClientRects().length&&getComputedStyle(document.querySelector(arguments[0])).visibility==="visible"',selectors[0]);
     await native.fileFromDisk(...selectors,path);
     await exec(`for(const node of document.querySelectorAll('[data-test-chooser]'))delete node.dataset.testChooser;`);
   }
@@ -154,26 +155,71 @@ try{
     await previewPortrait('.editor-preview .public-portrait',true);
     const actual=await exec(`
       const slot=document.querySelector('.media-slot-portrait');
-      const button=slot.querySelector('button').getBoundingClientRect(),select=slot.querySelector('select').getBoundingClientRect();
+      const button=slot.querySelector('button').getBoundingClientRect(),select=slot.querySelector('.media-library-trigger').getBoundingClientRect();
       return {clear:getComputedStyle(slot).backgroundColor==='rgba(0, 0, 0, 0)',
         height:Math.round(button.height-select.height),top:Math.round(button.top-select.top),
-        appearance:getComputedStyle(slot.querySelector('select')).appearance,format:!!slot.querySelector('.media-format'),
+        format:!!slot.querySelector('.media-format,.media-format-limit'),
         right:Math.round(slot.getBoundingClientRect().right-slot.querySelector('.media-slot-actions').getBoundingClientRect().right)};
     `);
-    assert.deepEqual(actual,{clear:true,height:0,top:0,appearance:'none',format:false,right:0});
+    assert.deepEqual(actual,{clear:true,height:0,top:0,format:false,right:0});
   }
   async function clear(){
     if(!await exec('return !!document.querySelector(".media-action-panel:popover-open")'))await menu();
     await button('清除本地文件');
+    await button('确认清除','.media-file-dialog[open]');
     await count(0);
+  }
+  const realMenuGeometry=[];
+  async function checkMenu(selector,name,position){
+    await ready('return !!document.querySelector(arguments[0])',selector);
+    if(position!==undefined)await exec(`const button=document.querySelector(arguments[0]);button.scrollIntoView({block:'center'});
+      const r=button.getBoundingClientRect();window.scrollBy(0,r.top-innerHeight*arguments[1]);`,selector,position);
+    await native.pointerClick(selector);
+    await ready('return !!document.querySelector(".media-action-panel:popover-open[data-positioned]")');
+    const measured=await exec(`const panel=document.querySelector('.media-action-panel:popover-open'),bounds=panel.getBoundingClientRect();
+      const buttons=[...panel.children].filter(node=>node.matches('button')&&node.getClientRects().length).map(node=>node.getBoundingClientRect());
+      return {height:bounds.height,top:bounds.top,bottom:bounds.bottom,right:bounds.right,left:bounds.left,
+        viewport:[innerWidth,innerHeight],buttonTop:document.querySelector(arguments[0]).getBoundingClientRect().top,
+        itemHeights:buttons.map(r=>r.height),gaps:buttons.slice(1).map((r,i)=>r.top-buttons[i].bottom),
+        unused:bounds.height-buttons.reduce((sum,rect)=>sum+rect.height,0)};`,selector);
+    assert.ok(measured.itemHeights.length>=2,JSON.stringify(measured));
+    assert.ok(measured.unused>=0&&measured.unused<24&&measured.gaps.every(gap=>gap>=0&&gap<=4),JSON.stringify(measured));
+    assert.ok(measured.left>=7&&measured.right<=measured.viewport[0]-7&&measured.top>=7&&measured.bottom<=measured.viewport[1]-7,JSON.stringify(measured));
+    realMenuGeometry.push({name,...measured});
+    await screenshot(name);
+    await native.escape();
+    await ready('return !document.querySelector(":popover-open")');
+  }
+  const directoryCount='.media-directory > .media-file-list > li';
+  const failures='.media-failures li';
+  const fileRow=(name,rows=directoryCount)=>exec(`const rows=[...document.querySelectorAll(arguments[1])];
+    const index=rows.findIndex(row=>row.querySelector('strong')?.textContent===arguments[0]);
+    return index<0?null:arguments[1]+':nth-child('+(index+1)+')';`,name,rows);
+  const details='.media-file-dialog[open]';
+  async function confirmDelete(name,{uses=[],cancel=false,failed=false}={}){
+    const row=await fileRow(name,failed?failures:directoryCount);
+    assert.ok(row,name);
+    await native.pointerClick(row+' .media-delete-trigger');
+    await ready('return !!document.querySelector(arguments[0])',details);
+    assert.deepEqual(await exec(`return [...document.querySelectorAll('.media-delete-positions li')].map(li=>li.textContent)`),uses);
+    if(uses.length>1)await screenshot(uses[0].includes('PDF')?'hotfix05-bilingual-delete':'hotfix05-shared-image-delete');
+    await button(cancel?'取消':'确认删除',details);
+    await ready('return !document.querySelector(arguments[0])',details);
+    assert.equal(!!await fileRow(name,failed?failures:directoryCount),cancel,name);
   }
   function headCount(){
     return network.filter(({method,path})=>method==='HEAD'&&path==='/dashboard/files').length;
   }
   async function assign(scope,name){
-    await exec(`const select=document.querySelector(arguments[0]+' select');
-      select.value=[...select.options].find(option=>option.textContent===arguments[1]).value;
-      select.dispatchEvent(new Event('change',{bubbles:true}));`,scope,name);
+    if(await exec('const root=document.querySelector(arguments[0]);return !!root.querySelector(".media-menu-trigger")&&!root.querySelector(":popover-open")',scope))
+      await click(scope+' .media-menu-trigger');
+    await click(scope+' .media-library-trigger');
+    await ready('return !!document.querySelector(".media-library-dialog[open]")');
+    const item=await exec(`const matches=[...document.querySelectorAll('.media-library-dialog[open] .media-library-item')];
+      const index=matches.findIndex(button=>button.querySelector('strong').textContent===arguments[0]);
+      return index<0?null:'.media-library-item:nth-child('+(index+1)+')';`,name);
+    assert.ok(item,'File not offered in the library: '+name);
+    await click(item);
   }
   async function dataFromCanvasWithExif(){
     await exec(`
@@ -244,15 +290,15 @@ try{
   await nav('/dashboard/files');
   await image('原头像.png',96,96,portrait);
   await attach('更换头像',fixturePng,'伪造.jpg','image/jpeg');
-  await status('文件无法使用');
+  await status('不一致');
   await attach('更换头像',fixturePng.subarray(0,-2),'损坏.png','image/png');
   await status('文件无法使用');
   await attach('更换头像',fixtureWebp.subarray(0,-2),'损坏.webp','image/webp');
   await status('文件无法使用');
   await attach('更换头像',fixtureWebp,'未支持.avif','image/avif');
-  await status('文件无法使用');
+  await status('不支持');
   await attach('更换头像',fixtureWebp,'未支持.heic','image/heic');
-  await status('文件无法使用');
+  await status('不一致');
   await count(1);
 
   await dataFromCanvasWithExif();
@@ -264,13 +310,13 @@ try{
     const [rTopLeft,gTopLeft,bTopLeft]=context.getImageData(12,12,1,1).data;
     const [rTopRight,gTopRight,bTopRight]=context.getImageData(372,12,1,1).data;
     return bTopLeft>170&&rTopLeft<90&&gTopLeft<90&&rTopRight>170&&gTopRight<90&&bTopRight<90;`,portrait),true,'EXIF rotation direction');
-  await ready(`return [...document.querySelectorAll('.media-file-list li')].some(row=>
+  await ready(`return [...document.querySelectorAll('.media-directory > .media-file-list > li')].some(row=>
     row.textContent.includes('手机照片.JPG')&&row.textContent.includes('JPEG')&&row.textContent.includes('KiB'));`);
   await screenshot('jpeg-exif-portrait');
   await generatedFile('更换头像',sizedJpeg,imageLimit,'上限.jpg');
   await image('上限.jpg',384,640,portrait);
   await generatedFile('更换头像',sizedJpeg,imageLimit+1,'超限.jpg');
-  await status('文件无法使用');
+  await status('大小上限');
   await count(3);
   await attach('更换头像',fixtureWebp,'新头像.webp','image/webp');
   await image('新头像.webp',72,48,portrait);
@@ -393,7 +439,7 @@ try{
   await renderedPage(1,1);
   await screenshot('pdf-english');
   await button('关闭',dialog);
-  const directoryPdf='.media-directory .media-file-list li button[aria-label="查看 PDF：Resume.pdf"]';
+  const directoryPdf='.media-directory > .media-file-list > li button[aria-label="查看 PDF：Resume.pdf"]';
   await click(directoryPdf);
   await renderedPage(1,1);
   await button('关闭',dialog);
@@ -448,7 +494,7 @@ try{
   await ready('return !document.querySelector(arguments[0])',menuOpen);
   await button('添加素材','.media-directory');
   await ready('return !!document.querySelector(arguments[0])',menuOpen);
-  await native.pointerClick('.media-workspace h1');
+  await native.clickAt(4,120);
   await ready('return !document.querySelector(arguments[0])',menuOpen);
   await button('添加素材','.media-directory');
   await ready('return !!document.querySelector(arguments[0])',menuOpen);
@@ -566,12 +612,14 @@ try{
   await fill('[data-edit-field=title][data-edit-locale=zh]','本地地图项目');
   const projectSelector='[data-entry-id="'+project1+'"] .media-slot';
   await screenshot('project-before');
-  await click(projectSelector+' .media-menu-trigger');
+  await exec('document.querySelector(arguments[0]).scrollIntoView({block:"center"})',projectSelector+' .media-menu-trigger');
+  await native.pointerClick(projectSelector+' .media-menu-trigger');
   const device=projectSelector+' .media-action-panel > button:first-of-type';
   const projectPng=join(root,'设备选图.png');
   writeFileSync(projectPng,fixtureReplacementPng);
   // Safari WebDriver requires the selected synthetic fixture to be world-readable.
   chmodSync(projectPng,0o644);
+  await ready('return !!document.querySelector(arguments[0]+" .media-action-panel:popover-open[data-positioned]")',projectSelector);
   await native.fileFromDisk(device,projectSelector+' input[type=file]',projectPng);
   await image('设备选图.png',48,48,projectSelector);
   await screenshot('project-device-upload');
@@ -594,7 +642,7 @@ try{
   await ready('return !document.querySelector("dialog[open]")');
   await nav('/dashboard/files');
   await count(11);
-  await ready(`return [...document.querySelectorAll('.media-file-list li')].some(row=>
+  await ready(`return [...document.querySelectorAll('.media-directory > .media-file-list > li')].some(row=>
     row.textContent.includes('项目素材.webp')&&row.textContent.includes('本地地图项目'));`);
   assert.equal(headCount(),1);
   if(kind==='chrome'&&evidence){
@@ -636,6 +684,104 @@ try{
   await ready('return window.s49Revoked===true');
   assert.equal(headCount(),1);
 
+  await checkMenu('.media-directory-actions > .media-action-menu:first-child > .media-menu-trigger','hotfix05-add-menu');
+  await checkMenu('.media-directory .media-menu-link','hotfix05-local-management');
+  const filterTrigger='.media-directory button[aria-label^="筛选文件类型"]';
+  await checkMenu(filterTrigger,'hotfix05-filter-menu');
+  await native.pointerClick(filterTrigger);
+  await ready('return !!document.querySelector(".media-action-panel:popover-open[data-positioned]")');
+  await native.clickAt(4,120);
+  await ready('return !document.querySelector(":popover-open")');
+  const licenses=await exec(`window.s49Licenses=null;
+    fetch(document.querySelector('.media-licenses a').href).then(r=>r.text()).then(text=>{
+      window.s49Licenses=['LGPL-3.0-or-later','relinking instructions','Corresponding library source'].every(term=>text.includes(term));
+    });return true;`);
+  assert.equal(licenses,true);
+  await ready('return window.s49Licenses===true');
+  const synthetic=process.env.S49_SYNTHETIC_JPEG;
+  let nativeJpegMime;
+  if(synthetic){
+    await exec(`document.querySelector('section[data-media-slot=avatar] input').addEventListener('change',e=>{window.s49JpegType=e.target.files?.[0]?.type},{once:true})`);
+    await nativeInput(portrait,'选择头像',synthetic);
+    await image('synthetic-icc.jpeg',768,576,portrait);
+    nativeJpegMime=await exec('return window.s49JpegType');
+    assert.equal(nativeJpegMime,'image/jpeg');
+    await screenshot('hotfix05-native-icc-jpeg');
+    await confirmDelete('synthetic-icc.jpeg',{uses:['头像']});
+    await count(0);
+  }
+  await attach('选择头像',fixturePng,'头像入口.png','image/png');
+  await count(1);
+  await attach('添加图片',fixtureWebp,'共享素材.webp','image/webp');
+  await count(2);
+  const originalLocalUrl=await exec(`return document.querySelector(arguments[0]+' img').src`,portrait);
+  const pdfShared=Buffer.from(await fixturePdf());
+  await attach('添加 PDF 文件',pdfShared,'双语共用.pdf','application/pdf');
+  await count(3);
+  await attach('更换头像',fixturePng,'失败.jpg','image/jpeg');
+  await status('不一致');
+  await image('头像入口.png',96,96,portrait);
+  await ready('return document.querySelectorAll(arguments[0]).length===1',failures);
+  await screenshot('hotfix05-directory-with-failure');
+  const quota=()=>exec(`return document.querySelector('.media-directory h2').nextElementSibling.textContent`);
+  const beforeReuse=await quota();
+  await native.pointerClick(portrait+' .media-library-trigger');
+  await ready('return document.querySelector(".media-library-dialog[open] .media-library-item img")?.complete');
+  const available=await exec(`return [...document.querySelectorAll('.media-library-item')].map(row=>[row.querySelector('strong').textContent,row.getAttribute('aria-pressed')])`);
+  assert.deepEqual(available,[['头像入口.png','true'],['共享素材.webp','false']]);
+  assert.equal(await exec('return document.activeElement.matches(".media-library-item[aria-pressed=true]")'),true);
+  await native.arrowDown();
+  await ready('return document.activeElement.matches(".media-library-item[aria-pressed=false]")');
+  await screenshot('hotfix05-image-library');
+  await native.escape();
+  await ready('return document.activeElement.matches(arguments[0]+" .media-library-trigger")',portrait);
+  await assign(portrait,'共享素材.webp');
+  await image('共享素材.webp',72,48,portrait);
+  await assign(zh,'双语共用.pdf');
+  await assign(en,'双语共用.pdf');
+  await checkMenu(zh+' .media-menu-trigger','hotfix05-pdf-menu-chinese',.25);
+  await checkMenu(en+' .media-menu-trigger','hotfix05-pdf-menu-english',.7);
+  await native.viewport({width:390,height:844});
+  assert.equal(await exec('return document.documentElement.scrollWidth<=innerWidth'),true);
+  await checkMenu('.media-directory-actions > .media-action-menu:first-child > .media-menu-trigger','hotfix05-narrow-menu',.8);
+  await native.viewport({width:1440,height:940});
+  assert.equal(await quota(),beforeReuse);
+  await confirmDelete('双语共用.pdf',{uses:['中文简历 PDF','英文简历 PDF'],cancel:true});
+  await confirmDelete('双语共用.pdf',{uses:['中文简历 PDF','英文简历 PDF']});
+  await confirmDelete('头像入口.png');
+  await exec('void fetch(arguments[0]).then(()=>window.s49HotfixRevoked=false,()=>window.s49HotfixRevoked=true)',originalLocalUrl);
+  await ready('return window.s49HotfixRevoked===true');
+  await count(1);
+  await attach('重新选择',fixturePng,'替换成功.png','image/png');
+  await image('替换成功.png',96,96,portrait);
+  await ready('return !document.querySelector(".media-failures")');
+  await attach('更换头像',fixturePng,'删记录.jpg','image/jpeg');
+  await status('不一致');
+  await exec(`const input=document.querySelector('.media-failures input[type=file]');
+    input.dispatchEvent(new Event('cancel',{bubbles:true}));`);
+  assert.equal(await exec('return document.querySelectorAll(arguments[0]).length',failures),1);
+  await confirmDelete('删记录.jpg',{failed:true});
+  await nav('/dashboard/editor#projects');
+  const previous=await exec('return [...document.querySelectorAll(".editor-records .record-list > li")].map(row=>row.dataset.entryId)');
+  await click(add);
+  await ready('return [...document.querySelectorAll(".editor-records .record-list > li")].some(row=>!arguments[0].includes(row.dataset.entryId))',previous);
+  const sharedId=await exec('return [...document.querySelectorAll(".editor-records .record-list > li")].find(row=>!arguments[0].includes(row.dataset.entryId)).dataset.entryId',previous);
+  const sharedRow='[data-entry-id="'+sharedId+'"]',sharedSlot=sharedRow+' .media-slot';
+  await ready('return !!document.querySelector(arguments[0]+" [data-edit-field=title][data-edit-locale=zh]")',sharedRow);
+  await fill(sharedRow+' [data-edit-field="title"][data-edit-locale="zh"]','共用项目');
+  await checkMenu(sharedSlot+' .media-menu-trigger','hotfix05-project-menu');
+  await assign(sharedSlot,'替换成功.png');
+  await image('替换成功.png',96,96,sharedSlot);
+  await nav('/dashboard/files');
+  await confirmDelete('替换成功.png',{uses:['头像','共用项目']});
+  await count(1);
+  await confirmDelete('共享素材.webp');
+  await count(0);
+  await nav('/dashboard/editor#projects');
+  await click('[data-entry-id="'+sharedId+'"] .record-delete');
+  await button('确认删除');
+  await nav('/dashboard/files');
+
   const heic=readFileSync(new URL('../fixtures/heif/s49-apple-p3-rotate.heic',import.meta.url));
   const heif=readFileSync(new URL('../fixtures/heif/s49-apple-p3-landscape.heic',import.meta.url));
   const nativeDecode=await exec(`window.s49NativeHeif=null;
@@ -663,12 +809,12 @@ try{
   await attach('更换头像',heic.subarray(0,-6),'损坏 HEIF.HEIC','image/heic');
   await status('文件无法使用');
   await attach('更换头像',heic,'类型不符.HEIC','image/png');
-  await status('文件无法使用');
+  await status('不一致');
   const unsupported=Buffer.from(heic);unsupported.write('msf1',8);
   await attach('更换头像',unsupported,'序列.HEIF','image/heif');
   await status('变体');
   await generatedFile('更换头像','(n)=>new File([new Uint8Array(n)],"超限.HEIC",{type:"image/heic"})',imageLimit+1);
-  await status('文件无法使用');
+  await status('大小上限');
   await image('苹果方向.HEIC',512,768,portrait);
   await count(1);
   await button('添加素材','.media-directory');
@@ -676,7 +822,7 @@ try{
   await nativeInput('.media-directory','添加图片',libraryPath);
   await count(2);
   await image('苹果方向.HEIC',512,768,portrait);
-  await ready(`return [...document.querySelectorAll('.media-file-list li')].some(row=>
+  await ready(`return [...document.querySelectorAll('.media-directory > .media-file-list > li')].some(row=>
     row.querySelector('strong')?.textContent==='苹果素材.HEIF'&&row.querySelector('.media-use')?.textContent==='未引用');`);
   const heicButton='.media-file-list button[aria-label="查看图片 苹果方向.HEIC"]';
   await click(heicButton);
@@ -786,7 +932,7 @@ try{
   }
   await ready(`return document.querySelector('.media-directory').textContent.includes('100 MiB / 100 MiB');`);
   await generatedFile('替换文件',exactPdf,sizedPdfParts(pdfLimit+1),'超限.pdf');
-  await status('文件无法使用');
+  await status('大小上限');
   await attach('选择头像',fixturePng,'超过总容量.png','image/png');
   await status('总容量上限');
   await count(5);
@@ -802,7 +948,7 @@ try{
         const transfer=new DataTransfer();transfer.items.add(new File([png],'容量 '+i+'.png',{type:'image/png'}));
         input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
         if(i===64)break;
-        for(let wait=0;document.querySelectorAll('.media-file-list li').length<i+1;wait++){
+        for(let wait=0;document.querySelectorAll('.media-directory > .media-file-list > li').length<i+1;wait++){
           if(wait>=100){window.s49CountFailure=i+1;return;}
           await new Promise(resolve=>setTimeout(resolve,25));
         }
@@ -872,6 +1018,7 @@ try{
     genericPdf:true,siteTextFiles:true,popoverDismiss:true,pdfMaxCanvasPixels:4000000,pdfTotalCanvasPixels:12000000,
     pdfVirtualizedPages:20,pdfMixedPageNavigation:true,pdfAllVisiblePages:true,
     zoomInput:kind==='chrome'?'CDP mouse wheel with Control':'Safari GestureEvent path with simulated events',
+    hotfix05:{nativeJpegMime,realMenuGeometry,imageReuse:true,confirmedDelete:true,failedAdditionRetry:true,cancelNoMetadata:true},
     physicalTrackpadPinch:'NOT_RUN',accountSwitch:true,refresh:true,passed:true};
   if(evidence)writeFileSync(join(evidence,kind+'-experience.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600});
   console.log(JSON.stringify(result));
@@ -887,7 +1034,9 @@ try{
       };})(),
       canvas:(()=>{const c=document.querySelector('.local-pdf-dialog canvas');return c?[c.hidden,c.width,c.height,c.width&&c.height?[...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data]:[]]:null;})(),
       workers:window.s49Renderers?.map(x=>({stopped:x.stopped})),
-      heading:document.querySelector('.editor-heading h1')?.textContent};`).catch(()=>undefined),
+      heading:document.querySelector('.editor-heading h1')?.textContent,
+      openMenu:(()=>{const m=document.querySelector('.media-action-panel:popover-open');if(!m)return null;
+        const r=m.getBoundingClientRect();return {name:m.getAttribute('aria-label'),box:[r.top,r.left,r.width,r.height],viewport:[innerWidth,innerHeight]};})()};`).catch(()=>undefined),
   },null,2)+'\n',{mode:0o600});
   throw error;
 }finally{
