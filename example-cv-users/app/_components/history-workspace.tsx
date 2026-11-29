@@ -234,9 +234,10 @@ function ComparePicker({scope,detail,example,options,comparison,onCompare,epoch}
 function Comparison({before,after,sources}:{before:Content;after:Content;sources:readonly [string,string]}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
+  const sides=[t('来源 A','Source A'),t('来源 B','Source B')];
   const changes=compareHistory(before,after);
   return <div className="history-comparison">
-    <div className="history-comparison-sources">{sources.map((source,index)=><p key={index}><span>{index===0?t('左侧来源','Left source'):t('右侧来源','Right source')}</span><strong>{source}</strong></p>)}</div>
+    <div className="history-comparison-sources">{sources.map((source,index)=><p key={index}><span>{sides[index]}</span><strong>{source}</strong></p>)}</div>
     {!changes.length?<p>{t('这两个来源没有差异。','There are no changes between these sources.')}</p>:<ol className="history-list history-changes">
     {changes.map((change,index)=>{
       const rowTitle=change.entryTitle?.find(field=>field.locale===locale)?.value??change.entryTitle?.[0]?.value;
@@ -246,8 +247,8 @@ function Comparison({before,after,sources}:{before:Content;after:Content;sources
       {change.group&&<span>{label(change.group,locale)}{rowTitle?' · '+rowTitle.slice(0,120):''}</span>}
     </div>
     <div className="history-difference">
-      <section aria-label={sources[0]}><LongValue value={change.before}/></section>
-      <section aria-label={sources[1]}><LongValue value={change.after}/></section>
+      <section aria-label={sources[0]}><span className="history-side-marker" aria-hidden="true">{sides[0]}</span><LongValue value={change.before}/></section>
+      <section aria-label={sources[1]}><span className="history-side-marker" aria-hidden="true">{sides[1]}</span><LongValue value={change.after}/></section>
     </div></li>;})}
   </ol>}</div>;
 }
@@ -322,7 +323,9 @@ export function HistoryWorkspace({source,scope}:{source:Source;scope:string}){
     setModal({kind:'version',id,activity:from});
   }
   function describe(version:Version){
-    return versionName(version,locale)+' · '+dateTime(version.at,locale)+' UTC';
+    const revision=versionName(version,locale);
+    const section=version.name?label(version.section,locale)+' · '+t('修订 ','Revision ')+version.number:'';
+    return [revision,section,dateTime(version.at,locale)+' UTC'].filter(Boolean).join(' · ');
   }
   const setFilter=(key:keyof Filters,value:string)=>setFilters(current=>({...current,[key]:value}));
   const dateConflict=dateFilter==='custom'&&!!filters.from&&!!filters.through&&filters.from>filters.through;

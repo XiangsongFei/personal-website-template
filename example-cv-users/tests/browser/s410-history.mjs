@@ -110,6 +110,9 @@ try{
     .find(e=>e.textContent.trim()===arguments[0]); if(node)node.click();return !!node;`,text);
   const metrics={desktop:await heights()};
   assert.ok(metrics.desktop.length>=6&&metrics.desktop.every(h=>h===38));
+  metrics.desktopAlignment=await exec(`const y=[...document.querySelectorAll('.history-filters input,.history-filter-actions button,.history-filter-menu .media-menu-trigger')]
+    .map(el=>el.getBoundingClientRect().bottom);return Math.max(...y)-Math.min(...y);`);
+  assert.ok(metrics.desktopAlignment<=1);
   assert.equal(await exec('return document.querySelectorAll(".history-filters input[type=date]").length'),0);
   metrics.dateMenu=await openMenu('日期 (UTC)');
   await screenshot('date-menu');
