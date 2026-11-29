@@ -27,6 +27,17 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         info:browser.version(),
         cookies:()=>context.cookies(origin),
         setCookies:cookies=>context.addCookies(cookies),
+        async openTab(path){
+          const other=await context.newPage();
+          try{await other.goto(origin+path);}
+          catch(error){await other.close();throw error;}
+          return {
+            waitFor:selector=>other.locator(selector).waitFor(),
+            click:selector=>other.locator(selector).click(),
+            selectOption:(selector,value)=>other.locator(selector).selectOption(value),
+            close:()=>other.close(),
+          };
+        },
         async privateDownload(section,assetId){
           const identity=page.locator('section.private-assets-slot').filter({has:page.getByRole('heading',{name:section,exact:true})});
           const [download,response]=await Promise.all([page.waitForEvent('download',{timeout:10000}),

@@ -10,6 +10,7 @@ import {resumePreviewSource,type PublishedPreview} from '../../lib/editor/resume
 import {parseSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../../lib/editor/saved-preview';
 import {previewSections} from '../../lib/editor/site-text';
 import {filesPath,parseCatalog,type Catalog} from '../../lib/assets/contract';
+import {watchFileReferenceChanges} from '../../lib/assets/reference-change';
 import type {AssetProjection} from './private-assets';
 import {FullSitePreview} from './full-site-preview';
 import {DashboardIcon} from './dashboard';
@@ -128,8 +129,12 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
     const controller=new AbortController();
     const deadline=AbortSignal.timeout(30_000);
     const signal=AbortSignal.any([controller.signal,deadline]);
+    const stop=includeAssets?watchFileReferenceChanges(scope,()=>{
+      controller.abort();
+      setSaved({state:'changed'});
+    }):undefined;
     void fetchSaved(scope,signal,includeAssets).then(value=>{if(!controller.signal.aborted)setSaved(value);});
-    return ()=>controller.abort();
+    return ()=>{controller.abort();stop?.();};
   },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets]);
 
   function select(next:Source){
@@ -152,7 +157,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
         unavailable:text('暂时无法读取已保存草稿。','The saved draft is unavailable.'),
         denied:text('当前会话或业务资格无法读取已保存草稿。','This session is not authorized to read the saved draft.'),
         'no-site':text('当前账户没有可读取的站点。','This account has no readable website.'),
-        changed:text('读取期间草稿版本发生变化，请重新读取。','The saved draft changed during verification. Read it again.'),
+        changed:text('草稿或文件引用版本发生变化，请重新读取。','The draft or its file references changed. Read it again.'),
         incomplete:text('缺少完整的已保存栏目，无法展示全站草稿。','Some saved sections are missing. A full draft cannot be displayed.'),
         ready:text('已确认保存的私人草稿','Confirmed private saved draft'),
       }[saved.state])):

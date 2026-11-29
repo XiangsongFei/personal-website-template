@@ -5,7 +5,7 @@ import {existsSync,mkdirSync,readFileSync,rmdirSync,writeFileSync} from 'node:fs
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {s49BindingManifest} from './binding-manifest.mjs';
-import {readSafariAvatar,verifyPdfReplacement,verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
+import {readSafariAvatar,verifyPdfReplacement,verifySafariAccountSwitch,verifySafariAvatar,verifySeparatePdfs} from './browser-files.mjs';
 import {createS49Budget} from './budget.mjs';
 import {s49Project,s49RunNumber} from './grant-bootstrap.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
@@ -23,8 +23,9 @@ const separatePdfsCost={totalProtectedHttp:64,operationEntrances:4,storageCreate
   storageOwnerReadsAndVerifierReads:12,independentSqlObservations:3};
 const pdfReplacementCost={totalProtectedHttp:47,operationEntrances:3,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:7,independentSqlObservations:2};
-const safariLifecycleCost={totalProtectedHttp:90,operationEntrances:3,storageCreates:1,workerPermits:1,
-  storageOwnerReadsAndVerifierReads:9,independentSqlObservations:2};
+const safariLifecycleCost={totalProtectedHttp:110,operationEntrances:3,storageCreates:1,workerPermits:1,
+  storageOwnerReadsAndVerifierReads:12,independentSqlObservations:2};
+const safariAccountSwitchCost={totalProtectedHttp:18};
 const projectImageCost={totalProtectedHttp:37,operationEntrances:4,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:3,independentSqlObservations:2};
 
@@ -33,7 +34,7 @@ const runOutput=join(runRoot,s49Project);
 const rehearsalPath=join(runRoot,'development',s49RunNumber+'-bound-assembled-browser','receipt.json');
 const command=process.argv[2];
 assert.ok(['--check','--run'].includes(command));
-assert.match(s49RunNumber,/^r0[4-6]$/);
+assert.match(s49RunNumber,/^r0[4-8]$/);
 const expectedMain='07cae5e1911482e217f86a69596242075e89dca6';
 const binding=s49BindingManifest();
 const offline=JSON.parse(execFileSync(process.execPath,['scripts/s49/preflight.mjs'],{encoding:'utf8'}));
@@ -52,6 +53,7 @@ for(const kind of ['chrome','safari']){
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
     (kind==='safari'&&checked.safariLifecycle!=='PASS')||
+    (kind==='chrome'&&checked.crossTabSavedReference!=='PASS')||
     checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||
     checked.projectRenameReorderAndRefresh!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
     JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
@@ -59,6 +61,18 @@ for(const kind of ['chrome','safari']){
 if(!offline.historicalR01Verified)failures.push('HISTORICAL_R01_EVIDENCE');
 if(!offline.historicalR02Verified)failures.push('HISTORICAL_R02_EVIDENCE');
 if(!offline.historicalR03Verified)failures.push('HISTORICAL_R03_EVIDENCE');
+if(/^r0[78]$/.test(s49RunNumber)){
+  const baselineHashes=[
+    '4dbb1a5653fc786c5960072ec2cacc26bbb7d93eb52512554a0452b19186ed73',
+    '316fbca4d8b833408747e7994f46f08041f5ef2dd5d7dff79a67802792a61bdf',
+    '63b022226f0ef928ac835f894834409bb91dcbc89055a453f866cc78467c7a2e',
+  ];
+  for(const [offset,sha] of baselineHashes.entries()){
+    const path=join(runRoot,'s49-private-assets-acceptance-r0'+(4+offset),'receipt.json');
+    if(!existsSync(path)||createHash('sha256').update(readFileSync(path)).digest('hex')!==sha)
+      failures.push('HISTORICAL_R04_R06_EVIDENCE');
+  }
+}
 for(let index=4;index<Number(s49RunNumber.slice(1));index++){
   const earlier=join(runRoot,'s49-private-assets-acceptance-r0'+index,'receipt.json');
   const previous=existsSync(earlier)?JSON.parse(readFileSync(earlier,'utf8')):null;
@@ -68,7 +82,7 @@ if(!offline.nativeStorageServiceAclReady)failures.push('STORAGE_SERVICE_ACL_UNBO
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
 if(!process.env.S47_PLAYWRIGHT_MODULE||!existsSync(process.env.S47_PLAYWRIGHT_MODULE)||
     !existsSync('/usr/bin/safaridriver'))failures.push('BROWSER_DRIVERS');
-const serialLock=join(runRoot,'s49-acceptance-r04-r06-running');
+const serialLock=join(runRoot,'s49-formal-acceptance-running');
 if(existsSync(serialLock))failures.push('BATCH_RUN_ACTIVE');
 
 function diagnosticValue(value){
@@ -96,7 +110,7 @@ if(command==='--check'||failures.length){
     async perform(stack){
       const {output,cleanupTasks,sql,readOnly,signal}=stack;
       const cases=Object.fromEntries(['ownerDirectory','nativePng','ownerIsolation','ownerQualification','separatePdfs','safariAvatarRead',
-        'safariAvatar','projectImage','pdfReplacement','directNativeDenials','textWriteInteraction','overwrite','currentPreview'].map(name=>[name,'NOT_RUN']));
+        'safariAvatar','projectImage','pdfReplacement','directNativeDenials','textWriteInteraction','overwrite','currentPreview','safariAccountSwitch'].map(name=>[name,'NOT_RUN']));
       const progress={mode:'formal-native',...report,cases,evidence:{}};
       function persist(){
         writeFileSync(join(output,'observations.json'),JSON.stringify({...progress,budget:budget.snapshot()},null,2)+'\n',
@@ -128,6 +142,7 @@ if(command==='--check'||failures.length){
       }
       const pdfRun=s49RunNumber==='r05';
       const imageRun=s49RunNumber==='r06';
+      const finalRun=/^r0[78]$/.test(s49RunNumber);
       let stage,pdf,safari,activeCase='nativePng';
       try{
         stage=await stageFirstPng({stack,budget,control,saveEvidence,runPng:!pdfRun,
@@ -151,6 +166,27 @@ if(command==='--check'||failures.length){
         }
         cases.nativePng='PASS';
         persist();
+        if(finalRun){
+          activeCase='safariAvatarRead';
+          assert.ok(budget.canFitBusiness(safariReadCost,safariLifecycleCost,safariAccountSwitchCost),'S49_SAFARI_LIFECYCLE_BUDGET_UNAVAILABLE');
+          stage.writeJournal.beginCase();
+          safari=await readSafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver:await startSafari()});
+          cases.safariAvatarRead='PASS';
+          persist();
+          activeCase='safariAvatar';
+          stage.writeJournal.beginCase();
+          await verifySafariAvatar({stage,safari,readOnly,saveEvidence});
+          cases.safariAvatar='PASS';
+          cases.currentPreview='PASS';
+          persist();
+          activeCase='safariAccountSwitch';
+          stage.writeJournal.beginCase();
+          await verifySafariAccountSwitch({stage,safari,saveEvidence});
+          cases.safariAccountSwitch='PASS';
+          saveEvidence('textIntegration',{state:'NOT_RUN',reason:'S47_WRITE_GATE_INCOMPATIBLE_WITH_S49_OWNER_AND_STORAGE_SCOPE'});
+          persist();
+          return 'TARGETED_NATIVE_RESULTS';
+        }
         if(imageRun){
           activeCase='overwrite';
           stage.writeJournal.beginCase();

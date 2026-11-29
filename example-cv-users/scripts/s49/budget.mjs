@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 
+const expanded=/^r0[78]$/.test(process.env.S49_ACCEPTANCE_RUN??'');
 export const s49Budget=Object.freeze({
   businessMinutes:20,
-  totalProtectedHttp:240, closeAndOriginalKeyReserve:40,
-  operationEntrances:14, storageCreates:6, storageOwnerReadsAndVerifierReads:32,
-  originalKeyReads:12, independentSqlObservations:28, passwordLogins:4,
+  totalProtectedHttp:expanded?420:240, closeAndOriginalKeyReserve:expanded?60:40,
+  operationEntrances:expanded?18:14, storageCreates:6, storageOwnerReadsAndVerifierReads:expanded?48:32,
+  originalKeyReads:expanded?16:12, independentSqlObservations:expanded?36:28, passwordLogins:4,
   shortGrants:4, workerPermits:6, generations:1, cloudCostUsd:0,
 });
 
 const limits=Object.fromEntries(Object.entries(s49Budget).filter(([key])=>
   !['businessMinutes','closeAndOriginalKeyReserve','cloudCostUsd'].includes(key)));
-const reserve={totalProtectedHttp:40,originalKeyReads:4,independentSqlObservations:6};
+const reserve={totalProtectedHttp:s49Budget.closeAndOriginalKeyReserve,originalKeyReads:4,independentSqlObservations:6};
 const phases=['setup','business','reconcile','close'];
 
 export function createS49Budget({now=Date.now}={}){

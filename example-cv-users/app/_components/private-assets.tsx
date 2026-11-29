@@ -5,6 +5,7 @@ import {
   assetId,assetLimit,assetMime,filesPath,filename,isPdf,parseCatalog,parseReceipt,slotKind,
   type Asset,type AssetKind,type Catalog,
 } from '../../lib/assets/contract';
+import {announceFileReferenceChange} from '../../lib/assets/reference-change';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {useUiLocale} from './ui-locale';
@@ -78,7 +79,7 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
     busy.current=true;
     if(!checking)saveKey(scope,key);
     setState(current=>({...current,scope,notice:checking?'pending':'uploading',pending:key}));
-    let notice:Notice='unknown', keep=true;
+    let notice:Notice='unknown', keep=true, reference=path==='/reference';
     try{
       const response=await requestAssets(scope,path,{...init,signal});
       if(rejected(response)){notice='denied';keep=true;}
@@ -86,6 +87,7 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
       else if(response.status<500&&!response.ok){notice='failed';keep=checking;}
       else {
         const receipt=parseReceipt(await response.json(),key);
+        reference ||= checking&&receipt?.revision!==undefined;
         notice=receipt?.state??'unknown';
         keep=notice==='unknown'||notice==='pending';
       }
@@ -94,6 +96,8 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
       if(!signal.aborted){
         if(!keep)saveKey(scope);
         setState(current=>({...current,scope,notice,pending:keep?key:undefined}));
+        if(reference&&(notice==='ready'||notice==='conflict'||notice==='unknown'||notice==='pending'))
+          announceFileReferenceChange(scope);
         if(notice==='ready'||notice==='conflict'){
           await load(signal);
           if(notice==='conflict'&&!signal.aborted)setState(current=>current?{...current,notice}:current);

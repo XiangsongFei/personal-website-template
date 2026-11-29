@@ -81,9 +81,22 @@ try {
     field.value='saved';field.dispatchEvent(new Event('change',{bubbles:true}));`);
   await ready('return document.body.textContent.includes("已确认保存的私人草稿")&&[...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===96)');
   await screenshot('saved-preview');
+  if(kind==='chrome'){
+    const avatarSlot='.private-assets-slot[aria-label="头像"]';
+    const portraitId=fixture.assetFixture.sites.get(fixture.auth.ids.A).references.avatar;
+    const other=await native.openTab('/dashboard/files');
+    try{
+      await other.click(avatarSlot+' button');
+      await ready('return document.body.textContent.includes("草稿或文件引用版本发生变化，请重新读取")');
+      assert.equal(await exec('return document.querySelectorAll("dialog[open] img.private-asset-image").length'),0);
+      await screenshot('saved-preview-reference-changed');
+      await other.selectOption(avatarSlot+' select',portraitId);
+      await other.waitFor(avatarSlot+' button');
+    }finally{await other.close();}
+  }
   fixture.assetFixture.controls.changedCatalogRead=2;
   await click('.site-preview-retry');
-  await ready('return document.body.textContent.includes("读取期间草稿版本发生变化，请重新读取")');
+  await ready('return document.body.textContent.includes("草稿或文件引用版本发生变化，请重新读取")');
   assert.equal(await exec('return document.querySelectorAll("dialog[open] img.private-asset-image").length'),0);
   await native.navigate('/dashboard/editor#projects');
   const addProject='.editor-records > button.record-add';
@@ -179,12 +192,17 @@ try {
           const current=row.avatar??null;
           if(references.at(-1)!==current)references.push(current);
         }
-        const nativeObjects=references.filter(id=>{
-          if(id===null)return false;
+        const versions=Object.fromEntries(references.filter(id=>id!==null).map(id=>{
           const file=ownerAssets.files.get(id);
-          return file&&fixture.assetFixture.objects.get(file.png.object_key)?.version===file.objectVersion;
-        }).length;
-        return JSON.stringify({references,nativeObjects});
+          const object=fixture.assetFixture.objects.get(file.png.object_key);
+          assert.equal(object.version,file.objectVersion);
+          return [id,{version:object.version,sha256:file.sha256}];
+        }));
+        const receipts=ownerAssets.audit.filter(event=>event.type==='reference'&&event.slot==='avatar').map(event=>{
+          const value=ownerAssets.operations.get(event.requestId).receipt;
+          return {key:value.requestId,revision:value.revision,state:value.state};
+        });
+        return JSON.stringify({references,versions,receipts});
       },
     });
     assert.equal(observed.safariAvatar.preview.expectedWidth,48);
@@ -224,9 +242,9 @@ try {
     if(method==='GET'&&path.endsWith('/content'))out.reads++;
     return out;
   },{writes:0,reads:0});
-  assert.equal(counts.writes,13);
+  assert.equal(counts.writes,kind==='chrome'?15:13);
   assert.ok(counts.reads>=3);
-  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',safariLifecycle,twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',projectRenameReorderAndRefresh:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
+  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',safariLifecycle,crossTabSavedReference:kind==='chrome'?'PASS':'NOT_RUN',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',projectRenameReorderAndRefresh:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
 } finally {
   try{await close();}finally{await fixture.mf.dispose();}
 }

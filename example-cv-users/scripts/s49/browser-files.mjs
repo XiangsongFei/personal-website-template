@@ -193,6 +193,10 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence,scr
   const replacement=catalog.files.find(file=>file.name===name&&file.kind==='avatar');
   assert.ok(replacement.id!==png.asset&&catalog.references.avatar===replacement.id);
   assert.equal(replacement.sha256,hash(fixtureReplacementPng));
+  const latest=await localWorkerRequest(origin,'/api/files/'+replacement.id+'/content',{headers:ownerHeaders});
+  assert.equal(latest.status,200,'S49_SAFARI_REPLACEMENT_READ');
+  assert.match(latest.headers['cache-control'],/no-store/);
+  assert.deepEqual(latest.body,fixtureReplacementPng,'S49_SAFARI_REPLACEMENT_BYTES');
   const preview={source:'current',asset:replacement.id,revision:catalog.revision,expectedWidth:48};
   saveEvidence('safariPreviewVersion',preview);
   await safari.click('dialog[open] .site-preview-close');
@@ -202,19 +206,59 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence,scr
     `return [...document.querySelectorAll('.private-assets-slot[aria-label="头像"] button')].find(e=>e.textContent==="移除引用").click()`,
   );
   await safari.ready(`return !document.querySelector('.private-assets-slot[aria-label="头像"] img.private-asset-image') && document.body.textContent.includes('文件目录已核对')`);
+  await safari.native.reload();
+  await safari.ready(`return document.body.textContent.includes('文件目录已核对') &&
+    !document.querySelector('.private-assets-slot[aria-label="头像"] img.private-asset-image')`);
   const current=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
   assert.equal(current.status,200);
-  assert.equal(JSON.parse(current.body.toString('utf8')).references.avatar,undefined);
+  const removed=JSON.parse(current.body.toString('utf8'));
+  assert.equal(removed.references.avatar,undefined);
+  assert.equal(removed.revision,catalog.revision+1);
+  await safari.screenshot(screenshotPrefix+'-portrait-removed');
   budget.take('independentSqlObservations');
   const history=JSON.parse(readOnly(`SELECT json_build_object(
     'references',(SELECT array_agg(asset_id ORDER BY revision) FROM site_private.s49_file_revisions WHERE slot='avatar'),
-    'nativeObjects',(SELECT count(*) FROM storage.objects WHERE bucket_id='users-site-assets-private'
-      AND NOT is_delete_marker AND archived_at IS NULL AND (name LIKE '%/'||f.asset_id::text||'/%' OR name LIKE '%/'||g.asset_id::text||'/%')))
+    'versions',(SELECT jsonb_object_agg(i.asset_id,jsonb_build_object('version',o.version,'sha256',i.sha256))
+      FROM site_private.s49_files i JOIN site_private.s49_ready_files z USING(site_id,asset_id)
+      JOIN storage.objects o ON o.bucket_id='users-site-assets-private' AND o.archived_at IS NULL AND NOT o.is_delete_marker
+        AND o.version=z.native_version::text AND o.name=i.site_id::text||'/'||i.asset_id::text||'/'||i.object_version::text||'.png'
+      WHERE i.site_id=f.site_id AND i.asset_id IN (f.asset_id,g.asset_id)),
+    'receipts',(SELECT jsonb_agg(jsonb_build_object('key',r.request_id,'revision',r.revision,'state',r.state) ORDER BY r.revision)
+      FROM site_private.s49_file_revisions v JOIN site_private.s49_file_receipts r USING(site_id,request_id)
+      WHERE v.site_id=f.site_id AND v.slot='avatar'))
     FROM site_private.s49_files f CROSS JOIN site_private.s49_files g WHERE f.asset_id='${png.asset}' AND g.asset_id='${replacement.id}';`));
-  assert.deepEqual(history,{references:[png.asset,replacement.id,null],nativeObjects:2});
+  assert.deepEqual(history.references,[png.asset,replacement.id,null]);
+  const original=history.versions[png.asset], newest=history.versions[replacement.id];
+  assert.ok(uuid(original.version)&&uuid(newest.version)&&original.version!==newest.version);
+  assert.equal(original.sha256,hash(fixturePng));
+  assert.equal(newest.sha256,hash(fixtureReplacementPng));
+  assert.equal(history.receipts.length,3);
+  assert.equal(new Set(history.receipts.map(row=>row.key)).size,3);
+  assert.ok(history.receipts.every(row=>uuid(row.key)&&row.state==='ready'));
+  assert.deepEqual(history.receipts.slice(-2).map(row=>row.revision),[catalog.revision,removed.revision]);
   const old=await localWorkerRequest(origin,'/api/files/'+png.asset+'/content',{headers:ownerHeaders});
   assert.equal(old.status,200);
   assert.deepEqual(old.body,fixturePng);
   saveEvidence('safariAvatar',{browser:safari.native.info,original:png.asset,replacement:replacement.id,
     history,oldHttp:old.status,preview,refreshed:true});
+}
+
+export async function verifySafariAccountSwitch({stage,safari,saveEvidence}){
+  const {bobBrowser,ownerHeaders,usersWorker,png}=stage;
+  const {origin}=usersWorker;
+  await safari.exec(`void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},
+    body:'{}'}).then(response=>{if(response.ok)location.assign('/login');});`);
+  await safari.ready('return location.pathname==="/login"');
+  const old=await localWorkerRequest(origin,'/api/files/'+png.asset+'/content',{headers:ownerHeaders});
+  assert.ok([401,403].includes(old.status),'S49_SAFARI_LOGGED_OUT_OWNER_READ');
+  assert.match(old.headers['cache-control'],/no-store/);
+
+  const bobCookies=(await bobBrowser.native.cookies()).filter(cookie=>cookie.name.startsWith('__Host-ecv-users-session'));
+  assert.ok(bobCookies.length);
+  await safari.native.setCookies(bobCookies);
+  await safari.native.navigate('/dashboard/files');
+  await safari.ready('return document.body.textContent.includes("文件目录已核对")');
+  assert.equal(await safari.exec('return document.querySelectorAll(".private-assets-list li,img.private-asset-image").length'),0);
+  assert.equal(await safari.exec('return Object.keys(sessionStorage).some(key=>key.startsWith("ecv-private-file-operation:"))'),false);
+  saveEvidence('safariAccountSwitch',{browser:safari.native.info,logout:true,oldOwnerStatus:old.status,bobFiles:0,pending:false});
 }
