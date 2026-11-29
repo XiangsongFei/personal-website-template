@@ -14,10 +14,14 @@ BEGIN
      OR EXISTS(SELECT FROM site_private.s49_native_runs)
      OR EXISTS(SELECT FROM storage.objects)
      OR EXISTS(SELECT FROM storage.buckets WHERE id<>'users-site-assets-private' OR public IS DISTINCT FROM false)
-     OR NOT EXISTS (SELECT FROM pg_class WHERE oid='storage.objects'::regclass AND relrowsecurity)
-     OR EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass)
+     OR (SELECT count(*) FROM pg_class WHERE relrowsecurity AND oid IN ('storage.buckets'::regclass,'storage.objects'::regclass))<>2
+     OR EXISTS(SELECT FROM pg_policy WHERE polrelid IN ('storage.buckets'::regclass,'storage.objects'::regclass))
      OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='supabase_storage_admin' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
      OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated' AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
+     OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='ecv_s49_storage_service' AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
+     OR NOT pg_has_role('supabase_storage_admin','ecv_s49_storage_service','SET')
+     OR pg_has_role('authenticated','ecv_s49_storage_service','SET')
+     OR pg_has_role('authenticator','ecv_s49_storage_service','SET')
   THEN RAISE EXCEPTION 'S49_CLOSED_STORAGE_POLICY_REQUIRED' USING ERRCODE='42501'; END IF;
 END;
 $guard$;
@@ -26,7 +30,7 @@ CREATE ROLE ecv_s49_scope_reader NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCRE
 CREATE ROLE ecv_s49_witness_login NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
 CREATE SCHEMA s49_storage_gate AUTHORIZATION ecv_s49_scope_reader;
 REVOKE ALL ON SCHEMA s49_storage_gate FROM PUBLIC,anon,authenticated,authenticator,service_role;
-GRANT USAGE ON SCHEMA s49_storage_gate TO authenticated;
+GRANT USAGE ON SCHEMA s49_storage_gate TO authenticated,ecv_s49_storage_service;
 GRANT USAGE ON SCHEMA site_private,site_data TO ecv_s49_scope_reader;
 
 -- Only this unassumable role can read policy inputs. The Storage request
@@ -37,7 +41,7 @@ GRANT SELECT ON site_private.s49_native_runs,site_private.s49_native_permits,sit
   site_private.business_runtime,site_private.text_publication_runtime,site_private.business_session_grants,
   site_private.user_security_state,site_private.proof_generations,site_private.grant_proofs,
   site_data.sites,site_data.site_members,site_data.site_publications TO ecv_s49_scope_reader;
-GRANT EXECUTE ON FUNCTION site_private.s49_native_lease_scope(text,text,text,text) TO ecv_s49_scope_reader;
+GRANT EXECUTE ON FUNCTION site_private.s49_native_lease_scope(text,text,text,text,text) TO ecv_s49_scope_reader;
 
 DO $input_policies$
 DECLARE relation regclass;
@@ -51,7 +55,7 @@ BEGIN
   ] LOOP
     EXECUTE format(
       'CREATE POLICY s49_storage_scope_input ON %s FOR SELECT TO ecv_s49_scope_reader USING '
-      || '(session_user = ''supabase_storage_admin'' AND current_setting(''role'',true) = ''authenticated'')',
+      || '(session_user = ''supabase_storage_admin'' AND current_setting(''role'',true) IN (''authenticated'',''ecv_s49_storage_service''))',
       relation);
   END LOOP;
 END;
@@ -98,6 +102,58 @@ ALTER FUNCTION s49_storage_gate.allow_object(text,text,text,boolean) OWNER TO ec
 REVOKE ALL ON FUNCTION s49_storage_gate.allow_object(text,text,text,boolean)
   FROM PUBLIC,anon,authenticated,authenticator,service_role;
 GRANT EXECUTE ON FUNCTION s49_storage_gate.allow_object(text,text,text,boolean) TO authenticated;
+
+-- Only stock Storage's internal scope may query private bucket settings or
+-- complete a create-only registry write. Byte reads and both upload probes
+-- continue to run under the ordinary authenticated caller's policies.
+CREATE FUNCTION s49_storage_gate.allow_registry_create(bucket text, object_key text, registry_owner text)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
+  SELECT registry_owner IS NOT NULL
+    AND site_private.s49_native_lease_scope(bucket,object_key,NULL,'create',registry_owner);
+$fn$;
+ALTER FUNCTION s49_storage_gate.allow_registry_create(text,text,text) OWNER TO ecv_s49_scope_reader;
+REVOKE ALL ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text)
+  FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT EXECUTE ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text) TO ecv_s49_storage_service;
+
+CREATE FUNCTION s49_storage_gate.allow_bucket_settings(bucket text, public_bucket boolean)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+  SELECT coalesce(
+    session_user='supabase_storage_admin' AND current_user='ecv_s49_storage_service'
+    AND bucket='users-site-assets-private' AND NOT public_bucket AND (
+      (current_setting('storage.operation',true),current_setting('request.method',true))=
+        ('storage.object.upload','POST') AND starts_with(current_setting('request.path',true),'/object/'||bucket||'/')
+      OR (current_setting('storage.operation',true),current_setting('request.method',true))=
+        ('storage.object.get_authenticated','GET') AND starts_with(current_setting('request.path',true),'/object/authenticated/'||bucket||'/')
+    ),false);
+$fn$;
+REVOKE ALL ON FUNCTION s49_storage_gate.allow_bucket_settings(text,boolean)
+  FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT EXECUTE ON FUNCTION s49_storage_gate.allow_bucket_settings(text,boolean) TO ecv_s49_storage_service;
+
+-- Stock migrations use DB_SERVICE_ROLE as a grant target. Retain only the
+-- explicit privileges this disposable private file workflow uses.
+REVOKE ALL ON ALL TABLES IN SCHEMA storage FROM ecv_s49_storage_service;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA storage FROM ecv_s49_storage_service;
+REVOKE ALL ON ALL ROUTINES IN SCHEMA storage FROM ecv_s49_storage_service;
+GRANT USAGE ON SCHEMA storage TO ecv_s49_storage_service;
+GRANT SELECT(id,public,file_size_limit,allowed_mime_types,versioning_status),UPDATE(versioning_status)
+  ON storage.buckets TO ecv_s49_storage_service;
+GRANT SELECT,INSERT,UPDATE(archived_at) ON storage.objects TO ecv_s49_storage_service;
+CREATE POLICY s49_bucket_settings ON storage.buckets FOR SELECT TO ecv_s49_storage_service
+  USING (s49_storage_gate.allow_bucket_settings(id,public));
+-- SELECT FOR SHARE needs UPDATE permission and an UPDATE row policy.
+-- WITH CHECK false permits the lock but blocks changes.
+CREATE POLICY s49_bucket_lock ON storage.buckets FOR UPDATE TO ecv_s49_storage_service
+  USING (s49_storage_gate.allow_bucket_settings(id,public)) WITH CHECK (false);
+CREATE POLICY s49_registry_current ON storage.objects FOR SELECT TO ecv_s49_storage_service
+  USING (archived_at IS NULL AND s49_storage_gate.allow_registry_create(bucket_id,name,owner_id));
+CREATE POLICY s49_registry_lock ON storage.objects FOR UPDATE TO ecv_s49_storage_service
+  USING (archived_at IS NULL AND s49_storage_gate.allow_registry_create(bucket_id,name,owner_id)) WITH CHECK (false);
+CREATE POLICY s49_registry_insert ON storage.objects FOR INSERT TO ecv_s49_storage_service
+  WITH CHECK (archived_at IS NULL AND is_versioned AND NOT is_delete_marker
+    AND owner::text=owner_id AND version~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AND s49_storage_gate.allow_registry_create(bucket_id,name,owner_id));
 
 -- Start from a closed object ACL in this empty, single-bucket candidate.
 -- Upstream may have populated privileges for its installation role defaults.

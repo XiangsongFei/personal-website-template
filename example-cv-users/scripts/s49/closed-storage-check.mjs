@@ -11,7 +11,7 @@ const review=mode!==undefined;
 const bootstrapReview=mode==='--bootstrap-review';
 const stack=mode==='--services-review'||bootstrapReview;
 const diagnostic=process.argv[3];
-assert.ok(diagnostic===undefined||(review&&/^r0[2-9]$/.test(diagnostic)));
+assert.ok(diagnostic===undefined||(review&&/^r(?:0[2-9]|1[0-3])$/.test(diagnostic)));
 const name=bootstrapReview?'closed-grant-bootstrap':stack?'closed-native-services':review?'closed-storage-policies':'closed-storage-component';
 const label=name+(diagnostic?'-'+diagnostic:'');
 const kind=bootstrapReview?'closed-bootstrap-review':stack?'closed-services-review':review?'closed-policy-review':'closed-component-check';
@@ -37,8 +37,8 @@ const {evidence,failure}=await withS49IsolatedStack({mode:kind,label,perform({sq
       AND (SELECT count(*) FROM site_private.s49_native_permits)=0
       AND NOT has_schema_privilege('authenticated','s49_bootstrap','USAGE');`),'t');
     evidence.bootstrap.stage='restored';
-    if(['r03','r04','r05','r06','r07','r08'].includes(diagnostic))evidence.authVisibility=reviewAuthVisibility(sql);
-    if(['r04','r05','r06','r07','r08'].includes(diagnostic))evidence.ownerCatalog=reviewOwnerCatalog(sql,{delegated:['r07','r08'].includes(diagnostic)});
+    if(['r03','r04','r05','r06','r07','r08','r09','r10','r11','r12','r13'].includes(diagnostic))evidence.authVisibility=reviewAuthVisibility(sql);
+    if(['r04','r05','r06','r07','r08','r09','r10','r11','r12','r13'].includes(diagnostic))evidence.ownerCatalog=reviewOwnerCatalog(sql,{delegated:['r07','r08','r09','r10','r11','r12','r13'].includes(diagnostic)});
     if(diagnostic){
       controller=createS49RunControl({sql,readOnly,countObservation:()=>{}});
       cleanupTasks.push(()=>controller.revoke());

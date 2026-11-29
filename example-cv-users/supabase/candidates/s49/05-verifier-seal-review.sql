@@ -25,6 +25,9 @@ CREATE TABLE site_private.s49_native_creations (
 ALTER TABLE site_private.s49_native_creations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE site_private.s49_native_creations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON site_private.s49_native_creations FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT SELECT(permit_id) ON site_private.s49_native_creations TO ecv_s49_scope_reader;
+CREATE POLICY s49_registry_consumption ON site_private.s49_native_creations FOR SELECT TO ecv_s49_scope_reader
+  USING (session_user='supabase_storage_admin' AND current_setting('role',true)='ecv_s49_storage_service');
 
 GRANT USAGE ON SCHEMA site_private TO ecv_s49_verifier_login;
 GRANT USAGE ON SCHEMA site_private,site_data,storage TO ecv_s49_verifier_writer;

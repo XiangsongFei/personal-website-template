@@ -38,7 +38,7 @@ const matchedClosedPolicy=closedPolicy?.result==='STORAGE_POLICY_CLOSED_PASS'&&
   closedPolicy.listenerClosed&&closedPolicy.databaseStopped&&closedPolicy.storageExited&&closedPolicy.temporaryRootRemoved&&
   sql.filter(file=>/^supabase\/candidates\/s49\/0[1-6]-/.test(file.path)).every(file=>
     closedPolicy.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const closedServicesPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r08/receipt.json');
+const closedServicesPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r13/receipt.json');
 const closedServices=existsSync(closedServicesPath)?JSON.parse(readFileSync(closedServicesPath,'utf8')):undefined;
 const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&
   closedServices.auth?.version==='v2.198.0'&&closedServices.postgrest?.version==='16.6'&&
@@ -53,10 +53,11 @@ const matchedClosedServices=closedServices?.result==='NATIVE_GRANT_BOOTSTRAP_CLO
   closedServices.databaseStopped&&closedServices.listenerClosed&&closedServices.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
     closedServices.applicationSql?.some(proof=>proof.sha256===file.sha256&&proof.file==='s49/'+file.path.split('/').at(-1)));
-const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r08/receipt.json');
+const bootstrapPath=resolve(root,'.runtime/s4-9/closed-grant-bootstrap-r13/receipt.json');
 const bootstrap=existsSync(bootstrapPath)?JSON.parse(readFileSync(bootstrapPath,'utf8')):undefined;
 const delegatedChecks=['boundCreateAllowed','ownerCreateDenied','wrongTraceDenied','overwriteDenied',
-  'wrongPathDenied','pendingReadDenied','missingRegistryDenied','expiredWorkerDenied','fixturesRolledBack'];
+  'wrongPathDenied','pendingReadDenied','missingRegistryDenied','expiredWorkerDenied','fixturesRolledBack',
+  'stockBucketAndRegistry','stockInvalidWritesDenied'];
 const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&&bootstrap.bootstrap?.stage==='restored'&&
   bootstrap.authVisibility?.active===true&&bootstrap.authVisibility?.expired===false&&
   bootstrap.authVisibility?.wrongAccount===false&&bootstrap.authVisibility?.fixturesRolledBack===true&&
@@ -72,7 +73,7 @@ const matchedBootstrap=bootstrap?.result==='NATIVE_GRANT_BOOTSTRAP_CLOSED_PASS'&
   delegatedChecks.every(check=>bootstrap.ownerCatalog?.delegatedPolicy?.[check]===true)&&
   bootstrap.bucketFixture?.private===true&&bootstrap.bucketFixture?.versioning==='ENABLED'&&
   bootstrap.bucketFixture?.objects===0&&bootstrap.revoked?.closed===true&&bootstrap.revoked?.activeConnections===0&&
-  bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.cleanupPassed===true&&
+  bootstrap.revoked?.storagePolicyExecute===false&&bootstrap.revoked?.storageServiceAccess===false&&bootstrap.cleanupPassed===true&&
   bootstrap.protectedHttp===0&&bootstrap.objectCreates===0&&bootstrap.businessGateOpened===false&&
   bootstrap.closedNativeServices?.temporaryLoginClosed&&bootstrap.databaseStopped&&bootstrap.storageExited&&bootstrap.temporaryRootRemoved&&
   sql.filter(file=>file.path.startsWith('supabase/candidates/s49/')).every(file=>
@@ -87,7 +88,7 @@ const formalReceiptPath=resolve(formalPath,'receipt.json');
 const formalReceipt=existsSync(formalReceiptPath)?JSON.parse(readFileSync(formalReceiptPath,'utf8')):undefined;
 const missing=formalReceipt?[
   ...(formalReceipt.caseResults?.ownerDirectory==='PASS'?[]:['Native Owner directory evidence']),
-  'Scope and validate the stock Storage internal role for bucket metadata and final registry writes',
+  ...(!matchedBootstrap?['Validate the stock Storage internal role in the bound closed database']:[]),
   'Native object bytes, version, three permit commands, and persistent operation receipts',
   'Remaining file and delegated browser evidence',
 ]:[

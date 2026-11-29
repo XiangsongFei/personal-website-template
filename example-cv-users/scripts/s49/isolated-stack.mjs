@@ -95,7 +95,7 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
         PATH:'/usr/bin:/bin',NODE_ENV:'production',VERSION:'1.98.0',
         SERVER_HOST:'127.0.0.1',SERVER_PORT:String(port),TENANT_ID:label,
         DATABASE_URL:conn,DATABASE_APPLICATION_NAME:label,
-        DB_INSTALL_ROLES:'false',DB_SUPER_USER:'supabase_storage_admin',DB_SERVICE_ROLE:s49StorageServiceRole,
+        DB_INSTALL_ROLES:'false',DB_SUPER_USER:'supabase_storage_admin',DB_SERVICE_ROLE:review?s49StorageServiceRole:'service_role',
         DB_ALLOW_MIGRATION_REFRESH:'false',
         AUTH_JWT_SECRET:randomBytes(32).toString('hex'),...(jwks?{JWT_JWKS:JSON.stringify(jwks)}:{}),
         STORAGE_BACKEND:'file',STORAGE_FILE_BACKEND_PATH:join(root,'objects'),GLOBAL_S3_BUCKET:label,

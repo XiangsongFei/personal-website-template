@@ -87,4 +87,12 @@ PNG 整体 **UNKNOWN**，原生创建步骤 **FAIL**。prepare 和 claim 经 Pos
 
 运行终态为 `STOPPED_AND_CLEANED`。用量为受保护 HTTP 57/240、上传或引用入口 1/14、原生创建尝试 1/6、原生回读 0/32、原键查询 2/12（Worker 和内部 PostgREST 各一次）、独立 SQL 5/28、登录 3/4、Grant 2/4、Permit 1/6、短代次 1/1。云费 US$0。独立连接确认业务门、文件门、文本写入、公开读取和 Outbox 均关闭，活动运行、Grant、Permit、租约、代次、Session、刷新令牌、登录及连接、RPC 执行授权均归零。Worker、Safari 驱动、GoTrue、PostgREST、Storage 和 PostgreSQL 专用进程、监听、socket 及目录已退场。[正式回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r02/receipt.json) · [运行观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r02/observations.json)
 
-本地预检现明确检查 Stock Storage 内部执行角色所需的最小 ACL，包含 bucket 元数据、版本锁及原生对象登记。当前真实阻断仍需审查并配齐内部角色的精确 ACL 与 RLS，再以独立环境验证初次和最终调用者校验、拒绝覆盖及原生版本回读。该检查是必要的开窗前置条件，角色和 RLS 权限尚未调整。r01 与 r02 的正式历史保持原样，S4.9 暂未达到交付准入。
+本地预检现明确检查 Stock Storage 内部执行角色所需的最小 ACL，包含 bucket 元数据、版本锁及原生对象登记。当前真实阻断仍需审查并配齐内部角色的精确 ACL 与 RLS，再以独立环境验证初次和最终调用者校验、拒绝覆盖及原生版本回读。该检查是必要的开窗前置条件。r02 运行期间角色与 RLS 权限保持原配置。r01 与 r02 的正式历史保持原样，S4.9 暂未达到交付准入。
+
+### Storage 内部执行角色修复
+
+r02 后的候选将 Stock Storage 配置为 S4.9 专用内部角色 `ecv_s49_storage_service`。该角色禁止直接登录和绕过 RLS，只有隔离 Storage 登录可切换。它能读取并锁定指定私有 bucket 的必要列，也能为当前 create-only 请求登记新版本。登记仍要求绑定的对象路径、追踪 ID、Worker、两个有效会话、当前 Grant/Permit 及未消费的创建授权。两次原生调用者权限检查和私有字节读取继续使用实际普通用户或委托身份。内部角色可取得查询需要的行锁，实际 bucket 配置修改、归档更新及删除均无授权。[上游 Storage v1.98.0 上传路径](https://github.com/supabase/storage/blob/91f67257be5624d80e91bb133e6a786f4ceca903/src/storage/uploader.ts) · [PostgreSQL 行策略](https://www.postgresql.org/docs/17/sql-createpolicy.html)
+
+`closed-grant-bootstrap-r13` 使用 PostgreSQL 17.12 和 Stock Storage 1.98.0，对实际候选 SQL 做了闭态回滚验证。用 Stock 查询形状核对私有 bucket 元数据、`FOR SHARE`、现有版本查询、`FOR UPDATE`、空归档语句与新版本 `INSERT … RETURNING`。普通调用者无法读取 bucket 设置。错误路径、错误追踪 ID、覆盖请求和已过期的 Worker 会话均无法登记对象。回滚后无原生对象、受保护 HTTP 或持久版本。独立退场核对内部角色的切换权、schema ACL、表 ACL 和策略执行权均已撤销。r02 的 PNG 状态仍为 `UNKNOWN`。[闭态回归回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r13/receipt.json)
+
+最小真实补验使用下一次单独批准的新本机隔离环境。继续采用原预算及收尾合同，首先验证一个合法 PNG 的 create-only POST、原生版本回读、哈希、Seal、持久回执及 Chrome 刷新，再按剩余额度验证权限和其他文件能力。闭态回归只覆盖 SQL 角色和语句，正式原键仍须由实际 GoTrue、Users Worker 和 Storage HTTP 生成。

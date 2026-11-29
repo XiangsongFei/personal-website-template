@@ -7,7 +7,7 @@ import {s49Issuer} from './grant-bootstrap.mjs';
 
 // Stock Storage uses this role for bucket metadata and the outer registry
 // transaction, and reapplies the authenticated caller for the RLS probes.
-export const s49StorageServiceRole='service_role';
+export const s49StorageServiceRole='ecv_s49_storage_service';
 export const storageServiceAclReady=acl=>acl?.role===s49StorageServiceRole&&
   acl.scopeBound===true&&acl.schemaUsage===true&&acl.bucketMetadata===true&&
   acl.bucketLock===true&&acl.registryRead===true&&acl.registryInsert===true&&acl.registryLock===true;
@@ -25,6 +25,7 @@ CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE authenticator NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
+CREATE ROLE ${s49StorageServiceRole} NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE supabase_auth_admin LOGIN CREATEROLE NOINHERIT NOBYPASSRLS;
 CREATE ROLE supabase_storage_admin LOGIN NOINHERIT;
 GRANT authenticated TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE GRANTED BY supabase_admin;
@@ -35,7 +36,8 @@ CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
 GRANT USAGE ON SCHEMA extensions TO postgres WITH GRANT OPTION;
 CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin;
 ALTER ROLE supabase_auth_admin SET search_path=auth;
-GRANT anon,authenticated,service_role TO supabase_storage_admin;
+GRANT anon,authenticated TO supabase_storage_admin;
+GRANT ${s49StorageServiceRole} TO supabase_storage_admin WITH INHERIT FALSE, SET TRUE;
 CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   const gotrue=join(source,'toolchain/gotrue');
   assert.equal(sha(readFileSync(join(gotrue,'auth.tar.gz'))),'c28c3d67476cf1a76b0bff40fe8b839cbb8a68cc81d7b135a18c1081de3c6ba8');
@@ -147,7 +149,7 @@ RESET ROLE;`);
       ); COMMIT;`));
       evidence.storagePolicyCatalog={...result,storageServiceAcl};
       assert.deepEqual(result,{assetsClosed:true,businessClosed:true,textPublicOutboxClosed:true,runs:0,bootstrapScopes:0,bootstrapContexts:0,browserCanBootstrap:false,permits:0,
-        authSessions:0,storagePolicies:4,verifierLogin:false,witnessLogin:false,scopeMemberships:0,ordinaryScopeTable:false,
+        authSessions:0,storagePolicies:7,verifierLogin:false,witnessLogin:false,scopeMemberships:0,ordinaryScopeTable:false,
         browserCanUpdateObjects:false,browserCanDeleteObjects:false,ownerRpcClosed:true,anonymousCanRunPolicy:false});
       return result;
     },

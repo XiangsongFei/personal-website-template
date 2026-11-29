@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
+import {s49StorageServiceRole} from './closed-policy-catalog.mjs';
 
 const bucket='users-site-assets-private';
 const fileRpc=[
@@ -117,6 +118,13 @@ export function createS49RunControl({sql,readOnly,countObservation}){
         REVOKE EXECUTE ON FUNCTION ${fileRpc.join(',\n')} FROM authenticated;
         REVOKE EXECUTE ON FUNCTION ${verifierRpc.join(',\n')} FROM ecv_s49_verifier_login;
         REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_object(text,text,text,boolean) FROM authenticated;
+        REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text),
+          s49_storage_gate.allow_bucket_settings(text,boolean) FROM ${s49StorageServiceRole};
+        REVOKE ALL ON storage.objects FROM ${s49StorageServiceRole};
+        REVOKE SELECT(id,public,file_size_limit,allowed_mime_types,versioning_status),UPDATE(versioning_status)
+          ON storage.buckets FROM ${s49StorageServiceRole};
+        REVOKE USAGE ON SCHEMA storage,s49_storage_gate FROM ${s49StorageServiceRole};
+        REVOKE ${s49StorageServiceRole} FROM supabase_storage_admin;
         ${temporaryLogins.map(role=>'ALTER ROLE '+role+' NOLOGIN;').join('\n')}
         UPDATE auth.refresh_tokens SET revoked=true WHERE revoked IS DISTINCT FROM true;
         DELETE FROM auth.sessions;
@@ -143,9 +151,15 @@ export function createS49RunControl({sql,readOnly,countObservation}){
           'supabase_storage_admin','supabase_auth_admin') AND pid<>pg_backend_pid()),
         'rpcs',(SELECT count(*) FROM unnest(ARRAY[${checkFunctions}]) f WHERE has_function_privilege('authenticated',f,'EXECUTE'))
           +(SELECT count(*) FROM unnest(ARRAY[${checkVerifierFunctions}]) f WHERE has_function_privilege('ecv_s49_verifier_login',f,'EXECUTE')),
-        'storagePolicyExecute',has_function_privilege('authenticated','s49_storage_gate.allow_object(text,text,text,boolean)','EXECUTE'));`);
+        'storagePolicyExecute',has_function_privilege('authenticated','s49_storage_gate.allow_object(text,text,text,boolean)','EXECUTE'),
+        'storageServiceAccess',pg_has_role('supabase_storage_admin','${s49StorageServiceRole}','SET')
+          OR has_schema_privilege('${s49StorageServiceRole}','storage','USAGE')
+          OR has_any_column_privilege('${s49StorageServiceRole}','storage.buckets','SELECT,INSERT,UPDATE')
+          OR has_any_column_privilege('${s49StorageServiceRole}','storage.objects','SELECT,INSERT,UPDATE')
+          OR has_function_privilege('${s49StorageServiceRole}','s49_storage_gate.allow_registry_create(text,text,text)','EXECUTE')
+          OR has_function_privilege('${s49StorageServiceRole}','s49_storage_gate.allow_bucket_settings(text,boolean)','EXECUTE'));`);
       assert.deepEqual(check,{closed:true,runs:0,scopes:0,contexts:0,grants:0,permits:0,leases:0,generations:0,sessions:0,
-        refreshTokens:0,activeLogins:0,activeConnections:0,rpcs:0,storagePolicyExecute:false});
+        refreshTokens:0,activeLogins:0,activeConnections:0,rpcs:0,storagePolicyExecute:false,storageServiceAccess:false});
       return check;
     },
   };

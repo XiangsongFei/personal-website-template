@@ -8,7 +8,7 @@ import {createStandaloneStorageObserver} from '../lib/assets/standalone-observer
 import {storageServiceAclReady} from '../scripts/s49/closed-policy-catalog.mjs';
 
 test('Storage preflight requires the separate stock service role ACL as well as the caller policy',()=>{
-  const ready={role:'service_role',scopeBound:true,schemaUsage:true,bucketMetadata:true,
+  const ready={role:'ecv_s49_storage_service',scopeBound:true,schemaUsage:true,bucketMetadata:true,
     bucketLock:true,registryRead:true,registryInsert:true,registryLock:true};
   assert.equal(storageServiceAclReady(ready),true);
   assert.equal(storageServiceAclReady(undefined),false);

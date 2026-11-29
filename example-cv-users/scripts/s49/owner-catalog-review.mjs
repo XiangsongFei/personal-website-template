@@ -171,6 +171,7 @@ export function reviewOwnerCatalog(sql,{delegated=false}={}){
     projectReference:{stableAfterRenameAndReorder:true,methodIdDenied:true,hiddenAfterRemoval:true,historicalReferenceRetained:true},
     originalWrites:{referenceHistoryMatched:true,uploadWithoutNativeObjectUnconfirmed:true},
     ...(delegated?{delegatedPolicy:{boundCreateAllowed:true,ownerCreateDenied:true,wrongTraceDenied:true,overwriteDenied:true,
-      wrongPathDenied:true,pendingReadDenied:true,missingRegistryDenied:true,expiredWorkerDenied:true,fixturesRolledBack:true}}:{}),
+      wrongPathDenied:true,pendingReadDenied:true,missingRegistryDenied:true,expiredWorkerDenied:true,fixturesRolledBack:true,
+      stockBucketAndRegistry:true,stockInvalidWritesDenied:true}}:{}),
   };
 }

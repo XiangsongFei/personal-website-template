@@ -98,6 +98,9 @@ BEGIN
     OR NOT coalesce(CASE session_user
       WHEN 'ecv_s3_internal_api_login' THEN current_setting('role',true)='authenticated'
       WHEN 'supabase_storage_admin' THEN current_setting('role',true)='authenticated'
+        OR (current_setting('role',true)='ecv_s49_storage_service'
+          AND current_setting('storage.operation',true)='storage.object.upload'
+          AND current_setting('request.method',true)='POST')
       WHEN 'ecv_s49_verifier_login' THEN current_setting('role',true)='none'
       ELSE false END,false)
   THEN RETURN false; END IF;
@@ -115,16 +118,21 @@ REVOKE ALL ON FUNCTION site_private.s49_live_auth_session(uuid,uuid)
   FROM PUBLIC,anon,authenticated,authenticator,service_role;
 
 CREATE FUNCTION site_private.s49_native_lease_scope(
-  storage_bucket text, storage_name text, selected_version text, expected_operation text
+  storage_bucket text, storage_name text, selected_version text, expected_operation text, registry_owner text DEFAULT NULL
 ) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $scope$
 DECLARE
   c jsonb;
   h jsonb;
   wall timestamptz;
-  physical_role text;
+  native_operation text;
+  execution_role text:=current_setting('role',true);
+  registry boolean:=registry_owner IS NOT NULL;
 BEGIN
-  IF session_user<>'supabase_storage_admin' OR current_setting('role',true) IS DISTINCT FROM 'authenticated'
+  IF session_user<>'supabase_storage_admin'
+     OR execution_role IS DISTINCT FROM (CASE WHEN registry THEN 'ecv_s49_storage_service' ELSE 'authenticated' END)
+     OR (registry AND (expected_operation IS DISTINCT FROM 'create'
+       OR current_setting('request.path',true) IS DISTINCT FROM '/object/'||storage_bucket||'/'||storage_name))
      OR current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL
      OR current_setting('listen_addresses')<>'' OR current_setting('transaction_isolation')<>'read committed'
      OR storage_bucket IS DISTINCT FROM 'users-site-assets-private'
@@ -137,21 +145,30 @@ BEGIN
   EXCEPTION WHEN invalid_text_representation THEN RETURN false;
   END;
   IF jsonb_typeof(c) IS DISTINCT FROM 'object' OR jsonb_typeof(h) IS DISTINCT FROM 'object'
-     OR c->>'aud' IS DISTINCT FROM 'authenticated' OR c->>'role' IS DISTINCT FROM 'authenticated'
-     OR c->'is_anonymous' IS DISTINCT FROM 'false'::jsonb OR jsonb_typeof(c->'amr') IS DISTINCT FROM 'array'
-     OR coalesce(c->>'exp','') !~ '^[0-9]{1,12}$'
-     OR NOT EXISTS(SELECT FROM jsonb_array_elements(c->'amr') v WHERE v->>'method'='password')
-     OR EXISTS(SELECT FROM jsonb_array_elements(c->'amr') v WHERE v->>'method' IN ('otp','recovery'))
-  THEN RETURN false; END IF;
+    THEN RETURN false; END IF;
 
   wall:=clock_timestamp();
-  IF (c->>'exp')::bigint<=extract(epoch FROM wall) THEN RETURN false; END IF;
-  physical_role:=current_setting('storage.operation',true);
+  IF registry THEN
+    -- The stock service scope carries only its internal role. The upload
+    -- lease was bound by the caller and the stock uploader probes that
+    -- caller's RLS again inside the final transaction.
+    IF c IS DISTINCT FROM jsonb_build_object('role',execution_role) THEN RETURN false; END IF;
+  ELSE
+    IF c->>'aud' IS DISTINCT FROM 'authenticated' OR c->>'role' IS DISTINCT FROM 'authenticated'
+       OR c->'is_anonymous' IS DISTINCT FROM 'false'::jsonb OR jsonb_typeof(c->'amr') IS DISTINCT FROM 'array'
+       OR coalesce(c->>'exp','') !~ '^[0-9]{1,12}$'
+       OR NOT EXISTS(SELECT FROM jsonb_array_elements(c->'amr') v WHERE v->>'method'='password')
+       OR EXISTS(SELECT FROM jsonb_array_elements(c->'amr') v WHERE v->>'method' IN ('otp','recovery'))
+    THEN RETURN false; END IF;
+    IF (c->>'exp')::bigint<=extract(epoch FROM wall) THEN RETURN false; END IF;
+  END IF;
+
+  native_operation:=current_setting('storage.operation',true);
   IF expected_operation='create' THEN
-    IF physical_role IS DISTINCT FROM 'storage.object.upload' OR current_setting('request.method',true) IS DISTINCT FROM 'POST'
+    IF native_operation IS DISTINCT FROM 'storage.object.upload' OR current_setting('request.method',true) IS DISTINCT FROM 'POST'
       OR h->>'x-upsert' IS DISTINCT FROM 'false' OR selected_version IS NOT NULL
     THEN RETURN false; END IF;
-  ELSIF physical_role IS DISTINCT FROM 'storage.object.get_authenticated'
+  ELSIF native_operation IS DISTINCT FROM 'storage.object.get_authenticated'
     OR current_setting('request.method',true) IS DISTINCT FROM 'GET' OR selected_version IS NULL
   THEN RETURN false; END IF;
 
@@ -186,7 +203,7 @@ BEGIN
       AND gen.revoked_at IS NULL AND gen.not_before<=wall
       AND p.owner_uid<>r.worker_uid AND p.owner_sid<>r.worker_sid
       AND NOT b.enabled AND NOT b.proof_verifier_ready AND NOT t.write_enabled AND NOT t.public_read_enabled AND NOT t.outbox_enabled
-      AND r.project_ref=b.project_ref AND r.auth_issuer=b.auth_issuer AND c->>'iss'=r.auth_issuer
+      AND r.project_ref=b.project_ref AND r.auth_issuer=b.auth_issuer AND (registry OR c->>'iss'=r.auth_issuer)
       AND (g.auth_user_id,g.auth_session_id,g.security_epoch)=(p.owner_uid,p.owner_sid,u.security_epoch)
       AND g.purpose='business' AND g.revoked_at IS NULL AND greatest(g.issued_at,g.last_renewed_at)<=wall
       AND g.issuer_version='r3-ticket-v1:'||r.generation AND u.business_enabled AND NOT u.security_hold AND u.hold_reason='none'
@@ -204,11 +221,13 @@ BEGIN
           AND EXISTS(SELECT FROM site_private.s49_ready_files ready
             WHERE (ready.site_id,ready.asset_id,ready.native_version)=(p.site_id,p.asset_id,l.native_version)))
         OR (expected_operation IN ('create','verify')
-          AND (c->>'sub',c->>'session_id')=(r.worker_uid::text,r.worker_sid::text))
+          AND ((registry AND registry_owner=r.worker_uid::text AND NOT EXISTS(
+            SELECT FROM site_private.s49_native_creations created WHERE created.permit_id=p.id))
+            OR (NOT registry AND (c->>'sub',c->>'session_id')=(r.worker_uid::text,r.worker_sid::text))))
       )
   );
 END;
 $scope$;
-REVOKE ALL ON FUNCTION site_private.s49_native_lease_scope(text,text,text,text)
+REVOKE ALL ON FUNCTION site_private.s49_native_lease_scope(text,text,text,text,text)
   FROM PUBLIC,anon,authenticated,authenticator,service_role;
 COMMIT;
