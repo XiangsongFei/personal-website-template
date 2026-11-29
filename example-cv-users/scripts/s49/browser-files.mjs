@@ -172,19 +172,20 @@ export async function readSafariAvatar({stage,output,cleanupTasks,saveEvidence,s
   return safari;
 }
 
-export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence}){
+export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence,screenshotPrefix='real'}){
   const {ownerHeaders,usersWorker,png,budget}=stage;
   const {origin}=usersWorker;
   const name='Safari 替换头像.png';
   await safari.attach('上传 头像',fixtureReplacementPng,name,'image/png');
   await safari.selectFile(name);
   await safari.ready(loaded,name,48);
-  await safari.screenshot('real-portrait-replaced');
+  await safari.screenshot(screenshotPrefix+'-portrait-replaced');
   await safari.native.navigate('/dashboard/editor#profile');
-  await safari.ready('return !!document.querySelector(".editor-preview img.private-asset-image")');
+  await safari.native.reload();
+  await safari.ready('return [...document.querySelectorAll(".editor-preview img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===48)');
   await safari.click('.dashboard-header .dashboard-preview-button');
   await safari.ready('return [...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===48)');
-  await safari.screenshot('real-portrait-preview');
+  await safari.screenshot(screenshotPrefix+'-portrait-preview');
 
   const catalogReply=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
   assert.equal(catalogReply.status,200);
@@ -194,8 +195,8 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence}){
   assert.equal(replacement.sha256,hash(fixtureReplacementPng));
   const preview={source:'current',asset:replacement.id,revision:catalog.revision,expectedWidth:48};
   saveEvidence('safariPreviewVersion',preview);
-  await safari.native.navigate('/dashboard/files');
-  await safari.native.reload();
+  await safari.click('dialog[open] .site-preview-close');
+  await safari.ready('return !document.querySelector("dialog[open]")');
   await safari.ready(loaded,name,48);
   await safari.exec(
     `return [...document.querySelectorAll('.private-assets-slot[aria-label="头像"] button')].find(e=>e.textContent==="移除引用").click()`,

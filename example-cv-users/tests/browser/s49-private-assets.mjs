@@ -8,7 +8,8 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {fixturePdf,fixturePng,privateAssetsFixture} from '../fixtures/private-assets.mjs';
 import {TEST_PASSWORD} from '../auth-fixture.mjs';
 import {s49BindingManifest} from '../../scripts/s49/binding-manifest.mjs';
-import {replacePdfFromBrowser} from '../../scripts/s49/browser-files.mjs';
+import {replacePdfFromBrowser,verifySafariAvatar} from '../../scripts/s49/browser-files.mjs';
+import {createS49Budget} from '../../scripts/s49/budget.mjs';
 import {browserFileAuth} from '../../scripts/s49/first-png.mjs';
 import {openS49Browser} from '../../scripts/s49/browser.mjs';
 
@@ -158,6 +159,42 @@ try {
   await native.navigate('/dashboard/files');
   await ready(loaded,portrait);
   assert.equal(await exec('return document.querySelectorAll("iframe,embed,object").length'),0);
+  let safariLifecycle='NOT_RUN';
+  if(kind==='safari'){
+    const asset=ownerAssets.references.avatar;
+    assert.ok(uuid(asset));
+    const before=fixture.assetFixture.hits.length;
+    const observed={};
+    const budget=createS49Budget();
+    await verifySafariAvatar({
+      stage:{ownerHeaders:await browserFileAuth(origin,{native}),usersWorker:{origin},png:{asset},budget},
+      safari:{native,attach,selectFile,ready,screenshot,click,exec},
+      screenshotPrefix:'synthetic-lifecycle',
+      saveEvidence:(name,value)=>{observed[name]=value;},
+      readOnly(sql){
+        assert.match(sql,/site_private[.]s49_file_revisions/);
+        assert.match(sql,/storage[.]objects/);
+        const references=[];
+        for(const row of ownerAssets.history){
+          const current=row.avatar??null;
+          if(references.at(-1)!==current)references.push(current);
+        }
+        const nativeObjects=references.filter(id=>{
+          if(id===null)return false;
+          const file=ownerAssets.files.get(id);
+          return file&&fixture.assetFixture.objects.get(file.png.object_key)?.version===file.objectVersion;
+        }).length;
+        return JSON.stringify({references,nativeObjects});
+      },
+    });
+    assert.equal(observed.safariAvatar.preview.expectedWidth,48);
+    assert.equal(observed.safariAvatar.refreshed,true);
+    assert.equal(observed.safariAvatar.oldHttp,200);
+    assert.equal(budget.snapshot().used.independentSqlObservations,1);
+    assert.equal(ownerAssets.references.avatar,undefined);
+    assert.equal(fixture.assetFixture.hits.slice(before).filter(hit=>hit.method==='POST').length,3);
+    safariLifecycle='PASS';
+  }
   const writes=()=>fixture.assetFixture.hits.filter(hit=>hit.method==='POST').length;
   fixture.assetFixture.controls.lost=true;
   await attach('上传 私有图片',fixturePng,'Recovered.png','image/png');
@@ -187,9 +224,9 @@ try {
     if(method==='GET'&&path.endsWith('/content'))out.reads++;
     return out;
   },{writes:0,reads:0});
-  assert.equal(counts.writes,kind==='chrome'?13:10);
+  assert.equal(counts.writes,13);
   assert.ok(counts.reads>=3);
-  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',projectRenameReorderAndRefresh:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
+  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',safariLifecycle,twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',projectRenameReorderAndRefresh:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
 } finally {
   try{await close();}finally{await fixture.mf.dispose();}
 }

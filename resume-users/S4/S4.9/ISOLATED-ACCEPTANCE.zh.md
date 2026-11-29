@@ -145,3 +145,7 @@ r06 原始 `safariAvatar: FAIL` 和 `STOPPED_AND_CLEANED` 保留。当前用量 
 三次均通过独立关闸、资格撤回和资源退场。业务、文件、文本写入、公开读取及 Outbox 关闭，活动 Grant、Permit、租约、代次、Session、刷新令牌、临时角色访问及活动连接均归零。专用 PostgreSQL、GoTrue、PostgREST、Storage、Worker、浏览器驱动、监听、socket 和目录已退场。云费 US$0，GitHub 和 Cloudflare 写入均为 0。生产 Worker Version 18 仍承接 100% 流量。
 
 当前尚未达到 `S4_9_LOCAL_STORAGE_ACCEPTANCE_PASS`、`S4_9_DELEGATED_USER_ACCEPTANCE_PASS` 或 `S4_9_READY_FOR_GITHUB_DELIVERY`。需补齐原生 Safari 头像替换、刷新、移除及历史回读、完整预览与文件引用版本的同链路证据。实际编辑项目文本后的图片关联及真实已保存私人预览尚未联动验证，本批保持 S4.7 文本门闭态，已有独立合成及闭态回归证据仍保留。三次集中授权均已使用，未启动额外真实环境。
+
+### r06 后的 Safari 专项预演
+
+原生 Safari 18.6 使用本地构建后的 Users Worker 和合成 Auth、文件及 SQL 观察夹具。文本绑定保持关闭，正式 `verifySafariAvatar` 驱动完成更换 48 像素头像、刷新、完整草稿预览核对、关闭预览后移除引用及旧原件回读。编辑器刷新后直接移除引用，少一次回到文件目录的导航。合成预演实测 Worker 和 Auth 为 32 次 HTTP，14 次文件适配器调用按真实传输链路换算后预计共 73 次受保护 HTTP。现为后续真实运行预留 90 次，再评估独立项目用例。该换算不计入 r04–r06 真实用量，r06 原始状态保留。[闭态文本配置的 Safari 合成回执](../../../example-cv-users/.runtime/s4-9/development/safari-lifecycle-optimized/receipt.json)

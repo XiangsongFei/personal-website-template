@@ -23,7 +23,7 @@ const separatePdfsCost={totalProtectedHttp:64,operationEntrances:4,storageCreate
   storageOwnerReadsAndVerifierReads:12,independentSqlObservations:3};
 const pdfReplacementCost={totalProtectedHttp:47,operationEntrances:3,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:7,independentSqlObservations:2};
-const safariLifecycleCost={totalProtectedHttp:60,operationEntrances:3,storageCreates:1,workerPermits:1,
+const safariLifecycleCost={totalProtectedHttp:90,operationEntrances:3,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:9,independentSqlObservations:2};
 const projectImageCost={totalProtectedHttp:37,operationEntrances:4,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:3,independentSqlObservations:2};
@@ -51,6 +51,7 @@ for(const kind of ['chrome','safari']){
   const path=join(runRoot,'development',s49RunNumber+'-bound-'+kind,'receipt.json');
   const checked=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;
   if(checked?.mode!=='synthetic'||!checked.loopbackListenerClosed||checked.avatar!=='PASS'||
+    (kind==='safari'&&checked.safariLifecycle!=='PASS')||
     checked.twoIndependentPdfReferences!=='PASS'||(kind==='chrome'&&checked.pdfReplacement!=='PASS')||checked.preview!=='PASS'||
     checked.projectRenameReorderAndRefresh!=='PASS'||checked.originalKeyAndAccountSwitch!=='PASS'||
     JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
@@ -157,22 +158,21 @@ if(command==='--check'||failures.length){
           cases.overwrite='PASS';
           persist();
 
-          const imageBudget={...safariLifecycleCost,totalProtectedHttp:50};
-          if(budget.canFitBusiness(safariReadCost,imageBudget)){
+          if(budget.canFitBusiness(safariReadCost,safariLifecycleCost)){
             activeCase='safariAvatarRead';
             stage.writeJournal.beginCase();
             safari=await readSafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver:await startSafari()});
             cases.safariAvatarRead='PASS';
             persist();
-            if(budget.canFitBusiness(imageBudget)){
+            if(budget.canFitBusiness(safariLifecycleCost)){
               activeCase='safariAvatar';
               stage.writeJournal.beginCase();
               await verifySafariAvatar({stage,safari,readOnly,saveEvidence});
               cases.safariAvatar='PASS';
               cases.currentPreview='PASS';
               persist();
-            }else saveEvidence('safariLifecycleSkipped',{reason:'INSUFFICIENT_BUSINESS_BUDGET',required:imageBudget});
-          }else saveEvidence('safariLifecycleSkipped',{reason:'INSUFFICIENT_BUSINESS_BUDGET',required:[safariReadCost,imageBudget]});
+            }else saveEvidence('safariLifecycleSkipped',{reason:'INSUFFICIENT_BUSINESS_BUDGET',required:safariLifecycleCost});
+          }else saveEvidence('safariLifecycleSkipped',{reason:'INSUFFICIENT_BUSINESS_BUDGET',required:[safariReadCost,safariLifecycleCost]});
 
           if(budget.canFitBusiness(projectImageCost)){
             activeCase='projectImage';
