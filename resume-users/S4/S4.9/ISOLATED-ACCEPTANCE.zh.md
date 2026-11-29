@@ -1,4 +1,8 @@
-# S4.9 集中真实验收申请稿
+# S4.9 本机真实验收
+
+当前结论见 [r09 最终联合验收](#r09-最终联合验收)。以下保留此前各轮方案、回执和结论。
+
+## 最初验收方案
 
 本方案覆盖一次独立本机实跑，含技术验证和 Chrome、原生 Safari 代执行。用户已批准满足全部前置条件后执行一次。实跑前必须把真实资格、原始凭据来源和独立数据库观察器接入当前适配器，证明路径闭态可控。
 
@@ -198,3 +202,45 @@ r08 实际消耗 HTTP 27/420、操作入口 0/18、创建 0/6、原生回读 0/4
 本地预算修正使用实测启动 27 次，浏览器 283 次中扣除 6 次重叠启动。复查发现相同演练曾相差一次图片加载，需留出对应的 5 次受保护请求。权限尾段保留 Bob 在关闸前后的同一 Worker 读取，用独立 SQL 确认 Alice 退出后会话及刷新令牌失效，替代一次已验撤权会话的重复 HTTP 读回。权限尾段估算由 53 降至 51 次。修正后的业务及启动合计预计 355 次，另外留出 5 次浏览器波动和 60 次退场。边界回归覆盖额度不足及无效计数报告。本轮正式额度已消耗，修正后的判定仍须由后续另行批准的联合实跑核对。原有 r04–r07 的文件和浏览器证据仍适用。三个 S4.9 完成标识暂不授予。
 
 S4.10 记录历史读取与恢复、S4.11 发布及私人分享应各自使用独立的能力资格，并复用资格撤销和紧急关闸的共同约束。Issue #84 保留至 S4.11-SHARE。
+
+## r09 最终联合验收
+
+正式运行 `s49-private-assets-acceptance-r09` 在干净提交 `87221a28e562fff018a6d7b50f91b3efca52fa49` 上完成。构建 SHA-256 为 `142a1d6c2400ed78ba8198ee2ea062450be4a71454bcc7b7e610382f820de8ff`，联合资格 SQL 08 的 SHA-256 为 `786cbb0a81a5e4381a24f6d0b4b7edd97ee72e9a9bef9db5a051b955a6273e3f`。PostgreSQL 17.12、GoTrue 2.198.0、PostgREST 16.6、Storage 1.98.0 和 Users Worker 均使用本轮专用资源。闭态加载 24 个 RPC 后，真实文本探针返回 403 和 SQLSTATE `42501`。两位合成 Owner 的文本和文件用例在同一个联合窗口内执行。r09 终态为 `JOINT_NATIVE_RESULTS`，安全退场通过。备用 r10 未启动。[正式回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/receipt.json) · [独立数据库及 HTTP 观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/observations.json)
+
+| 最终验收项 | 真实结果及证据 |
+| --- | --- |
+| Owner 目录、PNG、指定版本、实际字节、Verifier、Seal、持久回执 | PASS。r04–r07 的独立验收继续适用，r09 在联合资格下重新完成两次原生创建及 Verifier 回读。记录核对了 `authenticated` 调用角色、`ecv_s49_storage_service` 登记角色与同一原生请求的已提交事务。 |
+| 头像替换、刷新、移除、旧对象回读 | PASS。保留 r07 Safari 18.6 完整生命周期，r09 再核对跨标签页移除及两份原生对象仍存在。 |
+| 双语 PDF、中文替换、CAS、历史与审计 | PASS。沿用 r05 的独立真实授权链、双语下载与两个版本字节核验。r09 未重复 PDF 操作。 |
+| 站点／匿名／版本隔离、Permit、原生不可覆盖 | PASS。r04、r06 证明对象及 Permit 隔离和原生覆盖拒绝，r09 定向覆盖联合资格下的跨站与匿名拒绝。 |
+| A · Dashboard 项目文本与原生图片 | PASS。保存中文版及英文版、改名与排序两次提交后，项目 UUID `d7c3e211-f2f5-44ae-a403-239cf9775520` 保持一致。独立 PostgreSQL 核对文本 revision 1、2 的 UUID、内容、持久原键及摘要。图片引用 revision 1 保持，原生版本为 `1fc7e394-f438-4a0d-81c1-05d6d243def5`，392 字节，内容 SHA-256 为 `49a4c525ac23c1d23abfa80a05994bcdd931888da58888190989ce6f43d5466c`。 |
+| B · 完整私人预览 | PASS。Chrome 验证当前草稿、中英文已保存私人草稿、跨标签页移除头像后旧预览清空及重读恢复。原生 Safari 18.6 验证中文已保存私人预览，再完成真实 GoTrue 退出并切换 Bob，文件目录和待核对数据均为空。独立数据库确认项目文本仍为 revision 2，三个引用依次为项目图片、头像、空头像，每次都有同版回执及审计。两个对象均可核对到各自原生版本。应用通过多次独立读取核对版本一致性。 |
+| C · 联合资格安全 | PASS。Alice 读取本站 revision 2，Bob 读取本站 revision 0。匿名为 401，错绑工作区为 409，跨站原生文本为 403／`42501`，跨站图片为 404，未获准栏目写入为 403。Bob 的 Session 过期时 Grant 仍有效，Alice 撤 Grant 时 Session 仍有效。两个场景均拒绝新读和原生保存，暖连接复用后仍返回 403。紧急关闸在 Bob 会话与 Grant 仍有效时阻断新文本与文件请求。独立 SQL 的业务、版本、审计、对象及 Outbox 计数均无未经授权的变化。 |
+
+预算按 Worker、GoTrue、PostgREST、Storage 实际链路累计。开窗前 27 次 HTTP，A 组 155 次，B 组 117 次，C 组 50 次，合计 349/600。业务与启动低于 500 次，预留的 100 次对账和退场 HTTP 全部保留。两次真实项目保存和两次原生拒绝探针计入显式项目保存预算。没有 UNKNOWN，也未发起额外原键查询。
+
+| 次数 | 受保护 HTTP | 操作入口 | 创建尝试 | 原生回读 | 原键 | SQL 观察 | 登录 | Grant | Permit | 代次 | 项目保存入口 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| r09 / 本批累计 | 349/600 | 12/24 | 2/6 | 17/64 | 0/24 | 19/48 | 3/4 | 2/4 | 2/6 | 1/1 | 4/4 |
+| r10 | 未启动 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+独立连接核对全局业务、文件、文本写入、公开读取及 Outbox 关闭。联合资格窗口、请求上下文、Grant、Permit、租约、代次、Session、刷新令牌、临时登录、RPC 授权和活动连接归零，原文本资格函数与 ACL 已恢复。GoTrue、PostgREST、Storage、PostgreSQL、Users Worker、浏览器驱动、专用 socket、监听及临时目录已退场。云费 US$0，GitHub 与 Cloudflare 写入均为 0。只读核对正式 main 为 `07cae5e1911482e217f86a69596242075e89dca6`，生产 Version 18 仍承接 100% 流量。
+
+### r09 真实浏览器截图
+
+- Chrome 项目改名、排序及刷新后 [项目文字与图片](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/screenshots/chrome-r09-project-text-image-after-refresh.png)
+- Chrome [当前草稿](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/screenshots/chrome-r09-current-preview.png) 和 [英文已保存私人草稿](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/screenshots/chrome-r09-saved-preview-en.png)
+- Chrome 跨标签页移除头像后的 [旧预览失效](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/screenshots/chrome-r09-saved-reference-changed.png) 与 [重新读取结果](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/screenshots/chrome-r09-saved-preview-after-removal.png)
+- 原生 Safari 18.6 [中文已保存私人草稿](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/screenshots/safari-r09-saved-preview-zh.png)
+
+r01–r08 原始 PASS、FAIL、UNKNOWN、NOT_RUN 及安全退场记录保留。r08 仅完成启动与安全收尾。r09 补齐联合使用的缺口，复用历史文件功能验收。预算、暖连接取证及历史回执检查的修复只涉及测试驱动，未发现新的阻断性产品缺陷。
+
+最终本地核对通过 TypeScript、改动文件 ESLint、Build 及 266 项 Users 回归，覆盖 S2 账户及 Session、S4.7 保存及回执、S4.8 私人预览和 S4.9 文件路径。真实运行后仅调整备用入口对历史 SQL 清单的校验，提交为 `330a54c`，独立复查无待处理项。产品源码、SQL、依赖锁和部署配置与 r09 一致。Vinext 重建生成新的 BUILD_ID，回归构建 SHA-256 为 `0f365dd7a2154cd611ae803c54832e6d5a374c1430fc3a6ca5a92679a15fe1c4`。r09 原始构建摘要及证据完整保留。[最终复查](../../../example-cv-users/.runtime/s4-9/development/r09-final-review/run.log) · [回归结果](../../../example-cv-users/.runtime/s4-9/development/r09-final-users.log) · [回执和截图校验清单](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r09/evidence.sha256)
+
+当前判定
+
+- `S4_9_LOCAL_STORAGE_ACCEPTANCE_PASS`
+- `S4_9_DELEGATED_USER_ACCEPTANCE_PASS`
+- `S4_9_READY_FOR_GITHUB_DELIVERY`
+
+正式 GitHub 交付和 Cloudflare 上传待另行批准。Issue #84 继续纳入 S4.11-SHARE。
