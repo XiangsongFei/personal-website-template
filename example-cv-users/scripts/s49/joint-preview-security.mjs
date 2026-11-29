@@ -116,11 +116,14 @@ export async function verifyJointSecurity({stage,sql,readOnly,control,safari,sav
     const revokedWrite=await deniedProjectSave(alice,ownerTokens[0],2);
     saveEvidence('jointRevocation',{text:text.status,files:file.status,write:revokedWrite,sessionActive:true,sameConnection:true});
   }finally{agent.destroy();}
-  await verifySafariAccountSwitch({stage,safari,saveEvidence});
-  const bobNative=await textNative(ownerTokens[1],bob.siteId);
-  assert.equal(bobNative.status,200);
-  assert.deepEqual([bobNative.body.siteId,bobNative.body.revision],[bob.siteId,0]);
-  const bobRead={site:bob.siteId,textRevision:0,transport:'postgrest'};
+  await verifySafariAccountSwitch({stage,safari,saveEvidence,verifyEndedSession(){
+    const proof=observe(`SELECT json_build_object(
+      'sessionEnded',NOT EXISTS(SELECT FROM auth.sessions WHERE (id,user_id)=(${id(alice.sid)},${id(alice.uid)})),
+      'refreshEnded',NOT EXISTS(SELECT FROM auth.refresh_tokens WHERE session_id=${id(alice.sid)} AND revoked IS DISTINCT FROM true));`);
+    assert.deepEqual(proof,{sessionEnded:true,refreshEnded:true});
+    return proof;
+  }});
+  const bobRead=qualifiedText(await read(projects,bobHeaders),bob,0);
   control.emergencyClose(stage.runId);
   const emergency=await Promise.all([denied(projects,bobHeaders,[403]),denied(files,bobHeaders,[403])]);
   const closed=observe(`SELECT json_build_object('windows',(SELECT count(*) FROM s49_text_bridge.windows),

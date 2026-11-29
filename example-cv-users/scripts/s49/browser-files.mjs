@@ -243,15 +243,20 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence,scr
     history,oldHttp:old.status,preview,refreshed:true});
 }
 
-export async function verifySafariAccountSwitch({stage,safari,saveEvidence}){
+export async function verifySafariAccountSwitch({stage,safari,saveEvidence,verifyEndedSession}){
   const {bobBrowser,ownerHeaders,usersWorker,png}=stage;
   const {origin}=usersWorker;
   await safari.exec(`void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},
     body:'{}'}).then(response=>{if(response.ok)location.assign('/login');});`);
   await safari.ready('return location.pathname==="/login"');
-  const old=await localWorkerRequest(origin,'/api/files/'+png.asset+'/content',{headers:ownerHeaders});
-  assert.ok([401,403].includes(old.status),'S49_SAFARI_LOGGED_OUT_OWNER_READ');
-  assert.match(old.headers['cache-control'],/no-store/);
+  let logoutProof;
+  if(verifyEndedSession) logoutProof=await verifyEndedSession();
+  else{
+    const old=await localWorkerRequest(origin,'/api/files/'+png.asset+'/content',{headers:ownerHeaders});
+    assert.ok([401,403].includes(old.status),'S49_SAFARI_LOGGED_OUT_OWNER_READ');
+    assert.match(old.headers['cache-control'],/no-store/);
+    logoutProof={oldOwnerStatus:old.status};
+  }
 
   const bobCookies=(await bobBrowser.native.cookies()).filter(cookie=>cookie.name.startsWith('__Host-ecv-users-session'));
   assert.ok(bobCookies.length);
@@ -260,5 +265,5 @@ export async function verifySafariAccountSwitch({stage,safari,saveEvidence}){
   await safari.ready('return document.body.textContent.includes("文件目录已核对")');
   assert.equal(await safari.exec('return document.querySelectorAll(".private-assets-list li,img.private-asset-image").length'),0);
   assert.equal(await safari.exec('return Object.keys(sessionStorage).some(key=>key.startsWith("ecv-private-file-operation:"))'),false);
-  saveEvidence('safariAccountSwitch',{browser:safari.native.info,logout:true,oldOwnerStatus:old.status,bobFiles:0,pending:false});
+  saveEvidence('safariAccountSwitch',{browser:safari.native.info,logout:true,...logoutProof,bobFiles:0,pending:false});
 }
