@@ -42,14 +42,21 @@ function pageLayout(size:Size,page:number,zoom:Zoom,area:Size):PageLayout{
 function getViewportPages(pane:HTMLDivElement){
   const viewport=pane.getBoundingClientRect();
   const top=viewport.top,bottom=top+pane.clientHeight;
+  let current:number|undefined;
   const bands=Array.from(pane.querySelectorAll<HTMLElement>('[data-viewer-page]'),element=>{
     const rect=element.getBoundingClientRect();
-    return {page:Number(element.dataset.viewerPage),
+    const page=Number(element.dataset.viewerPage);
+    // The current page is the one at the reading position, even when the next
+    // page is much larger and should receive a high rasterization priority.
+    if(rect.top<=top+24)current=page;
+    return {page,
       visible:Math.max(0,Math.min(rect.bottom,bottom)-Math.max(rect.top,top)),
       distance:Math.max(rect.top-bottom,top-rect.bottom,0)};
   });
   const ordered=bands.sort((a,b)=>b.visible-a.visible||a.distance-b.distance||a.page-b.page);
-  return ordered.slice(0,maxActivePages).map(item=>item.page);
+  const page=current??ordered[0]?.page;
+  return {page,paint:page===undefined?[]:[page,...ordered.filter(item=>item.page!==page)
+    .slice(0,maxActivePages-1).map(item=>item.page)]};
 }
 
 function PdfDialog({id,name,lifetime,dismiss,download}:{
@@ -111,10 +118,10 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
   const readVisible=useCallback(()=>{
     const element=pane.current;
     if(!element||!continuous)return;
-    const numbers=getViewportPages(element);
-    if(!numbers.length)return;
-    setPage(numbers[0]);
-    setPaintedPages(current=>current.length===numbers.length&&current.every((item,index)=>item===numbers[index])?current:numbers);
+    const {page,paint}=getViewportPages(element);
+    if(page===undefined)return;
+    setPage(page);
+    setPaintedPages(current=>current.length===paint.length&&current.every((item,index)=>item===paint[index])?current:paint);
   },[continuous]);
 
   useLayoutEffect(()=>{

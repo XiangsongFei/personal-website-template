@@ -340,10 +340,15 @@ try{
   await renderedPage(1,0);
   await screenshot('pdf-chinese-page-1');
   const pdfPane=dialog+' .local-pdf-pane';
-  if(kind==='chrome')await native.wheel(pdfPane,560);
+  if(kind==='chrome')await native.wheel(pdfPane,820);
   else{
     await exec('document.querySelector(arguments[0]).focus()',pdfPane);
     await native.scrollKey();
+    await ready('return document.querySelector(arguments[0]).scrollTop>0',pdfPane);
+    for(let i=0;i<3;i++){
+      if(await exec('return document.querySelector(".local-pdf-page").textContent==="2 / 2"'))break;
+      await native.scrollKey();
+    }
   }
   await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 2"');
   await renderedPage(2,2);
@@ -714,9 +719,28 @@ try{
   assert.equal(await exec('return document.activeElement?.classList.contains("media-menu-trigger")'),true);
   await nav('/dashboard/files');
   await count(3);
+  const mixedPdf=await PDFDocument.create();
+  for(const height of [160,740,220])mixedPdf.addPage([400,height]).node.delete(PDFName.of('Annots'));
+  await attachPdf(zh,'选择文件',await mixedPdf.save({useObjectStreams:false}),'混合页高.pdf');
+  await fileName(zh,'混合页高.pdf');
+  await startView(zh);
+  await ready('return document.querySelector(".local-pdf-toolbar select")?.disabled===false');
+  await chooseValue(dialog+' select','100');
+  await ready('return document.querySelector(".local-pdf-toolbar output").textContent==="100%"');
+  await button('下一页',dialog);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 3"');
+  await button('上一页',dialog);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="1 / 3"');
+  await ready(`const pane=document.querySelector('.local-pdf-pane').getBoundingClientRect(),
+    first=document.querySelector('[data-viewer-page="1"]').getBoundingClientRect(),
+    second=document.querySelector('[data-viewer-page="2"]').getBoundingClientRect();
+    return first.top>=pane.top&&Math.min(second.bottom,pane.bottom)-second.top>first.height;`);
+  await button('下一页',dialog);
+  await ready('return document.querySelector(".local-pdf-page").textContent==="2 / 3"');
+  await native.escape();
   const longPdf=await samplePdf(Array.from({length:20},(_,i)=>'Synthetic page '+(i+1)),
     Array.from({length:20},(_,i)=>i%2?rgb(.8,.1,.1):rgb(.1,.1,.8)));
-  await attachPdf(zh,'选择文件',longPdf,'20 页连续阅读.pdf');
+  await attachPdf(zh,'替换文件',longPdf,'20 页连续阅读.pdf');
   await fileName(zh,'20 页连续阅读.pdf');
   await startView(zh);
   await renderedPage(1,2);
@@ -825,7 +849,7 @@ try{
     verifiedWorkspaceHeads:headCount(),imageLimit,pdfLimit,totalLimit:100*mib,fileCount:64,pdfViewer:true,projectNativePicker:true,portraitFallback:true,previewPalettes:5,projectRenameDelete:true,
     formats:['PNG','JPEG','WebP','HEIC','HEIF','PDF'],exifOrientation:true,nativeHeif,
     heifWasm:true,heifRotated:true,heifInvalidRejected:true,heifViewerFullResolution:true,imagePan:true,
-    genericPdf:true,siteTextFiles:true,popoverDismiss:true,pdfMaxActivePages:3,pdfVirtualizedPages:20,
+    genericPdf:true,siteTextFiles:true,popoverDismiss:true,pdfMaxActivePages:3,pdfVirtualizedPages:20,pdfMixedPageNavigation:true,
     zoomInput:kind==='chrome'?'CDP mouse wheel with Control':'Safari GestureEvent path with simulated events',
     physicalTrackpadPinch:'NOT_RUN',accountSwitch:true,refresh:true,passed:true};
   if(evidence)writeFileSync(join(evidence,kind+'-experience.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600});
@@ -836,6 +860,10 @@ try{
     location:await browser?.exec(`return {path:location.pathname,hash:location.hash,
       notice:document.querySelector('.media-feedback')?.textContent,
       pdf:document.querySelector('.local-pdf-dialog')?.textContent,
+      pdfGeometry:(()=>{const p=document.querySelector('.local-pdf-pane');return p&&{
+        top:p.scrollTop,viewport:p.clientHeight,total:p.scrollHeight,focus:document.activeElement?.className,
+        pages:[...p.querySelectorAll('[data-viewer-page]')].map(n=>[n.dataset.viewerPage,n.getBoundingClientRect().top-p.getBoundingClientRect().top,n.getBoundingClientRect().height])
+      };})(),
       canvas:(()=>{const c=document.querySelector('.local-pdf-dialog canvas');return c?[c.hidden,c.width,c.height,c.width&&c.height?[...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data]:[]]:null;})(),
       workers:window.s49Renderers?.map(x=>({stopped:x.stopped})),
       heading:document.querySelector('.editor-heading h1')?.textContent};`).catch(()=>undefined),
