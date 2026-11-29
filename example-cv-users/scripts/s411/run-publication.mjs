@@ -412,10 +412,13 @@ export async function runPublication({a,b,origin,root,stageDir,witness,phase,mar
     witness.publicationFlowPassed=true;report();
   }catch(error){
     if(witness.stage==='S4.11-qualification')error.securityStop=true;
+    leaveBrowser();
+    const drained=await transport.freezeAndDrain();
+    witness.publicationDispatchesDrained=drained;
+    if(!drained)error.securityStop=true;
     const pending=transport.pending();
+    if(pending.length||!drained)freeze();
     if(pending.length){
-      freeze();
-      leaveBrowser();
       phase('reconcile');
       for(const item of pending){
         const original=transport.original(item.digest);
@@ -430,6 +433,7 @@ export async function runPublication({a,b,origin,root,stageDir,witness,phase,mar
       }
       report();
     }
+    if(witness.reconciliation?.some(entry=>entry.state!=='confirmed'))error.securityStop=true;
     throw error;
   }finally{
     leaveBrowser();

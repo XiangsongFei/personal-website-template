@@ -345,6 +345,52 @@ test('publication RPC binding freezes further writes until the same session and 
   assert.equal((await binding.publicSnapshot(publicRequest({}))).status,404);
 });
 
+test('a failed concurrency observer drains started submits before reading their original keys',async()=>{
+  const site=crypto.randomUUID(),actor={uid:crypto.randomUUID(),sid:crypto.randomUUID()};
+  const original={action:'withdraw',requestId:crypto.randomUUID(),publicationRevision:2};
+  const attempt=await preparePublication({siteId:site,...actor},original);
+  const receipt={site_id:site,requestId:original.requestId,digest:attempt.digest,
+    pointer:{revision:3,snapshotId:null},changed:true};
+  const started=Promise.withResolvers(),release=Promise.withResolvers();
+  const binding=bindPublicationRpc({
+    actorForToken:()=>actor,
+    async privateRpc({view_key:view}){
+      if(view==='submit'){
+        started.resolve();
+        await release.promise;
+      }
+      return {status:200,value:{state:'confirmed',receipt}};
+    },
+    anonymousRpc(){assert.fail('unexpected anonymous RPC');},
+    record(){},
+    independentReceipt({digest},observed){
+      assert.equal(digest,attempt.digest);
+      assert.deepEqual(observed,receipt);
+      return true;
+    },
+  });
+  const send=(view,command=original)=>binding.owner(new Request(
+    'https://users.publication.example.invalid/rpc/s411_owner_publication',{
+      method:'POST',headers:{Authorization:'Bearer fixture'},
+      body:JSON.stringify({target:site,view_key:view,command}),
+    },
+  ));
+  binding.loseNextReply(site);
+  const dispatched=send('submit');
+  await started.promise;
+  const drained=binding.freezeAndDrain();
+  assert.deepEqual(binding.pending(),[]);
+  assert.equal((await send('submit',{...original,requestId:crypto.randomUUID()})).status,503);
+  release.resolve();
+  assert.equal(await drained,true);
+  assert.equal((await dispatched).status,503);
+  const [pending]=binding.pending();
+  assert.equal(pending.requestId,original.requestId);
+  assert.deepEqual(binding.original(pending.digest),{command:original,scope:attempt.scope});
+  assert.equal((await send('receipt')).status,200);
+  assert.deepEqual(binding.pending(),[]);
+});
+
 test('public Worker binding rejects unknown, malformed, conditional and noncanonical access without forwarding private headers',async t=>{
   const fixture=await publicationFixture();
   t.after(()=>fixture.miniflare.dispose());

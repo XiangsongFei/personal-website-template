@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
 import {preparePublication} from '../../lib/publication/transaction.ts';
 import {previewBuildSHA} from '../../scripts/s48/binding.mjs';
@@ -17,12 +18,14 @@ import {publicationNativeObservations} from '../fixtures/publication-native-obse
 import {publicationFixture} from '../fixtures/publication-rpc.mjs';
 
 const stageDir=resolve(process.argv[2]);
+const failObserver=process.argv.includes('--fail-lock-observer');
 mkdirSync(stageDir,{mode:0o700});
 assert.equal(realpathSync(stageDir),stageDir);
 const root=mkdtempSync(join(realpathSync(tmpdir()),'ecv-s411-rehearsal-'));
 const meter=publicationBudget();
 const witness={stage:'startup',upstream:[],realWrites:0,synthetic:true,cases:[]};
 const logins=new Map(),actors=[];
+let inflightAliceSubmits=0;
 const report=()=>writeFileSync(join(stageDir,'progress.json'),JSON.stringify(witness,null,2)+'\n',{mode:0o600});
 const phase=name=>{witness.stage=name;report();console.log('REHEARSAL',name);};
 const mark=(name,data)=>{witness.cases.push({name,data});report();};
@@ -51,6 +54,10 @@ try{
           binding=bindPublicationRpc({
             actorForToken:token=>actors.find(actor=>actor.token===token),
             async privateRpc(args,token){
+              if(failObserver&&args.view_key==='submit'&&args.target===actors[0]?.site){
+                inflightAliceSubmits++;
+                await wait(500);
+              }
               const response=await wire.owner(new Request('https://users.publication.example.invalid/rpc/s411_owner_publication',{
                 method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(args),
               }));
@@ -107,7 +114,7 @@ try{
   observations=publicationNativeObservations(fixture,actors);
   publicIngress=await openPublicationIngress({root,dispatch:(...args)=>fixture.miniflare.dispatchFetch(...args),
     take:()=>charge({http:1,publicRead:1}),record:entry=>{(witness.publicHttp??=[]).push(entry);}});
-  await runPublication({a:actors[0],b:actors[1],origin,root,stageDir,witness,phase,mark,report,
+  const result=runPublication({a:actors[0],b:actors[1],origin,root,stageDir,witness,phase,mark,report,
     sql:observations.sql,obs:query=>{charge({sql:1});return observations.obs(query);},
     checkDenial(role,query){
       charge({sql:1});
@@ -127,6 +134,7 @@ try{
     },
     async holdPublicationSite(){return {async observeWaiters(){
       for(let count=0;count<40;count++){
+        if(failObserver&&inflightAliceSubmits===2)throw Error('REHEARSAL_LOCK_OBSERVER_FAILED_AFTER_DISPATCH');
         if(witness.upstream.some(entry=>entry.view==='submit'&&entry.site===actors[0].site&&entry.revision===1))
           return 0;
         if(binding.pending().length)return 0;
@@ -136,14 +144,22 @@ try{
     },async release(){}};},
     start:(bin,args,env)=>startS49Child(bin,args,{cwd:root,env:{PATH:'/usr/bin:/bin',...env},path:join(stageDir,'safaridriver.log')}),
     stop:stopS49Child,freeze(){witness.frozen=true;},gate(open){fixture.controls.publicationClosed=!open;}});
-  assert.equal(witness.publicationFlowPassed,true);
+  if(failObserver){
+    await assert.rejects(result,{message:'REHEARSAL_LOCK_OBSERVER_FAILED_AFTER_DISPATCH'});
+    assert.equal(witness.publicationDispatchesDrained,true);
+    assert.ok(witness.reconciliation?.length===1);
+    assert.equal(witness.reconciliation[0].state,'confirmed');
+  }else{
+    await result;
+    assert.equal(witness.publicationFlowPassed,true);
+  }
   assert.equal(binding.pending().length,0);
   phase('cleanup');
   const send=publicationClient({origin,workerFetch});
   for(const actor of actors)await send(actor,'/api/account/logout',{body:{}});
   const sourceHead=execFileSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   writeFileSync(join(stageDir,'rehearsal.json'),JSON.stringify({
-    kind:'S411_FULL_DRIVER_OFFLINE',passed:true,synthetic:true,realWrites:0,sourceHead,
+    kind:failObserver?'S411_FAILURE_DRIVER_OFFLINE':'S411_FULL_DRIVER_OFFLINE',passed:true,synthetic:true,realWrites:0,sourceHead,
     buildSHA256:previewBuildSHA(),browsers:['chrome','safari'],counts:meter.evidence().counts,
   },null,2)+'\n',{mode:0o600,flag:'wx'});
 }finally{

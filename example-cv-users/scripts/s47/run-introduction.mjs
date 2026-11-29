@@ -163,8 +163,8 @@ async function holdPublicationSite(site){
   child.stderr.setEncoding('utf8').on('data',chunk=>{stderr+=chunk;});
   child.stdin.on('error',()=>{});
   child.stdin.write(`SET idle_in_transaction_session_timeout='10s'; BEGIN;
-    SELECT id FROM site_data.sites WHERE id='${site}' FOR UPDATE;
-    \\echo S411_SITE_LOCKED\n`);
+    SELECT 'S411_SITE_LOCKED:'||pg_backend_pid()||':'||id FROM site_data.sites WHERE id='${site}' FOR UPDATE;\n`);
+  const holder=()=>/S411_SITE_LOCKED:(\d+):([a-f0-9-]{36})/.exec(stdout);
   async function release(){
     if(child.exitCode===null&&child.signalCode===null)child.stdin.end('COMMIT;\n');
     const [status,signal]=await exit;
@@ -172,21 +172,34 @@ async function holdPublicationSite(site){
     assert.equal(status,0,stderr.slice(0,200));
   }
   try{
-    for(let attempt=0;attempt<30&&!stdout.includes('S411_SITE_LOCKED');attempt++){
+    for(let attempt=0;attempt<30&&!holder();attempt++){
       assert.equal(child.exitCode,null,stderr.slice(0,200));
       await wait(50);
     }
-    assert.ok(stdout.includes(site)&&stdout.includes('S411_SITE_LOCKED'));
+    assert.equal(holder()?.[2],site);
   }catch(error){await stop(child);throw error;}
   return {
     async observeWaiters(){
+      const pid=Number(holder()[1]);
+      assert.ok(Number.isSafeInteger(pid)&&pid>0);
+      const samples=[];
       for(let attempt=0;attempt<12;attempt++){
-        const queued=obs(`SELECT to_json(count(*)) FROM pg_stat_activity
-          WHERE usename='ecv_s3_internal_api_login' AND state='active' AND wait_event_type='Lock'
-          AND query LIKE '%s411_owner_publication%';`);
-        if(queued===2)return queued;
+        const sample=obs(`WITH RECURSIVE blocked(pid) AS (
+          VALUES (${pid})
+          UNION
+          SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid=ANY(pg_blocking_pids(a.pid))
+            WHERE a.datname=current_database() AND a.usename='ecv_s3_internal_api_login'
+        ) SELECT json_build_object('queued',count(*)-1,'holderActive',
+          EXISTS(SELECT FROM pg_stat_activity WHERE pid=${pid} AND datname=current_database() AND xact_start IS NOT NULL))
+          FROM blocked;`);
+        samples.push(sample);
+        if(sample.queued===2&&sample.holderActive){
+          (witness.publicationLockObservations??=[]).push(samples);report();
+          return sample.queued;
+        }
         await wait(95);
       }
+      (witness.publicationLockObservations??=[]).push(samples);report();
       throw Error('S411_TWO_DATABASE_WAITERS_NOT_OBSERVED');
     },
     release,
