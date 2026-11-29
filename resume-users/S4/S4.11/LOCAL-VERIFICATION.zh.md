@@ -1,5 +1,7 @@
 # S4.11 本地验证
 
+状态为 `S4_11_LOCAL_DEVELOPMENT_COMPLETE`。浏览器连接实际本机 Users Worker，数据库和身份响应由合成夹具提供。真实隔离环境启动、SQL 执行与生产写入均为 0。
+
 | 验证 | 结果 |
 | --- | --- |
 | Users 自动化 | 295 PASS，包含 S2、S4.7、S4.8、S4.9、S4.10 回归，以及发布事务、Worker、历史 DTO 和公开读取用例。 |
@@ -8,7 +10,7 @@
 | PG17 语法检查 | 143 条 SQL、24 段 PL/pgSQL 通过解析。数据库候选执行为 0。 |
 | Chrome、Firefox、Playwright WebKit | 新构建示例 PASS。桌面中文、390px 英文、发布、更新、撤回、重新发布和草稿保留。 |
 | Chrome 的 Owner 与历史联动 | 新构建合成 PASS。实际本地 Worker 和模拟 RPC 验证原键恢复、合成公开快照、撤回后网站状态、可信活动及关联版本。 |
-| 原生 Safari | 上一构建的完整示例和 Owner 合成流程 PASS。新构建复验因 Safari 专用 WebDriver 会话失去响应而中断，历史联动未通过复验。 |
+| 原生 Safari 18.6 | 当前构建的示例和 Owner 合成流程 PASS。验证桌面中文、390px 英文、发布与撤回、原键恢复、网站状态、活动与关联历史版本。示例请求中发布 API 调用为 0。 |
 | Edge | NOT_RUN，本机未安装 Microsoft Edge。 |
 | 独立本地审查 | 上一提交的旧快照修订校验已按审查反馈修正。当前阶段独立 CLI 因账户模型不可用而中断，已单独复查代码差异、输入投影、授权与闭态。 |
 
@@ -20,11 +22,11 @@
 
 回放覆盖 19 个场景，包括两站独立发布，回执丢失及原键确认，重复提交，无变化操作，失败回滚，双 CAS 竞争，实际本地 Worker 的文本保存和文件读取联动，撤回后条件缓存请求，显式旧快照，改动记录、历史及待处理 Outbox，以及紧急关闭和旧会话拒绝。165 次 HTTP 包含浏览器以外的 Worker、模拟 Auth 和 RPC，另有 4 次两层原键调用、5 次内存状态观察、12 次用户发布入口、11 次原生模拟入口、2 次两层文本保存和 12 次匿名读取。真实写入、SQL 与对外投递均为 0。
 
-Chrome 新构建候选浏览器流程单独统计 106 次 Worker 入口和 54 次下游 HTTP，包含静态资源。这个数据用于调整下一轮建议上限，所有建议额度仍待单独批准。
+Chrome 候选浏览器流程单独统计 106 次 Worker 入口和 54 次下游 HTTP，包含静态资源。原生 Safari 候选流程为 48 次 Worker 入口和 54 次下游 HTTP。下一轮预算保留较高的实测路径及机动余量，所有建议额度仍待单独批准。
 
 ## 证据与 SQL 摘要
 
-证据保存在 `example-cv-users/.runtime/s4-11/`。 `linked/` 记录新构建的通用浏览器回归及本地测试，`linked-final/` 保存实际 Chrome 的发布历史联动截图与最终离线回放。 `current/` 保留原生 Safari 上一构建完整通过的截图和报告。 `linked/safari/`、`linked/safari-candidate/` 和 `safari-recovery/candidate.log` 保留新构建被阻断的记录。 `safari-recovery/` 同时保存会话过期的定向与完整 Users 测试日志。测试服务已清理，Safari 专用窗口仍待释放。
+证据保存在 `example-cv-users/.runtime/s4-11/`。 `linked/` 和 `linked-final/` 保存通用浏览器回归、历史联动截图及离线回放，`expiry-final/chrome-candidate/` 保存本次过期测试提交后的 Chrome 复验。 `safari-verified/candidate/` 和 `safari-verified/demo/` 保存原生 Safari 最终截图和通过回执，`safari-recovery/` 保留 Native Safari 会话冲突的原始错误及会话过期测试日志。最终测试的专用驱动、Worker 监听和临时测试目录均已清理。
 
 | SQL | SHA-256 |
 | --- | --- |
