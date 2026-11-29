@@ -15,7 +15,7 @@ export const plannedPhases=Object.freeze({
   browser:{http:330,browser:330,lookup:6,sql:4,ownerMutation:4,nativeMutation:4,login:2,save:2,nativeSave:2},
   security:{http:102,lookup:8,sql:14,ownerMutation:1,nativeMutation:1,login:2,refresh:6,grant:2,
     publicationGrant:2,historyGrant:2,publicRead:12},
-  outbox:{http:40,sql:8,outboxRead:8,outboxClaim:8,outboxStart:6,outboxFinish:4,outboxFail:2,outboxUnknown:2,loopback:2},
+  outbox:{http:40,sql:33,outboxRead:8,outboxClaim:8,outboxStart:6,outboxFinish:4,outboxFail:2,outboxUnknown:2,loopback:2},
 });
 
 const initial=()=>Object.fromEntries(Object.keys(limits).map(key=>[key,0]));

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {mkdtemp,readFile,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -7,7 +9,10 @@ import {replayPublication} from '../scripts/s411/acceptance-replay.mjs';
 import {limits,reserves,publicationBudget,preflightPublicationBudget} from '../scripts/s411/budget.mjs';
 import {openPublicationIngress,publicationHosts} from '../scripts/s411/public-ingress.mjs';
 import {openPublicationReceiver} from '../scripts/s411/outbox-receiver.mjs';
+import {callPublicationOutbox,outboxRole,runPublicationOutbox} from '../scripts/s411/outbox-flow.mjs';
 import {bindPublicationRpc} from '../scripts/s411/native-rpc.mjs';
+import {installBoundPublicationSql,bindPublicationOwners} from '../scripts/s411/native-scope.mjs';
+import {publicationSources,publicationTargets} from '../scripts/s411/preflight.mjs';
 import {preparePublication} from '../lib/publication/transaction.ts';
 import {publicationFixture} from './fixtures/publication-rpc.mjs';
 import {TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
@@ -173,6 +178,33 @@ test('native budgets count combined qualifications and individual Outbox actions
   assert.equal(counts.qualification,8);
 });
 
+test('closed installation dispatches only ordered and hash-bound publication candidates',()=>{
+  const sql=publicationSources.map(file=>{
+    const path='supabase/candidates/'+file;
+    return {path,database:publicationTargets.publication,role:'supabase_admin',
+      sha256:createHash('sha256').update(readFileSync(path)).digest('hex')};
+  });
+  let installed=0;
+  installBoundPublicationSql({sql},(content,role)=>{
+    assert.equal(role,'supabase_admin');
+    assert.equal(content,readFileSync(sql[installed++].path,'utf8'));
+  });
+  assert.equal(installed,4);
+  assert.throws(()=>installBoundPublicationSql({sql:[...sql].reverse()},()=>assert.fail('misordered install')));
+  assert.throws(()=>installBoundPublicationSql({sql:[{...sql[0],sha256:'bad'},...sql.slice(1)]},
+    ()=>assert.fail('unbound install')));
+
+  const actor=()=>Object.fromEntries(['site','uid','sid','grant'].map(key=>[key,crypto.randomUUID()]));
+  const actors=[actor(),actor()];
+  const meter=publicationBudget();
+  bindPublicationOwners({actors,charge:allocation=>meter.charge('startup',allocation),sql:statement=>{
+    assert.ok(statement.includes("('"+actors[0].site+"'::uuid,'alice.sites.example.test')"));
+    assert.ok(statement.includes("('"+actors[1].site+"'::uuid,'bob.sites.example.test')"));
+    assert.equal(statement.includes('outbox_enabled=true'),false);
+  }});
+  assert.equal(meter.evidence().counts.qualification,4);
+});
+
 test('local mTLS Outbox receiver durably records acknowledgement and reply loss without redelivery',async()=>{
   const root=await mkdtemp(join(await realpath(tmpdir()),'ecv-s411-outbox-'));
   const meter=publicationBudget();
@@ -197,6 +229,66 @@ test('local mTLS Outbox receiver durably records acknowledgement and reply loss 
     assert.equal(verified.replyInterrupted,false);
     assert.equal(lost.replyInterrupted,true);
     assert.equal(meter.evidence().counts.loopback,2);
+  }finally{
+    try{await receiver?.close();}
+    finally{await rm(root,{recursive:true});}
+  }
+});
+
+test('Outbox flow rehearses native DTOs, budgets, stale events, lease expiry and receipt loss',async()=>{
+  const root=await mkdtemp(join(await realpath(tmpdir()),'ecv-s411-outbox-flow-'));
+  const meter=publicationBudget(),record=[];
+  const a=crypto.randomUUID(),b=crypto.randomUUID();
+  const event=(site_id,publication_revision,event_type)=>({id:crypto.randomUUID(),site_id,publication_revision,
+    event_type,state:'pending',lease_generation:0,attempt_count:0,operation_id:crypto.randomUUID()});
+  const events={old:event(a,1,'published'),retry:event(a,2,'unpublished'),
+    current:event(a,3,'published'),discardedReply:event(b,2,'unpublished')};
+  const known=Object.values(events),rows=structuredClone(known);
+  const code=sqlstate=>Object.assign(Error('native-shaped denial'),{stderr:'ERROR:  '+sqlstate+': simulated'});
+  const call=callPublicationOutbox((sql,role)=>{
+    assert.equal(role,outboxRole);
+    const name=/SELECT site_private\.([a-z_]+)\(/.exec(sql)?.[1];
+    const [target,,token]=[...sql.matchAll(/'([a-f0-9-]{36})'::uuid/g)].map(match=>match[1]);
+    if(name==='read_text_outbox_publication'){
+      const current=known.filter(row=>row.site_id===target).at(-1);
+      return JSON.stringify({publication_revision:current.publication_revision,state:current.event_type});
+    }
+    const row=rows.find(candidate=>candidate.id===target);
+    assert.ok(row);
+    let result=row;
+    switch(name){
+      case 'claim_text_outbox': {
+        const leaseMs=Number(/,([0-9]+)::integer\)/.exec(sql)[1]);
+        if(row.state==='leased'&&row.lease_until<=Date.now())row.state='failed';
+        const allowed=row.state==='pending'||(row.state==='failed'&&sql.includes('true::boolean'));
+        if(allowed)Object.assign(row,{state:'leased',lease_token:token,lease_until:Date.now()+leaseMs,
+          lease_generation:row.lease_generation+1,attempt_count:row.attempt_count+1,dispatch_started_at:null});
+        result={claimed:allowed,record:row};
+        break;
+      }
+      case 'start_text_outbox':
+        if(token!==row.lease_token||row.lease_until<=Date.now())throw code('PT409');
+        if(row.dispatch_started_at!==null)throw code('PT503');
+        row.dispatch_started_at=Date.now();
+        break;
+      case 'finish_text_outbox': row.state=sql.includes("'superseded'")?'superseded':'delivered';break;
+      case 'fail_text_outbox': row.state='failed';break;
+      case 'unknown_text_outbox': row.state='unknown';break;
+      default: assert.fail(name);
+    }
+    return JSON.stringify(result);
+  },(allocation)=>meter.charge('outbox',allocation),entry=>record.push(entry));
+  let receiver;
+  try{
+    receiver=await openPublicationReceiver({root,journal:root,take:()=>meter.charge('outbox',{http:1,loopback:1})});
+    await runPublicationOutbox({call,receiver,events,
+      observe:ids=>rows.filter(row=>ids.includes(row.id)),
+      received:id=>JSON.parse(readFileSync(join(root,'outbox-'+id+'.json')))});
+    const {counts}=meter.evidence();
+    assert.equal(counts.outboxClaim,8);
+    assert.equal(counts.outbox,counts.sql);
+    assert.equal(counts.loopback,2);
+    assert.deepEqual(record.filter(row=>row.code).map(row=>row.code),['PT409','PT409','PT503']);
   }finally{
     try{await receiver?.close();}
     finally{await rm(root,{recursive:true});}
