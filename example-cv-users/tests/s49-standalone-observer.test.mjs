@@ -5,6 +5,18 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {createStandaloneStorageObserver} from '../lib/assets/standalone-observer.node.mjs';
+import {storageServiceAclReady} from '../scripts/s49/closed-policy-catalog.mjs';
+
+test('Storage preflight requires the separate stock service role ACL as well as the caller policy',()=>{
+  const ready={role:'service_role',scopeBound:true,schemaUsage:true,bucketMetadata:true,
+    bucketLock:true,registryRead:true,registryInsert:true,registryLock:true};
+  assert.equal(storageServiceAclReady(ready),true);
+  assert.equal(storageServiceAclReady(undefined),false);
+  assert.equal(storageServiceAclReady({...ready,role:'authenticated'}),false);
+  for(const key of Object.keys(ready).filter(key=>key!=='role')){
+    assert.equal(storageServiceAclReady({...ready,[key]:false}),false,key);
+  }
+});
 
 test('Standalone Storage observation needs matching native routing and independent database proof',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'s49-observer-'));

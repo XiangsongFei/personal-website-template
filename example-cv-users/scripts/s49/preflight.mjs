@@ -4,6 +4,7 @@ import {existsSync,readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {s49Budget as budget} from './budget.mjs';
+import {storageServiceAclReady} from './closed-policy-catalog.mjs';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
 const archivalText = '/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
@@ -85,7 +86,8 @@ const formalPath=resolve(root,'.runtime/s4-9/s49-private-assets-acceptance-r02')
 const formalReceiptPath=resolve(formalPath,'receipt.json');
 const formalReceipt=existsSync(formalReceiptPath)?JSON.parse(readFileSync(formalReceiptPath,'utf8')):undefined;
 const missing=formalReceipt?[
-  'A separately authorized native recheck of the live-session reader and actual PNG path',
+  ...(formalReceipt.caseResults?.ownerDirectory==='PASS'?[]:['Native Owner directory evidence']),
+  'Scope and validate the stock Storage internal role for bucket metadata and final registry writes',
   'Native object bytes, version, three permit commands, and persistent operation receipts',
   'Remaining file and delegated browser evidence',
 ]:[
@@ -104,6 +106,7 @@ const state = {
   missing,
   formalRunsStarted:Number(existsSync(formalPath)),
   historicalR01Verified:checkedR01,
+  nativeStorageServiceAclReady:matchedClosedServices&&storageServiceAclReady(closedServices.storagePolicyCatalog.storageServiceAcl),
   formalReceipt:formalReceipt?{status:formalReceipt.result,sha256:hash(formalReceiptPath),caseResults:formalReceipt.caseResults}:null,
   closedGrantBootstrap:matchedBootstrap?{
     status:bootstrap.result,receiptSha256:hash(bootstrapPath),originalBodiesSha256:bootstrap.bootstrap.originalBodiesSha256,

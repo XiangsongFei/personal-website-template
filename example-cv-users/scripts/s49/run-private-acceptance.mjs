@@ -38,6 +38,7 @@ for(const kind of ['chrome','safari']){
     JSON.stringify(checked.binding)!==JSON.stringify(binding))failures.push('BOUND_BROWSER_SYNTHETIC_'+kind.toUpperCase());
 }
 if(!offline.historicalR01Verified)failures.push('HISTORICAL_R01_EVIDENCE');
+if(!offline.nativeStorageServiceAclReady)failures.push('STORAGE_SERVICE_ACL_UNBOUND');
 if(offline.formalRunsStarted||existsSync(runOutput))failures.push('SINGLE_RUN_ALREADY_RESERVED');
 if(!process.env.S47_PLAYWRIGHT_MODULE||!existsSync(process.env.S47_PLAYWRIGHT_MODULE)||
     !existsSync('/usr/bin/safaridriver'))failures.push('BROWSER_DRIVERS');

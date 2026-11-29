@@ -90,6 +90,7 @@ export function createWriteJournal({origin,budget,readOnly,saveEvidence,readHttp
             const response=await readHttp(origin,'/api/files/operations/'+intent.requestId,{headers});
             result.http=response.status;
             const receipt=response.status===200?parseReceipt(JSON.parse(response.body.toString('utf8')),intent.requestId):undefined;
+            if(receipt)result.httpReceiptState=receipt.state;
             if(receipt?.state==='ready'&&result.database&&
               (receipt.assetId??null)===(result.database.assetId??null)&&receipt.revision===result.database.revision)
               result.state='COMMITTED_ORIGINAL_KEY';

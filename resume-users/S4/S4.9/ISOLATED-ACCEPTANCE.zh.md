@@ -72,3 +72,19 @@ Chrome 合成回归已覆盖中文 PDF 替换、英文引用保持、刷新后�
 
 
 `closed-grant-bootstrap-r07` 使用事务内合成身份和 Permit 验证已安装的 Storage 与 Verifier 权限判断。绑定的委托会话通过创建权限判断，Owner 直接创建、错误追踪键、错误对象路径、覆盖写，以及读取待验证对象均被拒绝。Verifier 能定位有效 Permit，在原生对象登记缺失时拒绝授权。委托会话过期后，两条路径均拒绝。事务编号来自独立的空诊断事务，仅充当夹具。没有原生对象、验证授权或 ready 记录产生。夹具已回滚，受保护 HTTP 和对象创建均为 0，退场已核验。[委托权限回执](../../../example-cv-users/.runtime/s4-9/closed-grant-bootstrap-r07/receipt.json)
+
+## 正式 r02 结果
+
+`s49-private-assets-acceptance-r02` 使用提交 `5d8e174f8ac6de29246971be5d0e171de5a8ce5a`。PostgreSQL 17.12、GoTrue 2.198.0、PostgREST 16.6、Storage 1.98.0 和实际 Users Worker 在独立回环环境执行。PostgREST 以权限 `0600` 的 Unix socket 加载 21 个 RPC。闭态安装、绑定和本轮 Chrome、原生 Safari 及完整 PNG 合成预演均有独立记录。
+
+Owner 目录 **PASS**。Alice 和 Bob 各用真实 GoTrue Session 与本站 Grant 获得 HTTP 200、不同站点 ID 和空目录。匿名返回 401 `IDENTITY_REQUIRED`，Bob 携带 Alice 工作区范围返回 409 `WORKSPACE_CHANGED`，响应均为 `no-store`。原生 `s49_file_authority` 和 `s49_file_catalog` 均返回 200。Chrome 截图记录 Alice 的实际目录。[目录截图](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r02/screenshots/chrome-real-owner-directory.png)
+
+PNG 整体 **UNKNOWN**，原生创建步骤 **FAIL**。prepare 和 claim 经 PostgREST 成功，独立 PostgreSQL 查询证实两个命令已提交、对象数为 0、资产未 ready、未生成持久回执。普通 Owner 读取 pending 对象返回 404 `PT404`。原生创建请求 `a3d23509-debc-4148-a927-26b180e2b138` 返回 HTTP 400，Storage 内部记录为 403 `AccessDenied`，`FindBucketById` 失败，SQLSTATE `42501`，原生消息为 `permission denied for schema storage`。上游在读取请求字节前用内部 `service_role` 查询 bucket 的大小和 MIME 限制。当前独立集群仅为有效调用角色 `authenticated` 配置了对象权限，内部角色缺少前置访问。
+
+上传原键 `cb81b050-94dd-40eb-9d13-614e774dee3d`，claim 原键 `76449e78-19c3-4a67-904f-aaae3ed12f1c`，预分配的 Verifier 授权原键 `9120394b-4c85-4fee-a0ba-a106d5c8832e` 未执行。夹具为 392 字节，输入 SHA-256 为 `49a4c525ac23c1d23abfa80a05994bcdd931888da58888190989ce6f43d5466c`。该摘要由夹具和独立准备记录核对。原键查询 HTTP 200，独立 SQL 无已提交对象和持久回执的匹配证据。实际对象版本、字节回读、Seal、ready 和 Chrome 头像刷新均未获证据。后续写入已冻结，未生成新键或重发上传。
+
+头像替换与移除、项目图片、中文和英文 PDF、PDF 替换及 CAS、历史引用、完整预览文件版本一致性、完整权限及原生 Safari 业务验收均为 **NOT_RUN**。已有合成与闭态 SQL 证据保留原适用范围。
+
+运行终态为 `STOPPED_AND_CLEANED`。用量为受保护 HTTP 57/240、上传或引用入口 1/14、原生创建尝试 1/6、原生回读 0/32、原键查询 2/12（Worker 和内部 PostgREST 各一次）、独立 SQL 5/28、登录 3/4、Grant 2/4、Permit 1/6、短代次 1/1。云费 US$0。独立连接确认业务门、文件门、文本写入、公开读取和 Outbox 均关闭，活动运行、Grant、Permit、租约、代次、Session、刷新令牌、登录及连接、RPC 执行授权均归零。Worker、Safari 驱动、GoTrue、PostgREST、Storage 和 PostgreSQL 专用进程、监听、socket 及目录已退场。[正式回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r02/receipt.json) · [运行观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r02/observations.json)
+
+本地预检现明确检查 Stock Storage 内部执行角色所需的最小 ACL，包含 bucket 元数据、版本锁及原生对象登记。当前真实阻断仍需审查并配齐内部角色的精确 ACL 与 RLS，再以独立环境验证初次和最终调用者校验、拒绝覆盖及原生版本回读。该检查是必要的开窗前置条件，角色和 RLS 权限尚未调整。r01 与 r02 的正式历史保持原样，S4.9 暂未达到交付准入。

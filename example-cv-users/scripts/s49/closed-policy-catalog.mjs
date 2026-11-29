@@ -5,6 +5,13 @@ import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {s49Issuer} from './grant-bootstrap.mjs';
 
+// Stock Storage uses this role for bucket metadata and the outer registry
+// transaction, and reapplies the authenticated caller for the RLS probes.
+export const s49StorageServiceRole='service_role';
+export const storageServiceAclReady=acl=>acl?.role===s49StorageServiceRole&&
+  acl.scopeBound===true&&acl.schemaUsage===true&&acl.bucketMetadata===true&&
+  acl.bucketLock===true&&acl.registryRead===true&&acl.registryInsert===true&&acl.registryLock===true;
+
 const archivedS36='/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
 const sha=input=>createHash('sha256').update(input).digest('hex');
 const read=path=>readFileSync(resolve(path),'utf8');
@@ -99,7 +106,7 @@ RESET ROLE;`);
         evidence.applicationSql.push({file:'s49/'+file+'.sql',sha256:sha(text)});
         sql(text);
       }
-      const result=JSON.parse(sql(`BEGIN READ ONLY; SELECT json_build_object(
+      const {storageServiceAcl,...result}=JSON.parse(sql(`BEGIN READ ONLY; SELECT json_build_object(
         'assetsClosed',(SELECT NOT enabled FROM site_private.s49_asset_runtime),
         'businessClosed',(SELECT NOT enabled AND NOT proof_verifier_ready FROM site_private.business_runtime),
         'textPublicOutboxClosed',(SELECT NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled FROM site_private.text_publication_runtime),
@@ -111,6 +118,24 @@ RESET ROLE;`);
         'permits',(SELECT count(*) FROM site_private.s49_native_permits),
         'authSessions',(SELECT count(*) FROM auth.sessions),
         'storagePolicies',(SELECT count(*) FROM pg_policy WHERE polrelid='storage.objects'::regclass),
+        'storageServiceAcl',json_build_object(
+          'role','${s49StorageServiceRole}',
+          'scopeBound',pg_has_role('supabase_storage_admin','${s49StorageServiceRole}','SET')
+            AND NOT pg_has_role('authenticator','${s49StorageServiceRole}','SET')
+            AND NOT pg_has_role('authenticated','${s49StorageServiceRole}','SET')
+            AND EXISTS(SELECT FROM pg_roles WHERE rolname='${s49StorageServiceRole}' AND NOT rolcanlogin
+              AND NOT rolsuper AND NOT rolbypassrls)
+            AND (SELECT bool_and(relrowsecurity) FROM pg_class
+              WHERE oid IN ('storage.buckets'::regclass,'storage.objects'::regclass)),
+          'schemaUsage',has_schema_privilege('${s49StorageServiceRole}','storage','USAGE'),
+          'bucketMetadata',(SELECT bool_and(has_column_privilege('${s49StorageServiceRole}',
+            'storage.buckets',column_name,'SELECT')) FROM unnest(ARRAY[
+              'id','public','file_size_limit','allowed_mime_types','versioning_status']) AS needed(column_name)),
+          'bucketLock',has_any_column_privilege('${s49StorageServiceRole}','storage.buckets','UPDATE'),
+          'registryRead',has_table_privilege('${s49StorageServiceRole}','storage.objects','SELECT'),
+          'registryInsert',has_table_privilege('${s49StorageServiceRole}','storage.objects','INSERT'),
+          'registryLock',has_any_column_privilege('${s49StorageServiceRole}','storage.objects','UPDATE')
+        ),
         'verifierLogin',(SELECT rolcanlogin FROM pg_roles WHERE rolname='ecv_s49_verifier_login'),
         'witnessLogin',(SELECT rolcanlogin FROM pg_roles WHERE rolname='ecv_s49_witness_login'),
         'scopeMemberships',(SELECT count(*) FROM pg_auth_members WHERE roleid='ecv_s49_scope_reader'::regrole),
@@ -120,7 +145,7 @@ RESET ROLE;`);
         'ownerRpcClosed',NOT has_function_privilege('authenticated','site_api.s49_file_authority()','EXECUTE'),
         'anonymousCanRunPolicy',(SELECT has_function_privilege('anon','s49_storage_gate.allow_object(text,text,text,boolean)','EXECUTE'))
       ); COMMIT;`));
-      evidence.storagePolicyCatalog=result;
+      evidence.storagePolicyCatalog={...result,storageServiceAcl};
       assert.deepEqual(result,{assetsClosed:true,businessClosed:true,textPublicOutboxClosed:true,runs:0,bootstrapScopes:0,bootstrapContexts:0,browserCanBootstrap:false,permits:0,
         authSessions:0,storagePolicies:4,verifierLogin:false,witnessLogin:false,scopeMemberships:0,ordinaryScopeTable:false,
         browserCanUpdateObjects:false,browserCanDeleteObjects:false,ownerRpcClosed:true,anonymousCanRunPolicy:false});

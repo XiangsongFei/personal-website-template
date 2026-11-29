@@ -6,7 +6,7 @@ import {existsSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readdir
 import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createS49NativeServices,freeLocalPort,localSocketClosed,stopS49Child} from './native-services.mjs';
-import {prepareClosedPolicyCatalog} from './closed-policy-catalog.mjs';
+import {prepareClosedPolicyCatalog,s49StorageServiceRole,storageServiceAclReady} from './closed-policy-catalog.mjs';
 
 
 // The caller binds the mode and owns any application-level revocation. Every
@@ -95,7 +95,8 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
         PATH:'/usr/bin:/bin',NODE_ENV:'production',VERSION:'1.98.0',
         SERVER_HOST:'127.0.0.1',SERVER_PORT:String(port),TENANT_ID:label,
         DATABASE_URL:conn,DATABASE_APPLICATION_NAME:label,
-        DB_INSTALL_ROLES:'false',DB_SUPER_USER:'supabase_storage_admin',DB_ALLOW_MIGRATION_REFRESH:'false',
+        DB_INSTALL_ROLES:'false',DB_SUPER_USER:'supabase_storage_admin',DB_SERVICE_ROLE:s49StorageServiceRole,
+        DB_ALLOW_MIGRATION_REFRESH:'false',
         AUTH_JWT_SECRET:randomBytes(32).toString('hex'),...(jwks?{JWT_JWKS:JSON.stringify(jwks)}:{}),
         STORAGE_BACKEND:'file',STORAGE_FILE_BACKEND_PATH:join(root,'objects'),GLOBAL_S3_BUCKET:label,
         STORAGE_VERSIONING_ENABLED:'true',FILE_SIZE_LIMIT:'5242880',
@@ -124,7 +125,9 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
       'authenticatorCreated',EXISTS(SELECT FROM pg_roles WHERE rolname='authenticator'));`));
     assert.ok(evidence.db.noNetwork&&evidence.db.migrations>0&&evidence.db.objectsRls);
     assert.deepEqual([evidence.db.objects,evidence.db.buckets,evidence.db.loginBypassesRls,evidence.db.authenticatorCreated],[0,0,false,review]);
-    if(policyCatalog)evidence.storagePolicyCatalog=policyCatalog.installAndObserve();
+    if(policyCatalog)policyCatalog.installAndObserve();
+    if(mode==='formal')assert.ok(storageServiceAclReady(evidence.storagePolicyCatalog.storageServiceAcl),
+      'S49_STORAGE_SERVICE_ACL_UNBOUND');
     if(native)socketPath=await native.startPostgrest(jwks);
     context={label,mode,sql,readOnly,root,output,endpoint,database:db,pgSocket:socket,socketPath,source,authOrigin,jwks,
       adminToken:policyCatalog?.auth.adminToken,evidence,signal:stop.signal,cleanupTasks};

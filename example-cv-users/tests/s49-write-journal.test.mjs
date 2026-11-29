@@ -83,5 +83,6 @@ test('a ready HTTP reply alone cannot confirm a prepared upload without native o
   assert.equal(result.request,requestId);
   assert.equal(result.state,'UNKNOWN');
   assert.equal(result.http,200);
+  assert.equal(result.httpReceiptState,'ready');
   assert.equal(result.database,null);
 });
