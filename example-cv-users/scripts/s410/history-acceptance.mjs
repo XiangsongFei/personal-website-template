@@ -13,7 +13,8 @@ const projectPath = resumeTextPath + '/projects';
 const historyRequest = (view, filters = {}) => historyPath + '/' + view + '?' + new URLSearchParams(filters);
 const ids = result => result.value.items.map(item => item.id);
 const diagnostic = result => [result.status, result.value.code];
-const zh = '甲站真实双语介绍';
+export const acceptedIntroductionZh = '甲站真实双语介绍';
+const zh = acceptedIntroductionZh;
 const en = 'Alice persisted bilingual introduction';
 
 function project(position, zhTitle, enTitle) {
@@ -25,7 +26,11 @@ export function projectHistoryFixture() {
   const firstProject = project(0,'第一个项目','First project');
   const secondProject = project(1,'稳定的项目','Stable project');
   const addedProject = project(2,'新增的项目','Added project');
-  const renamed = {...firstProject,position:1,translations:{
+  firstProject.methods.en=[{id:randomUUID(),position:0,value:'Initial method'}];
+  secondProject.methods.zh=[{id:randomUUID(),position:0,value:'保持项目方法'}];
+  const renamed = {...firstProject,position:1,methods:{
+    ...firstProject.methods,en:[{...firstProject.methods.en[0],value:'Revised method'}],
+  },translations:{
     zh:{title:'改名的项目',description:'新的项目说明'},en:{title:'Renamed project',description:'New project details'},
   }};
   const projectRows = [
@@ -44,13 +49,24 @@ export function verifyProjectHistory(details, expected, {firstProject,secondProj
     assert.equal(Date.parse(version.at),Date.parse(expected[index].at));
     const records = content.groups.find(group=>group.key==='records');
     assert.ok(records,'PROJECT_HISTORY_RECORDS_MISSING');
-    assert.deepEqual(records.items.map(record=>record.id),projectRows[index].map(record=>record.id));
+    const expectedRecords=projectRows[index];
+    assert.deepEqual(records.items.map(record=>record.id),expectedRecords.map(record=>record.id));
+    for(const [position,record] of expectedRecords.entries()) for(const locale of ['zh','en']){
+      const group=content.groups.find(group=>group.key==='methods:'+record.id+':'+locale);
+      assert.ok(group,'PROJECT_HISTORY_METHODS_MISSING');
+      assert.deepEqual(group.items.map(({id,fields})=>[id,fields]),
+        record.methods[locale].map(({id,value})=>[id,[{key:'method',locale,value}]]));
+      assert.deepEqual(Object.fromEntries(records.items[position].fields.filter(field=>field.locale===locale)
+        .map(({key,value})=>[key,value])),record.translations[locale]);
+    }
   }
   assert.deepEqual(one.current,three.content);
   const changed = compareHistory(one.content,two.content);
   for(const locale of ['zh','en']) for(const field of ['title','description'])
     assert.ok(changed.some(c=>c.item===firstProject.id&&c.kind==='changed'&&c.locale===locale&&c.field===field));
   assert.ok(changed.some(c=>c.item===firstProject.id&&c.kind==='moved'));
+  assert.ok(changed.some(c=>c.item===firstProject.methods.en[0].id&&c.kind==='changed'&&
+    c.locale==='en'&&c.field==='method'&&c.before==='Initial method'&&c.after==='Revised method'));
   assert.ok(changed.some(c=>c.item===addedProject.id&&c.kind==='added'));
   assert.ok(!changed.some(c=>c.item===secondProject.id&&c.kind==='changed'));
   assert.ok(compareHistory(two.content,three.content).some(c=>c.item===secondProject.id&&c.kind==='removed'));
@@ -105,7 +121,7 @@ const persistState = `SELECT jsonb_build_object(
 
 export async function runHistory(ctx) {
   const {a,b,origin,mf,sql,obs,rest,take,mark,phase,witness,stageDir,availablePort,stop,start,
-    freeze,checkDenial} = ctx;
+    freeze,checkDenial,remaining=false,runBrowserChecks} = ctx;
 
   async function send(owner, path, {body, scope = owner?.scope, write = false} = {}) {
     take('textHTTP', ...(write ? ['workerSaves','allSaveEntrances'] : []));
@@ -185,6 +201,18 @@ export async function runHistory(ctx) {
       SELECT '${owner.site}','${owner.uid}','${owner.sid}','${owner.grant}',clock_timestamp(),clock_timestamp()+interval '22 minutes';`);
   }
 
+  async function withExpiredHistory(owner, check) {
+    const validity = obs(`SELECT jsonb_build_object('openedAt',opened_at,'expiresAt',expires_at)
+      FROM site_private.s410_history_grants WHERE owner_sid='${owner.sid}';`);
+    sql(`UPDATE site_private.s410_history_grants SET opened_at=clock_timestamp()-interval '1 minute',
+      expires_at=clock_timestamp()-interval '1 second' WHERE owner_sid='${owner.sid}';`);
+    try {return await check();}
+    finally {
+      sql(`UPDATE site_private.s410_history_grants SET opened_at='${validity.openedAt}',expires_at='${validity.expiresAt}'
+        WHERE owner_sid='${owner.sid}';`);
+    }
+  }
+
   phase('S4.10-real-saves-and-audit');
   const initial = await send(a,introductionPath);
   assert.equal(initial.status,200);
@@ -206,15 +234,17 @@ export async function runHistory(ctx) {
   assert.equal(bobInitial.status,200);
   const bobIntro = prepareIntroduction(bobInitial.value,{zh:'乙站独立真实介绍',en:'Bob only persisted introduction'},randomUUID());
   assert.equal((await save(b,'introduction',bobIntro.body,200,bobIntro)).revision,1);
-  const duplicate = await save(a,'introduction',intro.body,200,intro);
-  assert.deepEqual(duplicate.result,first.result);
-  const noop = prepareIntroduction(first.result.value.draft,{zh,en},randomUUID());
-  const unchanged = await save(a,'introduction',noop.body,200,noop);
-  assert.equal(unchanged.revision,1);
-  assert.equal(unchanged.result.value.changed,false);
-  assert.equal((await readOriginal(a,first.original)).value.requestId,first.original.requestId);
   assert.equal(independentlyCommitted(a,first.original),true);
-  assert.equal(independentlyCommitted(a,unchanged.original),true);
+  if(!remaining){
+    const duplicate = await save(a,'introduction',intro.body,200,intro);
+    assert.deepEqual(duplicate.result,first.result);
+    const noop = prepareIntroduction(first.result.value.draft,{zh,en},randomUUID());
+    const unchanged = await save(a,'introduction',noop.body,200,noop);
+    assert.equal(unchanged.revision,1);
+    assert.equal(unchanged.result.value.changed,false);
+    assert.equal((await readOriginal(a,first.original)).value.requestId,first.original.requestId);
+    assert.equal(independentlyCommitted(a,unchanged.original),true);
+  }
 
   const {firstProject,secondProject,addedProject,projectRows} = projectHistoryFixture();
   const projectReceipts = [];
@@ -234,14 +264,17 @@ export async function runHistory(ctx) {
     projectReceipts.push(persisted.original.requestId);
   }
   const beforeCas = obs(persistState);
-  await save(a,'projects',command(1,[firstProject]),409);
-  assert.deepEqual(obs(persistState),beforeCas);
+  if(!remaining){
+    await save(a,'projects',command(1,[firstProject]),409);
+    assert.deepEqual(obs(persistState),beforeCas);
+  }
   assert.deepEqual([beforeCas.introduction,beforeCas.projectHistory,beforeCas.projectReceipts],[2,3,3]);
   const exactRevisions = obs(`SELECT jsonb_agg(jsonb_build_object('number',revision,'request',request_id,'at',occurred_at,'content',content)
     ORDER BY revision) FROM site_private.resume_text_revisions WHERE site_id='${a.site}' AND section='projects';`);
   assert.deepEqual(exactRevisions.map(x=>x.content.entries),projectRows);
   assert.deepEqual(exactRevisions.map(x=>x.request),projectReceipts);
-  mark('real bilingual saves, immutable project revisions and original-key receipts; replay, no-op and CAS verified',
+  mark(remaining?'five fresh real fixtures and independent original-key receipts':
+    'real bilingual saves, immutable project revisions and original-key receipts; replay, no-op and CAS verified',
     {revisionCounts:beforeCas,projectRevisions:exactRevisions.map(({number,request,at})=>({number,request,at}))});
 
   phase('S4.10-metadata-fixture-and-queries');
@@ -263,7 +296,12 @@ export async function runHistory(ctx) {
   const metadata = JSON.stringify(earlier.value);
   for(const fixture of fixtures.filter(f=>f.asset)) for(const privateValue of [fixture.asset,fixture.native,fixture.upload])
     assert.ok(!metadata.includes(privateValue));
-  mark('historical avatar replacement, project image and both PDFs from PostgreSQL metadata fixtures',
+  const fileChanges=compareHistory(earlier.value.content,replaced.value.content);
+  assert.deepEqual(fileChanges,[{kind:'file',field:'avatar',before:fixtures[0].name+' · '+fixtures[0].version,
+    after:fixtures[4].name+' · '+fixtures[4].version}]);
+  assert.deepEqual(compareHistory(replaced.value.content,removed.value.content),
+    [{kind:'file',field:'avatar',before:fixtures[4].name+' · '+fixtures[4].version,after:undefined}]);
+  mark('historical avatar difference and removal preserve project and both PDFs from PostgreSQL metadata fixtures',
     {metadataFixtures:true,storageObjects:0,fileBytesRead:0,referenceHistory:refs});
 
   const activity = await read(a,'activity');
@@ -273,19 +311,21 @@ export async function runHistory(ctx) {
   assert.deepEqual(ids(page2),['files:4','files:3','files:2','files:1']);
   assert.equal(page2.value.next,null);
   assert.equal(page2.value.items[1].at,page2.value.items[2].at);
-  assert.deepEqual(ids(await read(a,'activity',{section:'files',action:'assign',search:'文件引用',from:'2026-11-27',through:'2026-11-27'})),
-    ['files:3','files:2','files:1']);
-  assert.deepEqual(ids(await read(a,'activity',{section:'files',from:'2026-11-28',through:'2026-11-28'})),['files:6','files:5','files:4']);
-  assert.deepEqual(ids(await read(a,'activity',{search:'项目经历',action:'save'})),['projects:3','projects:2','projects:1']);
-  assert.deepEqual((await read(a,'activity',{search:'nothing matches'})).value,{items:[],next:null});
-  for(const filters of [{page:'-1'},{limit:'9999'},{cursor:'invalid'},{cursor:activity.value.next,section:'files'},
-    {from:'2026-11-28',through:'2026-11-27'},{search:'x'.repeat(81)}]){
-    assert.equal((await send(a,historyRequest('activity',filters))).status,400);
+  if(!remaining){
+    assert.deepEqual(ids(await read(a,'activity',{section:'files',action:'assign',search:'文件引用',from:'2026-11-27',through:'2026-11-27'})),
+      ['files:3','files:2','files:1']);
+    assert.deepEqual(ids(await read(a,'activity',{section:'files',from:'2026-11-28',through:'2026-11-28'})),['files:6','files:5','files:4']);
+    assert.deepEqual(ids(await read(a,'activity',{search:'项目经历',action:'save'})),['projects:3','projects:2','projects:1']);
+    assert.deepEqual((await read(a,'activity',{search:'nothing matches'})).value,{items:[],next:null});
+    for(const filters of [{page:'-1'},{limit:'9999'},{cursor:'invalid'},{cursor:activity.value.next,section:'files'},
+      {from:'2026-11-28',through:'2026-11-27'},{search:'x'.repeat(81)}]){
+      assert.equal((await send(a,historyRequest('activity',filters))).status,400);
+    }
+    mark('stable tied UTC timestamps, ordering, two cursor pages, combined filters, empty and malformed inputs',
+      {pages:[ids(activity),ids(page2)],tiedAt:page2.value.items[1].at,databaseSnapshotClaim:false});
   }
   assert.deepEqual(ids(await read(b,'activity')),['introduction:1']);
   assert.deepEqual((await read(b,'activity',{section:'projects',search:'项目经历'})).value,{items:[],next:null});
-  mark('stable tied UTC timestamps, ordering, two cursor pages, combined filters, empty and malformed inputs',
-    {pages:[ids(activity),ids(page2)],tiedAt:page2.value.items[1].at,databaseSnapshotClaim:false});
 
   const versions = await read(a,'versions',{section:'projects'});
   assert.deepEqual(ids(versions),['projects:3','projects:2','projects:1']);
@@ -297,6 +337,8 @@ export async function runHistory(ctx) {
     {projectIds:projectRows.map(entries=>entries.map(row=>row.id))});
 
   phase('S4.10-authorization');
+  // An unexpected allow in this phase must prevent consumption of a backup run.
+  witness.securityStop = true;
   const own = await read(b,'version/introduction:1');
   assert.equal(own.value.content.groups[0].items[0].fields.find(f=>f.locale==='en').value,'Bob only persisted introduction');
   assert.ok(!JSON.stringify(own.value).includes(en));
@@ -309,23 +351,26 @@ export async function runHistory(ctx) {
   }
   for(const role of ['anon','authenticated','authenticator','service_role'])
     checkDenial('supabase_admin',`SET SESSION AUTHORIZATION ${role}; SELECT site_api.s410_read_history('activity','{}');`);
-  for(const relation of ['site_private.resume_text_revisions','site_private.s49_file_revisions','site_private.s410_history_grants']){
+  for(const relation of ['site_private.resume_text_revisions','site_private.s49_file_revisions','site_private.s410_history_grants','site_data.draft_revisions']){
     checkDenial('supabase_admin',`SET SESSION AUTHORIZATION authenticated; SELECT 1 FROM ${relation} LIMIT 1;`);
     assert.equal(obs(`SELECT to_json(NOT (
       has_table_privilege('authenticated','${relation}','INSERT') OR has_table_privilege('authenticated','${relation}','UPDATE')
       OR has_table_privilege('authenticated','${relation}','DELETE')));`),true);
   }
+  if(remaining){
+    checkDenial('supabase_admin','SET SESSION AUTHORIZATION authenticated; UPDATE site_private.resume_text_revisions SET revision=revision WHERE false;',{readOnly:false});
+    checkDenial('supabase_admin','SET SESSION AUTHORIZATION authenticated; DELETE FROM site_private.s49_file_revisions WHERE false;',{readOnly:false});
+  }
   mark('anonymous, wrong workspace, other-site activity, revision and file reference and direct database roles denied',
     {directRoleSqlstate:'42501',cacheControl:'private, no-store'});
 
-  const historyDeadline = obs(`SELECT to_json(expires_at) FROM site_private.s410_history_grants WHERE owner_sid='${b.sid}';`);
-  sql(`UPDATE site_private.s410_history_grants SET opened_at=clock_timestamp()-interval '1 minute',
-    expires_at=clock_timestamp()-interval '1 second' WHERE owner_sid='${b.sid}';`);
-  const expiredHistory = await rest('s410_read_history',{view_key:'activity',args:{}},b.token);
-  assert.deepEqual(diagnostic(expiredHistory),[403,'42501']);
-  assert.equal((await send(b,historyRequest('activity'))).status,403);
-  assert.equal((await send(b,introductionPath)).status,200);
-  sql(`UPDATE site_private.s410_history_grants SET opened_at=clock_timestamp(),expires_at='${historyDeadline}' WHERE owner_sid='${b.sid}';`);
+  let expiredHistory;
+  await withExpiredHistory(b,async()=>{
+    expiredHistory = await rest('s410_read_history',{view_key:'activity',args:{}},b.token);
+    assert.deepEqual(diagnostic(expiredHistory),[403,'42501']);
+    assert.equal((await send(b,historyRequest('activity'))).status,403);
+    assert.equal((await send(b,introductionPath)).status,200);
+  });
   await read(b,'activity');
 
   const sessionDeadline = obs(`SELECT to_json(not_after) FROM auth.sessions WHERE id='${b.sid}';`);
@@ -347,46 +392,56 @@ export async function runHistory(ctx) {
     {nativeHistoryExpiry:diagnostic(expiredHistory),nativeSessionExpiry:diagnostic(expiredSession),
       ownerSessionExpiry:ownerExpired.status,unauthorizedBusinessSideEffects:0});
 
+  witness.securityStop = false;
   phase('S4.10-browser');
-  const evidence = join(stageDir,'screenshots');
-  mkdirSync(evidence,{mode:0o700});
-  const port = await availablePort();
-  const safariDriver = 'http://127.0.0.1:'+port;
-  const safari = start('/usr/bin/safaridriver',['-p',String(port)],{});
-  const browserFailures = [];
-  try {
-    let listening = false;
-    for(let attempt=0;attempt<50&&!listening;attempt++){
-      try {
-        const response = await fetch(safariDriver+'/status',{signal:AbortSignal.timeout(500)});
-        listening = response.ok;
-      } catch { /* Retry while the dedicated loopback driver starts. */ }
-      if(!listening) await wait(100);
-    }
-    for(const kind of ['chrome','safari']){
-      let browser;
-      try {
-        if(kind==='safari')assert.equal(listening,true,'SAFARI_DRIVER_UNAVAILABLE');
-        browser = await openS49Browser({kind,origin,evidence,safariDriver});
-        await browserFlow(browser,kind,a,b);
-        mark(kind+' real authenticated history, diffs and retained editor draft',{browser:browser.native.info});
-      } catch(error) {
-        const source = error?.stack?.match(/history-acceptance\.mjs:\d+:\d+/)?.[0];
-        browserFailures.push({kind,source,message:error.message.slice(0,250)});
-        witness.browserFailures=browserFailures;
-      } finally {
-        await browser?.close();
+  if(runBrowserChecks)await runBrowserChecks({a,b,withExpiredHistory});
+  else await performBrowsers();
+  async function performBrowsers() {
+    const evidence = join(stageDir,'screenshots');
+    mkdirSync(evidence,{mode:0o700});
+    const port = await availablePort();
+    const safariDriver = 'http://127.0.0.1:'+port;
+    const safari = start('/usr/bin/safaridriver',['-p',String(port)],{});
+    const browserFailures = [];
+    try {
+      let listening = false;
+      for(let attempt=0;attempt<50&&!listening;attempt++){
+        try {
+          const response = await fetch(safariDriver+'/status',{signal:AbortSignal.timeout(500)});
+          listening = response.ok;
+        } catch { /* Retry while the dedicated loopback driver starts. */ }
+        if(!listening) await wait(100);
       }
+      for(const kind of ['chrome','safari']){
+        witness.currentBrowser=kind;
+        let browser;
+        try {
+          if(kind==='safari')assert.equal(listening,true,'SAFARI_DRIVER_UNAVAILABLE');
+          browser = await openS49Browser({kind,origin,evidence,safariDriver});
+          await browserFlow(browser,kind,a,b,{withDeniedHistory:check=>withExpiredHistory(b,check)});
+          mark(kind+' real authenticated history, diffs and retained editor draft',{browser:browser.native.info});
+        } catch(error) {
+          const source = error?.stack?.match(/history-acceptance\.mjs:\d+:\d+/)?.[0];
+          browserFailures.push({kind,source,message:error.message.slice(0,250)});
+          delete witness.currentBrowser;
+    witness.browserFailures=browserFailures;
+        } finally {
+          await browser?.close();
+        }
+      }
+    } finally {
+      await stop(safari);
+      witness.safariDriverClosed = await localSocketClosed({host:'127.0.0.1',port});
+      assert.equal(witness.safariDriverClosed,true);
     }
-  } finally {
-    await stop(safari);
-    witness.safariDriverClosed = await localSocketClosed({host:'127.0.0.1',port});
-    assert.equal(witness.safariDriverClosed,true);
+    delete witness.currentBrowser;
+    witness.browserFailures=browserFailures;
   }
   assert.deepEqual(obs(persistState),persisted);
-  if(!browserFailures.length)assert.ok((witness.browserHttp??[]).some(row=>row.route==='site_data'&&row.status===200&&row.noStore));
+  if(!(witness.browserFailures??[]).length)assert.ok((witness.browserHttp??[]).some(row=>row.route==='site_data'&&row.status===200&&row.noStore));
 
   phase('S4.10-history-only-and-emergency-close');
+  witness.securityStop = true;
   sql(`UPDATE site_private.text_publication_runtime SET write_enabled=false;
     UPDATE site_private.resume_text_runtime SET enabled=false;`);
   await read(b,'activity');
@@ -396,8 +451,26 @@ export async function runHistory(ctx) {
     'fileClosed',(SELECT NOT enabled FROM site_private.s49_asset_runtime));`),
     {textClosed:true,writeClosed:true,fileClosed:true});
   assert.equal((await send(b,'/api/files')).status,404);
+  if(remaining){
+    const command=textCommand({siteId:b.site,section:'projects',requestId:randomUUID(),expectedRevision:0,content:{entries:[]}});
+    const denied=await send(b,resumeTextPath+'/save',{body:command,write:true});
+    assert.deepEqual(diagnostic(denied),[503,'NOT_CONFIGURED']);
+    const native=witness.upstream.at(-1);
+    assert.deepEqual([native?.rpc,native?.requestId,native?.status,native?.code],['save_resume_text',command.requestId,503,'PT503']);
+    assert.equal(independentlyCommitted(b,{requestId:command.requestId,section:'projects',basis:0,digest:await textCommandDigest(command)}),false);
+    mark('history-only reader denied a text save in native PostgreSQL',{sqlstate:native.code,receipt:false});
+  }
   assert.deepEqual(obs(persistState),persisted);
   mark('history-only window preserves read while text and files stay closed');
+  const closeHistory='BEGIN; SELECT pg_advisory_xact_lock(3410,1); UPDATE site_private.s410_history_runtime SET read_enabled=false; COMMIT;';
+  if(remaining){
+    sql(closeHistory);
+    assert.deepEqual(diagnostic(await send(b,historyRequest('activity'))),[503,'NOT_CONFIGURED']);
+    assert.deepEqual(diagnostic(await rest('s410_read_history',{view_key:'activity',args:{}},b.token)),[503,'PT503']);
+    sql('UPDATE site_private.s410_history_runtime SET read_enabled=true;');
+    await read(b,'activity');
+    mark('emergency closure rejected a still-qualified Owner through Worker and native RPC');
+  }
   sql(`UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout' WHERE id='${b.grant}';`);
   const revoked = await rest('s410_read_history',{view_key:'activity',args:{}},b.token);
   assert.deepEqual(diagnostic(revoked),[403,'42501']);
@@ -412,14 +485,16 @@ export async function runHistory(ctx) {
   assert.equal(revoked.reusedSocket,true,'NATIVE_WARM_CONNECTION_REQUIRED');
   mark('current Session and history entitlement do not survive parent revocation',
     {nativeRevocation:diagnostic(revoked),warmPostgrestSocket:revoked.reusedSocket,unauthorizedBusinessSideEffects:0});
-  sql('BEGIN; SELECT pg_advisory_xact_lock(3410,1); UPDATE site_private.s410_history_runtime SET read_enabled=false; COMMIT;');
+  sql(closeHistory);
   assert.deepEqual(diagnostic(await rest('s410_read_history',{view_key:'activity',args:{}},b.token)),[503,'PT503']);
   mark('emergency closure denies new native history reads');
-  assert.equal(browserFailures.length,0,'REAL_BROWSER_CHECK_FAILED');
+  witness.securityStop=false;
+  assert.equal((witness.browserFailures??[]).length,0,'REAL_BROWSER_CHECK_FAILED');
 }
 
-async function browserFlow(browser, kind, alice, bob) {
-  const {native,exec,ready,screenshot,fill} = browser;
+export async function browserFlow(browser, kind, alice, bob, {evidencePrefix = 'real', withDeniedHistory}) {
+  const {native,exec,ready,fill} = browser;
+  const screenshot = name => browser.screenshot(evidencePrefix+'-'+name);
   const historyLink = '.dashboard-sidebar .dashboard-nav-item[href="/dashboard/history"]';
   const editorLink = '.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor#introduction"]';
   const draftField = '.editor-introduction textarea[data-edit-locale="zh"]';
@@ -435,8 +510,7 @@ async function browserFlow(browser, kind, alice, bob) {
       selector,value);
   };
   await native.setCookies(alice.cookies);
-  await native.navigate('/dashboard');
-  await activate(editorLink);
+  await native.navigate('/dashboard/editor#introduction');
   await ready('return document.querySelector(arguments[0])?.value===arguments[1]',draftField,zh);
   await fill(draftField,draftText);
   await ready('return !!document.querySelector(".dashboard-sidebar [data-unsaved-dot]")');
@@ -444,7 +518,7 @@ async function browserFlow(browser, kind, alice, bob) {
   await rows(6);
   assert.equal(await exec('return document.querySelector(".history-tabs button[aria-selected=true]").textContent.trim()'),'活动记录');
   assert.equal(await exec('return document.querySelector(".history-note")?.textContent.includes("示例数据")??false'),false);
-  await screenshot('real-activity-zh');
+  await screenshot('activity-zh');
   await activate('.history-pagination button:last-child');
   await rows(4);
   await activate('.history-pagination button:first-child');
@@ -454,12 +528,13 @@ async function browserFlow(browser, kind, alice, bob) {
   await fill('.history-filters input[type=search]','项目经历');
   await activate('.history-filters button');
   await rows(3);
-  await activate('.history-row');
-  await ready('return !!document.querySelector(".history-dialog[open]")');
+  const latestActivity = '.history-list > li:first-child > .history-row';
+  await activate(latestActivity);
+  await ready('return document.querySelector(".history-dialog[open]")?.textContent.includes("项目经历")');
   assert.equal(await exec('return document.activeElement===document.querySelector(".history-dialog header button")'),true);
-  await screenshot('real-activity-detail');
+  await screenshot('activity-detail');
   await native.escape();
-  await ready('return document.activeElement===document.querySelector(".history-row")');
+  await ready('return document.activeElement===document.querySelector(arguments[0])',latestActivity);
   await activate('.history-tabs button:nth-child(2)');
   await select('.history-filters select','projects');
   await activate('.history-filters button');
@@ -468,7 +543,7 @@ async function browserFlow(browser, kind, alice, bob) {
   await ready('return !!document.querySelector(".history-dialog[open] select")');
   await select('.history-dialog select','projects:2');
   await ready('return document.querySelector(".history-changes")?.textContent.includes("Renamed project")');
-  await screenshot('real-compare-zh');
+  await screenshot('compare-zh');
   await select('.history-dialog select','current');
   await ready('return document.querySelector(".history-changes")?.textContent.includes("Added project")');
   await native.escape();
@@ -478,23 +553,32 @@ async function browserFlow(browser, kind, alice, bob) {
   await rows(6);
   await activate('.history-list > li:nth-child(2) > .history-row');
   await ready('return document.querySelector(".history-dialog[open]")?.textContent.includes("alice-after.png")');
-  await screenshot('real-file-reference-metadata');
+  await screenshot('file-reference-metadata');
   await native.escape();
   await activate(editorLink);
   await ready('return document.querySelector(arguments[0])?.value===arguments[1]',draftField,draftText);
+  await activate(historyLink);
+  await rows(6);
+  await native.viewport({width:390,height:844});
+  await ready('return innerWidth<=400');
+  assert.ok(await exec('return document.documentElement.scrollWidth<=innerWidth+1'));
+  const navToggle = '.dashboard-menu-toggle';
+  await activate(navToggle);
+  await ready(`const menu=document.querySelector("#dashboard-mobile-navigation");return !menu?.hidden
+    && menu.querySelector('a[href="/dashboard/history"]')?.getBoundingClientRect().width>0`);
+  await screenshot('mobile-menu');
+  await native.escape();
+  await ready('return document.querySelector("#dashboard-mobile-navigation")?.hidden&&document.activeElement===document.querySelector(arguments[0])',navToggle);
   if(kind==='chrome'){
-    await activate(historyLink);
-    await native.viewport({width:390,height:844});
-    assert.ok(await exec('return document.documentElement.scrollWidth<=innerWidth+1'));
     assert.ok(await exec(`const button=[...document.querySelectorAll('.dashboard-header button')].find(item=>item.textContent.trim()==='English');
       if(!button)return false;button.click();return true;`));
     await ready('return document.querySelector(".history-workspace h1")?.textContent==="History"');
-    await screenshot('real-history-en-narrow');
+    await screenshot('history-en-narrow');
     return;
   }
+  await native.viewport({width:1440,height:940});
 
-  // These are real sessions established by GoTrue. Logout first, then switch
-  // this browser to the already established independent Bob session.
+  // Log out of Alice before installing Bob's independently issued session.
   assert.equal(await exec(`void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
     .then(response=>{if(response.ok)location.assign('/login');});return true;`),true);
   await ready('return location.pathname==="/login"');
@@ -505,6 +589,17 @@ async function browserFlow(browser, kind, alice, bob) {
   await rows(1);
   assert.ok(await exec('return document.querySelector(".history-row")?.textContent.includes("个人介绍")'));
   await activate('.history-row');
-  await ready('return !!document.querySelector(".history-dialog[open]")');
-  await screenshot('real-bob-after-logout');
+  await ready('return document.querySelector(".history-dialog[open]")?.textContent.includes("个人介绍")');
+  await activate('.history-dialog[open] > button');
+  await ready('return document.querySelector(".history-dialog[open]")?.textContent.includes("Bob")');
+  assert.equal(await exec('return document.querySelector(".history-dialog[open]").textContent.includes(arguments[0])',zh),false);
+  await screenshot('bob-after-logout');
+  await native.escape();
+  await withDeniedHistory(async()=>{
+    await native.reload();
+    await ready('return document.querySelector(".history-status")?.textContent.includes("当前会话没有权限")');
+    assert.equal(await exec('return document.querySelectorAll(".history-row").length'),0);
+    assert.equal(await exec('return [...document.querySelectorAll(".history-note")].some(node=>node.textContent.includes("示例数据"))'),false);
+    await screenshot('bob-history-denied');
+  });
 }

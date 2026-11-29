@@ -23,6 +23,7 @@ import {nativeSafari,openDelegatedBrowser,runDelegated,writeScreenshotIndex} fro
 import {previewBuildSHA} from '../s48/binding.mjs';
 import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
 import {runPreviewAcceptance,previewTransportProbe,nativePreviewSafari,verifyClosedPreview} from '../s48/acceptance.mjs';
+import {chargeHistory,checkHistoryPlan,historyPlan,historyReserves,remainingHistoryLimits} from '../s410/acceptance-budget.mjs';
 import {openS49UsersWorker} from '../s49/users-worker.mjs';
 import {textCommand,textCommandDigest} from '../../lib/editor/resume-text.ts';
 
@@ -42,7 +43,8 @@ const project=history?process.argv[3]:preview?previewRun:delegated?'s47-user-acc
 const issuer='https://users.auth.example.invalid/auth/v1';
 const privateOrigin='https://users.draft.example.invalid';
 const oldProject='ecv-s33a-20261109-7dd22a81', oldIssuer='http://127.0.0.1:56321/auth/v1';
-if(history)assert.match(project,/^s410-history-acceptance-r0[12]$/);
+if(history)assert.match(project,/^s410-history-acceptance-r0[1-4]$/);
+const remainingHistory=history&&/r0[34]$/.test(project);
 const runHistory=history?(await import('../s410/history-acceptance.mjs')).runHistory:undefined;
 const runtimeDir=history?'.runtime/s4-10':preview?'.runtime/s4-8':'.runtime/s4-7';
 const stageDir=realpathSync(join(runtimeDir,project)), build=join(stageDir,'build');
@@ -67,7 +69,7 @@ const json=v=>literal(JSON.stringify(v))+'::jsonb';
 const beforeMigrations=JSON.parse(read('tests/s3/migration-source-contract.json'));
 const m7=JSON.parse(read('docs/s3/S3.6-HOSTED-TARGET-MANIFEST.PG17.12.json')).m7Adaptation;
 const textDigest='97b2017168b197ba6d006050717207535b6a56d3dcd5f1116b386313575bb175';
-const limits=history?{textHTTP:800,workerSaves:8,nativeSaves:8,allSaveEntrances:16,lookups:8,sqlObservation:64,passwordLogins:4,grants:4,generations:1,historyGrants:4}:preview?{textHTTP:360,workerSaves:8,nativeSaves:8,allSaveEntrances:8,lookups:8,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:delegated?{textHTTP:360,workerSaves:30,nativeSaves:30,allSaveEntrances:60,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:followUp?{textHTTP:180,workerSaves:16,nativeSaves:16,allSaveEntrances:16,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:full?{textHTTP:180,workerSaves:36,nativeSaves:36,allSaveEntrances:36,lookups:16,sqlObservation:40,passwordLogins:4,grants:4,generations:1}:{textHTTP:48,workerSaves:10,nativeSaves:10,allSaveEntrances:10,lookups:8,sqlObservation:24,passwordLogins:2,grants:2,generations:1};
+const limits=remainingHistory?remainingHistoryLimits:history?{textHTTP:800,workerSaves:8,nativeSaves:8,allSaveEntrances:16,lookups:8,sqlObservation:64,passwordLogins:4,grants:4,generations:1,historyGrants:4}:preview?{textHTTP:360,workerSaves:8,nativeSaves:8,allSaveEntrances:8,lookups:8,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:delegated?{textHTTP:360,workerSaves:30,nativeSaves:30,allSaveEntrances:60,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:followUp?{textHTTP:180,workerSaves:16,nativeSaves:16,allSaveEntrances:16,lookups:12,sqlObservation:24,passwordLogins:4,grants:4,generations:1}:full?{textHTTP:180,workerSaves:36,nativeSaves:36,allSaveEntrances:36,lookups:16,sqlObservation:40,passwordLogins:4,grants:4,generations:1}:{textHTTP:48,workerSaves:10,nativeSaves:10,allSaveEntrances:10,lookups:8,sqlObservation:24,passwordLogins:2,grants:2,generations:1};
 const textCandidates=full?['01-resume-text','02-repeatable-text','03-introduction-receipt'].map(file=>{
   const path='supabase/candidates/s47/'+file+'.sql';
   const source=read(path);
@@ -93,6 +95,12 @@ function take(...kinds) {
     kinds.length===1&&kinds[0]==='sqlObservation'))throw Error('STOP_REQUESTED');
   const allocation=Object.create(null);
   for(const kind of kinds) allocation[kind]=(allocation[kind]??0)+1;
+  if(remainingHistory){
+    try {chargeHistory(counts,witness.stage,allocation);}
+    catch(error){witness.budgetStop={stage:witness.stage,reason:error.message,allocation};report();throw error;}
+    report();
+    return;
+  }
   if(history&&allocation.textHTTP&&witness.stage!=='cleanup'&&witness.stage!=='history-reconciliation')
     ensureBudget({textHTTP:allocation.textHTTP+150},'HISTORY_RESERVE');
   if(delegated&&allocation.textHTTP&&witness.stage!=='delegated-original-key')
@@ -113,9 +121,9 @@ function obs(query) {
   take('sqlObservation');
   return JSON.parse(sql('BEGIN READ ONLY;\n'+query+'\nCOMMIT;'));
 }
-function checkDenial(role,statement) {
+function checkDenial(role,statement,{readOnly=true}={}) {
   take('sqlObservation');
-  const out=spawnSync(join(pgBin,'psql'),psql(role),{input:"\\set VERBOSITY verbose\nBEGIN READ ONLY;\n"+statement+"\nROLLBACK;\n",env,encoding:'utf8',timeout:5000});
+  const out=spawnSync(join(pgBin,'psql'),psql(role),{input:"\\set VERBOSITY verbose\nBEGIN"+(readOnly?" READ ONLY":"")+";\n"+statement+"\nROLLBACK;\n",env,encoding:'utf8',timeout:5000});
   assert.equal(out.status,3);
   assert.match(out.stderr,/42501:/);
 }
@@ -189,7 +197,7 @@ const credential = 'sb_publishable_'+randomBytes(16).toString('hex');
 let jwks;
 async function authWire(p,{method='GET',token,body}={}) {
   assert.match(p,/^\/(?:health|\.well-known\/jwks\.json|user|token\?grant_type=password|logout\?scope=local|admin\/users)$/);
-  if(history)take('textHTTP');
+  if(history)take('textHTTP',...(remainingHistory?['authHTTP']:[]));
   return fetch(authBase+p,{method,redirect:'error',signal:AbortSignal.timeout(5000),
     headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},
     ...(body?{body:JSON.stringify(body)}:{})});
@@ -199,6 +207,7 @@ async function authProxy(request) {
   assert.equal(url.origin,'https://users.auth.example.invalid');
   assert.equal(request.headers.get('apikey'),credential);
   const target=url.pathname.slice('/auth/v1'.length)+url.search;
+  if(remainingHistory&&target==='/token?grant_type=refresh_token')take('textHTTP','authHTTP','refreshes');
   assert.ok(['/.well-known/jwks.json','/user','/token?grant_type=password','/logout?scope=local'].includes(target));
   const token=request.headers.get('authorization')?.slice('Bearer '.length);
   const submit=target==='/token?grant_type=password';
@@ -235,7 +244,7 @@ function dbRequest(name,args,token,rollback=false) {
 async function rest(name,args,token,{setup=false,rollback=false}={}) {
   assert.ok([...(history?['s410_read_history']:[]),'get_my_site','read_introduction','save_text_draft','read_text_publication_operation',
     'apply_business_grant','create_site',...(full?s47RpcNames:[])].includes(name));
-  take(...(!setup||history?['textHTTP']:[]),
+  take(...(!setup||history?['textHTTP']:[]),...(remainingHistory?['rpcHTTP']:[]),
     ...(['save_text_draft','save_resume_text'].includes(name)?['allSaveEntrances','nativeSaves']:[]),
     ...(['read_text_publication_operation','read_resume_text_operation','read_introduction_receipt'].includes(name)?['lookups']:[]),
     ...(name==='apply_business_grant'?['grants']:[]));
@@ -243,7 +252,9 @@ async function rest(name,args,token,{setup=false,rollback=false}={}) {
   const r=await dbRequest(name,args,token,rollback);
   witness.upstream.push({phase:witness.stage,rpc:name,status:r.status,
     ...(typeof r.value?.code==='string'&&/^(?:PGRST[0-9]+|[A-Z0-9]{5})$/.test(r.value.code)?{code:r.value.code}:{}),
-    ...((args.input?.request_id||args.input?.requestId)?{requestId:args.input.request_id??args.input.requestId}:{}),transaction:r.rolledBack?'rollback-preference-applied':'default',...(history?{reusedSocket:r.reusedSocket}:{})});
+    ...((args.input?.request_id||args.input?.requestId)?{requestId:args.input.request_id??args.input.requestId}:{}),
+    ...(remainingHistory&&name==='s410_read_history'?{view:args.view_key,versionId:args.args?.id,
+      browser:witness.currentBrowser,filtered:!!args.args?.section||!!args.args?.search,continued:!!args.args?.cursor}:{}),transaction:r.rolledBack?'rollback-preference-applied':'default',...(history?{reusedSocket:r.reusedSocket}:{})});
   report();
   return r;
 }
@@ -447,6 +458,21 @@ function validateBoundary() {
   for(const [name,source] of Object.entries(migrations)) assert.equal(sha(source),beforeMigrations[name]);
   assert.equal(sha(bound(migrations[m7.file],m7.before,m7.after)),m7.newSha256);
   assert.equal(execute('/usr/bin/git',['rev-parse','origin/main']),baseline);
+  if(remainingHistory){
+    checkHistoryPlan();
+    const rehearsal=JSON.parse(read(join(stageDir,'rehearsal.json')));
+    assert.equal(rehearsal.synthetic,true);
+    assert.equal(rehearsal.passed,true);
+    assert.equal(rehearsal.buildSHA256,previewBuildSHA());
+    for(const [path,digest] of Object.entries(rehearsal.sources))assert.equal(sha(readFileSync(path)),digest);
+    assert.deepEqual(rehearsal.browsers,['chrome','safari']);
+    const prior=project.endsWith('r04')?'r03':'r02';
+    const receipt=JSON.parse(read(join(runtimeDir,'s410-history-acceptance-'+prior,'receipt.json')));
+    assert.equal(receipt.outcome,'STOPPED_AND_CLEANED');
+    assert.ok(receipt.cleanup.dbDirectoryRemoved&&receipt.cleanup.postgresSocketRemoved&&receipt.cleanup.postgrestExited);
+    assert.equal(receipt.historyClosed.grants,0);
+    assert.ok(!receipt.saves?.some(event=>event.state==='UNKNOWN')&&!receipt.securityStop);
+  }
   if(history){
     assert.equal(execute('/usr/bin/git',['branch','--show-current']),'codex/s4-10-activity-and-version-history');
     execute('/usr/bin/git',['merge-base','--is-ancestor',baseline,'HEAD']);
@@ -508,6 +534,7 @@ try {
   const rollbackSource=bound(textSql,'\nCOMMIT;','\nROLLBACK;');
   const manifest={project,sourceHead,instance:sha(root),...(history?{workerOriginReceipt:'worker-binding.json'}:{origin}),authBase,pgTcp:false,privateRestUnix:true,
     postgresSocketPort:dbPort,limits,
+    ...(remainingHistory?{remainingPlan:historyPlan,reserves:historyReserves,rehearsalSHA256:sha(readFileSync(join(stageDir,'rehearsal.json')))}:{}),
     ...(delegated?{delegated:{port:appPort,safariPort,operationWindowSeconds:1200,authorityLifetimeSeconds:1800,
       minimumRemainingAtOpenSeconds:1500,chromeChannel:'chrome',harnessSHA256:sha(readFileSync(new URL('./delegated.mjs',import.meta.url)))}}:{}),
     ...(preview?{previewBinding:JSON.parse(read(join(stageDir,'binding.json'))),
@@ -519,8 +546,8 @@ try {
     ...(full?{baseline,executionOrder:[...Object.keys(migrations),textSqlPath,...textCandidates.map(c=>c.path),...(history?historySql:[])],
       budgetAllocation:{workerAndNativeBusiness:limits.textHTTP-(history?150:delegated?delegatedHttpReserve:8),reconciliationHttpReserve:history?150:delegated?delegatedHttpReserve:8,
         savesIncludingWorkerAndNative:limits.allSaveEntrances,lookups:limits.lookups,
-        ...(history?{closedLookupProbes:3,businessLookupProbes:3,reservedLookupProbes:2,
-          plannedProtectedHttp:500,contingencyHttp:150}:{}),
+        ...(remainingHistory?{protectedHttpPlan:500,lookupReserve:historyReserves.lookups,sqlReserve:historyReserves.sqlObservation}:
+          history?{closedLookupProbes:3,businessLookupProbes:3,reservedLookupProbes:2,plannedProtectedHttp:500,contingencyHttp:150}:{}),
         sqlCasesAndObservations:limits.sqlObservation-2,independentCloseReserve:2,
         maximumOwnerSites:2,cloudUSD:0},
       fullTextHarnessSHA256:sha(readFileSync(new URL('./full-text.mjs',import.meta.url))),
@@ -643,12 +670,13 @@ try {
       ...(history?{USERS_HISTORY_RPC:rpcProxy}:{})},outboundService:authProxy};
   if(history){
     historyWorker=await openS49UsersWorker({root,auth:{publishableKey:credential},
-      budget:{http(){take('textHTTP');}},recordHttp(entry){
-        (witness.browserHttp??=[]).push(entry);
+      budget:{http(){take('textHTTP',...(remainingHistory?['browserHTTP']:[]));}},recordHttp(entry){
+        (witness.browserHttp??=[]).push({...entry,browser:witness.currentBrowser});
       },recordDispatched(){},makeRuntime(options){
         mf=runtime({...workerOptions,port:0,https:false,bindings:{...workerOptions.bindings,USERS_APP_ORIGIN:options.bindings.USERS_APP_ORIGIN}});
         return {ready:mf.ready,dispose:()=>mf.dispose(),dispatchFetch(target,init){
           const path=new URL(target).pathname;
+          if(remainingHistory&&!/^\/(?:api\/|dashboard(?:\/|$))/.test(path)) take('browserStaticHTTP');
           assert.ok(['GET','HEAD'].includes(init.method)||(init.method==='POST'&&path==='/api/account/logout'),
             'HISTORY_BROWSER_METHOD_OUT_OF_SCOPE');
           return mf.dispatchFetch(target,init);
@@ -901,7 +929,7 @@ try {
   }
 
   if(history){
-    await runHistory({a,b,origin,mf,sql,obs,rest,take,mark,phase,witness,stageDir,availablePort,stop,start,
+    await runHistory({a,b,origin,mf,sql,obs,rest,take,mark,phase,witness,stageDir,availablePort,stop,start,remaining:remainingHistory,
       checkDenial,freeze:()=>{writesFrozen=true;}});
   }else if(full){
     async function adoptBrowserSession(owner){
