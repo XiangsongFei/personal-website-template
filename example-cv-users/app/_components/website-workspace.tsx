@@ -11,7 +11,7 @@ export function WebsiteWorkspace({model}: {model: SiteViewModel}) {
   const trigger = useRef<HTMLButtonElement>(null);
   const guideAvailable = ['empty', 'unavailable'].includes(model.state);
   return <div className="website-workspace">
-    <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{text('查看站点状态，了解首次建站步骤。', 'Review your website status and plan your first website.')}</p></section>
+    <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
     <section className="website-status" aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
       <div className="website-status-heading"><h2 id="website-status-title">{siteStatusTitle(model, locale)}</h2><span className="website-state-label">{text('站点状态', 'Website status')}</span></div>
       <div role={['denied','revoked','unavailable'].includes(model.state) ? 'alert' : 'status'}>
@@ -25,7 +25,7 @@ export function WebsiteWorkspace({model}: {model: SiteViewModel}) {
         <h3>{site.name ?? text('网站名称暂不可用', 'Website name unavailable')}</h3>
         <dl><div><dt>Slug</dt><dd>{site.slug ?? text('暂不可用', 'Unavailable')}</dd></div><div><dt>{text('内容语言', 'Content language')}</dt><dd>{site.contentLanguage === 'zh' ? '中文' : site.contentLanguage === 'en' ? 'English' : text('暂不可用', 'Unavailable')}</dd></div></dl>
         <details><summary>{text('站点标识', 'Website identifier')}</summary><code>{site.siteId}</code></details>
-        <p>{text('第一版每个账户仅支持一个网站。编辑、保存与发布尚未开放。', 'The first version supports one website per account. Editing, saving and publishing are not open.')}</p>
+        <p>{text('当前无法确认真实发布状态。', 'The real publication status cannot be confirmed.')}</p>
       </div>)}
       {guideAvailable && !guide && <button ref={trigger} type="button" className="dashboard-action dashboard-action-primary" onClick={()=>setGuide(true)}>{text('查看首次建站引导', 'Explore the setup guide')}</button>}
       {model.state === 'unavailable' && !guide && <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>location.reload()}>{text('重新读取状态', 'Reload status')}</button>}
@@ -33,7 +33,7 @@ export function WebsiteWorkspace({model}: {model: SiteViewModel}) {
     {guide && guideAvailable && <WebsiteGuide onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
     <section className="website-boundary">
       <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-text">{text('完整网站预览','Full website preview')} →</WorkspaceLink>
-      <h2>{text('当前可用范围', 'What is available')}</h2><p>{text('本页仅提供状态展示与建站引导。不会创建、保存或发布网站，不预留 Slug，也不生成正式公开网址。', 'This page provides status information and a setup guide. It does not create, save or publish websites, reserve slugs or generate public URLs.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
+      <h2>{text('公开地址与域名', 'Public address and domains')}</h2><p>{text('当前没有可显示的已验证公开地址。可在完整预览的发布管理中查看示例。', 'There is no verified public address to display. Open Manage publication in full site preview to explore an example.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
   </div>;
 }
 

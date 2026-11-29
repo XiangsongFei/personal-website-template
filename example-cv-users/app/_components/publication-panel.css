@@ -1,0 +1,17 @@
+.publication-panel{width:min(100%,54rem);margin-inline:auto;padding:clamp(1rem,3vw,2rem);color:#172a23;overflow-wrap:anywhere}
+.publication-title,.publication-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}
+.publication-title{justify-content:space-between;align-items:flex-start}
+.publication-panel h3,.publication-panel h4{margin:0}
+.publication-panel p{margin:.5rem 0;color:#41574d;line-height:1.55}
+.publication-panel .dashboard-action{min-height:2.5rem;white-space:normal}
+.publication-card,.publication-review{margin-top:1rem;padding:clamp(.85rem,2vw,1.25rem);border:1px solid #dae5df;border-radius:.65rem;background:#fff}
+.publication-card .publication-example{color:#295d48;font-weight:600;margin-top:0}
+.publication-panel .publication-notice{padding:.65rem .85rem;background:#edf5ee;border-inline-start:3px solid #578269}
+.publication-facts{margin:1rem 0}
+.publication-facts>div{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(0,2fr);gap:.4rem .85rem;padding:.6rem 0;border-bottom:1px solid #e4ebe7}
+.publication-facts dt{font-weight:600}
+.publication-facts dd{margin:0}
+.publication-confirm{display:flex;align-items:flex-start;gap:.5rem;margin:1rem 0}
+.publication-actions{margin-top:.7rem}
+@media(max-width:500px){.publication-facts>div{grid-template-columns:1fr}.publication-title{flex-direction:column}}
+.site-preview-body.site-preview-management{display:block;overflow:auto}
