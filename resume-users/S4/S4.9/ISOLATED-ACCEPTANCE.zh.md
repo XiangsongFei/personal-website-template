@@ -149,3 +149,30 @@ r06 原始 `safariAvatar: FAIL` 和 `STOPPED_AND_CLEANED` 保留。当前用量 
 ### r06 后的 Safari 专项预演
 
 原生 Safari 18.6 使用本地构建后的 Users Worker 和合成 Auth、文件及 SQL 观察夹具。文本绑定保持关闭，正式 `verifySafariAvatar` 驱动完成更换 48 像素头像、刷新、完整草稿预览核对、关闭预览后移除引用及旧原件回读。编辑器刷新后直接移除引用，少一次回到文件目录的导航。合成预演实测 Worker 和 Auth 为 32 次 HTTP，14 次文件适配器调用按真实传输链路换算后预计共 73 次受保护 HTTP。现为后续真实运行预留 90 次，再评估独立项目用例。该换算不计入 r04–r06 真实用量，r06 原始状态保留。[闭态文本配置的 Safari 合成回执](../../../example-cv-users/.runtime/s4-9/development/safari-lifecycle-optimized/receipt.json)
+
+## 最终集中补验 r07–r08
+
+r07 在干净候选 `30283fa78de657130d7c3a05d47f7001c0f772ea` 实跑一次，正式 main 为 `07cae5e1911482e217f86a69596242075e89dca6`。绑定了构建摘要 `4fd0bc1908180bc382b3c6ddb16ff3bda1e2d12d761c8de1998cb30af525f513`、验收驱动摘要 `1afe9ac4ceb03c84fd92055a736d4d7c101a63979579492495d5d4275beffb1d` 及逐文件 SQL 摘要。PostgreSQL 17.12、GoTrue 2.198.0、PostgREST 16.6 与 Storage 1.98.0 使用本轮专用资源。PostgREST 通过权限为 `0600` 的 Unix socket 加载 21 个候选 RPC，闭态核对通过。r01–r06 原始结论保留。[r07 回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r07/receipt.json)
+
+| 真实用例 | 判定和范围 |
+| --- | --- |
+| Owner 目录、原生 PNG 创建、指定版本、Seal、原键回执、Chrome 刷新 | PASS。r07 使用重新创建的原生头像，Chrome 刷新后显示。 |
+| Safari 18.6 头像生命周期 | PASS。读取原图，替换为 48 像素新图，刷新后进入完整当前草稿预览，返回编辑器移除引用，再刷新确认移除。原图仍经受保护 HTTP 200 逐字节回读。 |
+| 头像引用、版本及历史 | PASS。独立 PostgreSQL 核对引用 revision 1、2、3 均有独立持久回执，依次指向原图、新图、空引用。两个原生对象仍在，均无归档和删除标记。 |
+| 原生 Safari 退出及账户隔离 | PASS。GoTrue 退出返回 204，Alice 的旧凭据请求返回 401。将已由 GoTrue 签发且仍有效的 Bob 独立会话载入 Safari 后，目录、图片及待核对元数据均为空。 |
+| 两个 PDF、中文 PDF 替换、CAS、项目图片原生 UUID 引用、对象权限和不可覆盖 | 继承 r04–r06 的真实 PASS。项目记录当时为闭态预存夹具。 |
+| Dashboard 保存及排序项目文字、真实图片同时刷新、项目双语完整预览 | NOT_RUN。项目文本和真实图片缺少同一有效配置下的端到端证据。 |
+| 已保存私人预览的文本和文件共同读取、跨标签页引用变化、重读和版本一致 | 真实 NOT_RUN。Chrome 合成回归已验证同会话第二个标签页改引用后，旧已保存预览立即去掉图片并提示重新读取。 |
+
+原图 392 字节，原生版本 `26d34baa-ad18-4976-981e-246ac4ac91e6`，内容 SHA-256 为 `49a4c525ac23c1d23abfa80a05994bcdd931888da58888190989ce6f43d5466c`。新图 123 字节，原生版本 `aada4e79-8b1b-449b-a738-7a1185cfdb3a`，内容 SHA-256 为 `818dead57e41337914bc4e3397d848adf0b4123cd5f8e537cebd38eaf7f90ace`。两图均核对原件字节与独立数据库版本。五次文件业务入口均有 ready 回执，未决操作为 0。[运行观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r07/observations.json) · [Chrome 刷新](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r07/screenshots/chrome-real-first-png-refresh.png) · [Safari 替换](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r07/screenshots/safari-real-portrait-replaced.png) · [Safari 完整当前草稿预览](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r07/screenshots/safari-real-portrait-preview.png) · [Safari 移除并刷新](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r07/screenshots/safari-real-portrait-removed.png)
+
+| 真实运行 | 受保护 HTTP | 操作入口 | 创建尝试 | 原生回读 | 原键查询 | 独立 SQL | 登录 | Grant | Permit | 代次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| r07 | 211/420 | 5/18 | 2/6 | 12/48 | 2/16 | 7/36 | 3/4 | 2/4 | 2/6 | 1/1 |
+| r07–r08 合计 | 211/840 | 5/36 | 2/12 | 12/96 | 2/32 | 7/72 | 3/8 | 2/8 | 2/12 | 1/2 |
+
+r07 安全退场通过。独立连接确认各业务门、文本和文件写入、公开读取及 Outbox 关闭，Grant、Permit、租约、代次、Session、刷新令牌、临时登录及执行权限、连接均归零。专用进程、Unix socket、回环监听与临时目录已清理。云费 US$0，GitHub 和 Cloudflare 写入为 0。只读核对生产 Worker Version 18 仍承接 100% 流量。
+
+本地变更 `8ac4081` 在同一工作区的文件引用变动时清除旧私人预览并中止正在进行的读取，`30283fa` 修正验收驱动在登录页尚未初始化时提交和 Safari 合成回归的页面定位。构建、TypeScript、变更文件的 ESLint 及文件与私人预览的 24 项定向测试均通过。复核了新增跨标签页消息的工作区范围、重新读取时的会话检查及差异中未修改候选 SQL。
+
+**交付阻断。** S4.7 `resume_text_authorize` 的真实项目读写要求 `business_runtime.enabled`、`proof_verifier_ready` 和 `text_publication_runtime.write_enabled` 为真。S4.9 Owner、原生 Storage 及 Verifier 资格都要求三者为假。保存后的私人预览在正常请求链中依次读文件目录、读文本并确认资格、再次读文件目录。当前两份安全合同没有能让这条请求链完整执行的共同配置。单独分阶段读写仍无法验证用户刷新后的同屏匹配与私人预览重读。最小修复是为项目写入与私有预览设计逐项限定的兼容资格，复用现有 Owner、实时会话、Grant、Permit 和审计检查，继续关闭公开读取和 Outbox，再进行同链路实跑。r08 保持未启动。当前三项交付准入标记均未授予。
