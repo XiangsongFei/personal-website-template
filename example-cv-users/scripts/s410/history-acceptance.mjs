@@ -197,9 +197,14 @@ export async function runHistory(ctx) {
   for(const [index,entries] of projectRows.entries()){
     const persisted = await save(a,'projects',command(index,entries));
     assert.equal(persisted.revision,index+1);
-    const replied = await readOriginal(a,persisted.original);
-    assert.deepEqual(replied,persisted.result);
     assert.equal(independentlyCommitted(a,persisted.original),true);
+    // Every commit is checked independently. One project HTTP replay proves
+    // the route while two original-key requests remain reserved for UNKNOWN.
+    if(index===2){
+      const replied = await readOriginal(a,persisted.original);
+      assert.deepEqual(diagnostic(replied),[200,undefined]);
+      assert.deepEqual(replied,persisted.result);
+    }
     projectReceipts.push(persisted.original.requestId);
   }
   const beforeCas = obs(persistState);
@@ -335,6 +340,7 @@ export async function runHistory(ctx) {
   const port = await availablePort();
   const safariDriver = 'http://127.0.0.1:'+port;
   const safari = start('/usr/bin/safaridriver',['-p',String(port)],{});
+  const browserFailures = [];
   try {
     let listening = false;
     for(let attempt=0;attempt<50&&!listening;attempt++){
@@ -344,14 +350,19 @@ export async function runHistory(ctx) {
       } catch { /* Retry while the dedicated loopback driver starts. */ }
       if(!listening) await wait(100);
     }
-    assert.equal(listening,true,'SAFARI_DRIVER_UNAVAILABLE');
     for(const kind of ['chrome','safari']){
-      const browser = await openS49Browser({kind,origin,evidence,safariDriver});
+      let browser;
       try {
+        if(kind==='safari')assert.equal(listening,true,'SAFARI_DRIVER_UNAVAILABLE');
+        browser = await openS49Browser({kind,origin,evidence,safariDriver});
         await browserFlow(browser,kind,a,b);
         mark(kind+' real authenticated history, diffs and retained editor draft',{browser:browser.native.info});
+      } catch(error) {
+        const source = error?.stack?.match(/history-acceptance\.mjs:\d+:\d+/)?.[0];
+        browserFailures.push({kind,source,message:error.message.slice(0,250)});
+        witness.browserFailures=browserFailures;
       } finally {
-        await browser.close();
+        await browser?.close();
       }
     }
   } finally {
@@ -360,7 +371,7 @@ export async function runHistory(ctx) {
     assert.equal(witness.safariDriverClosed,true);
   }
   assert.deepEqual(obs(persistState),persisted);
-  assert.ok((witness.browserHttp??[]).some(row=>row.status===200&&row.noStore));
+  if(!browserFailures.length)assert.ok((witness.browserHttp??[]).some(row=>row.route==='site_data'&&row.status===200&&row.noStore));
 
   phase('S4.10-history-only-and-emergency-close');
   sql(`UPDATE site_private.text_publication_runtime SET write_enabled=false;
@@ -385,11 +396,13 @@ export async function runHistory(ctx) {
     JOIN site_private.s410_history_grants h ON h.business_grant_id=g.id WHERE s.id='${b.sid}';`),
     {sessionLive:true,parentRevoked:true,historyLive:true});
   assert.deepEqual(obs(persistState),persisted);
+  assert.equal(revoked.reusedSocket,true,'NATIVE_WARM_CONNECTION_REQUIRED');
   mark('current Session and history entitlement do not survive parent revocation',
-    {nativeRevocation:diagnostic(revoked),unauthorizedBusinessSideEffects:0});
+    {nativeRevocation:diagnostic(revoked),warmPostgrestSocket:revoked.reusedSocket,unauthorizedBusinessSideEffects:0});
   sql('BEGIN; SELECT pg_advisory_xact_lock(3410,1); UPDATE site_private.s410_history_runtime SET read_enabled=false; COMMIT;');
   assert.deepEqual(diagnostic(await rest('s410_read_history',{view_key:'activity',args:{}},b.token)),[503,'PT503']);
   mark('emergency closure denies new native history reads');
+  assert.equal(browserFailures.length,0,'REAL_BROWSER_CHECK_FAILED');
 }
 
 async function browserFlow(browser, kind, alice, bob) {
@@ -422,6 +435,9 @@ async function browserFlow(browser, kind, alice, bob) {
   await activate('.history-pagination button:last-child');
   await rows(4);
   await activate('.history-pagination button:first-child');
+  await fill('.history-filters input[type=search]','不匹配的搜索词');
+  await activate('.history-filters button');
+  await ready('return document.querySelector(".history-status")?.textContent.includes("暂无符合条件的活动")');
   await fill('.history-filters input[type=search]','项目经历');
   await activate('.history-filters button');
   await rows(3);

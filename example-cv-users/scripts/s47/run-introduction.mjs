@@ -3,7 +3,7 @@ import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {createHash,createPublicKey,generateKeyPairSync,randomBytes,randomUUID,sign,verify} from 'node:crypto';
 import {once} from 'node:events';
 import {existsSync,lstatSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
-import {request as unixRequest} from 'node:http';
+import {Agent as UnixAgent,request as unixRequest} from 'node:http';
 import {createServer} from 'node:net';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -165,7 +165,7 @@ const loginReplies=new Map();
 const trustedTokens=new Set();
 const nativeCounts={};
 const transportProbe=preview?previewTransportProbe():null;
-let bobCookies;
+let bobCookies,historyRestAgent;
 function start(bin,args,localEnv) {
   return spawn(bin,args,{env:{...env,...localEnv},cwd:build,stdio:'ignore'});
 }
@@ -212,7 +212,7 @@ async function authProxy(request) {
 function dbRequest(name,args,token,rollback=false) {
   const submit=JSON.stringify(args);
   return new Promise((resolve,reject)=>{
-    const request=unixRequest({socketPath:restSock,path:'/rpc/'+name,method:'POST',agent:false,signal:AbortSignal.timeout(5000),
+    const request=unixRequest({socketPath:restSock,path:'/rpc/'+name,method:'POST',agent:historyRestAgent??false,signal:AbortSignal.timeout(5000),
       headers:{'Content-Type':'application/json','Content-Profile':'site_api','Accept-Profile':'site_api',
         'Content-Length':Buffer.byteLength(submit),...(token?{Authorization:'Bearer '+token}:{}),...(rollback?{Prefer:'tx=rollback'}:{})}},async response=>{
       try {
@@ -225,7 +225,7 @@ function dbRequest(name,args,token,rollback=false) {
         }
         const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(pieces));
         assert.ok(response.complete);
-        resolve({status:response.statusCode,value:JSON.parse(raw),rolledBack:response.headers['preference-applied']==='tx=rollback'});
+        resolve({status:response.statusCode,value:JSON.parse(raw),rolledBack:response.headers['preference-applied']==='tx=rollback',reusedSocket:request.reusedSocket});
       } catch(e) {reject(e);}
     });
     request.once('error',reject);
@@ -243,7 +243,7 @@ async function rest(name,args,token,{setup=false,rollback=false}={}) {
   const r=await dbRequest(name,args,token,rollback);
   witness.upstream.push({phase:witness.stage,rpc:name,status:r.status,
     ...(typeof r.value?.code==='string'&&/^(?:PGRST[0-9]+|[A-Z0-9]{5})$/.test(r.value.code)?{code:r.value.code}:{}),
-    ...((args.input?.request_id||args.input?.requestId)?{requestId:args.input.request_id??args.input.requestId}:{}),transaction:r.rolledBack?'rollback-preference-applied':'default'});
+    ...((args.input?.request_id||args.input?.requestId)?{requestId:args.input.request_id??args.input.requestId}:{}),transaction:r.rolledBack?'rollback-preference-applied':'default',...(history?{reusedSocket:r.reusedSocket}:{})});
   report();
   return r;
 }
@@ -328,6 +328,10 @@ async function startRest() {
   if(existsSync(restSock)) {
     assert.ok(lstatSync(restSock).isSocket());
     rmSync(restSock);
+  }
+  if(history){
+    historyRestAgent?.destroy();
+    historyRestAgent=new UnixAgent({keepAlive:true,maxSockets:1});
   }
   restChild=start(restBin,[],restEnv);
   for(let i=0;i<60&&!existsSync(restSock);i++){assert.equal(restChild.exitCode,null);await wait(50);}
@@ -515,6 +519,8 @@ try {
     ...(full?{baseline,executionOrder:[...Object.keys(migrations),textSqlPath,...textCandidates.map(c=>c.path),...(history?historySql:[])],
       budgetAllocation:{workerAndNativeBusiness:limits.textHTTP-(history?150:delegated?delegatedHttpReserve:8),reconciliationHttpReserve:history?150:delegated?delegatedHttpReserve:8,
         savesIncludingWorkerAndNative:limits.allSaveEntrances,lookups:limits.lookups,
+        ...(history?{closedLookupProbes:3,businessLookupProbes:3,reservedLookupProbes:2,
+          plannedProtectedHttp:500,contingencyHttp:150}:{}),
         sqlCasesAndObservations:limits.sqlObservation-2,independentCloseReserve:2,
         maximumOwnerSites:2,cloudUSD:0},
       fullTextHarnessSHA256:sha(readFileSync(new URL('./full-text.mjs',import.meta.url))),
@@ -822,9 +828,13 @@ try {
   const readiness = {target:a.site,operation:'save_text_draft',
     input:{schema_version:1,request_id:randomUUID(),expected_draft_revision:0,payload:{schema_version:1,entries:[]}}};
   readiness.canonical_request=JSON.stringify({operation:readiness.operation,...readiness.input});
-  let r=await rest('read_text_publication_operation',readiness,a.token);
-  const staleCache=r.status===404&&r.value.code==='PGRST202';
-  assert.ok(staleCache || r.status===403 || r.status===503);
+  let staleCache=false;
+  if(!history){
+    const previous=await rest('read_text_publication_operation',readiness,a.token);
+    staleCache=previous.status===404&&previous.value.code==='PGRST202';
+    assert.ok(staleCache || previous.status===403 || previous.status===503);
+  }
+  historyRestAgent?.destroy();
   await stop(restChild);
   await startRest();
   if(history){
@@ -832,7 +842,7 @@ try {
     assert.deepEqual([closed.status,closed.value.code],[503,'PT503']);
     mark('refreshed PostgREST reaches closed S4.10 gate',{status:closed.status,code:closed.value.code});
   }
-  r=await rest('read_text_publication_operation',readiness,a.token);
+  const r=await rest('read_text_publication_operation',readiness,a.token);
   assert.ok((r.status===403&&r.value.code==='42501')||(r.status===503&&r.value.code==='PT503'),'loaded RPC must reach closed database gate');
   const apiReady=obs(`SELECT json_build_object('execute',bool_and(has_function_privilege('authenticated',p.oid,'EXECUTE')),
     'count',count(*),'rlsGate',(SELECT NOT enabled AND NOT proof_verifier_ready FROM site_private.business_runtime))
@@ -1076,6 +1086,7 @@ try {
     try {
       if(historyWorker)assert.equal(await historyWorker.close(),true);
       else await mf?.dispose();
+      historyRestAgent?.destroy();
       await stop(restChild);
       await stop(authChild);
       sql(`DO $cleanup$ BEGIN
