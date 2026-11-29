@@ -6,7 +6,7 @@ import {requestContext} from '../../../lib/context';
 export default function FilesPage(){
   const ctx=requestContext.getStore();
   if(!ctx?.user)return <VerifiedWorkspace><section className="dashboard-unavailable"><h1>Example CV</h1></section></VerifiedWorkspace>;
-  return <VerifiedWorkspace><DashboardShell section="files" privateAssets={ctx.privateAssets}>
-    <FilesWorkspace scope={ctx.workspaceDraftScope} enabled={!!ctx.privateAssets}/>
+  return <VerifiedWorkspace><DashboardShell section="files" fileNavigation={ctx.privateAssets||ctx.fileExperience}>
+    <FilesWorkspace scope={ctx.workspaceDraftScope} enabled={!!ctx.privateAssets} experience={!!ctx.fileExperience}/>
   </DashboardShell></VerifiedWorkspace>;
 }

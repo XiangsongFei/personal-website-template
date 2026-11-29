@@ -5,6 +5,6 @@ import {requestContext} from '../../lib/context';
 import '../account-management.css';
 export default function AccountPage() {
   const ctx = requestContext.getStore();
-  return <VerifiedWorkspace>{ctx?.user ? <AccountWorkspace section="account" email={ctx.user.email}/>
+  return <VerifiedWorkspace>{ctx?.user ? <AccountWorkspace section="account" email={ctx.user.email} fileNavigation={ctx.fileExperience||ctx.privateAssets}/>
     : <AccountUnavailable failure={ctx?.failure}/>}</VerifiedWorkspace>;
 }

@@ -93,8 +93,8 @@ export function UnsavedDot() {
   return <span className="dashboard-dirty-dot" data-unsaved-dot title={label}><span className="dashboard-visually-hidden"> · {label}</span></span>;
 }
 
-function DashboardNavigation({onNavigate,onPreview,section,draft,dirtyModules,privateAssets}: {
-  onNavigate?: () => void; onPreview?:(panel:PreviewPanel)=>void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[]; privateAssets?:boolean;
+function DashboardNavigation({onNavigate,onPreview,section,draft,dirtyModules,fileNavigation}: {
+  onNavigate?: () => void; onPreview?:(panel:PreviewPanel)=>void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[]; fileNavigation?:boolean;
 }) {
   const {locale} = useUiLocale();
   const inEditor = section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'account' && section !== 'password';
@@ -103,7 +103,7 @@ function DashboardNavigation({onNavigate,onPreview,section,draft,dirtyModules,pr
     {navigation.map(group => <details className="dashboard-nav-group" key={group.id} open>
       <summary><DashboardIcon kind={group.id}/><span>{locale === 'zh' ? group.zh : group.en}</span><DashboardIcon kind="chevron"/></summary>
       <ul>{group.items.map(item => {
-        const href=item.id==='files'&&privateAssets?'/dashboard/files':item.href;
+        const href=item.id==='files'&&fileNavigation?'/dashboard/files':item.href;
         const childActive = item.children?.some(child => child.id === section);
         const custom = customSectionTitle(draft, item.id, locale);
         const unsaved = dirtyModules.some(module => module === item.id ||
@@ -134,8 +134,8 @@ function DashboardNavigation({onNavigate,onPreview,section,draft,dirtyModules,pr
   </>;
 }
 
-export function DashboardShell({children,section='overview',editorDraft,onPreview,privateAssets}: {
-  children: ReactNode; section?: DashboardSection; privateAssets?:boolean; editorDraft?: LocalDraft; onPreview?:(panel:PreviewPanel)=>void;
+export function DashboardShell({children,section='overview',editorDraft,onPreview,fileNavigation}: {
+  children: ReactNode; section?: DashboardSection; fileNavigation?:boolean; editorDraft?: LocalDraft; onPreview?:(panel:PreviewPanel)=>void;
 }) {
   const {locale, setLocale} = useUiLocale();
   const workspace = useWorkspaceSnapshot();
@@ -187,7 +187,7 @@ export function DashboardShell({children,section='overview',editorDraft,onPrevie
     <a className="dashboard-skip" href="#dashboard-main">{text('跳至主要内容', 'Skip to main content')}</a>
     <aside className="dashboard-sidebar">
       <WorkspaceLink className="dashboard-brand" href="/dashboard"><strong>EXAMPLE_CV</strong><span>{text('个人工作台', 'Personal workspace')}</span></WorkspaceLink>
-      <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation privateAssets={privateAssets} onPreview={onPreview} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
+      <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
     </aside>
     <div className="dashboard-body">
       <header className="dashboard-header">
@@ -214,7 +214,7 @@ export function DashboardShell({children,section='overview',editorDraft,onPrevie
           <WorkspaceLink className="dashboard-account-link dashboard-action dashboard-action-icon" href="/account" aria-label={text('账户与安全', 'Account & security')}><DashboardIcon kind="account"/><span>{text('账户', 'Account')}</span></WorkspaceLink>
         </div>
       </header>
-      <nav className="dashboard-mobile-navigation" id="dashboard-mobile-navigation" hidden={!open} aria-label={text('移动端工作台导航', 'Mobile workspace navigation')}><DashboardNavigation privateAssets={privateAssets} onPreview={onPreview} section={section} draft={draft} dirtyModules={dirtyModules} onNavigate={closeNavigation}/></nav>
+      <nav className="dashboard-mobile-navigation" id="dashboard-mobile-navigation" hidden={!open} aria-label={text('移动端工作台导航', 'Mobile workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} section={section} draft={draft} dirtyModules={dirtyModules} onNavigate={closeNavigation}/></nav>
       <main className="dashboard-main" id="dashboard-main" ref={main} tabIndex={-1}>
         {children}
       </main>
@@ -222,10 +222,10 @@ export function DashboardShell({children,section='overview',editorDraft,onPrevie
   </div>;
 }
 
-export function Dashboard({site,privateAssets}: {site: SiteViewModel;privateAssets?:boolean}) {
+export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNavigation?:boolean}) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
-  return <DashboardShell privateAssets={privateAssets}>
+  return <DashboardShell fileNavigation={fileNavigation}>
     <section className="dashboard-intro" id="overview">
       <h1>{text('我的工作台', 'My workspace')}</h1>
       <p>{text('编辑简历，管理你的个人网站与账户。', 'Edit your resume and manage your personal website and account.')}</p>

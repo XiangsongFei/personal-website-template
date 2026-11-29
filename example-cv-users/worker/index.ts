@@ -40,11 +40,12 @@ export default {
             /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
             return closedFileRoute();
         const privateAssets=assetsEnabled(env);
+        const fileExperience=env.USERS_MODE==='production';
         if(privateAssets&&pagePath===url.pathname&&namespace===pagePath&&
             (pagePath===filesPath||pagePath.startsWith(filesPath+'/')))
             return privateAssetsAPI(request,env);
-        if (namespace === '/dashboard/files' &&
-            (!privateAssets || pagePath !== url.pathname || namespace !== pagePath))
+        if (namespace.replace(/\/+$/, '') === '/dashboard/files' &&
+            (!(privateAssets || fileExperience) || url.pathname !== '/dashboard/files'))
             return closedFileRoute();
         if ([...reservedFilePaths, ...assetAliases].some(prefix => namespace === prefix || namespace.startsWith(prefix + '/')))
             return closedFileRoute();
@@ -101,7 +102,7 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'?'appearance':undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
