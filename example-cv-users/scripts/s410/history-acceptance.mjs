@@ -73,7 +73,7 @@ export function verifyProjectHistory(details, expected, {firstProject,secondProj
   assert.deepEqual(compareHistory(three.content,three.current),[]);
 }
 
-function fixtureFiles(sql, owner, projectId) {
+export function fixtureFiles(sql, owner, projectId) {
   const fixtures = [
     {slot:'avatar', name:'alice-before.png', kind:'avatar', at:'2026-11-27T23:59:58Z'},
     {slot:'project:'+projectId, name:'alice-project.png', kind:'image', at:'2026-11-27T23:59:59Z'},

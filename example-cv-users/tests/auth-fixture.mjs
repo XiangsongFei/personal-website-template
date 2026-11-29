@@ -108,5 +108,7 @@ export async function realAuthority({now=()=>Date.now(),sessionLifetime=Infinity
     }
     throw Error('fixture_route_denied');
   };
-  return {fetch,events,controls,principal: request=>state(request),rotateCode:()=>{recoveryCode='654321';},expireCodes:()=>{for(const r of recoveryOtps.values())r.expires=0;},passwordMatches:(id,candidate)=>users.get(id)?.password===candidate,ids:{A,B},setPadding:value=>{padding=value;}};
+  return {fetch,events,controls,principal: request=>state(request),expireSession:sid=>{sessions.get(sid).expires=now()-1;},
+    rotateCode:()=>{recoveryCode='654321';},expireCodes:()=>{for(const r of recoveryOtps.values())r.expires=0;},
+    passwordMatches:(id,candidate)=>users.get(id)?.password===candidate,ids:{A,B},setPadding:value=>{padding=value;}};
 }

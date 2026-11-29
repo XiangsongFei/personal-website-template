@@ -3,19 +3,19 @@ import {assertBudgetHeadroom} from '../s47/budget.mjs';
 export const limits=Object.freeze({
   http:920,lookup:32,sql:128,ownerMutation:12,nativeMutation:12,save:12,nativeSave:12,
   login:6,refresh:6,grant:4,qualification:8,publicationGrant:6,historyGrant:4,generation:1,
-  publicRead:48,browser:330,outbox:30,outboxRead:8,outboxClaim:8,outboxStart:6,outboxFinish:4,
+  publicRead:48,browser:480,outbox:30,outboxRead:8,outboxClaim:8,outboxStart:6,outboxFinish:4,
   outboxFail:2,outboxUnknown:2,loopback:2,
 });
 export const reserves=Object.freeze({http:180,lookup:12,sql:32});
 
 export const plannedPhases=Object.freeze({
-  startup:{http:60,sql:22,login:2,grant:2,publicationGrant:2,historyGrant:2,generation:1},
-  business:{http:138,lookup:6,sql:14,ownerMutation:7,nativeMutation:7,save:4,nativeSave:4},
-  publicHistory:{http:48,publicRead:24,sql:8},
-  browser:{http:330,browser:330,lookup:6,sql:4,ownerMutation:4,nativeMutation:4,login:2,save:2,nativeSave:2},
-  security:{http:102,lookup:8,sql:14,ownerMutation:1,nativeMutation:1,login:2,refresh:6,grant:2,
+  startup:{http:40,sql:22,login:2,grant:2,publicationGrant:2,historyGrant:2,generation:1},
+  business:{http:110,lookup:6,sql:14,ownerMutation:7,nativeMutation:7,save:10,nativeSave:10},
+  publicHistory:{http:45,publicRead:24,sql:8},
+  browser:{http:480,browser:480,lookup:6,sql:4,ownerMutation:4,nativeMutation:4,login:2,save:2,nativeSave:2},
+  security:{http:40,lookup:8,sql:14,ownerMutation:1,nativeMutation:1,login:2,refresh:6,grant:2,
     publicationGrant:2,historyGrant:2,publicRead:12},
-  outbox:{http:40,sql:33,outboxRead:8,outboxClaim:8,outboxStart:6,outboxFinish:4,outboxFail:2,outboxUnknown:2,loopback:2},
+  outbox:{http:20,sql:33,outboxRead:8,outboxClaim:8,outboxStart:6,outboxFinish:4,outboxFail:2,outboxUnknown:2,loopback:2},
 });
 
 const initial=()=>Object.fromEntries(Object.keys(limits).map(key=>[key,0]));

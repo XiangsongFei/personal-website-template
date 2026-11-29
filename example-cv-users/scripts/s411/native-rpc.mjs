@@ -10,7 +10,8 @@ const publicURL='https://users.public-projection.example.invalid/rpc/s411_public
 // schemas. The native transport only receives the one declared RPC per hop.
 export function bindPublicationRpc({privateRpc,anonymousRpc,actorForToken,record,independentReceipt}){
   let expectedLoss;
-  const history=new Map(),pending=new Map();
+  let queuedCompetition;
+  const history=new Map(),pending=new Map(),originals=new Map();
 
   async function owner(request){
     assert.equal(request.url,ownerURL);
@@ -33,12 +34,24 @@ export function bindPublicationRpc({privateRpc,anonymousRpc,actorForToken,record
 
     const evidence={view,site:target,...(attempt?{requestId:attempt.command.requestId,digest:attempt.digest,
       revision:attempt.command.publicationRevision,action:attempt.command.action}:{})};
+    if(view==='submit')originals.set(key,{command:attempt.command,scope:attempt.scope});
+    const dropReply=view==='submit'&&expectedLoss===target;
+    if(dropReply)expectedLoss=undefined;
+    const competition=view==='submit'&&queuedCompetition?.site===target?queuedCompetition:null;
+    if(competition)queuedCompetition=undefined;
     function unknown(){
       if(view==='submit')pending.set(key,evidence);
       record({...evidence,state:'unknown'});
     }
     let result;
-    try{result=await privateRpc(args,token);}
+    try{
+      // Hold the first response while the second ordinary authenticated request
+      // is issued. A dropped reply applies exclusively to the first operation.
+      const native=privateRpc(args,token);
+      const other=competition?.kickoff(attempt);
+      if(other)await Promise.all([native,other]);
+      result=await native;
+    }
     catch(error){unknown();throw error;}
     const {status,value}=result;
     if(status>=500&&value?.code!=='PT503')unknown();
@@ -50,8 +63,7 @@ export function bindPublicationRpc({privateRpc,anonymousRpc,actorForToken,record
         return Response.json({code:'UNVERIFIED_RECEIPT'},{status:503});
       }
       history.set(key,{...evidence,receipt:value.receipt,command,scope:attempt.scope});
-      if(expectedLoss===target){
-        expectedLoss=undefined;
+      if(dropReply){
         unknown();
         return Response.json({code:'LOCAL_RESPONSE_LOST'},{status:503});
       }
@@ -87,7 +99,12 @@ export function bindPublicationRpc({privateRpc,anonymousRpc,actorForToken,record
 
   return {owner,publicSnapshot,
     pending:()=>structuredClone([...pending.values()]),
+    original:digest=>structuredClone(originals.get(digest)),
     submission:digest=>structuredClone(history.get(digest)),
+    competeNext(site,kickoff){
+      assert.ok(uuid(site)&&!queuedCompetition&&!pending.size&&typeof kickoff==='function');
+      queuedCompetition={site,kickoff};
+    },
     loseNextReply(site){
       assert.ok(uuid(site)&&!expectedLoss&&!pending.size);
       expectedLoss=site;
