@@ -69,3 +69,38 @@ test('native acceptance checks the keyed project records group after locale meth
   reordered[0].content.groups.find(group=>group.key==='records').items.reverse();
   assert.throws(()=>verifyProjectHistory(reordered,expected,fixture),{code:'ERR_ASSERTION'});
 });
+
+test('history date presets are inclusive UTC calendar days across midnight and month boundaries',async()=>{
+  const {historyDateRange}=await import('../lib/history/reading.ts');
+  const now=new Date('2026-01-01T00:01:00Z');
+  const custom={from:'2025-12-20',through:'2025-12-24'};
+  assert.deepEqual(historyDateRange('week',custom,now),{from:'2025-12-26',through:'2026-01-01'});
+  assert.deepEqual(historyDateRange('month',custom,now),{from:'2025-12-03',through:'2026-01-01'});
+  assert.deepEqual(historyDateRange('all',custom,now),{from:'',through:''});
+  assert.deepEqual(historyDateRange('custom',custom,now),custom);
+  assert.equal(historyDateRange('week',custom,new Date('2025-12-31T23:59:59Z')).through,'2025-12-31');
+});
+
+test('linked activity revisions stay in the event section and historical comparisons name their actual sources',async()=>{
+  const {activityRevisionId,historicalOrder}=await import('../lib/history/reading.ts');
+  const {exampleActivities,exampleDetails,exampleActivityBefore}=await import('../lib/history/examples.ts');
+  const event={id:'projects:2',action:'save',at:'2026-11-28T10:15:00Z',section:'projects',revision:2,versionId:'projects:2'};
+  assert.equal(activityRevisionId(event,false),'projects:2');
+  for(const versionId of ['files:2','projects:9','../versions',undefined])
+    assert.equal(activityRevisionId({...event,versionId},false),null);
+  assert.equal(activityRevisionId({...event,revision:undefined},false),null);
+  const after={id:'projects:2',section:'projects',kind:'revision',number:2,at:event.at};
+  const before={...after,id:'projects:1',number:1,at:'2026-11-27T10:15:00Z'};
+  assert.deepEqual(historicalOrder(after,before),[before,after]);
+  assert.deepEqual(historicalOrder(before,after),[before,after]);
+  const tied={...before,at:after.at};
+  assert.deepEqual(historicalOrder(after,tied),[after,tied]);
+  for(const item of exampleActivities.filter(row=>row.versionId)){
+    const target=exampleDetails.find(detail=>detail.version.id===item.versionId);
+    const predecessor=exampleActivityBefore(item);
+    assert.equal(target.version.at,item.at);
+    assert.equal(predecessor.version.number+1,target.version.number);
+    assert.equal(predecessor.version.section,target.version.section);
+    assert.ok(compareHistory(predecessor.content,target.content).length);
+  }
+});

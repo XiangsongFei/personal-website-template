@@ -3,7 +3,7 @@ import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {browserFlow,acceptedIntroductionZh,projectHistoryFixture} from '../../scripts/s410/history-acceptance.mjs';
+import {acceptedIntroductionZh,projectHistoryFixture} from '../../scripts/s410/history-acceptance.mjs';
 import {openS49Browser} from '../../scripts/s49/browser.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from '../../scripts/s49/native-services.mjs';
 import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
@@ -29,6 +29,8 @@ const calls = [];
 const http = [];
 const mutations = [];
 let denyBob = false;
+let detailResult = 'ok';
+let delayedDetail;
 let worker,mf,browser,safari,safariPort;
 
 function version(section, number, ordinal) {
@@ -63,6 +65,9 @@ async function history(request) {
   if(!alice&&denyBob)return denied();
   const owned = alice?timeline:[intro];
   if(view==='version'){
+    if(detailResult==='denied')return denied();
+    if(detailResult==='unavailable')return Response.json({code:'PT503'},{status:503});
+    if(detailResult==='delayed')await new Promise(resolve=>{delayedDetail=resolve;});
     const detail = owned.find(item=>item.id===args.id);
     if(!detail)return denied();
     const {section,number} = detail;
@@ -132,18 +137,67 @@ try {
   const alice = await actorCookie(worker.origin,'a');
   const bob = await actorCookie(worker.origin,'b');
   browser = await openS49Browser({kind,origin:worker.origin,evidence,safariDriver});
-  await browserFlow(browser,kind,alice,bob,{evidencePrefix:'synthetic-driver',async withDeniedHistory(check){
-    denyBob = true;
-    try {await check();}
-    finally {denyBob = false;}
-  }});
-  assert.ok(calls.some(call=>call.args.cursor==='page2'));
-  assert.ok(calls.some(call=>call.view==='version'&&call.args.id==='projects:2'));
-  assert.ok(calls.some(call=>call.view==='version'&&call.args.id==='files:5'));
+  const {native,ready,exec,screenshot}=browser;
+  const first='.history-timeline li:first-child .history-row';
+  const close='.history-dialog header button';
+  await native.setCookies(alice.cookies);
+  await native.navigate('/dashboard/history');
+  await ready('return document.querySelectorAll(".history-timeline .history-row").length===6');
+  assert.equal(calls.filter(x=>x.view==='version').length,0);
+  await native.pointerClick(first);
+  await ready('return document.querySelector(".history-dialog")?.textContent.includes("无法确认本次操作的前一修订")');
+  assert.ok(await exec('return document.querySelector(".history-content").textContent.includes("改名的项目")'));
+  assert.equal(await exec('return !!document.querySelector(".history-changes")'),false);
+  assert.deepEqual(calls.filter(x=>x.view==='version').map(x=>x.args.id),['projects:3']);
+  await screenshot('authorized-related-revision');
+  await native.pointerClick('.history-dialog-body > .history-version-actions button');
+  await ready('return document.querySelector(".history-dialog h2").textContent.includes("修订 3")');
+  assert.deepEqual(calls.filter(x=>x.view==='version').map(x=>x.args.id),['projects:3']);
+  await native.pointerClick('.history-back');
+  await ready('return document.querySelector(".history-dialog h2").textContent.includes("保存了项目经历")');
+  await native.pointerClick(close);
+
+  for(const [result,message] of [['denied','没有权限'],['unavailable','暂不可用']]){
+    detailResult=result;
+    await native.pointerClick(first);
+    await ready('return document.querySelector(".history-dialog [role=status]")?.textContent.includes(arguments[0])',message);
+    assert.equal(await exec('return !!document.querySelector(".history-dialog .history-content")'),false);
+    assert.equal(await exec('return document.querySelector(".history-dialog").textContent.includes("示例数据")'),false);
+    await native.pointerClick(close);
+  }
+  detailResult='delayed';
+  await native.pointerClick(first);
+  await ready('return document.querySelector(".history-dialog [role=status]")?.textContent.includes("正在读取")');
+  for(let i=0;i<30&&!delayedDetail;i++)await wait(50);
+  assert.equal(typeof delayedDetail,'function');
+  await native.pointerClick(close);
+  delayedDetail();
+  detailResult='ok';
+  await ready('return !document.querySelector("dialog[open]")');
+  await native.pointerClick('.history-timeline li:nth-child(4) .history-row');
+  await ready('return document.querySelector(".history-content")?.textContent.includes("Alice synthetic introduction")');
+  assert.equal(await exec('return document.querySelector(".history-dialog").textContent.includes("改名的项目")'),false);
+  await native.pointerClick(close);
+
+  await exec(`void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
+    .then(response=>{if(response.ok)location.assign('/login');});`);
+  await ready('return location.pathname==="/login"');
+  await native.setCookies(bob.cookies);
+  await native.navigate('/dashboard/history');
+  await ready('return document.querySelectorAll(".history-timeline .history-row").length===1');
+  await native.pointerClick(first);
+  await ready('return document.querySelector(".history-content")?.textContent.includes("Bob synthetic introduction")');
+  assert.equal(await exec('return document.querySelector(".history-dialog").textContent.includes("Alice synthetic introduction")'),false);
+  await native.pointerClick(close);
+  denyBob=true;
+  await native.reload();
+  await ready('return document.querySelector(".history-status")?.textContent.includes("没有权限")');
+  assert.equal(await exec('return document.querySelectorAll(".history-row").length'),0);
   assert.ok(http.filter(row=>row.route==='site_data').every(row=>row.noStore));
   assert.equal(text.writes,0);
-  assert.equal(mutations.length,kind==='safari'?1:0);
-  if(kind==='safari')assert.ok(http.some(row=>row.route==='site_data'&&row.status===403&&row.noStore));
+  assert.equal(mutations.length,1);
+  assert.ok(http.some(row=>row.route==='site_data'&&row.status===403&&row.noStore));
+  assert.ok(http.some(row=>row.route==='site_data'&&row.status===503&&row.noStore));
   writeFileSync(join(evidence,'driver-result.json'),JSON.stringify({synthetic:true,backend:'in-memory',
     browser:browser.native.info,historyCalls:calls,workerResponses:http,mutations,passed:true},null,2)+'\n',{mode:0o600});
 } catch(error) {
@@ -156,6 +210,7 @@ try {
     page,historyCalls:calls,workerResponses:http,mutations},null,2)+'\n',{mode:0o600});
   throw error;
 } finally {
+  delayedDetail?.();
   try {await browser?.close();}
   finally {
     await stopS49Child(safari);

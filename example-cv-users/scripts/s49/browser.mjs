@@ -28,6 +28,7 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         viewport:size=>page.setViewportSize(size),
         info:browser.version(),
         escape:()=>page.keyboard.press('Escape'),
+        tab:()=>page.keyboard.press('Tab'),
         arrowDown:()=>page.keyboard.press('ArrowDown'),
         scrollKey:()=>page.keyboard.press('PageDown'),
         pointerClick:selector=>page.locator(selector).click(),
@@ -113,6 +114,9 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         ]}]}),
         escape:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE00C'},{type:'keyUp',value:'\uE00C'},
+        ]}]}),
+        tab:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
+          {type:'keyDown',value:'\uE004'},{type:'keyUp',value:'\uE004'},
         ]}]}),
         scrollKey:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE00F'},{type:'keyUp',value:'\uE00F'},
