@@ -116,3 +116,5 @@ r02 后的候选将 Stock Storage 配置为 S4.9 专用内部角色 `ecv_s49_sto
 Chrome 合成预演补跑正式验收使用的同一首个 PNG 驱动，覆盖真实页面文件选择、pending 拒绝、头像引用、上传原键、逐字节回读、独立数据库核对分支、页面刷新和刷新后图片显示。观察夹具用对象字节独立计算内容 SHA-256，并将 Seal 证明摘要单列，正式预检要求两项证据均通过。该预演使用构建后的 Users Worker 与真实 Chrome，Storage、PostgREST 和 PostgreSQL 观察响应均来自合成夹具。r03 原始结果及真实 Storage 证据保留。[Chrome 合成预演回执](../../../example-cv-users/.runtime/s4-9/development/first-png-full-driver-chrome/receipt.json)
 
 下一次补验需单独批准。建议继续沿用 r03 的隔离、预算和退场合同，仅新建一个 PNG 夹具验证修复后的断言及 Chrome 刷新，随后优先完成对象级隔离、撤权、过期和已有连接的新请求。其余头像、项目、PDF 和 Safari 用例在同一次运行的剩余额度内执行。
+
+授权复查脚本也已通过定向合成回归。构建后的 Users Worker 经本机 HTTPS 处理真实 SDK 会话和签名的合成 JWT。Bob 的会话过期与 Alice 的 Grant 撤销分别触发读写拒绝，Alice 在同一 TLS 连接上的读取由 200 变为 403。Unix socket 复现直接 RPC 的 403 和 `42501` 响应，核对两位 Owner 的原键、请求参数和拒绝证据。用例确认子预算可覆盖四次写入口、四次 SQL 观察及一次版本回读。认证和业务数据均为合成，本项只验证驱动和计数，r03 的真实撤权、会话过期与暖连接结果仍为 `NOT_RUN`。
