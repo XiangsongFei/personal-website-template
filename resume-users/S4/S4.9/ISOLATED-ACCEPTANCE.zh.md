@@ -128,3 +128,20 @@ r04（`e60366160cf0cde54411429ad011e1a275798d95`）真实 PNG 闭环与 Chrome �
 ## 集中批次 r05
 
 r05（`37fd78b42fec38cea7b5ec6457a5b78a01c9b54a`）专门验证两份不同字节和版本的 PDF。Chrome 通过真实私有下载取得中英文原件，分别校验附件响应、字节和 SHA-256 及独立 PostgreSQL 版本。Bob 和匿名下载被拒。中文 PDF 替换后刷新读取新版本，英文引用保持，陈旧 revision 返回 409，独立 SQL 确认无陈旧操作记录且旧版本、引用历史和审计保持。受保护 HTTP 164、入口 7、原生创建 3、回读 7、原键查询 0、独立 SQL 8、登录 3、Grant 2、Permit 3、代次 1。安全退场通过。[r05 回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r05/receipt.json) · [两个 PDF 与替换证据](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r05/observations.json)
+
+## 集中批次 r06 及交付判定
+
+r06（`513b5c80c3c5edeb49c9a26dd2609cc76812fd4c`）通过真实项目图片上传、指定项目 UUID 关联、Chrome 刷新和独立 PostgreSQL 对账。合成预存项目记录只在闭态准备。项目图片原生版本为 `cd2ee98c-a0c8-440c-b797-3d88005008ca`，引用 revision 2 与操作原键持久回执一致。项目方法 UUID 与 Bob 项目 UUID 均返回 HTTP 404，独立数据库确认没有相关写入。真实原生覆盖请求返回 HTTP 400 `AccessDenied`，同一对象的版本、Owner 和 xmin 前后完全一致。Safari 18.6 再次读取真实头像。[r06 观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r06/observations.json) · [项目图片截图](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r06/screenshots/chrome-real-project-image.png) · [Safari 读取截图](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r06/screenshots/safari-real-original-avatar.png)
+
+r06 原始 `safariAvatar: FAIL` 和 `STOPPED_AND_CLEANED` 保留。当前用量 158 次时，可用于业务的额度剩 42 次，低于 Safari 替换、刷新、预览及移除路径预留的 50 次。驱动在首次替换之前停止，无相关写入口、无对象副作用、无未决提交。后续本地调整已将 Safari 生命周期安排在独立项目用例之前，预算不足时记录为未执行及对应原因。该调整仅经过本地检查，三个真实运行的历史状态不受影响。[r06 回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r06/receipt.json)
+
+| 真实运行 | 受保护 HTTP | 操作入口 | 创建尝试 | 原生回读 | 原键查询 | 独立 SQL | 登录 | Grant | Permit | 代次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| r04 | 154 | 9 | 1 | 9 | 2 | 12 | 3 | 2 | 1 | 1 |
+| r05 | 164 | 7 | 3 | 7 | 0 | 8 | 3 | 2 | 3 | 1 |
+| r06 | 158 | 6 | 3 | 8 | 2 | 10 | 3 | 2 | 2 | 1 |
+| 累计 | 476 | 22 | 7 | 24 | 4 | 30 | 9 | 6 | 6 | 3 |
+
+三次均通过独立关闸、资格撤回和资源退场。业务、文件、文本写入、公开读取及 Outbox 关闭，活动 Grant、Permit、租约、代次、Session、刷新令牌、临时角色访问及活动连接均归零。专用 PostgreSQL、GoTrue、PostgREST、Storage、Worker、浏览器驱动、监听、socket 和目录已退场。云费 US$0，GitHub 和 Cloudflare 写入均为 0。生产 Worker Version 18 仍承接 100% 流量。
+
+当前尚未达到 `S4_9_LOCAL_STORAGE_ACCEPTANCE_PASS`、`S4_9_DELEGATED_USER_ACCEPTANCE_PASS` 或 `S4_9_READY_FOR_GITHUB_DELIVERY`。需补齐原生 Safari 头像替换、刷新、移除及历史回读、完整预览与文件引用版本的同链路证据。实际编辑项目文本后的图片关联及真实已保存私人预览尚未联动验证，本批保持 S4.7 文本门闭态，已有独立合成及闭态回归证据仍保留。三次集中授权均已使用，未启动额外真实环境。

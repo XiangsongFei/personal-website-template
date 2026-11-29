@@ -25,6 +25,8 @@ const pdfReplacementCost={totalProtectedHttp:47,operationEntrances:3,storageCrea
   storageOwnerReadsAndVerifierReads:7,independentSqlObservations:2};
 const safariLifecycleCost={totalProtectedHttp:60,operationEntrances:3,storageCreates:1,workerPermits:1,
   storageOwnerReadsAndVerifierReads:9,independentSqlObservations:2};
+const projectImageCost={totalProtectedHttp:37,operationEntrances:4,storageCreates:1,workerPermits:1,
+  storageOwnerReadsAndVerifierReads:3,independentSqlObservations:2};
 
 const runRoot='.runtime/s4-9';
 const runOutput=join(runRoot,s49Project);
@@ -155,25 +157,30 @@ if(command==='--check'||failures.length){
           cases.overwrite='PASS';
           persist();
 
-          activeCase='projectImage';
-          stage.writeJournal.beginCase();
-          await verifyProjectImage({stage,readOnly,saveEvidence});
-          cases.projectImage='PASS';
-          persist();
-
-          activeCase='safariAvatarRead';
-          stage.writeJournal.beginCase();
-          safari=await readSafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver:await startSafari()});
-          cases.safariAvatarRead='PASS';
-          persist();
-          activeCase='safariAvatar';
           const imageBudget={...safariLifecycleCost,totalProtectedHttp:50};
-          assert.ok(budget.canFitBusiness(imageBudget),'S49_SAFARI_LIFECYCLE_BUDGET_UNAVAILABLE');
-          stage.writeJournal.beginCase();
-          await verifySafariAvatar({stage,safari,readOnly,saveEvidence});
-          cases.safariAvatar='PASS';
-          cases.currentPreview='PASS';
-          persist();
+          if(budget.canFitBusiness(safariReadCost,imageBudget)){
+            activeCase='safariAvatarRead';
+            stage.writeJournal.beginCase();
+            safari=await readSafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver:await startSafari()});
+            cases.safariAvatarRead='PASS';
+            persist();
+            if(budget.canFitBusiness(imageBudget)){
+              activeCase='safariAvatar';
+              stage.writeJournal.beginCase();
+              await verifySafariAvatar({stage,safari,readOnly,saveEvidence});
+              cases.safariAvatar='PASS';
+              cases.currentPreview='PASS';
+              persist();
+            }else saveEvidence('safariLifecycleSkipped',{reason:'INSUFFICIENT_BUSINESS_BUDGET',required:imageBudget});
+          }else saveEvidence('safariLifecycleSkipped',{reason:'INSUFFICIENT_BUSINESS_BUDGET',required:[safariReadCost,imageBudget]});
+
+          if(budget.canFitBusiness(projectImageCost)){
+            activeCase='projectImage';
+            stage.writeJournal.beginCase();
+            await verifyProjectImage({stage,readOnly,saveEvidence});
+            cases.projectImage='PASS';
+            persist();
+          }else saveEvidence('projectImageSkipped',{reason:'INSUFFICIENT_BUSINESS_BUDGET',required:projectImageCost});
           return 'TARGETED_NATIVE_RESULTS';
         }
 
