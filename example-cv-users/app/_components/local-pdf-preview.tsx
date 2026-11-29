@@ -1,7 +1,7 @@
 'use client';
 
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {experienceBlob} from '../../lib/assets/local-experience';
+import {experienceBlob,experienceFileLifetime} from '../../lib/assets/local-experience';
 import type {openLocalPdf} from '../../lib/assets/local-pdf-renderer';
 import {captureScrollAnchor,restoreScrollAnchor,useViewerArea,useViewerGestures,ViewerDialog} from './media-viewer';
 import {useUiLocale} from './ui-locale';
@@ -24,10 +24,11 @@ export function LocalPdfPreviewButton({id,name,lifetime,download}:{
     setOpen(false);
     if(!lifetime.signal.aborted)trigger.current?.focus();
   },[lifetime]);
+  const fileLifetime=open?experienceFileLifetime(lifetime,id):undefined;
   return <>
     <button className="media-button" ref={trigger} type="button" aria-haspopup="dialog"
       aria-label={(locale==='zh'?'查看 PDF：':'View PDF: ')+name} onClick={()=>setOpen(true)}>{locale==='zh'?'查看':'View'}</button>
-    {open&&<PdfDialog key={id} id={id} name={name} lifetime={lifetime} dismiss={dismiss} download={download}/>}
+    {fileLifetime&&<PdfDialog key={id} id={id} name={name} lifetime={lifetime} fileLifetime={fileLifetime} dismiss={dismiss} download={download}/>}
   </>;
 }
 
@@ -62,8 +63,8 @@ function getViewportPages(pane:HTMLDivElement){
   return {page,paint};
 }
 
-function PdfDialog({id,name,lifetime,dismiss,download}:{
-  id:string;name:string;lifetime:AbortController;dismiss:()=>void;download:ReactNode;
+function PdfDialog({id,name,lifetime,fileLifetime,dismiss,download}:{
+  id:string;name:string;lifetime:AbortController;fileLifetime:AbortController;dismiss:()=>void;download:ReactNode;
 }){
   const {locale}=useUiLocale(),text=(zh:string,en:string)=>locale==='zh'?zh:en;
   const pane=useRef<HTMLDivElement>(null);
@@ -83,7 +84,7 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
   const pixelBudget=continuous?Math.min(maxPagePixels,Math.floor(maxTotalPagePixels/Math.max(1,paintedPages.length))):maxPagePixels;
 
   useEffect(()=>{
-    const controller=new AbortController(),signal=AbortSignal.any([lifetime.signal,controller.signal]);
+    const controller=new AbortController(),signal=AbortSignal.any([fileLifetime.signal,controller.signal]);
     let opened:Reader|undefined;
     let timer=window.setTimeout(expired,45_000);
     function expired(){
@@ -117,7 +118,7 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
     }
     void load();
     return ()=>{window.clearTimeout(timer);controller.abort();opened?.close();};
-  },[id,lifetime]);
+  },[id,lifetime,fileLifetime]);
 
   const readVisible=useCallback(()=>{
     const element=pane.current;
@@ -203,7 +204,7 @@ function PdfDialog({id,name,lifetime,dismiss,download}:{
     </select>
     {download}
   </div>;
-  return <ViewerDialog className="local-pdf-dialog" name={name} lifetime={lifetime} dismiss={dismiss} tools={toolbar}>
+  return <ViewerDialog className="local-pdf-dialog" name={name} lifetime={fileLifetime} dismiss={dismiss} tools={toolbar}>
     {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The reading area accepts keyboard scroll and zoom. */}
     <div className="local-media-pane local-pdf-pane" ref={pane} role="region" tabIndex={0} aria-label={text('PDF 阅读区','PDF reading area')}>
       {failed?<p role="alert">{text('此 PDF 无法预览。你仍可下载原文件。','This PDF could not be previewed. You can still download the original.')}</p>:

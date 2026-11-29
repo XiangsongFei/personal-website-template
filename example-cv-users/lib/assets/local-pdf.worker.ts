@@ -1,7 +1,8 @@
 import {localPdfLimit} from './local-file-contract.ts';
 import {validateStaticPdf} from './static-pdf.mjs';
 
-const invalid=()=>{throw Error('Invalid local PDF');};
+const tooManyPages=Symbol('local PDF page limit');
+const invalid=(reason?:string)=>{throw reason==='pages'?tooManyPages:Error('Invalid local PDF');};
 
 // Scan the static PDF syntax before pdf-lib recurses into object dictionaries.
 // The library then independently checks the parsed objects and page tree.
@@ -52,5 +53,5 @@ self.addEventListener('message',async (event:MessageEvent<Blob>)=>{
       return text;
     },invalid,localPdfLimit);
     self.postMessage(true);
-  }catch{self.postMessage(false);}
+  }catch(error){self.postMessage(error===tooManyPages?'pdf-pages':'pdf-invalid');}
 },{once:true});

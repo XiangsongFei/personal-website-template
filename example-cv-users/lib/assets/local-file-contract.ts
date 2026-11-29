@@ -16,9 +16,12 @@ export type LocalMime=(typeof extensions)[keyof typeof extensions];
 export type LocalImageMime=Exclude<LocalMime,'application/pdf'>;
 export type HeifMime='image/heic'|'image/heif';
 export type LocalFileKind=AssetKind|'pdf';
+export type LocalFileFailure='format'|'mismatch'|'size'|'dimensions'|'image-invalid'|'thumbnail'|
+  'heif-unsupported'|'heif-unavailable'|'pdf-invalid'|'pdf-pages'|'full'|'filename'|'unavailable';
 export const isHeifMime=(type:LocalMime):type is HeifMime=>type==='image/heic'||type==='image/heif';
 export const isLocalPdf=(kind:LocalFileKind)=>kind==='pdf'||isPdf(kind);
-export const localFileFitsSlot=(kind:LocalFileKind,slotKind:AssetKind)=>kind===slotKind||kind==='pdf'&&isPdf(slotKind);
+export const localFileFitsSlot=(kind:LocalFileKind,slotKind:AssetKind)=>kind===slotKind||
+  !isLocalPdf(kind)&&!isPdf(slotKind)||kind==='pdf'&&isPdf(slotKind);
 
 export const localFileLimit=(kind:LocalFileKind)=>isLocalPdf(kind)?localPdfLimit:localImageLimit;
 export const localFileAccept=(kind:LocalFileKind)=>Object.entries(extensions)
@@ -26,13 +29,18 @@ export const localFileAccept=(kind:LocalFileKind)=>Object.entries(extensions)
   .flatMap(([extension,mime])=>['.'+extension,mime])
   .filter((value,index,all)=>all.indexOf(value)===index).join(',');
 
-export function localFileMime(kind:LocalFileKind,file:Pick<File,'name'|'type'>):LocalMime|undefined{
+export function identifyLocalFile(kind:LocalFileKind,file:Pick<File,'name'|'type'>):{mime:LocalMime}|{reason:'format'|'mismatch'}{
   const extension=file.name.split('.').at(-1)?.toLowerCase()??'';
   const mime=Object.hasOwn(extensions,extension)?extensions[extension as keyof typeof extensions]:undefined;
-  if(!mime||!file.name.includes('.')||isLocalPdf(kind)!==(mime==='application/pdf'))return;
-  if(isHeifMime(mime)&&(file.type==='image/heic'||file.type==='image/heif'))return file.type;
-  if(file.type&&file.type!==mime)return;
-  return mime;
+  if(!mime||!file.name.includes('.')||isLocalPdf(kind)!==(mime==='application/pdf'))return {reason:'format'};
+  if(isHeifMime(mime)&&(file.type==='image/heic'||file.type==='image/heif'))return {mime:file.type};
+  if(file.type&&file.type!==mime)return {reason:'mismatch'};
+  return {mime};
+}
+
+export function localFileMime(kind:LocalFileKind,file:Pick<File,'name'|'type'>):LocalMime|undefined{
+  const result=identifyLocalFile(kind,file);
+  return 'mime' in result?result.mime:undefined;
 }
 
 export function validLocalDimensions(width:number,height:number){

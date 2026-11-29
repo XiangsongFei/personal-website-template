@@ -1,15 +1,17 @@
 import {assetId, filename, maxFiles, slotKind} from './contract.ts';
 import {watchAccountSession} from '../account/session-change.ts';
 import {workspaceScopeHeader} from '../editor/introduction-dto.ts';
-import {localFileFitsSlot,localFileLimit,localFileMime,localStorageLimit,type LocalMime,type LocalFileKind} from './local-file-contract.ts';
+import {localFileFitsSlot,localFileLimit,identifyLocalFile,localStorageLimit,type LocalMime,type LocalFileKind,type LocalFileFailure} from './local-file-contract.ts';
 
 export type ExperienceAsset = {id:string; name:string; kind:LocalFileKind; mime:LocalMime; size:number; state:'local'};
-type Notice = 'checking'|'invalid'|'full'|'heif-unsupported'|'heif-unavailable';
-type Entry = {asset:ExperienceAsset; blob:Blob; thumbnail?:Blob};
+export type FailedExperienceFile={id:string;name?:string;size:number;mime?:string;kind:LocalFileKind;slot?:string;reason:LocalFileFailure};
+type Notice='checking'|LocalFileFailure;
+type Entry={asset:ExperienceAsset;blob:Blob;thumbnail?:Blob;lifetime:AbortController};
 type Experience = {
   scope:string;
   lifetime:AbortController;
   files:ReadonlyMap<string,Entry>;
+  failures:readonly FailedExperienceFile[];
   references:Readonly<Record<string,string>>;
   bytes:number;
   notice?:Notice;
@@ -18,12 +20,12 @@ type Experience = {
 type Verification={scope:string;phase:'checking'|'ready'|'ended'|'unavailable';controller:AbortController};
 
 const listeners=new Set<()=>void>();
-const urls=new Map<Blob,{url:string;references:number}>();
+const urls=new Map<Blob,{id:string;url:string;references:number}>();
 const downloadCopies=new WeakMap<Blob,Blob>();
 let current:Experience|undefined;
 let verified:Verification|undefined;
 let unsubscribe:(()=>void)|undefined;
-let validating=false;
+const maxFailureRecords=24;
 
 function publish(next:Experience|undefined){
   current=next;
@@ -41,6 +43,7 @@ export function fileExperiencePhase(scope?:string){
 }
 function revokeFiles(){
   current?.lifetime.abort();
+  for(const entry of current?.files.values()??[])entry.lifetime.abort();
   for(const {url} of urls.values())URL.revokeObjectURL(url);
   urls.clear();
 }
@@ -57,7 +60,7 @@ export function retainFileExperience(scope?:string){
   if(verified&&verified.scope!==scope)clearFileExperience();
 }
 function emptyExperience(scope:string):Experience{
-  return {scope,lifetime:new AbortController(),files:new Map(),references:{},bytes:0};
+  return {scope,lifetime:new AbortController(),files:new Map(),failures:[],references:{},bytes:0};
 }
 export function resetFileExperience(scope:string){
   if(!readFileExperience(scope))return;
@@ -96,9 +99,18 @@ export async function verifyFileExperience(scope:string,resume=false){
   }
 }
 
-export function experienceBlob(lifetime:AbortController,id:string,usage:'thumbnail'|'download'|'pdf-preview'|'image-preview'){
+function experienceEntry(lifetime:AbortController,id:string){
   if(lifetime.signal.aborted||current?.lifetime!==lifetime)return;
   const entry=current.files.get(id);
+  if(entry&&!entry.lifetime.signal.aborted)return entry;
+}
+
+export function experienceFileLifetime(lifetime:AbortController,id:string){
+  return experienceEntry(lifetime,id)?.lifetime;
+}
+
+export function experienceBlob(lifetime:AbortController,id:string,usage:'thumbnail'|'download'|'pdf-preview'|'image-preview'){
+  const entry=experienceEntry(lifetime,id);
   if(!entry)return;
   if(usage==='thumbnail')return entry.thumbnail;
   if(usage==='pdf-preview')return entry.asset.mime==='application/pdf'?entry.blob:undefined;
@@ -110,13 +122,13 @@ export function experienceBlob(lifetime:AbortController,id:string,usage:'thumbna
   }
   return download;
 }
-export function experienceUrl(lifetime:AbortController,blob:Blob){
-  if(lifetime.signal.aborted||current?.lifetime!==lifetime)return;
+export function experienceUrl(lifetime:AbortController,id:string,blob:Blob){
+  if(!experienceEntry(lifetime,id))return;
   const existing=urls.get(blob);
   if(existing){existing.references++;return existing.url;}
   if(urls.size>=96)return;
   const url=URL.createObjectURL(blob);
-  urls.set(blob,{url,references:1});
+  urls.set(blob,{id,url,references:1});
   return url;
 }
 export function releaseExperienceUrl(url:string){
@@ -130,36 +142,64 @@ export function releaseExperienceUrl(url:string){
   }
 }
 
-export async function selectExperienceFile(scope:string,kind:LocalFileKind,file:File,slot?:string){
+function recordFailure(state:Experience, details:Omit<FailedExperienceFile,'reason'>, reason:LocalFileFailure){
+  const failures=[{...details,reason},...state.failures.filter(entry=>entry.id!==details.id)].slice(0,maxFailureRecords);
+  publish({...state,failures,notice:reason,checkingSlot:undefined});
+}
+
+export async function selectExperienceFile(scope:string,kind:LocalFileKind,file:File,slot?:string,retry?:string){
   const start=readFileExperience(scope);
-  if(!start||validating)return;
-  const name=filename(file.name),mime=localFileMime(kind,file);
-  if(!name||!mime||file.size<1||file.size>localFileLimit(kind)){
-    publish({...start,notice:'invalid'});
-    return;
-  }
-  if(start.files.size>=maxFiles||start.bytes+file.size>localStorageLimit){
-    publish({...start,notice:'full'});
-    return;
-  }
-  validating=true;
+  if(!start||start.notice==='checking'||retry&&!start.failures.some(failed=>failed.id===retry))return;
+  const name=filename(file.name), identification=identifyLocalFile(kind,file);
+  const details={id:retry??crypto.randomUUID(),name,size:file.size,kind,slot,
+    mime:'mime' in identification?identification.mime:/^[a-z0-9.+-]{1,40}\/[a-z0-9.+-]{1,60}$/i.test(file.type)?file.type:undefined};
+  if(!name){recordFailure(start,details,'filename');return;}
+  if('reason' in identification){recordFailure(start,details,identification.reason);return;}
+  const {mime}=identification;
+  if(file.size<1||file.size>localFileLimit(kind)){recordFailure(start,details,'size');return;}
+  if(start.files.size>=maxFiles||start.bytes+file.size>localStorageLimit){recordFailure(start,details,'full');return;}
   publish({...start,notice:'checking',checkingSlot:slot});
-  let result:Blob|true|'heif-unsupported'|'heif-unavailable'|undefined;
+  let result:Blob|true|LocalFileFailure|undefined;
   try{
     const {checkExperienceFile}=await import('./local-file-validation.ts');
     result=await checkExperienceFile(file,mime,start.lifetime.signal);
-  }catch{/* Invalid files are reported in the local workspace only. */}
-  finally{validating=false;}
+  }catch{/* The reason is unknown if an unexpected browser failure interrupts validation. */}
   const latest=readFileExperience(scope);
   if(!latest||latest.lifetime!==start.lifetime||start.lifetime.signal.aborted)return;
-  if(!result||typeof result==='string'){
-    publish({...latest,notice:result??'invalid',checkingSlot:undefined});return;
+  if(retry&&!latest.failures.some(failed=>failed.id===retry)){
+    publish({...latest,notice:undefined,checkingSlot:undefined});return;
   }
+  if(!result||typeof result==='string'){recordFailure(latest,details,result??'unavailable');return;}
   const asset:ExperienceAsset={id:crypto.randomUUID(),name,kind,mime,size:file.size,state:'local'};
   const files=new Map(latest.files);
-  files.set(asset.id,{asset,blob:file.slice(0,file.size,mime),thumbnail:result===true?undefined:result});
-  publish({...latest,files,bytes:latest.bytes+file.size,notice:undefined,checkingSlot:undefined});
+  files.set(asset.id,{asset,blob:file.slice(0,file.size,mime),thumbnail:result===true?undefined:result,lifetime:new AbortController()});
+  publish({...latest,files,failures:latest.failures.filter(failed=>failed.id!==retry),
+    bytes:latest.bytes+file.size,notice:undefined,checkingSlot:undefined});
   return asset.id;
+}
+
+export function removeFailedExperienceFile(scope:string,id:string){
+  const state=readFileExperience(scope);
+  if(!state||!state.failures.some(failed=>failed.id===id))return;
+  publish({...state,failures:state.failures.filter(failed=>failed.id!==id),
+    notice:state.notice==='checking'?'checking':undefined});
+}
+
+export function removeExperienceFile(scope:string,id:string,confirmedSlots:readonly string[],projectIds:readonly string[]){
+  const state=readFileExperience(scope),entry=state?.files.get(id);
+  if(!state||!entry)return;
+  const references=Object.entries(state.references);
+  const actual=references.filter(([slot,asset])=>asset===id&&(!slot.startsWith('project:')||projectIds.includes(slot.slice(8))));
+  if(actual.length!==confirmedSlots.length||actual.some(([slot])=>!confirmedSlots.includes(slot)))return;
+  const files=new Map(state.files);
+  files.delete(id);
+  entry.lifetime.abort();
+  for(const [blob,resource] of urls){
+    if(resource.id!==id)continue;
+    URL.revokeObjectURL(resource.url);
+    urls.delete(blob);
+  }
+  publish({...state,files,bytes:state.bytes-entry.asset.size,references:Object.fromEntries(references.filter(([,asset])=>asset!==id))});
 }
 
 export function assignExperienceFile(scope:string,slot:string,id:string|null,projectIds:readonly string[]){
@@ -167,7 +207,7 @@ export function assignExperienceFile(scope:string,slot:string,id:string|null,pro
   const kind=slotKind(slot);
   const entry=id&&state?.files.get(id);
   if(!state||!kind||state.checkingSlot===slot||kind==='image'&&!projectIds.includes(slot.slice(8))||
-    (id!==null&&(!assetId(id)||!entry||!localFileFitsSlot(entry.asset.kind,kind))))return;
+    (id!==null&&(!assetId(id)||!entry||entry.lifetime.signal.aborted||!localFileFitsSlot(entry.asset.kind,kind))))return;
   const references={...state.references};
   if(id===null)delete references[slot];
   else references[slot]=id;

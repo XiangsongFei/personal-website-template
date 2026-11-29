@@ -1,4 +1,4 @@
-import {isHeifMime,localMaxThumbnailBytes,validLocalDimensions,type LocalImageMime,type LocalMime} from './local-file-contract.ts';
+import {isHeifMime,localMaxThumbnailBytes,validLocalDimensions,type LocalImageMime,type LocalMime,type LocalFileFailure} from './local-file-contract.ts';
 import {inspectLocalImage} from './local-image-structure.ts';
 
 async function checkPngScanlines(segments:BlobPart[],strides:readonly number[],signal:AbortSignal){
@@ -45,13 +45,13 @@ const placements=(width:number,height:number):[number,number,number,number,numbe
 
 async function drawPreview(source:CanvasImageSource, width:number, height:number, orientation:number, options:{
   maxEdge:768|3072;mime:string;signal:AbortSignal;originalWidth:number;originalHeight:number;colorSpace?:PredefinedColorSpace;
-}):Promise<ImagePreview|undefined>{
+}):Promise<ImagePreview|'thumbnail'|undefined>{
   const {maxEdge,mime,signal,colorSpace}=options;
   const [originalWidth,originalHeight]=displaySize(options.originalWidth,options.originalHeight,orientation);
   const canvas=document.createElement('canvas');
-  const context=canvas.getContext('2d',{colorSpace});
-  if(!context)return;
   try{
+    const context=canvas.getContext('2d',{colorSpace});
+    if(!context)return 'thumbnail';
     for(let edge:number=maxEdge;edge>=160&&!signal.aborted;edge=Math.floor(edge*.6)){
       const scale=Math.min(1,edge/Math.max(width,height));
       const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
@@ -64,7 +64,9 @@ async function drawPreview(source:CanvasImageSource, width:number, height:number
       if(blob&&blob.size<=byteLimit&&!signal.aborted)
         return {blob,width:displayWidth,height:displayHeight,originalWidth,originalHeight};
     }
-  }finally{canvas.width=canvas.height=0;}
+    return signal.aborted?undefined:'thumbnail';
+  }catch{return signal.aborted?undefined:'thumbnail';}
+  finally{canvas.width=canvas.height=0;}
 }
 
 export async function createImagePreview(file:Blob,mime:LocalImageMime,maxEdge:768|3072,signal:AbortSignal){
@@ -73,7 +75,8 @@ export async function createImagePreview(file:Blob,mime:LocalImageMime,maxEdge:7
     const {decodeLocalHeif}=await import('./local-heif.ts');
     const decoded=await decodeLocalHeif(file,maxEdge,signal);
     if(signal.aborted)return;
-    if(decoded==='invalid')return;
+    if(decoded==='invalid')return 'image-invalid' as const;
+    if(decoded==='dimensions')return decoded;
     if(typeof decoded==='string')return decoded==='unsupported'?'heif-unsupported' as const:'heif-unavailable' as const;
     const {width,height,orientation,originalWidth,originalHeight,colorSpace}=decoded;
     const source=document.createElement('canvas');
@@ -85,14 +88,19 @@ export async function createImagePreview(file:Blob,mime:LocalImageMime,maxEdge:7
       const output=await drawPreview(source,width,height,orientation,
         {maxEdge,mime:'image/png',signal,originalWidth,originalHeight,colorSpace});
       return output;
-    }finally{source.width=source.height=0;}
+    }catch{return signal.aborted?undefined:'thumbnail' as const;}
+    finally{source.width=source.height=0;}
   }
   const bytes=new Uint8Array(await file.arrayBuffer());
   if(signal.aborted)return;
-  const header=inspectLocalImage(bytes,mime);
-  if(!header)return;
+  let dimensionsRejected=false;
+  const header=inspectLocalImage(bytes,mime,()=>{dimensionsRejected=true;});
+  if(!header)return dimensionsRejected?'dimensions' as const:'image-invalid' as const;
   // The full PNG check ran at ingestion. A view only receives that same in-memory Blob.
-  if(maxEdge===768&&header.png&&!await checkPngScanlines(header.png.segments,header.png.strides,signal))return;
+  if(maxEdge===768&&header.png){
+    const valid=await checkPngScanlines(header.png.segments,header.png.strides,signal).catch(()=>false);
+    if(!valid)return signal.aborted?undefined:'image-invalid' as const;
+  }
   if(signal.aborted)return;
 
   const source=header.source?new Blob(header.source,{type:mime}):file.slice(0,file.size,mime);
@@ -104,9 +112,12 @@ export async function createImagePreview(file:Blob,mime:LocalImageMime,maxEdge:7
     image.src=url;
     await image.decode();
     const {naturalWidth:width,naturalHeight:height}=image;
-    if(signal.aborted||!validLocalDimensions(width,height)||width!==header.width||height!==header.height)return;
+    if(signal.aborted)return;
+    if(!validLocalDimensions(width,height))return 'dimensions' as const;
+    if(width!==header.width||height!==header.height)return 'image-invalid' as const;
     return await drawPreview(image,width,height,header.orientation??1,{maxEdge,mime,signal,originalWidth:width,originalHeight:height});
-  }finally{
+  }catch{return signal.aborted?undefined:'image-invalid' as const;}
+  finally{
     signal.removeEventListener('abort',abort);
     abort();
     URL.revokeObjectURL(url);
@@ -114,28 +125,40 @@ export async function createImagePreview(file:Blob,mime:LocalImageMime,maxEdge:7
 }
 
 function checkPdf(file:File,signal:AbortSignal){
-  return new Promise<boolean>(resolve=>{
-    if(signal.aborted){resolve(false);return;}
+  return new Promise<true|'pdf-invalid'|'pdf-pages'|undefined>(resolve=>{
+    if(signal.aborted){resolve(undefined);return;}
     const worker=new Worker(new URL('./local-pdf.worker.ts',import.meta.url),{type:'module'});
-    const stop=()=>finish(false);
+    const stop=()=>finish('pdf-invalid');
     const timer=window.setTimeout(stop,12_000);
-    function finish(valid:boolean){
+    function finish(result:true|'pdf-invalid'|'pdf-pages'){
       window.clearTimeout(timer);
       signal.removeEventListener('abort',stop);
       worker.terminate();
-      resolve(valid&&!signal.aborted);
+      resolve(signal.aborted?undefined:result);
     }
     signal.addEventListener('abort',stop,{once:true});
-    worker.onmessage=event=>finish(event.data===true);
+    worker.onmessage=event=>finish(event.data===true?true:event.data==='pdf-pages'?'pdf-pages':'pdf-invalid');
     worker.onerror=stop;
     worker.onmessageerror=stop;
     try{worker.postMessage(file);}catch{stop();}
   });
 }
 
-export async function checkExperienceFile(file:File,mime:LocalMime,signal:AbortSignal):Promise<Blob|true|'heif-unsupported'|'heif-unavailable'|undefined>{
+function knownFormat(bytes:Uint8Array){
+  const text=String.fromCharCode(...bytes);
+  if(text.startsWith('%PDF-'))return 'pdf';
+  if(bytes[0]===255&&bytes[1]===216)return 'jpeg';
+  if(text.startsWith('\x89PNG\r\n\x1a\n'))return 'png';
+  if(text.startsWith('RIFF')&&text.slice(8,12)==='WEBP')return 'webp';
+  if(text.slice(4,8)==='ftyp')return 'heif';
+}
+
+export async function checkExperienceFile(file:File,mime:LocalMime,signal:AbortSignal):Promise<Blob|true|LocalFileFailure|undefined>{
   if(signal.aborted)return;
-  if(mime==='application/pdf')return await checkPdf(file,signal)?true:undefined;
+  const actual=knownFormat(new Uint8Array(await file.slice(0,16).arrayBuffer()));
+  const expected=isHeifMime(mime)?'heif':mime.split('/')[1];
+  if(actual&&actual!==expected)return 'mismatch';
+  if(mime==='application/pdf')return checkPdf(file,signal);
   const result=await createImagePreview(file,mime,768,signal);
   return typeof result==='string'?result:result?.blob;
 }

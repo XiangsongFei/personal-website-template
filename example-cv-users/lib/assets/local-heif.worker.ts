@@ -5,7 +5,7 @@ import {checkHeifContainer} from './local-heif-structure.ts';
 import {exifOrientation} from './local-image-structure.ts';
 
 export type HeifPicture={pixels:ArrayBuffer;width:number;height:number;originalWidth:number;originalHeight:number;orientation:number;colorSpace:'srgb'|'display-p3'};
-export type HeifWorkerResult=HeifPicture|'invalid'|'unsupported'|'unavailable';
+export type HeifWorkerResult=HeifPicture|'invalid'|'dimensions'|'unsupported'|'unavailable';
 type Decoder={
   HEAPU8:Uint8Array<ArrayBuffer>;
   _malloc:(length:number)=>number;
@@ -40,7 +40,7 @@ self.onmessage=async (event:MessageEvent<{file:Blob;edge:number}>)=>{
     decoder.HEAPU8.set(bytes,address);
     self.postMessage('decoding');
     const status=decoder._ecv_heif_decode(address,bytes.length,edge);
-    if(status!==0){self.postMessage(status===2?'unsupported':'invalid');return;}
+    if(status!==0){self.postMessage(status===2?'unsupported':status===3?'dimensions':'invalid');return;}
     const view=new DataView(decoder.HEAPU8.buffer,decoder._ecv_heif_output(),32);
     const size=(index:number)=>view.getUint32(index*4,true);
     const [width,height,originalWidth,originalHeight,color,pixelStart,exif,exifLength]=Array.from({length:8},(_,index)=>size(index));
