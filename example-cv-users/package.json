@@ -23,6 +23,7 @@
     "react-dom": "19.2.9"
   },
   "devDependencies": {
+    "@ai-ecoverse/wasm-libheif": "1.23.7-1",
     "@cloudflare/vite-plugin": "1.66.0",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",

@@ -28,6 +28,25 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         viewport:size=>page.setViewportSize(size),
         info:browser.version(),
         escape:()=>page.keyboard.press('Escape'),
+        scrollKey:()=>page.keyboard.press('PageDown'),
+        pointerClick:selector=>page.locator(selector).click(),
+        async wheel(selector,delta,modifier){
+          const rect=await page.locator(selector).boundingBox();
+          assert.ok(rect);
+          await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+          if(modifier)await page.keyboard.down(modifier);
+          try{await page.mouse.wheel(0,delta);}
+          finally{if(modifier)await page.keyboard.up(modifier);}
+        },
+        async drag(selector,dx,dy){
+          const rect=await page.locator(selector).boundingBox();
+          assert.ok(rect);
+          const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+          await page.mouse.move(x,y);
+          await page.mouse.down();
+          await page.mouse.move(x+dx,y+dy,{steps:4});
+          await page.mouse.up();
+        },
         async fileFromDisk(trigger, input, path){
           const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator(trigger).click()]);
           assert.ok(await chooser.element().evaluate((element,selector)=>element.matches(selector),input),'Wrong chooser');
@@ -74,6 +93,7 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
       const session='/'+sessionId;
       close=()=>wire(session,'DELETE');
       await wire(session+'/window/rect','POST',{width:1440,height:940,x:0,y:0});
+      const element=async selector=>(await wire(session+'/element','POST',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf'];
       native={
         navigate:path=>wire(session+'/url','POST',{url:origin+path}),
         reload:()=>wire(session+'/refresh','POST',{}),
@@ -88,6 +108,19 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         escape:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE00C'},{type:'keyUp',value:'\uE00C'},
         ]}]}),
+        scrollKey:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
+          {type:'keyDown',value:'\uE00F'},{type:'keyUp',value:'\uE00F'},
+        ]}]}),
+        pointerClick:async selector=>wire(session+'/element/'+await element(selector)+'/click','POST',{}),
+        async drag(selector,dx,dy){
+          const target=await element(selector);
+          await wire(session+'/actions','POST',{actions:[{type:'pointer',id:'viewer-mouse',parameters:{pointerType:'mouse'},actions:[
+            {type:'pointerMove',duration:0,origin:{'element-6066-11e4-a52e-4f735466cecf':target},x:0,y:0},
+            {type:'pointerDown',button:0},
+            {type:'pointerMove',duration:400,origin:'pointer',x:dx,y:dy},
+            {type:'pointerUp',button:0},
+          ]}]});
+        },
         async fileFromDisk(trigger,input,path){
           const field=await wire(session+'/element','POST',{using:'css selector',value:input});
           const key=field['element-6066-11e4-a52e-4f735466cecf'];

@@ -1,162 +1,262 @@
 'use client';
 
-import {useCallback,useEffect,useId,useRef,useState,type ReactNode} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {experienceBlob} from '../../lib/assets/local-experience';
 import type {openLocalPdf} from '../../lib/assets/local-pdf-renderer';
+import {captureScrollAnchor,restoreScrollAnchor,useViewerArea,useViewerGestures,ViewerDialog} from './media-viewer';
 import {useUiLocale} from './ui-locale';
 import './local-pdf-preview.css';
 
 type Reader=Awaited<ReturnType<typeof openLocalPdf>>;
-type Zoom='page'|'width'|'75'|'100'|'125'|'150'|'200';
-const maxPagePixels=4_000_000;
+type Size={width:number;height:number};
+type Zoom='page'|'width'|number;
+type PageLayout=Size&{page:number;scale:number};
+const maxActivePages=3,maxPagePixels=4_000_000;
+const fixedZoom=[50,75,100,125,150,175,200];
+const constrain=(scale:number)=>Math.round(1000*Math.max(.5,Math.min(2,scale)))/1000;
 
 export function LocalPdfPreviewButton({id,name,lifetime,download}:{
   id:string;name:string;lifetime:AbortController;download:ReactNode;
 }){
   const {locale}=useUiLocale();
-  const trigger=useRef<HTMLButtonElement>(null);
-  const [open,setOpen]=useState(false);
+  const trigger=useRef<HTMLButtonElement>(null),[open,setOpen]=useState(false);
   const dismiss=useCallback(()=>{
     setOpen(false);
     if(!lifetime.signal.aborted)trigger.current?.focus();
   },[lifetime]);
   return <>
     <button className="media-button" ref={trigger} type="button" aria-haspopup="dialog"
-      aria-label={(locale==='zh'?'查看 PDF：':'View PDF: ')+name} onClick={()=>setOpen(true)}>
-      {locale==='zh'?'查看':'View'}
-    </button>
-    {open&&<PdfDialog id={id} name={name} lifetime={lifetime} dismiss={dismiss} download={download}/>}
+      aria-label={(locale==='zh'?'查看 PDF：':'View PDF: ')+name} onClick={()=>setOpen(true)}>{locale==='zh'?'查看':'View'}</button>
+    {open&&<PdfDialog key={id} id={id} name={name} lifetime={lifetime} dismiss={dismiss} download={download}/>}
   </>;
+}
+
+function pageLayout(size:Size,page:number,zoom:Zoom,area:Size):PageLayout{
+  const fitWidth=Math.max(1,area.width-28)/size.width;
+  const fitHeight=Math.max(1,area.height-28)/size.height;
+  const selected=zoom==='page'?Math.min(fitWidth,fitHeight):zoom==='width'?fitWidth:zoom;
+  const scale=Math.min(selected,4096/size.width,4096/size.height);
+  return {page,scale,width:size.width*scale,height:size.height*scale};
+}
+
+function getViewportPages(pane:HTMLDivElement){
+  const viewport=pane.getBoundingClientRect();
+  const top=viewport.top,bottom=top+pane.clientHeight;
+  const bands=Array.from(pane.querySelectorAll<HTMLElement>('[data-viewer-page]'),element=>{
+    const rect=element.getBoundingClientRect();
+    return {page:Number(element.dataset.viewerPage),
+      visible:Math.max(0,Math.min(rect.bottom,bottom)-Math.max(rect.top,top)),
+      distance:Math.max(rect.top-bottom,top-rect.bottom,0)};
+  });
+  const ordered=bands.sort((a,b)=>b.visible-a.visible||a.distance-b.distance||a.page-b.page);
+  return ordered.slice(0,maxActivePages).map(item=>item.page);
 }
 
 function PdfDialog({id,name,lifetime,dismiss,download}:{
   id:string;name:string;lifetime:AbortController;dismiss:()=>void;download:ReactNode;
 }){
-  const {locale}=useUiLocale(), text=(zh:string,en:string)=>locale==='zh'?zh:en;
-  const title=useId();
-  const dialog=useRef<HTMLDialogElement>(null), closeButton=useRef<HTMLButtonElement>(null);
-  const pane=useRef<HTMLDivElement>(null), canvas=useRef<HTMLCanvasElement>(null);
-  const [reader,setReader]=useState<Reader>();
+  const {locale}=useUiLocale(),text=(zh:string,en:string)=>locale==='zh'?zh:en;
+  const pane=useRef<HTMLDivElement>(null);
+  const anchor=useRef<ReturnType<typeof captureScrollAnchor>>(undefined),jump=useRef(0);
+  const queueRef=useRef<Promise<void>>(Promise.resolve());
+  const enqueue=useCallback((job:()=>Promise<void>)=>{queueRef.current=queueRef.current.then(job);},[]);
+  const [loaded,setLoaded]=useState<{reader:Reader;sizes:Size[]}>();
   const [failed,setFailed]=useState(false);
-  const [painted,setPainted]=useState<string>();
   const [page,setPage]=useState(1);
+  const [paintedPages,setPaintedPages]=useState<number[]>([1]);
+  const [continuous,setContinuous]=useState(true);
   const [zoom,setZoom]=useState<Zoom>('page');
-  const [area,setArea]=useState({width:0,height:0});
-  const previousPaint=useRef<Promise<void>>(Promise.resolve());
-  const key=page+':'+zoom+':'+area.width+':'+area.height;
-  const close=useCallback(()=>{dialog.current?.close();dismiss();},[dismiss]);
+  const area=useViewerArea(pane);
+  const total=loaded?.sizes.length??0;
+  const current=loaded? pageLayout(loaded.sizes[page-1],page,zoom,area):undefined;
+  const layout=loaded?.sizes.map((size,index)=>pageLayout(size,index+1,zoom,area))??[];
 
   useEffect(()=>{
-    const node=dialog.current,viewport=pane.current;
-    if(!node||!viewport)return;
-    node.showModal();
-    closeButton.current?.focus();
-    const observer=new ResizeObserver(()=>{
-      const width=viewport.clientWidth,height=viewport.clientHeight;
-      setArea(current=>current.width===width&&current.height===height?current:{width,height});
-    });
-    observer.observe(viewport);
-    return ()=>{observer.disconnect();node.close();};
-  },[]);
-
-  useEffect(()=>{
-    const controller=new AbortController();
-    const stop=()=>{controller.abort();close();};
-    lifetime.signal.addEventListener('abort',stop,{once:true});
-    const timer=window.setTimeout(()=>{
-      if(!controller.signal.aborted){setFailed(true);controller.abort();}
-    },12_000);
+    const controller=new AbortController(),signal=AbortSignal.any([lifetime.signal,controller.signal]);
     let opened:Reader|undefined;
+    let timer=window.setTimeout(expired,45_000);
+    function expired(){
+      if(!signal.aborted){setFailed(true);controller.abort();}
+    }
     async function load(){
       try{
         const blob=experienceBlob(lifetime,id,'pdf-preview');
         if(!blob)throw Error('PDF unavailable');
         const {openLocalPdf}=await import('../../lib/assets/local-pdf-renderer');
-        opened=await openLocalPdf(blob,controller.signal);
-        if(controller.signal.aborted)opened.close();
-        else setReader(opened);
+        signal.throwIfAborted();
+        window.clearTimeout(timer);
+        timer=window.setTimeout(expired,12_000);
+        opened=await openLocalPdf(blob,signal);
+        const sizes:Size[]=[];
+        for(let number=1;number<=opened.document.numPages;number++){
+          signal.throwIfAborted();
+          const page=await opened.document.getPage(number);
+          try{
+            const {width,height}=page.getViewport({scale:1});
+            if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)
+              throw Error('PDF dimensions');
+            sizes.push({width,height});
+          }finally{page.cleanup();}
+        }
+        if(!signal.aborted)setLoaded({reader:opened,sizes});
       }catch{
-        if(!controller.signal.aborted)setFailed(true);
+        opened?.close();
+        if(!signal.aborted)setFailed(true);
       }finally{window.clearTimeout(timer);}
     }
     void load();
-    return ()=>{
-      lifetime.signal.removeEventListener('abort',stop);
-      window.clearTimeout(timer);
-      controller.abort();
-      opened?.close();
-    };
-  },[close,id,lifetime]);
+    return ()=>{window.clearTimeout(timer);controller.abort();opened?.close();};
+  },[id,lifetime]);
+
+  const readVisible=useCallback(()=>{
+    const element=pane.current;
+    if(!element||!continuous)return;
+    const numbers=getViewportPages(element);
+    if(!numbers.length)return;
+    setPage(numbers[0]);
+    setPaintedPages(current=>current.length===numbers.length&&current.every((item,index)=>item===numbers[index])?current:numbers);
+  },[continuous]);
+
+  useLayoutEffect(()=>{
+    const element=pane.current;
+    if(!element||!total)return;
+    if(jump.current){
+      const number=jump.current;
+      jump.current=0;
+      alignPage(element,number);
+    }else if(anchor.current){
+      restoreScrollAnchor(element,anchor.current);
+      anchor.current=undefined;
+    }
+    readVisible();
+  },[zoom,area.width,area.height,total,continuous,readVisible]);
 
   useEffect(()=>{
+    const element=pane.current;
+    if(!element||!continuous)return;
+    let frame=0;
+    function scroll(){
+      if(!frame)frame=requestAnimationFrame(()=>{frame=0;readVisible();});
+    }
+    element.addEventListener('scroll',scroll,{passive:true});
+    return ()=>{element.removeEventListener('scroll',scroll);if(frame)cancelAnimationFrame(frame);};
+  },[continuous,readVisible]);
+
+  function navigate(next:number){
+    const element=pane.current;
+    if(!element||next<1||next>total)return;
+    setPage(next);
+    if(continuous){alignPage(element,next);readVisible();}
+    else {element.scrollLeft=0;element.scrollTop=0;}
+  }
+  function toggleMode(){
+    jump.current=page;
+    setPaintedPages([page]);
+    setContinuous(!continuous);
+  }
+  function changeZoom(next:Zoom,point?:{x:number;y:number}){
+    if(!loaded||failed||next===zoom)return;
+    if(pane.current)anchor.current=captureScrollAnchor(pane.current,point);
+    setZoom(next);
+  }
+  useViewerGestures(pane,(factor,point)=>current&&changeZoom(constrain(current.scale*factor),point),()=>changeZoom('page'));
+  const fail=useCallback(()=>{loaded?.reader.close();setFailed(true);},[loaded]);
+  const disabled=!loaded||failed;
+  const displayZoom=current&&current.scale>0?Math.round(current.scale*100):null;
+  const selectedPercent=typeof zoom==='number'?Math.round(zoom*100):zoom;
+  const toolbar=<div className="local-media-tools local-pdf-toolbar" aria-label={text('PDF 阅读操作','PDF reading controls')}>
+    <button className="media-button" type="button" disabled={disabled||page<=1} onClick={()=>navigate(page-1)}>{text('上一页','Previous')}</button>
+    <span className="local-pdf-page" aria-live="polite">{page} / {total||'—'}</span>
+    <button className="media-button" type="button" disabled={disabled||page>=total} onClick={()=>navigate(page+1)}>{text('下一页','Next')}</button>
+    <button className="media-button" type="button" disabled={disabled} aria-label={text('连续阅读','Continuous reading')} aria-pressed={continuous} onClick={toggleMode}>
+      {continuous?text('连续阅读','Continuous'):text('单页阅读','Single page')}
+    </button>
+    <div className="local-media-zoom">
+      <button className="media-button" type="button" disabled={disabled||(!current||current.scale<=.5)}
+        aria-label={text('缩小','Zoom out')} onClick={()=>current&&changeZoom(constrain(current.scale/1.25))}>−</button>
+      <output aria-label={text('PDF 缩放比例','PDF zoom percentage')}>{displayZoom===null?'—':displayZoom+'%'}</output>
+      <button className="media-button" type="button" disabled={disabled||(!current||current.scale>=2)}
+        aria-label={text('放大','Zoom in')} onClick={()=>current&&changeZoom(constrain(current.scale*1.25))}>+</button>
+    </div>
+    <button className="media-button" type="button" disabled={disabled} aria-pressed={zoom==='width'} onClick={()=>changeZoom('width')}>{text('适应宽度','Fit width')}</button>
+    <button className="media-button" type="button" disabled={disabled} aria-pressed={zoom==='page'} onClick={()=>changeZoom('page')}>{text('适应页面','Fit page')}</button>
+    <select className="media-select" aria-label={text('PDF 缩放','PDF zoom')} disabled={disabled}
+      value={selectedPercent} onChange={event=>{
+        const value=event.target.value;
+        changeZoom(value==='page'||value==='width'?value:Number(value)/100);
+      }}>
+      <option value="page">{text('适应页面','Fit page')}</option>
+      <option value="width">{text('适应宽度','Fit width')}</option>
+      {typeof selectedPercent==='number'&&!fixedZoom.includes(selectedPercent)&&<option value={selectedPercent}>{selectedPercent}%</option>}
+      {fixedZoom.map(percent=><option key={percent} value={percent}>{percent}%</option>)}
+    </select>
+    {download}
+  </div>;
+  return <ViewerDialog className="local-pdf-dialog" name={name} lifetime={lifetime} dismiss={dismiss} tools={toolbar}>
+    {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The reading area accepts keyboard scroll and zoom. */}
+    <div className="local-media-pane local-pdf-pane" ref={pane} role="region" tabIndex={0} aria-label={text('PDF 阅读区','PDF reading area')}>
+      {failed?<p role="alert">{text('此 PDF 无法预览。你仍可下载原文件。','This PDF could not be previewed. You can still download the original.')}</p>:
+        !loaded?<p role="status">{text('正在读取页面…','Loading page…')}</p>:
+          <div className="local-pdf-pages" style={continuous?{paddingBottom:Math.max(14,area.height-layout.at(-1)!.height-14)}:undefined}>
+            {(continuous?layout:current?[current]:[]).map(frame=>{
+              const label=text('PDF 第 '+frame.page+' 页','PDF page '+frame.page);
+              return <section key={frame.page} className="local-pdf-sheet" data-viewer-page={frame.page} aria-label={label}
+                style={{width:frame.width,height:frame.height}}>
+                {(continuous?paintedPages.includes(frame.page):true)&&
+                  <PdfCanvas reader={loaded.reader} frame={frame} label={label} enqueue={enqueue} fail={fail}/>}
+              </section>;
+            })}
+          </div>}
+    </div>
+  </ViewerDialog>;
+}
+
+function alignPage(pane:HTMLDivElement,page:number){
+  const target=pane.querySelector('[data-viewer-page="'+page+'"]');
+  if(target)pane.scrollTop+=target.getBoundingClientRect().top-pane.getBoundingClientRect().top-14;
+}
+
+function PdfCanvas({reader,frame,label,enqueue,fail}:{
+  reader:Reader;frame:PageLayout;label:string;enqueue:(job:()=>Promise<void>)=>void;fail:()=>void;
+}){
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const [painted,setPainted]=useState<string>();
+  const {page,width,height,scale}=frame;
+  const key=page+':'+width+':'+height;
+  useEffect(()=>{
     const element=canvas.current;
-    if(failed||!reader||!element||!area.width||!area.height)return;
+    if(!element)return;
     const controller=new AbortController();
-    let cancel:()=>void=()=>{};
-    const wait=window.setTimeout(()=>{
+    let cancel=()=>{};
+    enqueue(async()=>{
+      if(controller.signal.aborted)return;
+      const timer=window.setTimeout(()=>{
+        controller.abort();
+        cancel();
+        fail();
+      },12_000);
+      try{
+        const source=await reader.document.getPage(page);
+        try{
+          if(controller.signal.aborted)return;
+          const viewport=source.getViewport({scale});
+          const ratio=Math.min(window.devicePixelRatio||1,2,4096/width,4096/height,Math.sqrt(maxPagePixels/(width*height)));
+          element.width=Math.max(1,Math.floor(width*ratio));
+          element.height=Math.max(1,Math.floor(height*ratio));
+          const task=source.render({canvas:element,viewport,transform:[ratio,0,0,ratio,0,0],annotationMode:reader.annotationMode});
+          cancel=()=>task.cancel();
+          await task.promise;
+          if(!controller.signal.aborted)setPainted(key);
+        }finally{source.cleanup();}
+      }catch{
+        if(!controller.signal.aborted)fail();
+      }finally{window.clearTimeout(timer);}
+    });
+    return ()=>{
       controller.abort();
       cancel();
-      reader.close();
       element.width=element.height=0;
-      setFailed(true);
-    },12_000);
-    const job=previousPaint.current.then(async()=>{
-      if(controller.signal.aborted)return;
-      const pdfPage=await reader.document.getPage(page);
-      try{
-        if(controller.signal.aborted)return;
-        const natural=pdfPage.getViewport({scale:1});
-        if(!Number.isFinite(natural.width)||!Number.isFinite(natural.height)||natural.width<=0||natural.height<=0)
-          throw Error('PDF dimensions');
-        const widthScale=(area.width-28)/natural.width,heightScale=(area.height-28)/natural.height;
-        const input=zoom==='page'?Math.min(widthScale,heightScale):zoom==='width'?widthScale:Number(zoom)/100;
-        const scale=Math.min(Math.max(input,.001),4096/natural.width,4096/natural.height);
-        const viewport=pdfPage.getViewport({scale});
-        const ratio=Math.min(window.devicePixelRatio||1,2,4096/viewport.width,4096/viewport.height,
-          Math.sqrt(maxPagePixels/(viewport.width*viewport.height)));
-        element.width=Math.max(1,Math.floor(viewport.width*ratio));
-        element.height=Math.max(1,Math.floor(viewport.height*ratio));
-        element.style.width=viewport.width+'px';
-        element.style.height=viewport.height+'px';
-        const task=pdfPage.render({canvas:element,viewport,transform:[ratio,0,0,ratio,0,0],annotationMode:reader.annotationMode});
-        cancel=()=>task.cancel();
-        await task.promise;
-        if(!controller.signal.aborted)setPainted(key);
-      }finally{pdfPage.cleanup();}
-    }).catch(()=>{
-      if(!controller.signal.aborted){reader.close();element.width=element.height=0;setFailed(true);}
-    }).finally(()=>window.clearTimeout(wait));
-    previousPaint.current=job;
-    return ()=>{controller.abort();cancel();window.clearTimeout(wait);};
-  },[area.height,area.width,failed,key,page,reader,zoom]);
-
-  useEffect(()=>{const element=canvas.current;return ()=>{if(element)element.width=element.height=0;};},[]);
-  const total=reader?.document.numPages??0;
-
-  return <dialog ref={dialog} className="local-pdf-dialog" aria-labelledby={title}
-    onCancel={event=>{event.preventDefault();close();}}>
-    <header className="local-pdf-heading">
-      <h2 id={title}>{name}</h2>
-      <button ref={closeButton} className="media-button" type="button" onClick={close}>{text('关闭','Close')}</button>
-    </header>
-    <div className="local-pdf-toolbar" aria-label={text('PDF 阅读操作','PDF reading controls')}>
-      <button className="media-button" type="button" disabled={failed||page<=1}
-        onClick={()=>{setPage(page-1);if(pane.current)pane.current.scrollTop=0;}}>{text('上一页','Previous')}</button>
-      <span className="local-pdf-page" aria-live="polite">{page} / {total||'—'}</span>
-      <button className="media-button" type="button" disabled={failed||page>=total}
-        onClick={()=>{setPage(page+1);if(pane.current)pane.current.scrollTop=0;}}>{text('下一页','Next')}</button>
-      <select className="media-select" aria-label={text('PDF 缩放','PDF zoom')} disabled={failed||!total}
-        value={zoom} onChange={event=>setZoom(event.target.value as Zoom)}>
-        <option value="page">{text('适应页面','Fit page')}</option>
-        <option value="width">{text('适应宽度','Fit width')}</option>
-        {[75,100,125,150,200].map(percent=><option key={percent} value={percent}>{percent}%</option>)}
-      </select>
-      {download}
-    </div>
-    <div className="local-pdf-pane" ref={pane}>
-      {failed?<p role="alert">{text('此 PDF 无法预览。你仍可下载原文件。','This PDF could not be previewed. You can still download the original.')}</p>:
-        painted!==key&&<p role="status">{text('正在读取页面…','Loading page…')}</p>}
-      <canvas ref={canvas} aria-label={text('PDF 第 '+page+' 页','PDF page '+page)} hidden={failed||painted!==key}/>
-    </div>
-  </dialog>;
+    };
+  },[height,key,page,width,scale,reader,enqueue,fail]);
+  return <canvas ref={canvas} aria-label={label} hidden={painted!==key}/>;
 }

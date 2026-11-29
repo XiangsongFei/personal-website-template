@@ -17,8 +17,8 @@ export function SiteTextField({draft, onChange, field, label}: {
     onChange={(language, value) => onChange({...draft, translations: editTranslation(draft.translations, language, {[field]: value})})}/>;
 }
 
-export function SiteTextEditor({draft, onChange}: {
-  draft: SiteTextDraft; onChange: (next: SiteTextDraft) => void;
+export function SiteTextEditor({draft, onChange,fileControlsAvailable=false}: {
+  draft: SiteTextDraft; onChange: (next: SiteTextDraft) => void; fileControlsAvailable?:boolean;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -45,8 +45,8 @@ export function SiteTextEditor({draft, onChange}: {
     </section>
     <section aria-labelledby="editor-site-pdf">
       <h3 id="editor-site-pdf">{text('简历 PDF', 'Resume PDF')}</h3>
-      <p className="editor-note editor-section-note">{text('PDF 上传、引用和下载尚未开放。此处只编辑按钮文字。',
-        'PDF upload, referencing and download are unavailable. This field edits the button label.')}</p>
+      {!fileControlsAvailable&&<p className="editor-note editor-section-note">{text('PDF 上传、引用和下载尚未开放。此处只编辑按钮文字。',
+        'PDF upload, referencing and download are unavailable. This field edits the button label.')}</p>}
       <FieldMatrix>{field('portfolioLabel', text('简历 PDF 按钮文字', 'Resume PDF button label'))}</FieldMatrix>
     </section>
     <section aria-labelledby="editor-site-footer">

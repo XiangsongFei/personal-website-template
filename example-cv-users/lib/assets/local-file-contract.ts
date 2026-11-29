@@ -9,19 +9,28 @@ export const localMaxPixels=24_000_000;
 export const localMaxThumbnailBytes=256*1024;
 
 const extensions={
-  png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp', pdf:'application/pdf',
+  png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp',
+  heic:'image/heic', heif:'image/heif', pdf:'application/pdf',
 } as const;
 export type LocalMime=(typeof extensions)[keyof typeof extensions];
 export type LocalImageMime=Exclude<LocalMime,'application/pdf'>;
+export type HeifMime='image/heic'|'image/heif';
+export type LocalFileKind=AssetKind|'pdf';
+export const isHeifMime=(type:LocalMime):type is HeifMime=>type==='image/heic'||type==='image/heif';
+export const isLocalPdf=(kind:LocalFileKind)=>kind==='pdf'||isPdf(kind);
+export const localFileFitsSlot=(kind:LocalFileKind,slotKind:AssetKind)=>kind===slotKind||kind==='pdf'&&isPdf(slotKind);
 
-export const localFileLimit=(kind:AssetKind)=>isPdf(kind)?localPdfLimit:localImageLimit;
-export const localFileAccept=(kind:AssetKind)=>isPdf(kind)?
-  '.pdf,application/pdf':'.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
+export const localFileLimit=(kind:LocalFileKind)=>isLocalPdf(kind)?localPdfLimit:localImageLimit;
+export const localFileAccept=(kind:LocalFileKind)=>Object.entries(extensions)
+  .filter(([,mime])=>isLocalPdf(kind)===(mime==='application/pdf'))
+  .flatMap(([extension,mime])=>['.'+extension,mime])
+  .filter((value,index,all)=>all.indexOf(value)===index).join(',');
 
-export function localFileMime(kind:AssetKind,file:Pick<File,'name'|'type'>):LocalMime|undefined{
+export function localFileMime(kind:LocalFileKind,file:Pick<File,'name'|'type'>):LocalMime|undefined{
   const extension=file.name.split('.').at(-1)?.toLowerCase()??'';
   const mime=Object.hasOwn(extensions,extension)?extensions[extension as keyof typeof extensions]:undefined;
-  if(!mime||!file.name.includes('.')||isPdf(kind)!==(mime==='application/pdf'))return;
+  if(!mime||!file.name.includes('.')||isLocalPdf(kind)!==(mime==='application/pdf'))return;
+  if(isHeifMime(mime)&&(file.type==='image/heic'||file.type==='image/heif'))return file.type;
   if(file.type&&file.type!==mime)return;
   return mime;
 }

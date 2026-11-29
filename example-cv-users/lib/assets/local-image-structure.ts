@@ -13,7 +13,7 @@ function hasExifPrefix(bytes:Uint8Array,offset:number,end:number){
   return end-offset>=6&&fourcc(bytes,offset)==='Exif'&&bytes[offset+4]===0&&bytes[offset+5]===0;
 }
 
-function exifOrientation(bytes:Uint8Array,start:number,end:number){
+export function exifOrientation(bytes:Uint8Array,start:number,end:number){
   if(hasExifPrefix(bytes,start,end))start+=6;
   if(end-start<8)return;
   const tiff=new DataView(bytes.buffer,bytes.byteOffset+start,end-start);

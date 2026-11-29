@@ -17,12 +17,12 @@ test('the local file contract expands only the browser workspace',()=>{
   assert.equal(assetLimit('image'),64*1024);
   assert.equal(assetLimit('pdf-zh'),5*1024*1024);
   assert.equal(assetMime('image'),'image/png');
-  for(const [name,type] of [['phone.JPG','image/jpeg'],['photo.jpeg','image/jpeg'],['art.PNG','image/png'],['card.webp','image/webp']]){
+  for(const [name,type] of [['phone.JPG','image/jpeg'],['photo.jpeg','image/jpeg'],['art.PNG','image/png'],['card.webp','image/webp'],['photo.heic','image/heic'],['photo.heif','image/heif']]){
     assert.equal(localFileMime('avatar',{name,type}),type);
     assert.equal(localFileMime('image',{name,type:''}),type);
     assert.equal(localFileMime('pdf-en',{name,type}),undefined);
   }
-  for(const [name,type] of [['card.webp','image/png'],['image.heic','image/heic'],['image.avif','image/avif'],['icon.svg','image/svg+xml'],['icon','image/png']])
+  for(const [name,type] of [['card.webp','image/png'],['image.heic','image/heic-sequence'],['image.avif','image/avif'],['icon.svg','image/svg+xml'],['icon','image/png']])
     assert.equal(localFileMime('avatar',{name,type}),undefined);
   assert.equal(validLocalDimensions(6000,4000),true);
   assert.equal(validLocalDimensions(6001,4000),false);

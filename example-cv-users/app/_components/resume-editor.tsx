@@ -247,7 +247,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               {assets&&<AssetNotice workspace={assets}/>}
             </>}
             {assets&&module==='profile'&&<AssetSlot workspace={assets} slot="avatar" initials={draft.profile.shared.avatarInitials}/>}
-            {assets&&module==='site-text'&&<div className={assets.mode==='experience'?'media-resumes':'private-assets-grid'}>
+            {assets&&module==='site-text'&&<div className={assets.mode==='experience'?'media-resumes-editor':'private-assets-grid'}>
               <AssetSlot workspace={assets} slot="pdf-zh"/><AssetSlot workspace={assets} slot="pdf-en"/>
             </div>}
             {module === 'profile' ? <ProfileFields profile={draft.profile}
@@ -273,7 +273,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               <SiteLinksEditor draft={draft.links}
                 onChange={links => setDraft(current => ({...current, links}))}/> :
             module === 'site-text' ?
-              <SiteTextEditor draft={draft['site-text']} onChange={updateSiteText}/> :
+              <SiteTextEditor draft={draft['site-text']} onChange={updateSiteText} fileControlsAvailable={!!assets}/> :
               <div className="editor-introduction">
                 <PairedField identity={{field: 'introduction'}} label={text('个人介绍', 'Introduction')} value={language => draft.introduction[language]} multiline long hideLegend ai
                   maxLength={INTRODUCTION_LIMIT} disabled={introductionEnabled && readiness !== 'ready'}
