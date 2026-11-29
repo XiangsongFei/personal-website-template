@@ -27,6 +27,12 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
         fullShot:path=>page.screenshot({path,fullPage:true,animations:'disabled'}),
         viewport:size=>page.setViewportSize(size),
         info:browser.version(),
+        escape:()=>page.keyboard.press('Escape'),
+        async fileFromDisk(trigger, input, path){
+          const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator(trigger).click()]);
+          assert.ok(await chooser.element().evaluate((element,selector)=>element.matches(selector),input),'Wrong chooser');
+          await chooser.setFiles(path);
+        },
         cookies:()=>context.cookies(origin),
         setCookies:cookies=>context.addCookies(cookies),
         async openTab(path){
@@ -79,6 +85,23 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
           writeFileSync(path,Buffer.from(capture,'base64'),{mode:0o600});
         },
         info:capabilities.browserName+' '+capabilities.browserVersion,
+        escape:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
+          {type:'keyDown',value:'\uE00C'},{type:'keyUp',value:'\uE00C'},
+        ]}]}),
+        async fileFromDisk(trigger,input,path){
+          const field=await wire(session+'/element','POST',{using:'css selector',value:input});
+          const key=field['element-6066-11e4-a52e-4f735466cecf'];
+          // Safari exposes native file selection through Element Send Keys.
+          // Observe the trusted button's input activation and suppress the OS
+          // dialog so WebDriver can supply the file path to that same input.
+          await wire(session+'/execute/sync','POST',{args:[input],script:
+            'const e=document.querySelector(arguments[0]); window.s49FileActivated=false;'+
+            'e.addEventListener("click",event=>{event.preventDefault();window.s49FileActivated=navigator.userActivation.isActive;},{once:true});'});
+          const button=await wire(session+'/element','POST',{using:'css selector',value:trigger});
+          await wire(session+'/element/'+button['element-6066-11e4-a52e-4f735466cecf']+'/click','POST',{});
+          assert.equal(await wire(session+'/execute/sync','POST',{script:'return window.s49FileActivated',args:[]}),true);
+          await wire(session+'/element/'+key+'/value','POST',{text:path});
+        },
         cookies:()=>wire(session+'/cookie','GET'),
         async setCookies(cookies){
           await wire(session+'/url','POST',{url:origin+'/login'});

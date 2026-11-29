@@ -441,10 +441,12 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
   return {state,savedStates,save,refresh,dirty};
 }
 
+export function readWorkspaceSnapshot(scope?:string) {
+  return scope&&entry?.scope===scope?entry:undefined;
+}
 export function useWorkspaceSnapshot() {
-  const scope = useContext(DraftScope);
-  const read = () => scope && entry?.scope === scope ? entry : undefined;
-  return useSyncExternalStore(subscribe, read, () => undefined);
+  const scope=useContext(DraftScope);
+  return useSyncExternalStore(subscribe,()=>readWorkspaceSnapshot(scope),()=>undefined);
 }
 
 function acknowledgeWorkspaceReview(scope: string | undefined, owner: EditorModule, field: FieldKey) {

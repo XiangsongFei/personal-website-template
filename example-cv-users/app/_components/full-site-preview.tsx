@@ -513,7 +513,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
         </div>
         <div className="public-portrait" data-preview-value="avatarInitials" data-preview-example={example('profile', 'avatarInitials', 'shared')}
           role="img" aria-label={profile.avatarLabel.trim() || (avatar?text('个人头像','Portrait'):text('头像占位，上传尚未开放', 'Portrait placeholder, upload unavailable'))}>
-          {avatar?<PrivateAssetImage key={avatar.id} scope={assets?.scope} lifetime={experienceLifetime(assets)} asset={avatar} alt="" fallback={portraitPlaceholder}/>:portraitPlaceholder}
+          {avatar?<PrivateAssetImage key={avatar.id} scope={assets?.scope} lifetime={experienceLifetime(assets)} asset={avatar} alt="" fallback={portraitPlaceholder} showUntilLoaded/>:portraitPlaceholder}
         </div>
       </header>
 

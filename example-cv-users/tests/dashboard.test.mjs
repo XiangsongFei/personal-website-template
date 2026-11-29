@@ -35,7 +35,7 @@ test('verified S2 identity renders only foundation status and account links, wit
   try {
     await login(c);
     const r=await page(c);privateResponse(r);const html=await r.text();
-    for(const expected of ['我的工作台','账户与安全','站点服务尚未接入','界面语言','教育经历','文件与媒体','求职与隐私']) assert.ok(html.includes(expected),expected);
+    for(const expected of ['我的工作台','账户与安全','站点服务尚未接入','界面语言','教育经历','文件管理','求职与隐私']) assert.ok(html.includes(expected),expected);
     assert.match(html,/href="\/account"/);
     assert.doesNotMatch(html,/user-a@example\.invalid|__Host-ecv-users|access_token|已保存到服务器|发布成功/);
     privateResponse(await page(c,'/dashboard',{method:'HEAD'}));
