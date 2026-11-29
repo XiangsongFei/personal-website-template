@@ -122,9 +122,27 @@ if(command==='--check'||failures.length){
         assert.ok(safariReady,'S49_SAFARI_DRIVER_NOT_READY');
         return safariDriver;
       }
+      const pdfRun=s49RunNumber==='r05';
       let stage,pdf,safari,activeCase='nativePng';
       try{
-        stage=await stageFirstPng({stack,budget,control,saveEvidence});
+        stage=await stageFirstPng({stack,budget,control,saveEvidence,runPng:!pdfRun});
+        if(pdfRun){
+          activeCase='separatePdfs';
+          assert.ok(budget.canFitBusiness(separatePdfsCost,pdfReplacementCost),'S49_PDF_BUDGET_UNAVAILABLE');
+          stage.writeJournal.beginCase();
+          ({pdf}=await verifySeparatePdfs({stage,readOnly,saveEvidence}));
+          cases.separatePdfs='PASS';
+          persist();
+
+          activeCase='pdfReplacement';
+          assert.ok(budget.canFitBusiness(pdfReplacementCost),'S49_PDF_REPLACEMENT_BUDGET_UNAVAILABLE');
+          signal.throwIfAborted();
+          stage.writeJournal.beginCase();
+          await verifyPdfReplacement({stage,readOnly,saveEvidence,originalBytes:pdf});
+          cases.pdfReplacement='PASS';
+          persist();
+          return 'TARGETED_NATIVE_RESULTS';
+        }
         cases.nativePng='PASS';
         persist();
         activeCase='ownerIsolation';

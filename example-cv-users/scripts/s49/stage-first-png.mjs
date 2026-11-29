@@ -15,7 +15,7 @@ import {createWriteJournal} from './write-journal.mjs';
 
 // First priority in the single acceptance window. This stage is shared by the
 // eventual approved entry and is never dispatched by the closed probes.
-export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence}){
+export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true}){
   const {root,output,authOrigin,adminToken,jwks,socketPath,sql,readOnly,cleanupTasks,signal}=stack;
   const resolvedControl=control??createS49RunControl({sql,readOnly,countObservation:()=>budget.take('independentSqlObservations')});
   const usernameSecrets=createS49AuthWire({origin:authOrigin,adminToken,budget});
@@ -104,7 +104,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
         grant:actor.grantId,permit:asset.permitId,claim:asset.claimKey,authorizeVerify:asset.authorizeVerifyKey,
         sha256:asset.sha256,bytes:asset.size,object:lease.objectKey,trace:lease.traceId});
       saveEvidence('nativeOriginalsBeforeCreate',nativePlans);
-      await first.beforeCreate(data);
+      if(runPng)await first.beforeCreate(data);
     },recordNativeHttp:entry=>nativeHttp.push(entry)});
   signal.throwIfAborted();
   const scope=resolvedControl.open({runId,...qualification});
@@ -139,7 +139,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   saveEvidence('ownerDirectory',directory);
   writeJournal.beginCase();
   try{
-    const png=await first.run(aliceBrowser);
+    const png=runPng?await first.run(aliceBrowser):null;
     return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,runId,budget,rpc,writeJournal};
   }catch(error){
     budget.reconcile();

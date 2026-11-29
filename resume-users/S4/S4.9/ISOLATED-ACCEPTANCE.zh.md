@@ -118,3 +118,9 @@ Chrome 合成预演补跑正式验收使用的同一首个 PNG 驱动，覆盖�
 下一次补验需单独批准。建议继续沿用 r03 的隔离、预算和退场合同，仅新建一个 PNG 夹具验证修复后的断言及 Chrome 刷新，随后优先完成对象级隔离、撤权、过期和已有连接的新请求。其余头像、项目、PDF 和 Safari 用例在同一次运行的剩余额度内执行。
 
 授权复查脚本也已通过定向合成回归。构建后的 Users Worker 经本机 HTTPS 处理真实 SDK 会话和签名的合成 JWT。Bob 的会话过期与 Alice 的 Grant 撤销分别触发读写拒绝，Alice 在同一 TLS 连接上的读取由 200 变为 403。Unix socket 复现直接 RPC 的 403 和 `42501` 响应，核对两位 Owner 的原键、请求参数和拒绝证据。用例确认子预算可覆盖四次写入口、四次 SQL 观察及一次版本回读。认证和业务数据均为合成，本项只验证驱动和计数，r03 的真实撤权、会话过期与暖连接结果仍为 `NOT_RUN`。
+
+## 集中批次 r04
+
+r04（`e60366160cf0cde54411429ad011e1a275798d95`）真实 PNG 闭环与 Chrome 头像刷新均通过。392 字节回读与原件一致，内容 SHA-256 为 `49a4c525ac23c1d23abfa80a05994bcdd931888da58888190989ce6f43d5466c`，Seal 证明摘要独立核对。原生版本 `b12bdbfd-67b0-4e13-bcb1-cf58f49526d0`，创建事务与对象 xmin 均为 `1012`。Safari 18.6 读取并显示真实头像。[运行观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r04/observations.json)
+
+跨站与匿名、错误原生路径及版本、错绑与重复 Permit 均被拒绝。Bob 会话过期时 Grant 仍有效，Alice Grant 撤销时会话仍有效。两组 Worker 与直接 RPC 读写均拒绝，直接 RPC SQLSTATE 为 `42501`。Alice 复用同一已读取头像的 TLS 连接后返回 403。独立 SQL 对象、操作、回执、版本及审计无变化。原生覆盖请求尚未实跑。受保护 HTTP 154、操作入口 9、原生创建 1、回读 9、原键查询 2、独立 SQL 12、登录 3、Grant 2、Permit 1、代次 1。独立关闸和资源退场通过。[r04 回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r04/receipt.json)
