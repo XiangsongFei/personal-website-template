@@ -96,11 +96,12 @@ export async function verifyFileExperience(scope:string,resume=false){
   }
 }
 
-export function experienceBlob(lifetime:AbortController,id:string,usage:'thumbnail'|'download'){
+export function experienceBlob(lifetime:AbortController,id:string,usage:'thumbnail'|'download'|'pdf-preview'){
   if(lifetime.signal.aborted||current?.lifetime!==lifetime)return;
   const entry=current.files.get(id);
   if(!entry)return;
   if(usage==='thumbnail')return entry.thumbnail;
+  if(usage==='pdf-preview')return entry.asset.mime==='application/pdf'?entry.blob:undefined;
   let download=downloadCopies.get(entry.blob);
   if(!download){
     download=entry.blob.slice(0,entry.blob.size,'application/octet-stream');

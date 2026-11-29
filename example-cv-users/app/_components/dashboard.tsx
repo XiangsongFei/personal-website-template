@@ -31,7 +31,7 @@ const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
     {id: 'contact', zh: '联系与链接', en: 'Contact & links', href: '/dashboard/editor#contact'},
   ]},
   {id: 'tools', zh: '工具与发布', en: 'Tools & publishing', items: [
-    {id: 'files', zh: '文件与媒体', en: 'Files & media'},
+    {id: 'files', zh: '文件管理', en: 'File management'},
     {id: 'ai', zh: 'AI 助手', en: 'AI assistant'},
     {id: 'publish', zh: '预览与发布', en: 'Preview & publish', href:'/dashboard/editor?preview=1'},
   ]},
