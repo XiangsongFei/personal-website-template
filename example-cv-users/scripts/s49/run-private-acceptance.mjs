@@ -10,9 +10,10 @@ import {createS49Budget} from './budget.mjs';
 import {s49Project,s49RunNumber} from './grant-bootstrap.mjs';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from './native-services.mjs';
-import {verifyOwnerIsolation,verifyOwnerQualification} from './owner-isolation.mjs';
+import {verifyOwnerIsolation,verifyOwnerQualification,verifyOverwriteDenied} from './owner-isolation.mjs';
 import {createS49RunControl} from './run-control.mjs';
 import {stageFirstPng} from './stage-first-png.mjs';
+import {prepareProjectFixtures,verifyProjectImage} from './project-image.mjs';
 
 // Each allowance includes the Worker, Auth, PostgREST and Storage calls
 // made by the case. Business headroom excludes original-key and close reserve.
@@ -92,7 +93,7 @@ if(command==='--check'||failures.length){
     async perform(stack){
       const {output,cleanupTasks,sql,readOnly,signal}=stack;
       const cases=Object.fromEntries(['ownerDirectory','nativePng','ownerIsolation','ownerQualification','separatePdfs','safariAvatarRead',
-        'safariAvatar','projectImage','pdfReplacement','directNativeDenials','textWriteInteraction'].map(name=>[name,'NOT_RUN']));
+        'safariAvatar','projectImage','pdfReplacement','directNativeDenials','textWriteInteraction','overwrite','currentPreview'].map(name=>[name,'NOT_RUN']));
       const progress={mode:'formal-native',...report,cases,evidence:{}};
       function persist(){
         writeFileSync(join(output,'observations.json'),JSON.stringify({...progress,budget:budget.snapshot()},null,2)+'\n',
@@ -123,9 +124,11 @@ if(command==='--check'||failures.length){
         return safariDriver;
       }
       const pdfRun=s49RunNumber==='r05';
+      const imageRun=s49RunNumber==='r06';
       let stage,pdf,safari,activeCase='nativePng';
       try{
-        stage=await stageFirstPng({stack,budget,control,saveEvidence,runPng:!pdfRun});
+        stage=await stageFirstPng({stack,budget,control,saveEvidence,runPng:!pdfRun,
+          prepareProjects:imageRun?prepareProjectFixtures:undefined});
         if(pdfRun){
           activeCase='separatePdfs';
           assert.ok(budget.canFitBusiness(separatePdfsCost,pdfReplacementCost),'S49_PDF_BUDGET_UNAVAILABLE');
@@ -145,6 +148,35 @@ if(command==='--check'||failures.length){
         }
         cases.nativePng='PASS';
         persist();
+        if(imageRun){
+          activeCase='overwrite';
+          stage.writeJournal.beginCase();
+          await verifyOverwriteDenied({stage,readOnly,saveEvidence,storageOrigin:stack.endpoint});
+          cases.overwrite='PASS';
+          persist();
+
+          activeCase='projectImage';
+          stage.writeJournal.beginCase();
+          await verifyProjectImage({stage,readOnly,saveEvidence});
+          cases.projectImage='PASS';
+          persist();
+
+          activeCase='safariAvatarRead';
+          stage.writeJournal.beginCase();
+          safari=await readSafariAvatar({stage,output,cleanupTasks,saveEvidence,safariDriver:await startSafari()});
+          cases.safariAvatarRead='PASS';
+          persist();
+          activeCase='safariAvatar';
+          const imageBudget={...safariLifecycleCost,totalProtectedHttp:50};
+          assert.ok(budget.canFitBusiness(imageBudget),'S49_SAFARI_LIFECYCLE_BUDGET_UNAVAILABLE');
+          stage.writeJournal.beginCase();
+          await verifySafariAvatar({stage,safari,readOnly,saveEvidence});
+          cases.safariAvatar='PASS';
+          cases.currentPreview='PASS';
+          persist();
+          return 'TARGETED_NATIVE_RESULTS';
+        }
+
         activeCase='ownerIsolation';
         stage.writeJournal.beginCase();
         await verifyOwnerIsolation({stage,readOnly,saveEvidence,storageOrigin:stack.endpoint});

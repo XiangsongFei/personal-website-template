@@ -124,3 +124,7 @@ Chrome 合成预演补跑正式验收使用的同一首个 PNG 驱动，覆盖�
 r04（`e60366160cf0cde54411429ad011e1a275798d95`）真实 PNG 闭环与 Chrome 头像刷新均通过。392 字节回读与原件一致，内容 SHA-256 为 `49a4c525ac23c1d23abfa80a05994bcdd931888da58888190989ce6f43d5466c`，Seal 证明摘要独立核对。原生版本 `b12bdbfd-67b0-4e13-bcb1-cf58f49526d0`，创建事务与对象 xmin 均为 `1012`。Safari 18.6 读取并显示真实头像。[运行观察](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r04/observations.json)
 
 跨站与匿名、错误原生路径及版本、错绑与重复 Permit 均被拒绝。Bob 会话过期时 Grant 仍有效，Alice Grant 撤销时会话仍有效。两组 Worker 与直接 RPC 读写均拒绝，直接 RPC SQLSTATE 为 `42501`。Alice 复用同一已读取头像的 TLS 连接后返回 403。独立 SQL 对象、操作、回执、版本及审计无变化。原生覆盖请求尚未实跑。受保护 HTTP 154、操作入口 9、原生创建 1、回读 9、原键查询 2、独立 SQL 12、登录 3、Grant 2、Permit 1、代次 1。独立关闸和资源退场通过。[r04 回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r04/receipt.json)
+
+## 集中批次 r05
+
+r05（`37fd78b42fec38cea7b5ec6457a5b78a01c9b54a`）专门验证两份不同字节和版本的 PDF。Chrome 通过真实私有下载取得中英文原件，分别校验附件响应、字节和 SHA-256 及独立 PostgreSQL 版本。Bob 和匿名下载被拒。中文 PDF 替换后刷新读取新版本，英文引用保持，陈旧 revision 返回 409，独立 SQL 确认无陈旧操作记录且旧版本、引用历史和审计保持。受保护 HTTP 164、入口 7、原生创建 3、回读 7、原键查询 0、独立 SQL 8、登录 3、Grant 2、Permit 3、代次 1。安全退场通过。[r05 回执](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r05/receipt.json) · [两个 PDF 与替换证据](../../../example-cv-users/.runtime/s4-9/s49-private-assets-acceptance-r05/observations.json)

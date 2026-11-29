@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
-import {fixturePdf,fixturePng} from '../../tests/fixtures/private-assets.mjs';
+import {fixturePdf,fixturePng,fixtureReplacementPng} from '../../tests/fixtures/private-assets.mjs';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {openS49Browser} from './browser.mjs';
 import {localWorkerRequest} from './first-png.mjs';
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96&&i.src.startsWith("blob:"))';
+const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===(arguments[1]??96)&&i.src.startsWith("blob:"))';
 
 export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
   const {aliceBrowser,ownerHeaders,bobHeaders,usersWorker,budget}=stage;
@@ -176,14 +176,14 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence}){
   const {ownerHeaders,usersWorker,png,budget}=stage;
   const {origin}=usersWorker;
   const name='Safari 替换头像.png';
-  await safari.attach('上传 头像',fixturePng,name,'image/png');
+  await safari.attach('上传 头像',fixtureReplacementPng,name,'image/png');
   await safari.selectFile(name);
-  await safari.ready(loaded,name);
+  await safari.ready(loaded,name,48);
   await safari.screenshot('real-portrait-replaced');
   await safari.native.navigate('/dashboard/editor#profile');
   await safari.ready('return !!document.querySelector(".editor-preview img.private-asset-image")');
   await safari.click('.dashboard-header .dashboard-preview-button');
-  await safari.ready('return [...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===96)');
+  await safari.ready('return [...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===48)');
   await safari.screenshot('real-portrait-preview');
 
   const catalogReply=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
@@ -191,8 +191,12 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence}){
   const catalog=JSON.parse(catalogReply.body.toString('utf8'));
   const replacement=catalog.files.find(file=>file.name===name&&file.kind==='avatar');
   assert.ok(replacement.id!==png.asset&&catalog.references.avatar===replacement.id);
+  assert.equal(replacement.sha256,hash(fixtureReplacementPng));
+  const preview={source:'current',asset:replacement.id,revision:catalog.revision,expectedWidth:48};
+  saveEvidence('safariPreviewVersion',preview);
   await safari.native.navigate('/dashboard/files');
-  await safari.ready(loaded,name);
+  await safari.native.reload();
+  await safari.ready(loaded,name,48);
   await safari.exec(
     `return [...document.querySelectorAll('.private-assets-slot[aria-label="头像"] button')].find(e=>e.textContent==="移除引用").click()`,
   );
@@ -210,5 +214,6 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence}){
   const old=await localWorkerRequest(origin,'/api/files/'+png.asset+'/content',{headers:ownerHeaders});
   assert.equal(old.status,200);
   assert.deepEqual(old.body,fixturePng);
-  saveEvidence('safariAvatar',{browser:safari.native.info,original:png.asset,replacement:replacement.id,history,oldHttp:old.status});
+  saveEvidence('safariAvatar',{browser:safari.native.info,original:png.asset,replacement:replacement.id,
+    history,oldHttp:old.status,preview,refreshed:true});
 }

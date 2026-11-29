@@ -15,7 +15,7 @@ import {createWriteJournal} from './write-journal.mjs';
 
 // First priority in the single acceptance window. This stage is shared by the
 // eventual approved entry and is never dispatched by the closed probes.
-export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true}){
+export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true,prepareProjects}){
   const {root,output,authOrigin,adminToken,jwks,socketPath,sql,readOnly,cleanupTasks,signal}=stack;
   const resolvedControl=control??createS49RunControl({sql,readOnly,countObservation:()=>budget.take('independentSqlObservations')});
   const usernameSecrets=createS49AuthWire({origin:authOrigin,adminToken,budget});
@@ -107,10 +107,12 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
       if(runPng)await first.beforeCreate(data);
     },recordNativeHttp:entry=>nativeHttp.push(entry)});
   signal.throwIfAborted();
+  const projects=prepareProjects?.(sql,qualification.owners);
   const scope=resolvedControl.open({runId,...qualification});
   budget.open(scope.deadline);
   saveEvidence('qualification',{runId,scope,owners:qualification.owners,worker:qualification.worker,
     chrome:aliceBrowser.native.info});
+  if(projects)saveEvidence('projectFixtures',projects);
   const readDirectory=async headers=>{
     const response=await localWorkerRequest(usersWorker.origin,'/api/files',{headers});
     const value=JSON.parse(response.body.toString('utf8'));
@@ -140,7 +142,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   writeJournal.beginCase();
   try{
     const png=runPng?await first.run(aliceBrowser):null;
-    return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,runId,budget,rpc,writeJournal};
+    return {png,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,workerToken,runId,budget,rpc,writeJournal,projects};
   }catch(error){
     budget.reconcile();
     await writeJournal.reconcile(error);

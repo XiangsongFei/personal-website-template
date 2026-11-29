@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {Agent} from 'node:https';
 import {uuid} from '../../lib/business/protocol.mjs';
+import {fixturePng} from '../../tests/fixtures/private-assets.mjs';
 import {localWorkerRequest} from './first-png.mjs';
 
 const id=value=>{
@@ -172,4 +173,33 @@ export async function verifyOwnerQualification({stage,sql,readOnly,saveEvidence}
   }finally{
     agent.destroy();
   }
+}
+
+
+export async function verifyOverwriteDenied({stage,readOnly,saveEvidence,storageOrigin}){
+  assert.match(storageOrigin,/^http:\/\/127[.]0[.]0[.]1:\d+$/);
+  const {first,budget,png,workerToken}=stage;
+  const {site,asset,version}=first.original;
+  for(const value of [site,asset,version])assert.ok(uuid(value));
+  const key=[site,asset,version].join('/')+'.png';
+  const observe=fileObservation(stage,readOnly);
+  const registry=()=>observe(`SELECT json_agg(json_build_object('version',version,'owner',owner_id,'xmin',xmin::text)
+    ORDER BY version) FROM storage.objects WHERE bucket_id='users-site-assets-private' AND name='${key}';`);
+  const before=registry();
+  assert.equal(before.length,1);
+  assert.equal(before[0].version,png.nativeVersion);
+  const trace=randomUUID();
+  budget.http('storage','denied_native_overwrite','storageCreates');
+  const response=await fetch(storageOrigin+'/object/users-site-assets-private/'+key,{
+    method:'POST',body:fixturePng,headers:{authorization:'Bearer '+workerToken,
+      'content-type':'image/png','x-upsert':'true','sb-request-id':trace},
+    redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000),
+  });
+  const value=await response.json();
+  const code=typeof value.code==='string'&&/^[A-Za-z0-9_]{1,40}$/.test(value.code)?value.code:null;
+  const after=registry();
+  saveEvidence('overwrite',{trace,status:response.status,code,before,after});
+  assert.ok([400,403,409].includes(response.status),'S49_NATIVE_OVERWRITE_NOT_DENIED');
+  assert.ok(['AccessDenied','ResourceAlreadyExists','KeyAlreadyExists'].includes(code),'S49_NATIVE_OVERWRITE_ERROR');
+  assert.deepEqual(after,before,'S49_NATIVE_OVERWRITE_REGISTRY_CHANGED');
 }
