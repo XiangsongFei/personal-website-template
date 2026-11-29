@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import {withS49IsolatedStack} from './isolated-stack.mjs';
 import {reviewOwnerCatalog} from './owner-catalog-review.mjs';
 import {preparePrivateTextScope,privateTextCandidate} from './private-text-scope.mjs';
-import {s49BindingManifest} from './binding-manifest.mjs';
+import {s49SourceManifest} from './binding-manifest.mjs';
 
 const label=process.argv[2];
 assert.match(label,/^closed-private-text-matrix-r08-[a-z0-9-]+$/);
+const binding=s49SourceManifest();
+assert.ok(binding.clean);
 const {evidence,failure}=await withS49IsolatedStack({mode:'closed-bootstrap-review',label,async perform(stack){
   const {sql,readOnly,evidence}=stack;
-  evidence.binding=s49BindingManifest();
   const scope=preparePrivateTextScope(stack);
   scope.install();
   evidence.candidateSha256=privateTextCandidate().sha256;
@@ -28,6 +29,8 @@ const {evidence,failure}=await withS49IsolatedStack({mode:'closed-bootstrap-revi
     ])assert.throws(()=>sql(stmt),{code:'SQLSTATE_'+code});
     evidence.matrix=reviewOwnerCatalog(sql,{privateText:true,delegated:true});
   }finally{scope.restore();}
+  assert.deepEqual(s49SourceManifest(),binding);
+  evidence.binding=binding;
   return 'S49_PRIVATE_TEXT_MATRIX_PASS';
 }});
 console.log(JSON.stringify({result:evidence.result,candidateSha256:evidence.candidateSha256,

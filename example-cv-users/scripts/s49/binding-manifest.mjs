@@ -11,13 +11,17 @@ const inventory=directories=>directories.flatMap(dir=>readdirSync(resolve(root,d
   .map(path=>[path.slice(root.length),sha(readFileSync(path))]).sort((a,b)=>a[0].localeCompare(b[0]));
 const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:root,encoding:'utf8'}).trim();
 
-export function s49BindingManifest(){
+export function s49SourceManifest(){
   return {
     head:git('rev-parse','HEAD'),
     main:git('rev-parse','refs/remotes/origin/main'),
     branch:git('branch','--show-current'),
     clean:git('status','--porcelain')==='',
-    buildSha256:sha(JSON.stringify(inventory(['dist/server','dist/client']))),
     harnessSha256:sha(JSON.stringify(inventory(['lib/assets','scripts/s49','supabase/candidates/s49']))),
   };
+}
+
+export function s49BindingManifest(){
+  const {harnessSha256,...source}=s49SourceManifest();
+  return {...source,buildSha256:sha(JSON.stringify(inventory(['dist/server','dist/client']))),harnessSha256};
 }

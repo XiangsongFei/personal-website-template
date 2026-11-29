@@ -90,8 +90,9 @@ if(joint){
   }
   const matrixPath=join(runRoot,'closed-private-text-matrix-r08-bound','receipt.json');
   const matrix=existsSync(matrixPath)?JSON.parse(readFileSync(matrixPath,'utf8')):null;
+  const sourceBinding={head:binding.head,main:binding.main,branch:binding.branch,clean:binding.clean,harnessSha256:binding.harnessSha256};
   if(matrix?.result!=='S49_PRIVATE_TEXT_MATRIX_PASS'||matrix.candidateSha256!==privateTextCandidate().sha256||
-    JSON.stringify(matrix.binding)!==JSON.stringify(binding)||
+    JSON.stringify(matrix.binding)!==JSON.stringify(sourceBinding)||
     JSON.stringify(matrix.applicationSql)!==JSON.stringify(offline.actualSql)||
     matrix.protectedHttp!==0||matrix.objectCreates!==0||!matrix.cleanupPassed||!matrix.privateTextRestored?.restored||
     matrix.privateTextSchema?.functions!==24||!matrix.matrix?.fixturesRolledBack||
