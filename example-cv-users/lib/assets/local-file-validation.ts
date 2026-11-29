@@ -1,71 +1,109 @@
-import {isPdf, pngLimit, type AssetKind} from './contract.ts';
+import {localMaxThumbnailBytes,validLocalDimensions,type LocalImageMime,type LocalMime} from './local-file-contract.ts';
+import {inspectLocalImage} from './local-image-structure.ts';
 
-const signature=[137,80,78,71,13,10,26,10];
-const channels:Record<number,number>={0:1,2:3,4:2,6:4};
-const crcTable=Uint32Array.from({length:256},(_,index)=>{
-  for(let bit=0;bit<8;bit++)index=(index&1?0xedb88320:0)^(index>>>1);
-  return index;
-});
-function crc(bytes:Uint8Array){
-  let value=0xffffffff;
-  for(const byte of bytes)value=crcTable[(value^byte)&255]^(value>>>8);
-  return (value^0xffffffff)>>>0;
-}
-
-async function checkPng(bytes:Uint8Array,signal:AbortSignal){
-  if(bytes.length<45||bytes.length>pngLimit||!signature.every((value,i)=>bytes[i]===value))return false;
-  const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-  const chunks:BlobPart[]=[];
-  let rowSize=0, height=0, expected=0, final=false;
-  for(let start=8,count=0;start<bytes.length;){
-    if(++count>256||start+12>bytes.length)return false;
-    const size=data.getUint32(start),end=start+8+size;
-    if(end+4>bytes.length||crc(bytes.subarray(start+4,end))!==data.getUint32(end))return false;
-    const type=data.getUint32(start+4),pos=start+8;
-    if(type===0x49484452){ // IHDR
-      if(start!==8||size!==13)return false;
-      const width=data.getUint32(pos);
-      height=data.getUint32(pos+4);
-      const stride=channels[bytes[pos+9]];
-      if(!width||!height||width*height>2_000_000||bytes[pos+8]!==8||!stride||
-        bytes[pos+10]||bytes[pos+11]||bytes[pos+12])return false;
-      rowSize=width*stride+1;
-      expected=rowSize*height;
-      if(expected>10*1024*1024)return false;
-    }else if(type===0x49444154){ // IDAT
-      if(!rowSize||!size)return false;
-      chunks.push(bytes.slice(pos,end));
-    }else if(type===0x49454e44){ // IEND
-      if(!chunks.length||size||end+4!==bytes.length)return false;
-      final=true;
-    }else return false;
-    start=end+4;
-  }
-  if(!final)return false;
-
-  const reader=new Blob(chunks).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+async function checkPngScanlines(segments:BlobPart[],strides:readonly number[],signal:AbortSignal){
+  const packed=new Blob(segments);
+  let offset=0;
+  const chunks=new ReadableStream<Uint8Array<ArrayBuffer>>({
+    async pull(controller){
+      if(signal.aborted||offset===packed.size){controller.close();return;}
+      // Bound how much compressed input the native inflater sees in one turn.
+      const end=Math.min(offset+8192,packed.size);
+      const bytes=new Uint8Array(await packed.slice(offset,end).arrayBuffer());
+      offset=end;
+      controller.enqueue(bytes);
+    },
+  });
+  const reader=chunks.pipeThrough(new DecompressionStream('deflate')).getReader();
   const cancel=()=>{void reader.cancel().catch(()=>{});};
   signal.addEventListener('abort',cancel,{once:true});
-  let decoded=0;
+  let row=0,toFilter=0;
   try{
     while(!signal.aborted){
       const {value,done}=await reader.read();
-      if(done)return !signal.aborted&&decoded===expected;
-      if(decoded+value.length>expected)return false;
-      for(let i=(rowSize-decoded%rowSize)%rowSize;i<value.length;i+=rowSize)if(value[i]>4)return false;
-      decoded+=value.length;
+      if(done)return !signal.aborted&&row===strides.length&&toFilter===0;
+      let next=toFilter;
+      while(next<value.length){
+        if(row>=strides.length||value[next]>4)return false;
+        next+=strides[row++];
+      }
+      toFilter=next-value.length;
     }
     return false;
-  }finally{signal.removeEventListener('abort',cancel);cancel();}
+  }finally{
+    signal.removeEventListener('abort',cancel);
+    cancel();
+  }
 }
 
-export async function checkExperienceFile(kind:AssetKind,file:File,signal:AbortSignal){
+async function thumbnail(file:File,mime:LocalImageMime,signal:AbortSignal){
   const bytes=new Uint8Array(await file.arrayBuffer());
-  if(signal.aborted)return false;
-  if(!isPdf(kind))return checkPng(bytes,signal);
-  const {validateStaticPdf}=await import('./static-pdf.mjs');
-  if(signal.aborted)return false;
-  await validateStaticPdf(bytes,(value:Uint8Array)=>new TextDecoder('latin1').decode(value),
-    ()=>{throw Error('Invalid local PDF');});
-  return !signal.aborted;
+  if(signal.aborted)return;
+  const header=inspectLocalImage(bytes,mime);
+  if(!header)return;
+  if(header.png&&!await checkPngScanlines(header.png.segments,header.png.strides,signal))return;
+  if(signal.aborted)return;
+
+  const source=header.source?new Blob(header.source,{type:mime}):file.slice(0,file.size,mime);
+  const url=URL.createObjectURL(source);
+  const image=new Image();
+  const canvas=document.createElement('canvas');
+  const abort=()=>image.removeAttribute('src');
+  signal.addEventListener('abort',abort,{once:true});
+  try{
+    image.src=url;
+    await image.decode();
+    const {naturalWidth:width,naturalHeight:height}=image;
+    if(signal.aborted||!validLocalDimensions(width,height)||width!==header.width||height!==header.height)return;
+    const context=canvas.getContext('2d');
+    if(!context)return;
+    // The decoder receives an image without EXIF orientation. Applying it
+    // here produces the same thumbnail in Safari and Chromium.
+    const orientation=header.orientation??1,transpose=orientation>=5;
+    for(let edge=768;edge>=160&&!signal.aborted;edge=Math.floor(edge*.6)){
+      const scale=Math.min(1,edge/Math.max(width,height));
+      const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
+      const displayWidth=canvas.width=transpose?h:w;
+      const displayHeight=canvas.height=transpose?w:h;
+      const placements:[number,number,number,number,number,number][]=[
+        [1,0,0,1,0,0],[-1,0,0,1,displayWidth,0],[-1,0,0,-1,displayWidth,displayHeight],[1,0,0,-1,0,displayHeight],
+        [0,1,1,0,0,0],[0,1,-1,0,displayWidth,0],[0,-1,-1,0,displayWidth,displayHeight],[0,-1,1,0,0,displayHeight],
+      ];
+      context.setTransform(...placements[orientation-1]);
+      context.drawImage(image,0,0,w,h);
+      const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,mime,.86));
+      if(blob&&blob.size<=localMaxThumbnailBytes&&!signal.aborted)return blob;
+    }
+  }finally{
+    signal.removeEventListener('abort',abort);
+    abort();
+    URL.revokeObjectURL(url);
+    canvas.width=canvas.height=0;
+  }
+}
+
+function checkPdf(file:File,signal:AbortSignal){
+  return new Promise<boolean>(resolve=>{
+    if(signal.aborted){resolve(false);return;}
+    const worker=new Worker(new URL('./local-pdf.worker.ts',import.meta.url),{type:'module'});
+    const stop=()=>finish(false);
+    const timer=window.setTimeout(stop,12_000);
+    function finish(valid:boolean){
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort',stop);
+      worker.terminate();
+      resolve(valid&&!signal.aborted);
+    }
+    signal.addEventListener('abort',stop,{once:true});
+    worker.onmessage=event=>finish(event.data===true);
+    worker.onerror=stop;
+    worker.onmessageerror=stop;
+    try{worker.postMessage(file);}catch{stop();}
+  });
+}
+
+export async function checkExperienceFile(file:File,mime:LocalMime,signal:AbortSignal):Promise<Blob|true|undefined>{
+  if(signal.aborted)return;
+  if(mime==='application/pdf')return await checkPdf(file,signal)?true:undefined;
+  return thumbnail(file,mime,signal);
 }

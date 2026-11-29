@@ -244,3 +244,9 @@ r01–r08 原始 PASS、FAIL、UNKNOWN、NOT_RUN 及安全退场记录保留。r
 - `S4_9_READY_FOR_GITHUB_DELIVERY`
 
 正式 GitHub 交付和 Cloudflare 上传待另行批准。Issue #84 继续纳入 S4.11-SHARE。
+
+### UI Hotfix 02 · 本地文件与正式 Storage 后续范围
+
+浏览器文件功能独立支持 PNG、JPEG/JPG 和静态 WebP，单张最多 10 MiB。静态 PDF 单个最多 20 MiB、最多 20 页。浏览器目录最多 64 个文件、累计 100 MiB 原始文件字节。图片还受 8,192 单边像素和 24,000,000 总像素限制，预览使用单独生成的有界缩略图。AVIF、HEIC/HEIF、SVG 和动态图片目前不在本地支持范围内。
+
+正式 Storage 激活前，另行实现和验收 JPEG/JPG、静态 WebP 及现有 PNG 的服务端支持，并核定与本地容量相匹配的正式文件限制。验收覆盖上传、指定版本回读、准确 MIME、完整字节与 SHA-256、原生对象版本、权限隔离和资源安全。现有真实 PNG 64 KiB、静态 PDF 5 MiB、Verifier 及历史版本的验收证据继续适用。Issue #84 继续留待 S4.11-SHARE。
