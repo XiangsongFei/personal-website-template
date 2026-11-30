@@ -1,15 +1,17 @@
 import {DashboardShell} from '../../_components/dashboard';
 import {HistoryWorkspace} from '../../_components/history-workspace';
 import {VerifiedWorkspace} from '../../_components/verified-workspace';
+import {publicationHistoryTab} from '../../../lib/history/publication-location';
 import {requestContext} from '../../../lib/context';
 
-export default function HistoryPage(){
+export default async function HistoryPage({searchParams}:{searchParams:Promise<Record<string,string|string[]|undefined>>}){
   const context=requestContext.getStore();
   if(!context?.user||!context.workspaceDraftScope)return <VerifiedWorkspace>
     <section className="dashboard-unavailable"><h1>Example CV</h1></section>
   </VerifiedWorkspace>;
+  const tab=publicationHistoryTab(await searchParams);
   return <VerifiedWorkspace><DashboardShell section="history" fileNavigation={context.privateAssets||context.fileExperience}>
-    <HistoryWorkspace key={context.workspaceDraftScope} scope={context.workspaceDraftScope} publishing={context.historyPublication}
+    <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope} publishing={context.historyPublication} publicationTab={tab}
       source={context.historyRead?'account':context.historyExample?'example':'unopened'}/>
   </DashboardShell></VerifiedWorkspace>;
 }

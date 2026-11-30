@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mountEditorSections, selectEditorSection} from '../app/_components/editor-section-history.ts';
 import {resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from '../app/_components/workspace-history.ts';
+import {settingsOriginKey} from '../lib/editor/website-settings-location.ts';
 
 test('only marked history from the current editor mount and verified identity can skip HEAD', async t => {
   const page = '/dashboard/editor';
@@ -107,4 +108,14 @@ test('only marked history from the current editor mount and verified identity ca
   const loadsBefore = requests.length;
   await verifyWorkspaceTraversal(onInvalid, location, history.state);
   assert.equal(requests.length, loadsBefore, 'the valid committed fragment belongs to the current editor');
+  const origin={...history.state,[settingsOriginKey]:true};
+  await verifyWorkspaceTraversal(onInvalid, location, origin);
+  assert.equal(requests.length, loadsBefore+1, 'settings dismissal revalidates even a marked editor entry');
+  const overlay=new URL('#projects~website-settings',location);
+  globalThis.location=overlay;
+  scopeForResponse='ended-workspace';
+  await verifyWorkspaceTraversal(onInvalid,overlay,history.state);
+  assert.equal(requests.length,loadsBefore+2,'settings forward navigation cannot skip revalidation');
+  assert.equal(invalid,2);
+  assert.ok('workspaceVerifying' in dataset,'an invalidated workspace stays covered');
 });

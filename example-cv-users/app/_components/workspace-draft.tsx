@@ -444,8 +444,10 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
 export function readWorkspaceSnapshot(scope?:string) {
   return scope&&entry?.scope===scope?entry:undefined;
 }
+export function useWorkspaceScope(){return useContext(DraftScope);}
+
 export function useWorkspaceSnapshot() {
-  const scope=useContext(DraftScope);
+  const scope=useWorkspaceScope();
   return useSyncExternalStore(subscribe,()=>readWorkspaceSnapshot(scope),()=>undefined);
 }
 

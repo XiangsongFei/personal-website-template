@@ -1,6 +1,7 @@
 'use client';
 
 import {isMountedEditorDestination, isMountedEditorEntry} from './editor-section-history.ts';
+import {hasSettingsHash,isSettingsOriginEntry} from '../../lib/editor/website-settings-location.ts';
 
 type WorkspaceView = {path?: string; scope?: string};
 type Traversal = {path: string; scope: string; controller: AbortController; deadline: number; verified: boolean};
@@ -46,7 +47,8 @@ export function resetWorkspaceHistory() {
 export function verifyUpcomingWorkspaceTraversal(onInvalid: () => void, url: URL) {
   // A live editor can prove a section entry once popstate exposes its classic
   // history state. Other traversals can be concealed before the router commits.
-  if (shown.scope && shown.path === workspacePath(url.pathname) && isMountedEditorDestination(url, shown.scope)) return;
+  if (!hasSettingsHash(location.hash)&&!hasSettingsHash(url.hash)&&shown.scope &&
+    shown.path === workspacePath(url.pathname) && isMountedEditorDestination(url, shown.scope)) return;
   void verifyWorkspaceTraversal(onInvalid, url, undefined);
 }
 
@@ -54,7 +56,8 @@ export async function verifyWorkspaceTraversal(onInvalid: () => void, url: URL, 
   const path = workspacePath(url.pathname);
   const {path: previous, scope} = shown;
   if (url.origin !== location.origin || !scope || traversal?.path === path) return;
-  if (!traversal && previous === path && isMountedEditorEntry(url, state, scope)) return;
+  if (!traversal && previous === path && !isSettingsOriginEntry(state) && !hasSettingsHash(url.hash) &&
+    isMountedEditorEntry(url, state, scope)) return;
   if (!/^\/(?:dashboard(?:\/|$)|account$|change-password$)/.test(path)) {
     clearTraversal();
     return;

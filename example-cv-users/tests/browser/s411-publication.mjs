@@ -8,6 +8,7 @@ import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
 import {realAuthority,TEST_KEY,TEST_ORIGIN,TEST_PASSWORD} from '../auth-fixture.mjs';
 import {runtime} from '../runtime.mjs';
 import {publicationFixture} from '../fixtures/publication-rpc.mjs';
+import {fixturePng} from '../fixtures/private-assets.mjs';
 
 const browserName=process.argv[2];
 assert.ok(['chrome','safari','firefox','webkit'].includes(browserName));
@@ -36,7 +37,7 @@ try{
       return {ready:app.ready,dispose:()=>app.dispose(),dispatchFetch(target,init){
         const url=new URL(target),headers=new Headers(init.headers);
         if(headers.get('origin')===url.origin)headers.set('origin',appOrigin);
-        requests.push({method:init.method,path:url.pathname,body:!!init.body});
+        requests.push({method:init.method,path:url.pathname,search:url.search,body:!!init.body});
         return app.dispatchFetch(appOrigin+url.pathname+url.search,{...init,headers});
       }};
     }});
@@ -72,6 +73,31 @@ try{
   }
   const noOverflow=()=>exec('return document.documentElement.scrollWidth<=innerWidth+1');
   const canvasReady=()=>ready('return document.querySelector("dialog[open] .site-preview-frame")?.getBoundingClientRect().width>100');
+  const settings='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor?preview=appearance"]';
+  const publicationHistory='/dashboard/history?history=publication&tab=';
+  const settingsReturns=[];
+  const settingsReady=()=>ready('return !!document.querySelector("[data-settings-ready]")&&!document.documentElement.hasAttribute("data-workspace-verifying")');
+  async function settingsRoundtrip(label,marker,close='button'){
+    await settingsReady();
+    const before=await exec(`window.settingsOrigin=document.querySelector(arguments[0]);
+      return {url:location.pathname+location.search+location.hash,scroll:scrollY,
+        section:document.querySelector('.dashboard-sidebar [aria-current=page]')?.textContent};`,marker);
+    assert.equal(await exec('return !!window.settingsOrigin'),true);
+    await activate(settings);
+    const open='dialog[open][data-preview-panel=appearance]';
+    await ready('return !!document.querySelector(arguments[0])&&location.hash.endsWith("website-settings")',open);
+    await ready('return document.querySelector(".dashboard-sidebar [aria-current=page]")?.textContent==="网站设置"');
+    await ready('return document.querySelector(".dashboard-breadcrumb")?.textContent.includes("网站设置")');
+    if(close==='escape')await native.escape();
+    else if(close==='back')await exec('history.back()');
+    else await activate('.site-preview-close');
+    await ready('return !document.querySelector(arguments[0])&&location.pathname+location.search+location.hash===arguments[1]&&!document.documentElement.hasAttribute("data-workspace-verifying")',open,before.url);
+    assert.equal(await exec('return window.settingsOrigin===document.querySelector(arguments[0])',marker),true,label);
+    assert.equal(await exec('return document.querySelector(".dashboard-sidebar [aria-current=page]")?.textContent'),before.section);
+    const after=await exec('return scrollY');
+    assert.ok(Math.abs(after-before.scroll)<=2,label+': '+before.scroll+'→'+after);
+    settingsReturns.push({label,close,url:before.url,scrollBefore:before.scroll,scrollAfter:after});
+  }
   if(candidate){
     await native.navigate('/login');
     await login('user-a@example.invalid');
@@ -155,6 +181,28 @@ try{
     await activate('.history-important [data-related]');
     await ready('return document.querySelector(".history-dialog")?.textContent.includes("这是第一版已保存的示例内容")');
     await screenshot('candidate-zh-history-version');
+    for(const tab of ['activity','versions']){
+      fixture.controls.historyPageSize=tab==='activity'?1:0;
+      const before=fixture.historyHits.length;
+      await native.navigate(publicationHistory+tab);
+      await ready('return document.querySelector(".history-"+arguments[0])?.children.length>0',tab==='activity'?'timeline':'important');
+      const queries=fixture.historyHits.slice(before);
+      assert.ok(queries.length>0);
+      assert.deepEqual(queries[0].args,{section:'publication',include_publication:'yes'});
+      assert.equal(queries[0].view,tab);
+      if(tab==='activity'){
+        await activate('.history-pagination button');
+        await ready('return !!document.querySelector(`[data-history-id="publication-event:1"]`)&&!document.querySelector(`[data-history-id="publication-event:2"]`)');
+        assert.deepEqual(fixture.historyHits.at(-1).args,{section:'publication',cursor:'publication-fixture-next',include_publication:'yes'});
+        await settingsRoundtrip('发布记录第二页','.history-workspace');
+        await ready('return !!document.querySelector(`[data-history-id="publication-event:1"]`)&&!document.querySelector(`[data-history-id="publication-event:2"]`)');
+      }
+    }
+    fixture.controls.historyDenied=true;
+    await native.reload();
+    await ready('return document.querySelector(".history-status")?.textContent.includes("没有权限")');
+    assert.equal(await exec('return document.querySelectorAll(".history-row").length'),0);
+    fixture.controls.historyDenied=false;
     fixture.controls.deny=true;
     await native.navigate(route);
     await verifyStatus('没有当前站点的发布资格');
@@ -164,8 +212,11 @@ try{
     await native.navigate(route);
     await verifyStatus('未发布');
     assert.equal(await exec('return document.querySelectorAll("[data-publication-lookup]").length'),0);
+    await native.navigate(publicationHistory+'versions');
+    await ready('return document.querySelector(".history-status")?.textContent.includes("暂无已发布快照")');
+    assert.equal(await exec('return document.querySelectorAll(".history-row").length'),0);
     writeFileSync(join(evidence,browserName+'-candidate-result.json'),JSON.stringify({browser:native.info,synthetic:true,
-      realWrites:0,workerHttp:requests.length,internalHttp,nativeViews:fixture.nativeHits.map(({view})=>view),passed:true},null,2)+'\n',{mode:0o600});
+      realWrites:0,workerHttp:requests.length,internalHttp,nativeViews:fixture.nativeHits.map(({view})=>view),settingsReturns,passed:true},null,2)+'\n',{mode:0o600});
   }else{
     await native.navigate('/dashboard/website');
     await ready('return location.pathname==="/login"');
@@ -179,7 +230,6 @@ try{
     await input(draft,'未保存的合成草稿');
     await ready('return !!document.querySelector(".dashboard-sidebar [data-unsaved-dot]")');
     const entry='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor?preview=publication"]';
-    const settings='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor?preview=appearance"]';
     const panel='.publication-panel', review='dialog.publication-review[open]';
     const action=id=>panel+' [data-publication-action="'+id+'"]';
     const selected=state=>ready('return document.querySelector(".publication-panel")?.dataset.publicationStatus===arguments[0]',state);
@@ -248,13 +298,102 @@ try{
     await ready('return !!document.querySelector(".site-preview-appearance input[type=color]")');
     await screenshot('zh-website-settings-custom');
     await activate('.site-preview-close');
-    await activate('.dashboard-preview-button');
+    await selected('published');
+    await settingsRoundtrip('发布工作台','.publication-workspace','escape');
+    await selected('published');
+    await activate('.publication-workspace-heading button');
     await ready('return document.querySelector("dialog[open][data-preview-panel=preview] h2")?.textContent==="完整网站预览"');
     assert.equal(await exec('return document.querySelector(".site-preview-header").querySelectorAll("button").length'),1);
     await canvasReady();
     await screenshot('zh-full-preview');
     await activate('.site-preview-close');
     await ready('return document.querySelector(arguments[0])?.value==="未保存的合成草稿"',draft);
+    const dimensions=await exec(`const box=element=>Math.round(element.getBoundingClientRect().height);
+      return {innerWidth,title:getComputedStyle(document.querySelector(".publication-workspace h1")).fontSize,
+        segmentHeight:box(document.querySelector(".publication-scenario")),
+        actionHeight:box(document.querySelector(".publication-state .dashboard-action"))};`);
+    assert.ok(dimensions.segmentHeight>=36&&dimensions.segmentHeight<=40);
+    assert.ok(dimensions.actionHeight>=36&&dimensions.actionHeight<=40);
+    await exec(`window.wrongHistoryRows=0;
+      const watch=new MutationObserver(()=>{
+        if(location.search.includes('history=publication'))
+          window.wrongHistoryRows+=document.querySelectorAll('.history-timeline [data-history-id^=example-]').length;
+      });
+      watch.observe(document.querySelector('body'),{childList:true,subtree:true});`);
+    await activate('.publication-history-links [href$="tab=activity"]');
+    await ready('return location.search.includes("tab=activity")&&document.querySelectorAll(".history-timeline [data-history-id^=publication-event]").length===4');
+    assert.equal(await exec('return document.querySelectorAll(".history-timeline [data-history-id]").length'),4);
+    assert.equal(await exec('return window.wrongHistoryRows'),0);
+    await screenshot('zh-publication-activity');
+    await activate('.history-tabs button:last-child');
+    await ready('return location.search.includes("tab=versions")&&document.querySelectorAll(".history-important .history-row").length===2');
+    assert.equal(await exec('return document.querySelectorAll(".history-versions,.history-version-group button:not(.history-row)").length'),0);
+    await screenshot('zh-published-versions');
+    await exec('history.back()');
+    await ready('return location.search.includes("tab=activity")&&document.querySelectorAll(".history-timeline .history-row").length===4');
+    await exec('history.forward()');
+    await ready('return location.search.includes("tab=versions")&&document.querySelectorAll(".history-important .history-row").length===2');
+    await native.reload();
+    await ready('return !!document.querySelector(".history-important .history-row")');
+    await settingsRoundtrip('已发布版本','.history-workspace');
+    await activate(entry);
+    await ready('return !!document.querySelector(".publication-history-links")');
+    await activate('.publication-history-links [href$="tab=versions"]');
+    await ready('return location.search.includes("tab=versions")&&document.querySelectorAll(".history-important .history-row").length===2');
+    await native.viewport({width:1440,height:635});
+    await native.navigate('/dashboard/history');
+    await ready('return !!document.querySelector(".history-timeline [data-history-id^=example-]")');
+    await settingsReady();
+    assert.equal(await exec('return document.querySelectorAll("[data-history-id^=publication-event]").length'),0);
+    await input('.history-search input','修改');
+    await activate('.history-filter-actions .dashboard-action-primary');
+    await settingsRoundtrip('修改记录筛选','.history-workspace');
+    assert.equal(await exec('return document.querySelector(".history-search input").value'),'修改');
+    await activate('.history-filter-actions button:last-child');
+    await ready('return document.querySelectorAll(".history-timeline .history-row").length===6');
+    await exec('scrollTo(0, Math.min(210,document.documentElement.scrollHeight-innerHeight))');
+    await settingsRoundtrip('修改记录滚动','.history-workspace');
+    await activate('.history-tabs button:last-child');
+    await ready('return !!document.querySelector(".history-versions .history-row")');
+    await settingsRoundtrip('普通版本历史','.history-workspace');
+    await ready('return document.querySelector(".history-tabs button:last-child").getAttribute("aria-selected")==="true"');
+    await native.viewport({width:1440,height:940});
+    for(const [label,url,marker] of [
+      ['概览','/dashboard','.dashboard-main h1'],
+      ['我的网站','/dashboard/website','.website-status'],
+      ['文件管理','/dashboard/files','.dashboard-main h1'],
+      ...['profile','introduction','education','projects','experience','skills','awards','contact'].map(section=>[
+        section,'/dashboard/editor#'+section,'.resume-editor h1']),
+    ]){
+      await native.navigate(url);
+      await ready('return !!document.querySelector(arguments[0])',marker);
+      if(label==='文件管理'&&browser.attach){
+        await browser.attach('选择头像',fixturePng,'settings-return.png','image/png');
+        await ready('return document.querySelector("[data-media-slot=avatar] strong")?.textContent==="settings-return.png"');
+      }
+      await settingsRoundtrip(label,marker,label==='概览'?'back':'button');
+      if(label==='文件管理'&&browser.attach)
+        await ready('return document.querySelector("[data-media-slot=avatar] strong")?.textContent==="settings-return.png"');
+    }
+    await native.navigate('/dashboard');
+    await settingsReady();
+    await activate(settings);
+    await ready('return location.hash==="#website-settings"&&!!document.querySelector("dialog[open]")');
+    await exec('history.back()');
+    await ready('return !location.hash&&!document.querySelector("dialog[open]")');
+    await exec('history.forward()');
+    await ready('return location.hash==="#website-settings"&&!!document.querySelector("dialog[open]")');
+    await native.reload();
+    await ready('return !!document.querySelector("dialog[open]")');
+    await activate('.site-preview-close');
+    await ready('return location.pathname==="/dashboard/website"&&!document.querySelector("dialog[open]")');
+    await native.navigate('/dashboard/editor?preview=appearance');
+    await ready('return !!document.querySelector("dialog[open]")');
+    await native.escape();
+    await ready('return location.pathname==="/dashboard/website"&&!document.querySelector("dialog[open]")');
+    await native.navigate('/dashboard/editor?preview=publication');
+    await selected('unpublished');
+    await settingsReady();
     await exec('const button=[...document.querySelectorAll("button")].find(button=>button.textContent==="English");button.click()');
     await ready('return document.documentElement.lang==="en"');
     await native.viewport({width:390,height:844});
@@ -263,6 +402,13 @@ try{
     await activate('[data-publication-scenario=unpublished]');
     await selected('unpublished');
     await screenshot('en-narrow-workspace');
+    await activate('.dashboard-menu-toggle');
+    await activate('.dashboard-mobile-navigation .dashboard-nav-item[href="/dashboard/editor?preview=appearance"]');
+    await canvasReady();
+    await screenshot('en-narrow-settings');
+    await activate('.site-preview-close');
+    await selected('unpublished');
+    await native.viewport({width:390,height:720});
     await activate(action('publish'));
     await ready('return document.querySelector("dialog.publication-review")?.textContent.includes("Review before publishing")');
     await screenshot('en-narrow-review');
@@ -282,12 +428,12 @@ try{
     assert.equal(requests.filter(r=>r.path.startsWith('/api/sites/')||r.path.startsWith('/api/files')||r.path.startsWith('/api/publish')).length,0);
     assert.ok(requests.filter(r=>r.body).every(r=>['/api/account/login','/api/account/logout'].includes(r.path)));
     writeFileSync(join(evidence,browserName+'-result.json'),JSON.stringify({browser:native.info,synthetic:true,
-      viewport:[390,844],requests:requests.length,publicationRequests:0,realWrites:0,passed:true},null,2)+'\n',{mode:0o600});
+      viewport:[390,844],dimensions,settingsReturns,requests:requests.length,publicationRequests:0,realWrites:0,passed:true},null,2)+'\n',{mode:0o600});
   }
 }catch(error){
   await browser?.screenshot('diagnostic-failure').catch(()=>undefined);
   writeFileSync(join(evidence,browserName+(candidate?'-candidate':'')+'-failure.json'),JSON.stringify({message:error.message,stack:error.stack,requests,
-    page:await browser?.exec(`return {path:location.pathname,failed:document.documentElement.dataset.failed,
+    page:await browser?.exec(`return {path:location.pathname,search:location.search,hash:location.hash,failed:document.documentElement.dataset.failed,
       active:document.activeElement?.className,hasDialog:!!document.querySelector('dialog[open]')};`).catch(()=>undefined)},null,2));
   throw error;
 }finally{

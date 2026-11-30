@@ -168,3 +168,14 @@
   .history-workspace { --history-control: 44px; }
   .history-workspace .media-action-panel .media-button { min-height: 44px; }
 }
+
+.history-publication-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-block: 0 12px;
+  color: var(--dashboard-muted);
+}
+.history-publication-scope p { margin: 0; }

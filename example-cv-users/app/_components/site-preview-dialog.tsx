@@ -219,7 +219,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
     </div>
     <div className="site-preview-body">
       {(settings||appearanceOpen)&&<PreviewAppearancePanel appearance={appearance} onAppearance={onAppearance}
-        published={source==='published'} text={text}/>}
+        published={source==='published'} text={text} showNotice={!settings}/>}
       <PreviewCanvas size={size} zoom={zoom} text={text}>
         {mapped&&<FullSitePreview key={source} preview={mapped.preview} module="profile" locale={language} onLocaleChange={setLanguage}
           fullSite assets={previewAssets} appearance={source==='published'?defaultPreviewAppearance:appearance}
