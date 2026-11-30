@@ -28,7 +28,7 @@ function receipt(response,input,changed=true){
 const readHeaders=response=>Object.fromEntries(['cache-control','referrer-policy','content-type','content-disposition',
   'x-content-type-options','accept-ranges','x-robots-tag'].map(key=>[key,response.headers[key]??null]));
 
-export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,signal,responseAudit=[]}){
+export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,signal,responseAudit}){
   const files=[], intents=new Map();
   const bearerSecrets=new Set();
   guard(intents);
@@ -407,5 +407,9 @@ async function runRemainingAcceptance({http,probe,browser,save,prepare,create,co
   };
   save('security',await probe.security({http,unaffected:active,expect,verifyAccountSwitch,targeted:true}));
   assert.deepEqual(await probe.counters(),afterChanged);
-  save('tokenLeakAudit',await probe.leaks(bearerSecrets,responseAudit));
+  const auditResult=await probe.leaks(bearerSecrets,responseAudit);
+  save('tokenLeakAudit',auditResult);
+  const denial=auditResult.workerResponses.safariPdfDenials;
+  assert.ok(denial.responses>0,'Expected a Safari PDF request after revocation');
+  assert.equal(denial.completeEmptyNoStore,denial.responses,'Safari denial returns no PDF bytes and disables caching');
 }

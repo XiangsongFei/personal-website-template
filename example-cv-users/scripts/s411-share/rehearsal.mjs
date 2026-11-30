@@ -12,6 +12,7 @@ import {openS49Browser} from '../s49/browser.mjs';
 import {openS49UsersWorker} from '../s49/users-worker.mjs';
 import {createShareBudget} from './budget.mjs';
 import {openShareBrowserSuite} from './browser.mjs';
+import {createShareResponseAudit} from './response-audit.mjs';
 import {hash,runShareScenarios} from './scenarios.mjs';
 import {shareClients} from './wire.mjs';
 
@@ -21,6 +22,7 @@ export async function rehearseShare({output,save,targeted=false,safariDownloadDi
   const observations=[];
   const commands=[];
   const budget=createShareBudget({targeted});
+  const responseAudit=targeted?createShareResponseAudit():undefined;
   let fixture,assets,offset=0,loseKey;
   const clock=()=>Date.now()+offset;
   const signal=new AbortController().signal;
@@ -158,11 +160,16 @@ export async function rehearseShare({output,save,targeted=false,safariDownloadDi
       try{return await operation();}
       finally{delete fixture.controls.rollbackKey;}
     },
-    leaks(secrets){
+    leaks(secrets,audit){
       takeObservation();
       const saved=JSON.stringify([...fixture.records.values()].map(({digest,shareId})=>({digest,shareId})));
       for(const token of secrets)assert.ok(!saved.includes(token),'rehearsal token persistence');
-      return {tokensChecked:secrets.size,synthetic:true};
+      const workerResponses=audit?.scan(secrets);
+      if(workerResponses){
+        assert.ok(workerResponses.browsers.chrome&&workerResponses.browsers.safari,'Expected Chrome and Safari responses');
+        assert.deepEqual(workerResponses.matches,[]);
+      }
+      return {tokensChecked:secrets.size,synthetic:true,workerResponses};
     },
     async security({http,unaffected,expect,verifyAccountSwitch,targeted:matrix}){
       if(matrix)expect(await http.list('bob',undefined,{warm:true}),200,'owner valid before qualification expiry');
@@ -188,7 +195,7 @@ export async function rehearseShare({output,save,targeted=false,safariDownloadDi
     },
   };
   try{
-    const local=await openS49UsersWorker({root:temp,auth:{publishableKey:TEST_KEY},budget,share:{},
+    const local=await openS49UsersWorker({root:temp,auth:{publishableKey:TEST_KEY},budget,share:{},responseAudit,
       recordHttp:event=>observations.push(event),recordDispatched(){},makeRuntime(options){
         const creating=pdfShareFixture({origin:options.bindings.USERS_APP_ORIGIN,
           recipientOrigin:options.bindings.USERS_PDF_SHARE_ORIGIN,withNativeScenario:true,budget,routeAssets,routeHistory,clock,
@@ -219,7 +226,7 @@ export async function rehearseShare({output,save,targeted=false,safariDownloadDi
         scope:headers.alice['x-workspace-draft-scope'],bob:{email:'user-b@example.invalid',password:TEST_PASSWORD},permit(){},
       }});
     budget.open(Date.now()+20*60_000);
-    await runShareScenarios({http,probe,browser,save,guard(){},targeted,signal});
+    await runShareScenarios({http,probe,browser,save,guard(){},targeted,signal,responseAudit});
     assert.ok(observations.filter(event=>event.recipient).every(event=>!event.accountCookie));
     for(const key of ['totalProtectedHttp','originalKeyReads','independentSqlObservations']){
       const cap=budget.snapshot();

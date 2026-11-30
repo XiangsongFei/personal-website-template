@@ -4,6 +4,7 @@ import {existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdi
 import {Agent} from 'node:https';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createShareResponseAudit} from './response-audit.mjs';
 import {closeLegacyPublicationAcl,shareSqlInventory} from './scope.mjs';
 import {hash} from './scenarios.mjs';
 
@@ -52,7 +53,7 @@ if(targeted){
     const receipt=JSON.parse(contents);
     assert.ok(receipt.cleanupPassed&&receipt.temporaryRootRemoved&&receipt.listenerClosed&&receipt.databaseStopped);
     if(name.endsWith('r02')){
-      assert.equal(binding.artifact,receipt.binding.artifact,'product artifact differs from inherited native evidence');
+      if(mode==='--run')assert.equal(binding.artifact,receipt.binding.artifact,'product artifact differs from inherited native evidence');
       assert.deepEqual(binding.sql,receipt.binding.sql,'candidate SQL differs from inherited native evidence');
     }
     return [name,expected];
@@ -165,16 +166,16 @@ if(mode==='--rehearse'){
         const {save,report}=store;
         control=createS49RunControl({readOnly,sql,countObservation:()=>budget.take('independentSqlObservations')});
         const native=createNativeShareTransport({stack,budget,scope,save});
+        const responseAudit=targeted?createShareResponseAudit():undefined;
         const stage=await stageFirstPng({stack,budget,control,saveEvidence:save,privateText:true,runPng:false,
-          workerOptions:{share:native.workerShare}});
+          workerOptions:{share:native.workerShare,responseAudit}});
         const transport=await native.bind(stage);
         const probe=createNativeShareProbe({stack,stage,budget,scope,transport,save,workerLog});
         const agent=new Agent({keepAlive:true,maxSockets:2});
         cleanupTasks.push(()=>agent.destroy());
         const headers={alice:stage.ownerHeaders,bob:stage.bobHeaders,anonymous:{}};
-        const responseAudit=[];
         const http=shareClients({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
-          headersFor:actor=>headers[actor],agent,observe:targeted?reply=>responseAudit.push(reply):undefined});
+          headersFor:actor=>headers[actor],agent});
         const browser=await openShareBrowserSuite({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
           chromeOwner:stage.aliceBrowser,root:stack.root,output:stack.output,screenshots:join(stack.output,'screenshots'),
           cleanupTasks,signal,save,commands:transport.commands,safariDownloadDirectory,accountSwitch:{

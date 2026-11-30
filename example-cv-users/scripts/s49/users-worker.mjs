@@ -27,7 +27,7 @@ function routeLabel(path,method){
   return undefined;
 }
 
-export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,makeRuntime=runtime}){
+export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,responseAudit,makeRuntime=runtime}){
   const port=await freeLocalPort();
   const origin='https://localhost:'+port;
   const shareOrigin=share?'https://127.0.0.1:'+port:undefined;
@@ -82,7 +82,13 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       for(const [name,value] of response.headers)if(name!=='set-cookie')out.setHeader(name,value);
       const cookies=response.headers.getSetCookie();
       if(cookies.length)out.setHeader('set-cookie',cookies);
-      if(response.body)await pipeline(Readable.fromWeb(response.body),out);
+      let tap;
+      if(responseAudit){
+        const agent=headers.get('user-agent')??'';
+        const browser=agent.includes('Chrome/')?'chrome':agent.includes('Version/')&&agent.includes('Safari/')?'safari':'other';
+        tap=responseAudit.response({route:label,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:response.body!==null});
+      }
+      if(response.body)await pipeline(Readable.fromWeb(response.body),...(tap?[tap]:[]),out);
       else out.end();
     }catch(error){
       if(out.headersSent)out.destroy();

@@ -331,7 +331,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
         DROP FUNCTION site_private.s411_share_test_reject_receipt();`);
     }
   }
-  function leaks(secrets,responses=[]){
+  function leaks(secrets,responseAudit){
     const rows=observe(`SELECT json_build_array(
       (SELECT json_agg(row_to_json(s)) FROM site_private.pdf_shares s),
       (SELECT json_agg(row_to_json(r)) FROM site_private.pdf_share_receipts r),
@@ -344,18 +344,17 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
     ].filter(existsSync);
     const surfaces=new Map([['privateDatabase',Buffer.from(JSON.stringify(rows))],
       ...logs.map((path,index)=>['file-'+index+'-'+path.split('/').at(-1),readFileSync(path)])]);
-    for(const [i,response] of responses.entries()){
-      surfaces.set('response-'+i+'-'+response.status+'-body',response.bytes);
-      surfaces.set('response-'+i+'-'+response.status+'-headers',Buffer.from(JSON.stringify(response.headers)));
-    }
     const matches=[];
     for(const [location,bytes] of surfaces){
       const count=[...secrets].filter(token=>bytes.includes(token)).length;
       if(count)matches.push({location,matchedTokens:count});
     }
-    const result={tokensChecked:secrets.size,logs:logs.length,tables:3,responses:responses.length,matches,noRawBearer:!matches.length};
-    if(matches.length)save('tokenLeakAudit',result);
-    assert.equal(matches.length,0,'SHARE_BEARER_LEAK');
+    const workerResponses=responseAudit?.scan(secrets);
+    if(workerResponses)assert.ok(workerResponses.browsers.chrome&&workerResponses.browsers.safari,'Expected Chrome and Safari responses');
+    const noRawBearer=matches.length===0&&!workerResponses?.matches.length;
+    const result={tokensChecked:secrets.size,logs:logs.length,tables:3,workerResponses,matches,noRawBearer};
+    if(!noRawBearer)save('tokenLeakAudit',result);
+    assert.equal(noRawBearer,true,'SHARE_BEARER_LEAK');
     return result;
   }
   return {
