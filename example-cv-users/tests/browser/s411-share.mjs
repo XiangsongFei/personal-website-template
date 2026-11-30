@@ -370,6 +370,11 @@ try{
   assert.equal(created.file.nativeVersion,qualified.nativeVersion);
   await button('完成',dialog);
   assert.equal(await browser.exec('return document.body.textContent.includes(arguments[0])||!!document.querySelector(".pdf-share-copy");',token),false);
+  await browser.exec(`const original=Date.now;window.restoreTestClock=()=>{Date.now=original;};
+    Date.now=()=>original()+16*86400_000;window.dispatchEvent(new Event('focus'));`);
+  await browser.ready('return !document.querySelector(".pdf-share-state[data-state=active]");');
+  await browser.exec("window.restoreTestClock();delete window.restoreTestClock;window.dispatchEvent(new Event('focus'));");
+  await browser.ready('return !!document.querySelector(".pdf-share-state[data-state=active]");');
   await button('查看链接','.pdf-share-list li:first-child');
   await shows('分享链接',dialog);
   assert.equal(await browser.exec('return document.querySelector(".pdf-share-copy").value;'),link);

@@ -60,7 +60,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
   const previewLife=useRef<AbortController|null>(null);
   const previewTrigger=useRef<HTMLButtonElement>(null);
   const createButton=useRef<HTMLButtonElement>(null);
-  const serverClock=useRef<{at:number;observed:number}>(undefined);
+  const serverClock=useRef<{at:number;monotonic:number;wall:number}>(undefined);
   const resultTrigger=useRef<HTMLButtonElement>(null);
   const heading=useRef<HTMLHeadingElement>(null);
   const live=useRef<AbortController|null>(null),shortcuts=useRef<Map<string,string>>(new Map());
@@ -69,11 +69,14 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
 
   const currentClock=useCallback(()=>{
     const anchor=serverClock.current;
-    return anchor?anchor.at+performance.now()-anchor.observed:Date.now();
+    if(!anchor)return Date.now();
+    // The wall clock counts device suspension on platforms whose monotonic
+    // clock pauses in sleep. The monotonic delta covers a backward clock step.
+    return anchor.at+Math.max(performance.now()-anchor.monotonic,Date.now()-anchor.wall);
   },[]);
   const observeClock=useCallback((response:Response)=>{
     const time=Date.parse(response.headers.get('Date')??'');
-    if(Number.isFinite(time))serverClock.current={at:time,observed:performance.now()};
+    if(Number.isFinite(time))serverClock.current={at:time,monotonic:performance.now(),wall:Date.now()};
   },[]);
   const refresh=useCallback(async(signal:AbortSignal,keepOnFailure=false)=>{
     try{
@@ -106,6 +109,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
     const transientLinks=shortcuts.current;
     const tick=()=>setNow(currentClock());
     const interval=window.setInterval(tick,15_000);
+    window.addEventListener('focus',tick);
     function clear(){
       controller.abort();previewLife.current?.abort();retain(scope);shortcuts.current.clear();submitted.current=undefined;setLinks(new Map());
       setPending(undefined);setCanRetry(false);setAssets([]);setRecords([]);setSelected(undefined);setRevoke(undefined);setSimulation(undefined);setResult(undefined);setShownLink(undefined);setCopied(undefined);setCatalogStatus('unavailable');
@@ -129,7 +133,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
       }
     });
     return ()=>{
-      window.clearInterval(interval);window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',resume);stop?.();controller.abort();transientLinks.clear();
+      window.clearInterval(interval);window.removeEventListener('focus',tick);window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',resume);stop?.();controller.abort();transientLinks.clear();
     };
   },[example,scope,refresh,currentClock]);
 
@@ -168,7 +172,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
       if(fresh==='failed')setRecords(rows=>[record,...rows.filter(item=>item.shareId!==record.shareId)]);
       if(link&&!record.revokedAt){
         if(!serverClock.current&&command?.action==='create')
-          serverClock.current={at:Date.parse(record.createdAt),observed:performance.now()};
+          serverClock.current={at:Date.parse(record.createdAt),monotonic:performance.now(),wall:Date.now()};
         setLinks(previous=>new Map(previous).set(record.shareId,link));
         if(result.action==='create')setResult(record);
       }
