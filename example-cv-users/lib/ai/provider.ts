@@ -6,7 +6,7 @@ export type AiProvider=(input:AiInput)=>Promise<AiResult>;
 export const mockProvider:AiProvider=async input=>{
   const data=parseSuggestion(mockSuggestion(input),input);
   if(!data)return {state:'output-invalid'};
-  return {state:'ready',data,promptVersion:promptFor(input.mode).version,model:'mock-s412-v1',usage:{input:0,output:0},synthetic:true};
+  return {state:'ready',data,promptVersion:promptFor(input.mode,input.mode==='translate'?input.format:undefined).version,model:'mock-s412-v1',usage:{input:0,output:0},synthetic:true};
 };
 type WireResponse={status?:string; model?:string;output?:{type:string;content?:{type:string;text?:string}[]}[];
   usage?:{input_tokens:number;output_tokens:number}};
@@ -21,7 +21,7 @@ export function responsesProvider(options:{model:Model;apiKey:string;transport:t
   const {model,apiKey,transport}=options;
   if(!allowedModels.includes(model)||!apiKey)throw Error('AI_PROVIDER_CONFIGURATION');
   return async input=>{
-    const {instructions,version}=promptFor(input.mode);
+    const {instructions,version}=promptFor(input.mode,input.mode==='translate'?input.format:undefined);
     const body=JSON.stringify({model,instructions,input:JSON.stringify(input),store:false,service_tier:'default',reasoning:{effort:'low'},max_output_tokens:maxOutputTokens,
       text:{format:{type:'json_schema',name:'resume_suggestion',strict:true,schema:suggestionSchema}}});
     // UTF-8 bytes upper-bound text tokens for these models. Leave space for

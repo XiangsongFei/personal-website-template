@@ -25,7 +25,13 @@ function matchesSample(input:AiInput, sample:AiInput){
   if(input.mode==='generate'&&sample.mode==='generate')return factKeys.every(key=>input.facts[key]===sample.facts[key]);
   return input.mode!=='generate'&&sample.mode!=='generate'&&input.text===sample.text;
 }
+const projectTitle={zh:'社区地图',en:'Community Map'};
+export function inlineExample(section:AiSection,source:AiLanguage,format?:'title'){
+  return format==='title'?projectTitle[source]:examples[section][source].source;
+}
 export function mockSuggestion(input:AiInput):AiSuggestion{
+  if(input.mode==='translate'&&input.format==='title'&&input.section==='projects'&&input.text===projectTitle[input.source])
+    return {suggestion:projectTitle[input.target],change_notes:[],facts_to_confirm:[]};
   const sample=exampleInput(input.mode,input.section,input.source);
   const zh=input.target==='zh';
   if(!matchesSample(input,sample))return {suggestion:'',change_notes:[],

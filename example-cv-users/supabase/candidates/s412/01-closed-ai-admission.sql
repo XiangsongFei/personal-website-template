@@ -151,7 +151,9 @@ BEGIN
   IF target<>'null'::jsonb THEN
     section_name:=target->>'section';
     wanted_record:=(target->>'recordId')::uuid;
-    IF (target->>'siteId')::uuid IS DISTINCT FROM g.site_id OR target->>'field' IS DISTINCT FROM 'description'
+    IF (target->>'siteId')::uuid IS DISTINCT FROM g.site_id
+      OR ((target->>'field' IS DISTINCT FROM 'description') AND
+          (section_name IS DISTINCT FROM 'projects' OR target->>'field' IS DISTINCT FROM 'title' OR args->>'mode' IS DISTINCT FROM 'translate'))
       OR section_name IS NULL OR section_name NOT IN ('introduction','experience','projects')
     THEN RAISE insufficient_privilege; END IF;
     IF section_name='introduction' THEN

@@ -2,17 +2,18 @@ import {uuid} from '../business/protocol.mjs';
 
 export const aiPath='/api/ai/suggest';
 export const aiSections=['introduction','experience','projects'] as const;
+export const translationPromptVersion=(format?:'title')=>format==='title'?'translate-title-v1':'translate-v1';
 export const aiModes=['refine','generate','translate'] as const;
 export type AiSection=typeof aiSections[number];
 export type AiMode=typeof aiModes[number];
 export type AiLanguage='zh'|'en';
-export type AiTarget={siteId:string;section:AiSection;field:'description';recordId:string|null;revision:number};
+export type AiTarget={siteId:string;section:AiSection;field:'description'|'title';recordId:string|null;revision:number};
 export const factKeys=['organization','role','activities','tools','outcomes'] as const;
 export type Facts=Record<typeof factKeys[number],string>;
-type SelectedText={mode:'refine'|'translate';text:string};
+type SelectedText={mode:'refine'|'translate';text:string; format?:'title'};
 type SelectedFacts={mode:'generate';facts:Facts};
 export type AiInput=(SelectedText|SelectedFacts)&{section:AiSection;source:AiLanguage;target:AiLanguage};
-export type AiCommand=AiInput&{requestId:string;binding:AiTarget|null};
+export type AiCommand=AiInput&{requestId:string;binding:AiTarget|null;targetDigest?:string};
 export const maxInputBytes=4200;
 export const maxInputTokens=30_000;
 export const maxOutputTokens=1500;
@@ -44,18 +45,21 @@ const safeData=(value:unknown,max:number):value is string=>plain(value,max)&&!cr
 export function parseAiTarget(value:unknown):AiTarget|null|undefined{
   if(value===null)return null;
   const row=record(value,['siteId','section','field','recordId','revision']);
-  if(!row||!uuid(row.siteId)||!oneOf(row.section,aiSections)||row.field!=='description'||
+  if(!row||!uuid(row.siteId)||!oneOf(row.section,aiSections)||(row.field!=='description'&&!(row.section==='projects'&&row.field==='title'))||
     !(row.section==='introduction'?row.recordId===null||uuid(row.recordId):uuid(row.recordId))||
     typeof row.revision!=='number'||!Number.isSafeInteger(row.revision)||row.revision<0||row.revision>2147483647)return;
   return {siteId:row.siteId as string,section:row.section,field:row.field,recordId:row.recordId as string|null,revision:row.revision};
 }
 export function parseAiCommand(value:unknown):AiCommand|undefined{
   const kind=value&&typeof value==='object'&&'mode' in value?value.mode:null;
-  const row=record(value,['requestId','binding','section','mode','source','target',kind==='generate'?'facts':'text']);
+  const inline=value!==null&&typeof value==='object'&&Object.hasOwn(value,'targetDigest');
+  const row=record(value,['requestId','binding','section','mode','source','target',kind==='generate'?'facts':'text',...(inline?['targetDigest']:[])]);
   if(!row||!uuid(row.requestId)||!oneOf(row.section,aiSections)||!oneOf(row.mode,aiModes)||!language(row.source)||!language(row.target)||
     (row.mode==='translate'?row.source===row.target:row.source!==row.target))return;
   const binding=parseAiTarget(row.binding);
   if(binding===undefined||binding&&binding.section!==row.section)return;
+  if(inline&&(row.mode!=='translate'||!binding||typeof row.targetDigest!=='string'||!/^[a-f0-9]{64}$/.test(row.targetDigest)))return;
+  if(binding?.field==='title'&&!inline)return;
   const info={requestId:row.requestId as string,binding,section:row.section,source:row.source,target:row.target};
   if(row.mode==='generate'){
     const facts=record(row.facts,factKeys);
@@ -64,13 +68,15 @@ export function parseAiCommand(value:unknown):AiCommand|undefined{
     if(bytes(JSON.stringify(selected))>maxInputBytes)return;
     return {...info,mode:row.mode,facts:selected};
   }
-  if(!safeData(row.text,maxSuggestionLength)||!row.text.trim()||bytes(row.text)>maxInputBytes)return;
-  return {...info,mode:row.mode,text:row.text};
+  const title=binding?.field==='title';
+  if(!safeData(row.text,title?500:maxSuggestionLength)||!row.text.trim()||bytes(row.text)>maxInputBytes||
+    title&&/[\r\n]/.test(row.text))return;
+  return {...info,mode:row.mode,text:row.text,...(inline?{targetDigest:row.targetDigest as string}:{})};
 }
 export function selectedAiInput(command:AiCommand):AiInput{
   const {section,source,target}=command;
   return command.mode==='generate'?{section,source,target,mode:command.mode,facts:command.facts}:
-    {section,source,target,mode:command.mode,text:command.text};
+    {section,source,target,mode:command.mode,text:command.text,...(command.binding?.field==='title'?{format:'title'}:{})};
 }
 
 export const suggestionSchema={
@@ -83,11 +89,12 @@ export function parseSuggestion(value:unknown,input:AiInput):AiSuggestion|undefi
   const text=(part:unknown,max:number):part is string=>safeData(part,max)&&!/<|javascript:|data:text\/html/i.test(part);
   const notes=(part:unknown):part is string[]=>Array.isArray(part)&&part.length<=8&&part.every(line=>text(line,360)&&line.trim());
   if(!row||!text(row.suggestion,maxSuggestionLength)||bytes(row.suggestion)>maxInputBytes||
-    !notes(row.change_notes)||!notes(row.facts_to_confirm)||!row.suggestion.trim()&&!row.facts_to_confirm.length)return;
+    !notes(row.change_notes)||!notes(row.facts_to_confirm)||!row.suggestion.trim()&&(row.suggestion!==''||!row.facts_to_confirm.length)||
+    input.mode!=='generate'&&input.format==='title'&&(row.suggestion.length>500||/[\r\n]/.test(row.suggestion)))return;
   const original=input.mode==='generate'?factKeys.map(key=>input.facts[key]).join('\n'):input.text;
   const allowed=numberFacts(original);
   const proposed=numberFacts(row.suggestion);
   if([...proposed].some(number=>!allowed.has(number))||
-    input.mode==='translate'&&[...allowed].some(number=>!proposed.has(number)))return;
+    input.mode==='translate'&&row.suggestion!==''&&[...allowed].some(number=>!proposed.has(number)))return;
   return {suggestion:row.suggestion,change_notes:row.change_notes,facts_to_confirm:row.facts_to_confirm};
 }

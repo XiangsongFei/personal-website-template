@@ -446,3 +446,21 @@
   .resume-editor .link-display-toggle,
   .resume-editor :is(.record-add, .record-title, input, select, .field-review .dashboard-action) { min-height: 44px; }
 }
+
+.inline-translation-toolbar,.inline-translation-actions {
+  display:flex; flex-wrap:wrap; align-items:center; gap:0.35rem 0.6rem;
+  color:#485950; font-size:0.8rem;
+}
+.inline-translation-toolbar { padding:0.45rem 0; }
+.inline-translation-toolbar [aria-checked=true] { border-color:#6f9b7f; background:#eef7f0; }
+.inline-translation-actions { grid-column:1 / -1; align-self:start; }
+.inline-translation-actions > span { padding:0.1rem 0.35rem; border:1px solid #dbe5dd; border-radius:3px; }
+.resume-editor [data-translation-ghost]::placeholder { color:#65756c; opacity:1; }
+.inline-translation-excerpt {
+  grid-column:1 / -1; margin:0.25rem 0 0; color:#65756c; font-size:0.83rem;
+  overflow-wrap:anywhere; max-height:3.2em; overflow:auto;
+}
+.s412-ai-dialog .s412-ai-comparison p { max-height:12rem; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
+.inline-translation-examples { flex-basis:100%; }
+.inline-translation-examples summary { width:max-content; max-width:100%; cursor:pointer; }
+.inline-translation-examples p { margin:0.25rem 0; overflow-wrap:anywhere; }

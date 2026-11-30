@@ -94,3 +94,21 @@ test('expired sessions and unverified accounts cannot reach the admission transp
   assert.equal(cookieFrom(unverified).includes('__Host-ecv-users-session='),false);
   assert.equal(app.events.length,0);
 });
+
+test('inline project title uses the existing Worker admission and deducts one original-key reservation',async t=>{
+  const app=await aiFixture();t.after(()=>app.mf.dispose());
+  const actor=await login(app,'a');
+  const site=app.sites.get(app.auth.ids.A);
+  const binding={field:'title',siteId:site.id,section:'projects',recordId:site.record,revision:1};
+  const request={...fixture(binding),text:'社区地图',targetDigest:'a'.repeat(64)};
+  const first=await post(app,actor,request);
+  assert.equal(first.status,200);
+  const result=await first.json();
+  assert.equal(result.promptVersion,'translate-title-v1');
+  assert.equal(result.data.suggestion,'Community Map');
+  assert.equal((await post(app,actor,{...request,targetDigest:'b'.repeat(64)})).status,409);
+  const second=await post(app,actor,request);
+  assert.equal(second.status,409);
+  assert.equal(app.events.filter(row=>row.action==='finish').length,1);
+  assert.doesNotMatch(JSON.stringify([...app.receipts.values()]),/社区地图|Community Map/);
+});

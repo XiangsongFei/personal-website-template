@@ -2,9 +2,9 @@
 
 import {useEffect,useRef,useState} from 'react';
 import {watchAccountSession} from '../../lib/account/session-change';
-import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
-import {aiFailures,aiModes,aiPath,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,parseSuggestion,
-  selectedAiInput,type AiFailure,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type AiTarget} from '../../lib/ai/contract';
+import {reconcileAi,submitAi} from '../../lib/ai/browser-client';
+import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,
+  type AiFailure,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type AiTarget} from '../../lib/ai/contract';
 import {emptyFacts,exampleInput,mockSuggestion} from '../../lib/ai/mock';
 import {readAiRequest,rememberAiRequest,type PendingAiRequest} from '../../lib/ai/pending';
 import type {AiDraftSnapshot} from '../../lib/ai/draft';
@@ -83,14 +83,6 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   },[scope,ai]);
 
   function clearResult(){setSuggestion(undefined);setConfirmed(false);setProblem(undefined);setCopied(false);setAdopted(false);setConflict(false);}
-  function clearPending(item:PendingAiRequest){
-    if(scope&&readAiRequest(scope)?.requestId===item.requestId)rememberAiRequest(scope);
-    setPending(undefined);
-  }
-  function request(signal:AbortSignal,body:unknown,path=aiPath){
-    return fetch(path,{method:'POST',signal,credentials:'same-origin',redirect:'error',cache:'no-store',
-      headers:{'Content-Type':'application/json',[workspaceScopeHeader]:scope??''},body:JSON.stringify(body)});
-  }
   async function submit(){
     const signal=live.current?.signal;
     if(!signal||signal.aborted||locked||requestInProgress.current||!scope||ai==='closed'||!isExample&&!confirmed)return;
@@ -102,56 +94,22 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     const command=parseAiCommand({requestId:crypto.randomUUID(),binding,...input});
     if(!command){setProblem('invalid');return;}
     requestInProgress.current=true;setChecking(true);
-    let item:PendingAiRequest|undefined;
     try{
-      const {aiFingerprint}=await import('../../lib/ai/fingerprint');
-      item={requestId:command.requestId,fingerprint:await aiFingerprint(command)};
-      signal.throwIfAborted();
-      rememberAiRequest(scope,item);setPending(item);
-      const reply=await request(signal,command);
-      const body=await reply.json() as {state?:unknown;requestId?:unknown;synthetic?:unknown;data?:unknown}|null;
-      signal.throwIfAborted();
-      if(reply.headers.get(workspaceScopeHeader)!==scope){
-        if([400,401,403,404,409].includes(reply.status)){clearPending(item);setProblem('denied');}
-        else setProblem('unknown');
-        return;
-      }
-      if(!reply.ok){
-        const failure=aiFailures.find(value=>value===body?.state)??'unknown';
-        if(!['unknown','timeout','unavailable','pending'].includes(failure))clearPending(item);
-        setProblem(failure);
-        return;
-      }
-      const data=body?.state==='ready'&&body.requestId===item.requestId&&body.synthetic===true?parseSuggestion(body.data,selectedAiInput(command)):undefined;
-      if(!data){setProblem('output-invalid');return;}
-      // A login/logout in another tab can race the result. Recheck the active
-      // session scope immediately before exposing the suggestion.
-      const check=await fetch('/dashboard/ai',{method:'HEAD',signal,cache:'no-store',redirect:'manual'});
-      signal.throwIfAborted();
-      if(!check.ok||check.headers.get(workspaceScopeHeader)!==scope){
-        setProblem('workspace-changed');return;
-      }
-      clearPending(item);
-      setSuggestion(data);
-    }catch{if(!signal.aborted)setProblem(item?'unknown':'unavailable');}
-    finally{requestInProgress.current=false;if(!signal.aborted)setChecking(false);}
+      const result=await submitAi(scope,signal,command);
+      if(signal.aborted)return;
+      setPending(readAiRequest(scope));
+      if(result.state==='ready')setSuggestion(result.data);
+      else setProblem(result.state);
+    }finally{requestInProgress.current=false;if(!signal.aborted)setChecking(false);}
   }
   async function reconcile(){
     const signal=live.current?.signal;
-    if(!signal||signal.aborted||!pending||checking||requestInProgress.current)return;
+    if(!signal||signal.aborted||!scope||!pending||checking||requestInProgress.current)return;
     requestInProgress.current=true;setChecking(true);
     try{
-      const reply=await request(signal,pending,aiPath+'/receipt');
-      const body=await reply.json() as {state?:unknown;requestId?:unknown;synthetic?:unknown;data?:unknown}|null;
-      signal.throwIfAborted();
-      if(reply.headers.get(workspaceScopeHeader)!==scope||!reply.ok||body?.requestId!==pending.requestId){
-        setProblem(reply.status===401||reply.status===403?'denied':'unknown');return;
-      }
-      if(body.state==='complete'||body.state==='failed'){
-        clearPending(pending);setProblem('result-unavailable');
-      }else setProblem(body.state==='pending'?'pending':'unknown');
-    }catch{if(!signal.aborted)setProblem('unknown');}
-    finally{requestInProgress.current=false;if(!signal.aborted)setChecking(false);}
+      const state=await reconcileAi(scope,signal,pending);
+      if(!signal.aborted){setPending(readAiRequest(scope));setProblem(state);}
+    }finally{requestInProgress.current=false;if(!signal.aborted)setChecking(false);}
   }
   function apply(value:string){
     if(live.current?.signal.aborted)return;

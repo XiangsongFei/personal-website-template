@@ -203,3 +203,65 @@ test('editor binds only a persisted work experience or project ID from the curre
   assert.equal(aiDraftTarget({section:'projects',item:'local-'+randomUUID()},baseline),null);
   assert.equal(aiDraftTarget({section:'projects',item:'local-'+savedId},undefined),null);
 });
+
+test('inline translation binds the latest target digest and accepts only the explicit project title field',async()=>{
+  const field={siteId:randomUUID(),recordId:randomUUID(),section:'projects',field:'title',revision:3};
+  const input={mode:'translate',section:'projects',source:'zh',target:'en',text:'社区地图',requestId:randomUUID(),binding:field,
+    targetDigest:sha('old English title')};
+  const parsed=parseAiCommand(input);
+  assert.deepEqual(parsed,input);
+  assert.deepEqual(selectedAiInput(parsed),{mode:'translate',section:'projects',source:'zh',target:'en',format:'title',text:'社区地图'});
+  assert.notEqual(await aiFingerprint(parsed),await aiFingerprint({...parsed,targetDigest:sha('new English title')}));
+  assert.equal((await mockProvider(selectedAiInput(parsed))).data.suggestion,'Community Map');
+  const denials=[{...input,targetDigest:null},{...input,text:'Title\nText'},{...input,mode:'refine',target:'zh'},
+    {...input,section:'experience',binding:{...field,section:'experience'}},
+    {...input,binding:null},{...input,format:'title'},{...input,title:'not a selected field'}];
+  for(const item of denials)assert.equal(parseAiCommand(item),undefined);
+  assert.equal(parseSuggestion(payload('Title\nText'),selectedAiInput(parsed)),undefined);
+  assert.equal(parseSuggestion(payload('A'.repeat(501)),selectedAiInput(parsed)),undefined);
+  const {targetDigest,...manual}=input;
+  assert.ok(targetDigest);
+  assert.equal(parseAiCommand(manual),undefined);
+});
+
+test('adopting a saved project title changes only that field in one translation in the local draft',()=>{
+  const id=randomUUID(),siteId=randomUUID(),location={section:'projects',field:'title',item:'local-'+id};
+  const original={clientId:location.item,translations:{zh:{title:'社区地图'},en:{title:'Existing title',description:'Keep this'}},methods:{zh:[],en:[]}};
+  const before={zh:'社区地图',en:'Existing title'};
+  const draft={projects:[original]};
+  assert.equal(aiDraftTarget(location,{siteId,revision:4,content:{entries:[{id}]}}).field,'title');
+  const after=adoptAiDraft(draft,location,before,'en','Community Map');
+  assert.deepEqual(after.projects[0].translations.en,{title:'Community Map',description:'Keep this'});
+  assert.equal(original.translations.en.title,'Existing title');
+  assert.equal(adoptAiDraft(after,location,before,'en','Stale result'),undefined);
+  assert.equal(adoptAiDraft({projects:[]},location,before,'en','Deleted'),undefined);
+});
+
+test('the newest debounced edit waits for one active translation without dispatching an obsolete edit',async()=>{
+  const {createInlineRequests}=await import('../lib/ai/inline-requests.ts');
+  const requests=createInlineRequests(),firstFinished=Promise.withResolvers();
+  const dispatches=[];
+  const first=requests.run(undefined,()=>true,async()=>{dispatches.push('first');return firstFinished.promise;});
+  const obsolete=requests.run(undefined,()=>true,async()=>{dispatches.push('obsolete');return {text:'old'};});
+  const current=requests.run(undefined,()=>true,async()=>{dispatches.push('current');return {text:'new'};});
+  assert.deepEqual(dispatches,['first']);
+  firstFinished.resolve({text:'previous'});
+  assert.deepEqual(await first,{text:'previous'});
+  assert.deepEqual(await obsolete,{text:''});
+  assert.deepEqual(await current,{text:'new'});
+  assert.deepEqual(dispatches,['first','current']);
+});
+
+test('an active request with a quota failure or switch-off does not dispatch the queued edit',async()=>{
+  const {createInlineRequests}=await import('../lib/ai/inline-requests.ts');
+  for(const stopping of ['quota','switch-off']){
+    const requests=createInlineRequests(),result=Promise.withResolvers();
+    let activeSignal;
+    const first=requests.run(undefined,()=>true,async signal=>{activeSignal=signal;return result.promise;});
+    const candidate=requests.run(undefined,()=>true,async()=>assert.fail('queued dispatch after stop'));
+    if(stopping==='switch-off'){requests.clear();assert.ok(activeSignal.aborted);}
+    result.resolve({state:'quota'});
+    await first;
+    assert.deepEqual(await candidate,stopping==='quota'?{state:'quota'}:{text:''});
+  }
+});

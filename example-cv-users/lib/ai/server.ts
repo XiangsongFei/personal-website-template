@@ -58,10 +58,10 @@ export async function aiAPI(request:Request,env:UsersEnv){
       async finish(input){return (await wire('finish',input)).state==='settled';},
       async receipt(input){
         const outcome=await wire('receipt',input);
-        if(isFailure(outcome.state))return {state:outcome.state};
         const state=receiptStates.find(state=>state===outcome.state);
-        if(!state||outcome.requestId!==input.requestId)throw Error('AI_ADMISSION_INVALID');
-        return {state,requestId:input.requestId} satisfies AiReceipt;
+        if(state&&outcome.requestId===input.requestId)return {state,requestId:input.requestId} satisfies AiReceipt;
+        if(isFailure(outcome.state))return {state:outcome.state};
+        throw Error('AI_ADMISSION_INVALID');
       },
     };
     const value=await readDraftCommand(request,10_000);

@@ -19,6 +19,7 @@ import {SiteTextEditor, SiteTextField} from './site-text-editor';
 import {RecordField} from './repeatable-editor';
 import {FieldMatrix, PairedField} from './paired-field';
 import {AiEditorContext} from './ai-editor';
+import {InlineTranslation} from './inline-translation';
 import type {EditFeedback} from '../../lib/editor/bilingual-review';
 import {DashboardShell, UnsavedDot} from './dashboard';
 import {FullSitePreview} from './full-site-preview';
@@ -252,6 +253,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             selected={choice} select={value => {setFocused(undefined);setMode(value === 'preview' ? 'preview' : 'edit');}}
             label={text('工作区视图', 'Workspace view')}/></div>
       </header>
+      <InlineTranslation module={module}>
       <div className="editor-columns" data-mode={mode}>
         <AiEditorContext.Provider value={{draft,baseline:aiBaseline,editSequence:aiSnapshot,adopt:applyAi}}>
         <FieldFeedbackContext.Provider value={fields}>
@@ -331,6 +333,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             locale={previewLocale} module={module === 'links' ? 'profile' : activeSection} onLocaleChange={setPreviewLocale}/>
         </section>
       </div>
+      </InlineTranslation>
     </div>
     {scope&&publicationOpen&&<PublicationWorkspace controller={publicationCandidate?publication:undefined}
       example={allowExample?example:undefined} onExample={value=>setScopedExample({scope,value})}
