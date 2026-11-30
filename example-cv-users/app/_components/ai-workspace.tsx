@@ -5,11 +5,13 @@ import {watchAccountSession} from '../../lib/account/session-change';
 import {reconcileAi,submitAi} from '../../lib/ai/browser-client';
 import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,
   type AiFailure,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type AiTarget} from '../../lib/ai/contract';
-import {emptyFacts,exampleInput,mockSuggestion} from '../../lib/ai/mock';
+import {emptyFacts,exampleInput,inlineExample,mockSuggestion} from '../../lib/ai/mock';
 import {readAiRequest,rememberAiRequest,type PendingAiRequest} from '../../lib/ai/pending';
 import type {AiDraftSnapshot} from '../../lib/ai/draft';
 import {useAiMode,useWorkspaceScope} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
+import {TranslationSettings} from './translation-settings';
+import {translationField,type TranslationSection} from '../../lib/ai/translation-fields';
 import './ai-workspace.css';
 
 const modeLabel={refine:['内容优化','Refine'],generate:['内容生成','Generate'],translate:['双向翻译','Translate']} as const;
@@ -35,13 +37,14 @@ export function AiWorkspace(){
   const {locale}=useUiLocale();
   return <section className="s412-ai" aria-labelledby="ai-title">
     <h1 id="ai-title">{locale==='zh'?'AI 助手':'AI assistant'}</h1>
+    <TranslationSettings/>
     <AiTask initialMode="refine" initialSection="introduction" initialSource={locale} binding={null}/>
   </section>;
 }
 
 export function AiTask({initialMode,initialSection,initialSource,binding,editor}:{
-  initialMode:AiMode;initialSection:AiSection;initialSource:AiLanguage;binding:AiTarget|null;
-  editor?:{before:AiDraftSnapshot;apply:(target:AiLanguage,suggestion:string)=>boolean};
+  initialMode:AiMode;initialSection:TranslationSection;initialSource:AiLanguage;binding:AiTarget|null;
+  editor?:{before:AiDraftSnapshot;field:string;apply:(target:AiLanguage,suggestion:string)=>boolean};
 }){
   const {locale}=useUiLocale(),zh=locale==='zh',t=(cn:string,en:string)=>zh?cn:en;
   const label=(pair:readonly [string,string])=>pair[zh?0:1];
@@ -57,7 +60,10 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   const [scenario,setScenario]=useState<'ready'|'quota'|'unavailable'>('ready');
   const live=useRef<AbortController|null>(null);
   const target=mode==='translate'?(source==='zh'?'en':'zh'):source;
-  const example=exampleInput(mode,section,source);
+  const rule=editor&&translationField(section,editor.field);
+  const example=mode==='translate'&&editor?
+    {mode,section,source,target,text:inlineExample(section,source,rule?.format),...(rule?.format?{format:rule.format,limit:rule.maxLength}:{})}:
+    exampleInput(mode,section as AiSection,source);
   const sourceText=isExample&&example.mode!=='generate'?example.text:editor?.before[source]??text;
   const presentedFacts=isExample&&example.mode==='generate'?example.facts:facts;
   const input=mode==='generate'?{mode,section,source,target,facts:presentedFacts}:{mode,section,source,target,text:sourceText};
@@ -91,10 +97,14 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
       if(scenario!=='ready'){setProblem(scenario);return;}
       setSuggestion(mockSuggestion(example));return;
     }
-    const command=parseAiCommand({requestId:crypto.randomUUID(),binding,...input});
-    if(!command){setProblem('invalid');return;}
     requestInProgress.current=true;setChecking(true);
     try{
+      const targetDigest=mode==='translate'&&editor?Array.from(new Uint8Array(
+        await crypto.subtle.digest('SHA-256',new TextEncoder().encode(editor.before[target]))),
+      byte=>byte.toString(16).padStart(2,'0')).join(''):undefined;
+      if(signal.aborted)return;
+      const command=parseAiCommand({requestId:crypto.randomUUID(),binding,...input,...(targetDigest?{targetDigest}:{})});
+      if(!command){setProblem('invalid');return;}
       const result=await submitAi(scope,signal,command);
       if(signal.aborted)return;
       setPending(readAiRequest(scope));

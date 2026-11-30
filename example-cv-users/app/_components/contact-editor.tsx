@@ -21,7 +21,7 @@ export function ContactEditor({draft, contentLocale, onChange}: {
     return <>
       <FieldMatrix><PairedField identity={{item, field: 'title'}} label={titleLabel} value={language => row.translations[language]?.title ?? ''}
         onChange={(language, title) => update({...row, translations: editTranslation(row.translations, language, {title})})}/></FieldMatrix>
-      <PairedField identity={{item, field: 'detail'}} label={text('详情', 'Details')} value={language => row.translations[language]?.detail ?? ''} multiline ai
+      <PairedField identity={{item, field: 'detail'}} label={text('详情', 'Details')} value={language => row.translations[language]?.detail ?? ''} multiline
         onChange={(language, detail) => update({...row, translations: editTranslation(row.translations, language, {detail})})}/>
     </>;
   }
@@ -32,7 +32,7 @@ export function ContactEditor({draft, contentLocale, onChange}: {
       <div className="contact-field-stack">
         <FieldMatrix><PairedField identity={{field: 'contactLabel'}} label={text('联系栏目标题', 'Contact section title')} value={language => draft.translations[language]?.contactLabel ?? ''}
           onChange={(language, contactLabel) => onChange({...draft, translations: editTranslation(draft.translations, language, {contactLabel})})}/></FieldMatrix>
-        <PairedField identity={{field: 'availability'}} label={text('可联系状态', 'Availability')} value={language => draft.translations[language]?.availability ?? ''} multiline ai
+        <PairedField identity={{field: 'availability'}} label={text('可联系状态', 'Availability')} value={language => draft.translations[language]?.availability ?? ''} multiline
           onChange={(language, availability) => onChange({...draft, translations: editTranslation(draft.translations, language, {availability})})}/>
       </div>
     </section>

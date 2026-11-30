@@ -70,7 +70,8 @@ GRANT EXECUTE ON FUNCTION site_private.lock_business_qualification(),site_privat
 GRANT SELECT(site_id,section,revision,content) ON site_private.resume_text_revisions TO ecv_s412_executor;
 GRANT SELECT(site_id,section_key,section_revision,payload) ON site_data.draft_revisions TO ecv_s412_executor;
 CREATE POLICY s412_current_text ON site_private.resume_text_revisions FOR SELECT TO ecv_s412_executor
-  USING (section IN ('experience','projects') AND site_private.business_site_complete(site_id));
+  USING (section IN ('profile','education','experience','projects','skills','awards','contact','links','site-text')
+    AND site_private.business_site_complete(site_id));
 CREATE POLICY s412_current_introduction ON site_data.draft_revisions FOR SELECT TO ecv_s412_executor
   USING (section_key='introduction' AND site_private.business_site_complete(site_id));
 GRANT INSERT ON site_private.s412_ai_receipts TO ecv_s412_executor;
@@ -96,6 +97,8 @@ DECLARE
   digest_arg text;
   target jsonb;
   section_name text;
+  field_name text;
+  record_group text;
   wanted_record uuid;
   current_revision bigint;
   draft_body jsonb;
@@ -150,11 +153,24 @@ BEGIN
   IF target IS NULL THEN RAISE invalid_parameter_value; END IF;
   IF target<>'null'::jsonb THEN
     section_name:=target->>'section';
+    field_name:=target->>'field';
     wanted_record:=(target->>'recordId')::uuid;
     IF (target->>'siteId')::uuid IS DISTINCT FROM g.site_id
-      OR ((target->>'field' IS DISTINCT FROM 'description') AND
-          (section_name IS DISTINCT FROM 'projects' OR target->>'field' IS DISTINCT FROM 'title' OR args->>'mode' IS DISTINCT FROM 'translate'))
-      OR section_name IS NULL OR section_name NOT IN ('introduction','experience','projects')
+      OR NOT coalesce(CASE section_name
+        WHEN 'profile' THEN field_name IN ('name','navAboutLabel','graduationLabel','emailActionLabel','avatarLabel','contactFocusHeading','contactStatusHeading')
+        WHEN 'introduction' THEN field_name='description'
+        WHEN 'education' THEN field_name IN ('title','program','courseTitle','courseDescription','customCategoryLabel')
+        WHEN 'experience' THEN field_name IN ('organization','title','location','description')
+        WHEN 'projects' THEN field_name IN ('title','subtitle','description')
+        WHEN 'skills' THEN field_name IN ('title','items')
+        WHEN 'awards' THEN field_name='name'
+        WHEN 'contact' THEN field_name IN ('contactLabel','availability','focus.title','focus.detail','status.title','status.detail')
+        WHEN 'links' THEN field_name='linkedInLabel'
+        WHEN 'site-text' THEN field_name IN ('educationLabel','experienceLabel','projectHeading','skillsLabel','honorsLabel',
+          'kaggleLabel','portfolioLabel','updatedAtLabel','nav:experience','nav:projects','nav:skills','nav:awards','nav:contact')
+      END,false)
+      OR (args->>'mode' IS DISTINCT FROM 'translate' AND
+          NOT (section_name IN ('introduction','experience','projects') AND field_name='description'))
     THEN RAISE insufficient_privilege; END IF;
     IF section_name='introduction' THEN
       SELECT r.section_revision,r.payload INTO current_revision,draft_body FROM site_data.draft_revisions r
@@ -164,8 +180,18 @@ BEGIN
         WHERE (r.site_id,r.section)=(g.site_id,section_name) ORDER BY r.revision DESC LIMIT 1;
     END IF;
     IF coalesce(current_revision,0) IS DISTINCT FROM (target->>'revision')::bigint THEN RETURN jsonb_build_object('state','stale'); END IF;
-    IF NOT (section_name='introduction' AND wanted_record IS NULL AND coalesce(jsonb_array_length(draft_body->'entries'),0)=0)
-      AND NOT EXISTS (SELECT FROM jsonb_array_elements(draft_body->'entries') e WHERE e->>'id'=wanted_record::text)
+    record_group:=CASE
+      WHEN section_name IN ('profile','links','site-text') THEN NULL
+      WHEN section_name='contact' THEN CASE
+        WHEN field_name LIKE 'focus.%' THEN 'focus'
+        WHEN field_name LIKE 'status.%' THEN 'status'
+      END
+      ELSE 'entries'
+    END;
+    IF record_group IS NULL THEN
+      IF wanted_record IS NOT NULL THEN RAISE insufficient_privilege; END IF;
+    ELSIF NOT (section_name='introduction' AND wanted_record IS NULL AND coalesce(jsonb_array_length(draft_body->'entries'),0)=0)
+      AND NOT EXISTS (SELECT FROM jsonb_array_elements(draft_body->record_group) e WHERE e->>'id'=wanted_record::text)
     THEN RAISE insufficient_privilege; END IF;
   END IF;
 

@@ -8,6 +8,7 @@ import {safePublicEmail, type LinksDraft, type PublicLinkText} from '../../lib/e
 import {DashboardIcon, UnsavedDot} from './dashboard';
 import {useHiddenFieldFeedback} from './field-feedback';
 import {PreviewIcon} from './preview-icons';
+import {PairedField} from './paired-field';
 import {RecordField} from './repeatable-editor';
 import {useUiLocale} from './ui-locale';
 
@@ -92,7 +93,9 @@ export function SiteLinksEditor({draft, onChange}: {
       <div id={settingsId} className="editor-link-grid editor-link-settings" hidden={!settingsOpen}>
         {sharedField('linkedInDisplayName', text('显示名称', 'Display name'))}
         {sharedField('linkedInLabel', text('按钮文字', 'Button label'))}
-        {editorLocales.map(language => localizedField(language, 'linkedInLabel'))}
+        <PairedField identity={{field:'linkedInLabel'}} label={text('联系标签','Contact label')} maxLength={200}
+          value={language=>draft.translations[language]?.linkedInLabel??''}
+          onChange={(language,value)=>onChange({...draft,translations:editTranslation(draft.translations,language,{linkedInLabel:value})})}/>
       </div>
     </section>
   </div>;

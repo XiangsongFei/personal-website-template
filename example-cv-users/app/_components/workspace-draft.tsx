@@ -2,6 +2,7 @@
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
 import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
+import {forgetTranslation} from '../../lib/ai/translation-preference';
 import {forgetAiRequests} from '../../lib/ai/pending';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
@@ -77,6 +78,7 @@ function forgetTextScope(scope?: string) {
 export function leaveWorkspace() {
   clearFileExperience();
   forgetAiRequests();
+  forgetTranslation();
   forgetTextScope(currentScope);
   currentScope = undefined;
   clearWorkspaceDraft();
@@ -86,6 +88,7 @@ export function leaveWorkspace() {
 export function reloadInvalidWorkspace() {
   clearFileExperience();
   forgetAiRequests();
+  forgetTranslation();
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();
@@ -98,14 +101,14 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
     if (!unavailable) {
-      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); clearWorkspaceDraft(); }
+      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); clearWorkspaceDraft(); }
       currentScope = scope;
     }
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);
   }, [scope, path, unavailable]);
 
   useLayoutEffect(() => {
-    if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>forgetAiRequests(),true);
+    if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>{forgetAiRequests();forgetTranslation();},true);
   }, [scope, verifyFileSession]);
 
   useLayoutEffect(() => {
@@ -533,14 +536,14 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
   });
   const undo = () => update(current => cancelModule(current, module, initial), true);
   const aiSnapshot=()=>draftEditSequence;
-  const aiBaseline=()=>{
-    if(module==='introduction'){
+  const aiBaseline=(section:EditorModule=module)=>{
+    if(section==='introduction'){
       return introduction?.scope===scope&&introduction?.state==='ready'?introduction.baseline:undefined;
     }
-    if(module==='experience'||module==='projects')return textDrafts.get(module)?.snapshot;
+    return textDrafts.get(section)?.snapshot;
   };
-  function applyAi(expected:{siteId:string;revision:number}|undefined,editSequence:number,change:(previous:LocalDraft)=>LocalDraft|undefined){
-    if(!scope||scope!==currentScope||aiBaseline()!==expected||draftEditSequence!==editSequence)return false;
+  function applyAi(expected:{siteId:string;revision:number}|undefined,editSequence:number,change:(previous:LocalDraft)=>LocalDraft|undefined,section:EditorModule=module){
+    if(!scope||scope!==currentScope||aiBaseline(section)!==expected||draftEditSequence!==editSequence)return false;
     let accepted=false;
     update(previous=>{
       const next=change(previous);

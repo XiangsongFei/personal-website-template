@@ -10,10 +10,17 @@ export const mockProvider:AiProvider=async input=>{
 };
 type WireResponse={status?:string; model?:string;output?:{type:string;content?:{type:string;text?:string}[]}[];
   usage?:{input_tokens:number;output_tokens:number}};
-const allowedModels=['gpt-6-luna','gpt-5.6-luna'] as const;
+const allowedModels=['gpt-6-luna','gpt-6.2-sol','gpt-5.6-luna'] as const;
 type Model=typeof allowedModels[number];
 const safeUsage=(value:unknown,max:number):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<=max;
 const result=(state:AiFailure):AiResult=>({state});
+
+export function serializeResponseRequest(model:Model,input:AiInput){
+  const {instructions}=promptFor(input.mode,input.mode==='translate'?input.format:undefined);
+  return JSON.stringify({model,instructions,input:JSON.stringify(input),store:false,service_tier:'default',
+    reasoning:{effort:'low'},max_output_tokens:maxOutputTokens,
+    text:{format:{type:'json_schema',name:'resume_suggestion',strict:true,schema:suggestionSchema}}});
+}
 
 // This factory is an offline-tested candidate. The Users Worker has no live
 // provider activation path or key binding in this stage.
@@ -21,9 +28,8 @@ export function responsesProvider(options:{model:Model;apiKey:string;transport:t
   const {model,apiKey,transport}=options;
   if(!allowedModels.includes(model)||!apiKey)throw Error('AI_PROVIDER_CONFIGURATION');
   return async input=>{
-    const {instructions,version}=promptFor(input.mode,input.mode==='translate'?input.format:undefined);
-    const body=JSON.stringify({model,instructions,input:JSON.stringify(input),store:false,service_tier:'default',reasoning:{effort:'low'},max_output_tokens:maxOutputTokens,
-      text:{format:{type:'json_schema',name:'resume_suggestion',strict:true,schema:suggestionSchema}}});
+    const {version}=promptFor(input.mode,input.mode==='translate'?input.format:undefined);
+    const body=serializeResponseRequest(model,input);
     // UTF-8 bytes upper-bound text tokens for these models. Leave space for
     // API framing, and recheck actual usage for every completed response.
     if(bytes(body)+512>maxInputTokens)return result('invalid');
@@ -59,7 +65,7 @@ export function responsesProvider(options:{model:Model;apiKey:string;transport:t
       if(parts?.some(part=>part.type==='refusal'))return result('provider-error');
       const out=parts?.filter(part=>part.type==='output_text');
       const usage=reply.usage;
-      if(out?.length!==1||typeof out[0].text!=='string'||!usage||!safeUsage(usage.input_tokens,maxInputTokens)||
+      if(reply.output?.some(item=>!['message','reasoning'].includes(item.type))||out?.length!==1||typeof out[0].text!=='string'||!usage||!safeUsage(usage.input_tokens,maxInputTokens)||
         !safeUsage(usage.output_tokens,maxOutputTokens)||typeof reply.model!=='string'||
         !(reply.model===model||new RegExp('^'+model.replaceAll('.','\\.')+'-\\d{4}-\\d{2}-\\d{2}$').test(reply.model)))return result('output-invalid');
       const data=parseSuggestion(JSON.parse(out[0].text),input);

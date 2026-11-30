@@ -13,7 +13,7 @@ type SiteTextKey = keyof NonNullable<SiteTextDraft['translations'][ContentLocale
 export function SiteTextField({draft, onChange, field, label}: {
   draft: SiteTextDraft; onChange: (next: SiteTextDraft) => void; field: SiteTextKey; label: string;
 }) {
-  return <PairedField identity={{field}} label={label} value={language => draft.translations[language]?.[field] ?? ''}
+  return <PairedField section="site-text" maxLength={200} identity={{field}} label={label} value={language => draft.translations[language]?.[field] ?? ''}
     onChange={(language, value) => onChange({...draft, translations: editTranslation(draft.translations, language, {[field]: value})})}/>;
 }
 
@@ -31,7 +31,7 @@ export function SiteTextEditor({draft, onChange,fileControlsAvailable=false}: {
       <h3 id="editor-site-navigation">{text('公开网站导航', 'Public website navigation')}</h3>
       <FieldMatrix>
         {editableNavigationSections.map(section =>
-          <PairedField key={section} identity={{field: 'nav:' + section}} label={sectionLabel(section)} value={language => draft.navigation[language]?.[section] ?? ''}
+          <PairedField key={section} maxLength={200} identity={{field: 'nav:' + section}} label={sectionLabel(section)} value={language => draft.navigation[language]?.[section] ?? ''}
             onChange={(language, value) => onChange({...draft, navigation: editTranslation(draft.navigation, language, {[section]: value})})}/>)}
       </FieldMatrix>
     </section>

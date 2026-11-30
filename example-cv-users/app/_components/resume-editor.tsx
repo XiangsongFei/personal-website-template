@@ -255,7 +255,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       </header>
       <InlineTranslation module={module}>
       <div className="editor-columns" data-mode={mode}>
-        <AiEditorContext.Provider value={{draft,baseline:aiBaseline,editSequence:aiSnapshot,adopt:applyAi}}>
+        <AiEditorContext.Provider value={{draft,module,baseline:aiBaseline,editSequence:aiSnapshot,adopt:applyAi}}>
         <FieldFeedbackContext.Provider value={fields}>
           <EditorPanel mode={mode} module={module} dirtyModules={dirtyModules} titles={titles} setFocused={setFocused}
             saveAction={textAction??saveAction} saveMessage={textMessage??saveMessage}
@@ -309,7 +309,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             module === 'site-text' ?
               <SiteTextEditor draft={draft['site-text']} onChange={updateSiteText} fileControlsAvailable={!!assets}/> :
               <div className="editor-introduction">
-                <PairedField identity={{field: 'introduction'}} label={text('个人介绍', 'Introduction')} value={language => draft.introduction[language]} multiline long hideLegend ai="introduction"
+                <PairedField identity={{field: 'introduction'}} label={text('个人介绍', 'Introduction')} value={language => draft.introduction[language]} multiline long hideLegend
                   maxLength={INTRODUCTION_LIMIT} disabled={introductionEnabled && readiness !== 'ready'}
                   onChange={(language, value) => setDraft(current => ({...current, introduction: {...current.introduction, [language]: value}}))}
                   count={value => value.length + ' / 20,000'}

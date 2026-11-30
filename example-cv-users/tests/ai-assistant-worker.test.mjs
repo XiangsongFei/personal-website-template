@@ -104,7 +104,7 @@ test('inline project title uses the existing Worker admission and deducts one or
   const first=await post(app,actor,request);
   assert.equal(first.status,200);
   const result=await first.json();
-  assert.equal(result.promptVersion,'translate-title-v1');
+  assert.equal(result.promptVersion,'translate-title-v2');
   assert.equal(result.data.suggestion,'Community Map');
   assert.equal((await post(app,actor,{...request,targetDigest:'b'.repeat(64)})).status,409);
   const second=await post(app,actor,request);

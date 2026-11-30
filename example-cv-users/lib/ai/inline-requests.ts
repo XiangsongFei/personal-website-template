@@ -1,6 +1,6 @@
 import type {AiFailure} from './contract.ts';
 
-export type InlineOutcome={text:string}|{state:AiFailure};
+export type InlineOutcome={text:string;notes?:string[]}|{state:AiFailure};
 export const pausesInline=(state:AiFailure|undefined)=>
   state==='quota'||state==='rate-limited'||state==='denied'||state==='closed'||state==='workspace-changed';
 

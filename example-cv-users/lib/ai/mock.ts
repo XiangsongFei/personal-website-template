@@ -1,5 +1,7 @@
 import {factKeys,type AiInput,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type Facts} from './contract.ts';
 
+import type {TranslationSection,TranslationFormat} from './translation-fields.ts';
+
 export const emptyFacts=():Facts=>({organization:'',role:'',activities:'',tools:'',outcomes:''});
 const examples:Record<AiSection,Record<AiLanguage,{source:string;suggestion:string}>>={
   introduction:{
@@ -25,18 +27,28 @@ function matchesSample(input:AiInput, sample:AiInput){
   if(input.mode==='generate'&&sample.mode==='generate')return factKeys.every(key=>input.facts[key]===sample.facts[key]);
   return input.mode!=='generate'&&sample.mode!=='generate'&&input.text===sample.text;
 }
-const projectTitle={zh:'社区地图',en:'Community Map'};
-export function inlineExample(section:AiSection,source:AiLanguage,format?:'title'){
-  return format==='title'?projectTitle[source]:examples[section][source].source;
+const fieldExamples:Record<TranslationFormat,Record<AiLanguage,string>>={
+  title:{zh:'社区地图',en:'Community Map'},
+  name:{zh:'北原社区实验室',en:'Northfield Community Lab'},
+  role:{zh:'研究助理',en:'Research Assistant'},
+  degree:{zh:'城市规划硕士',en:'Master of Urban Planning'},
+  technical:{zh:'地理信息系统',en:'Geographic Information Systems'},
+  ui:{zh:'联系我们',en:'Contact us'},
+  short:{zh:'社区导航设计',en:'Community navigation design'},
+};
+export function inlineExample(section:TranslationSection,source:AiLanguage,format?:TranslationFormat){
+  return format?fieldExamples[format][source]:(examples[section as AiSection]??examples.introduction)[source].source;
 }
 export function mockSuggestion(input:AiInput):AiSuggestion{
-  if(input.mode==='translate'&&input.format==='title'&&input.section==='projects'&&input.text===projectTitle[input.source])
-    return {suggestion:projectTitle[input.target],change_notes:[],facts_to_confirm:[]};
-  const sample=exampleInput(input.mode,input.section,input.source);
+  if(input.mode==='translate'&&input.text===inlineExample(input.section,input.source,input.format))
+    return {suggestion:inlineExample(input.section,input.target,input.format),change_notes:[],
+      facts_to_confirm:input.format==='name'?[input.target==='zh'?'合成名称，待核实。':'Synthetic name, unverified.']:[]};
+  const section=Object.hasOwn(examples,input.section)?input.section as AiSection:'introduction';
+  const sample=exampleInput(input.mode,section,input.source);
   const zh=input.target==='zh';
   if(!matchesSample(input,sample))return {suggestion:'',change_notes:[],
     facts_to_confirm:[zh?'此 Mock 只演示固定合成案例。正式建议仍待真实模型验收。':'The mock covers fixed synthetic fixtures. Real suggestions require model evaluation.']};
-  const chosen=examples[input.section][input.target];
+  const chosen=examples[section][input.target];
   return {
     suggestion:input.mode==='translate'?chosen.source:chosen.suggestion,
     change_notes:[input.mode==='translate'?(zh?'按原文翻译并保留事实范围。':'Translated within the factual scope of the source.'):

@@ -9,10 +9,12 @@ import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from '../../scripts/s49/native-services.mjs';
 import {TEST_KEY,TEST_PASSWORD} from '../auth-fixture.mjs';
 import {aiFixture} from '../fixtures/ai-assistant.mjs';
+import {translationFields} from '../../lib/ai/translation-fields.ts';
+import {inlineExample} from '../../lib/ai/mock.ts';
 
 const kind=process.argv[2],evidence=resolve(process.argv[3]),phase=process.argv[4]??'all';
 assert.ok(['chrome','safari','firefox','webkit'].includes(kind));
-assert.ok(['all','sample','receipt','inline-sample','inline-mock','inline-identity'].includes(phase));
+assert.ok(['all','sample','receipt','inline-sample','inline-mock','inline-identity','full-scope'].includes(phase));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s412-browser-'));
 const productionOrigin='https://admin.example-cv.com';
@@ -30,7 +32,7 @@ async function start(production){
           const url=new URL(target), headers=new Headers(init.headers);
           if(production&&headers.get('origin')===url.origin)headers.set('origin',productionOrigin);
           const response=await (await current).mf.dispatchFetch((production?productionOrigin:url.origin)+url.pathname+url.search,{...init,headers});
-          if(url.pathname.startsWith('/api/'))recorded.push({path:url.pathname,method:init.method,status:response.status});
+          if(url.pathname.startsWith('/api/')||init.method==='HEAD')recorded.push({path:url.pathname,method:init.method,status:response.status});
           return response;
         }};
     }});
@@ -138,7 +140,7 @@ const introZh='.editor-introduction textarea[data-edit-locale="zh"]';
 const introEn='.editor-introduction textarea[data-edit-locale="en"]';
 const projectZh='.editor-matrix-row[data-field=title] textarea[data-edit-locale="zh"]';
 const projectEn='.editor-matrix-row[data-field=title] textarea[data-edit-locale="en"]';
-const toolbar='.inline-translation-toolbar';
+const translationNotice='.inline-translation-notice';
 const chinese='我用 Figma 整理社区导航设计方案。';
 const english='I used Figma to put together community navigation designs.';
 const aiRequests=()=>recorded.filter(row=>row.path==='/api/ai/suggest');
@@ -157,11 +159,20 @@ async function focus(selector){
   await browser.exec('document.querySelector(arguments[0]).focus();',selector);
   await browser.ready('return document.activeElement.matches(arguments[0]);',selector);
 }
-async function enable(zh){
-  if(await browser.exec('return document.querySelector(".inline-translation-toolbar [role=switch]")?.getAttribute("aria-checked")==="true";'))return;
-  await button(zh?'智能翻译':'Smart translation',toolbar);
-  await button(zh?'开启':'Enable',dialog);
-  await browser.ready('return document.querySelector(".inline-translation-toolbar [role=switch]").getAttribute("aria-checked")==="true";');
+async function configureTranslation(zh,enabled=true){
+  const returnTo=await browser.exec('return location.pathname+location.hash;');
+  await settings(enabled);
+  if(returnTo!=='/dashboard/ai'){
+    await browser.native.navigate(returnTo);
+    await uiLanguage(zh?'zh':'en');
+  }
+}
+async function openProject(){
+  await editorSection('projects');
+  await uiLanguage('en');
+  await browser.ready('return !!document.querySelector(".record-title");');
+  if(await getField(projectZh)==null)await clickVisible('.record-title');
+  await browser.ready('return !!document.querySelector(arguments[0]);',projectZh);
 }
 async function keyboardEvent(selector,key,shiftKey=false,isComposing=false){
   return browser.exec(`const [selector,key,shiftKey,isComposing]=arguments;
@@ -179,10 +190,10 @@ async function editorSection(section){
 }
 async function inlineSample(){
   await editorSection('introduction');
-  await browser.ready('return document.querySelector(".inline-translation-toolbar [role=switch]").getAttribute("aria-checked")==="false";');
+  assert.equal(await browser.exec('return !!document.querySelector(".translation-settings");'),false);
   const initialPlaceholder=await browser.exec('return document.querySelector(arguments[0]).placeholder;',introEn);
   await field(introZh,chinese);await wait(1600);await noGhost();
-  await enable(true);
+  await field(introZh,'');await configureTranslation(true);
   await noGhost();
   await field(introZh,'我用 Figma');await wait(200);await field(introZh,chinese);
   await wait(550);await noGhost();
@@ -208,14 +219,15 @@ async function inlineSample(){
   await field(introEn,'temporary change');await field(introEn,english);
   await ghost(introZh,chinese);
   await narrow();await browser.screenshot('inline-en-zh-narrow');
-  await button('采用翻译','.editor-introduction');
+  await button('采用译文建议 · 合成示例','.editor-introduction');
+  if(await browser.exec('return !!document.querySelector(arguments[0]);',dialog))await button('采用翻译',dialog);
   await browser.ready('return document.querySelector(arguments[0]).value===arguments[1];',introZh,chinese);
   mark('reverse ghost, Escape, restored guide, and click adoption at 390px');
 
   await browser.native.viewport({width:1440,height:940});
   await field(introEn,'Existing English baseline');
   await field(introZh,'中间输入');await field(introZh,chinese);
-  await includes('.inline-translation-excerpt',english);
+  await includes('.inline-translation-chip','译文');
   assert.equal(await getField(introEn),'Existing English baseline');
   await focus(introZh);await browser.native.tab();
   await includes(dialog,'Existing English baseline');await includes(dialog,english);
@@ -223,12 +235,12 @@ async function inlineSample(){
   await button('取消',dialog);
   assert.equal(await getField(introEn),'Existing English baseline');
   await field(introZh,'再编辑');await field(introZh,chinese);
-  await includes('.inline-translation-excerpt',english);
+  await includes('.inline-translation-chip','译文');
   await field(introEn,'Changed after suggestion');
-  assert.equal(await browser.exec('return !!document.querySelector(".inline-translation-excerpt");'),false);
+  assert.equal(await browser.exec('return !!document.querySelector(".inline-translation-chip");'),false);
   await field(introZh,'再检查');await field(introZh,chinese);
-  await includes('.inline-translation-excerpt',english);
-  await button('已有英文内容 · 查看翻译建议','.editor-introduction');
+  await includes('.inline-translation-chip','译文');
+  await button('查看译文建议 · 合成示例','.editor-introduction');
   await button('确认替换',dialog);
   assert.equal(await getField(introEn),english);
   mark('existing value remains intact until explicit confirmation; prior target edits invalidate the suggestion');
@@ -240,35 +252,35 @@ async function inlineSample(){
   await ghost(introEn,english);
   await field(introZh,'不同中文内容');
   await noGhost();
-  await button('智能翻译',toolbar);
+  await field(introZh,'');await configureTranslation(true,false);
   await field(introZh,chinese);await wait(1700);await noGhost();
   assert.equal(writes().length,0);
   assert.equal(aiRequests().length,0);
   mark('IME waits for composition end, source edit and switch-off discard suggestions, zero network/save/publication requests');
 
-  await editorSection('introduction');await uiLanguage('en');await enable(false);
+  await editorSection('introduction');await field(introZh,'');await configureTranslation(false);
   await field(introZh,chinese);await ghost(introEn,english);
   await narrow();await browser.screenshot('inline-en-ui-narrow');
   await browser.native.viewport({width:1440,height:940});
   await browser.native.navigate('/dashboard/editor#projects');
   await uiLanguage('en');
   await button('＋ Add project','.editor-pane');
-  await enable(false);
   await field(projectZh,'社区地图');await ghost(projectEn,'Community Map');
-  await button('Apply translation','.editor-matrix-row[data-field=title]');
+  await button('Apply translation · Synthetic example','.editor-matrix-row[data-field=title]');
   await browser.ready('return document.querySelector(arguments[0])?.value==="Community Map";',projectEn);
   assert.equal(writes().length,0);
   mark('English UI, project title sample and no implicit writes');
 }
 
+const undoButton='.editor-action-buttons button:first-child';
+async function undoIfDirty(){
+  if(await browser.exec('return document.querySelector(arguments[0])?.disabled===false;',undoButton))
+    await clickVisible(undoButton);
+}
 async function inlineMock(){
-  await browser.native.navigate('/dashboard/editor#projects');
-  await uiLanguage('en');
-  await browser.ready('return !!document.querySelector(".record-title");');
-  await browser.native.pointerClick('.record-title');
-  await browser.ready('return document.querySelector(arguments[0])?.value==="初始项目";',projectZh);
+  await settings(true);await openProject();
+  assert.equal(await getField(projectZh),'初始项目');
   await wait(1600);assert.equal(aiRequests().length,0);
-  await enable(false);
   await composition(projectZh,'compositionstart');
   await field(projectZh,'社区地图');await wait(1600);
   assert.equal(aiRequests().length,0);
@@ -293,35 +305,39 @@ async function inlineMock(){
 
   fixture.controls.unknown=true;
   await field(projectEn,'temporary value');await field(projectEn,'Community Map');
-  await includes(toolbar,'Check the original translation request.');
+  await includes(translationNotice,'Check the request in AI assistant');
   const sent=aiRequests().length;
   await field(projectZh,'temporary change');await field(projectZh,'社区地图');
   await wait(1900);assert.equal(aiRequests().length,sent);
   fixture.controls.unknown=false;
+  // Undo only the local edits before leaving the editor. The original
+  // request remains available in the same authenticated browser session.
+  await undoIfDirty();
   await browser.native.reload();
-  await uiLanguage('en');
-  await button('Check original translation request',toolbar);
-  await includes(toolbar,'cannot be recovered');
-  await browser.native.pointerClick('.record-title');
+  await locale('en');
+  await button('Check original request','.s412-ai');
+  await includes('.s412-ai [role="alert"]','cannot be recovered');
+  await openProject();
   assert.equal(aiRequests().length,sent);
   assert.equal(recorded.filter(row=>row.path==='/api/ai/suggest/receipt').length,1);
   mark('UNKNOWN no resubmission, refresh and scoped same-key reconciliation');
 
-  await enable(false);
   fixture.controls.quota=true;
   await field(projectEn,'temporary value');await field(projectEn,'Community Map');
-  await includes(toolbar,'limit reached');
+  await includes(translationNotice,'limit reached');
   const limited=aiRequests().length;
   await field(projectEn,'still editable');await field(projectZh,'社区地图');
   await wait(1800);assert.equal(aiRequests().length,limited);
   fixture.controls.quota=false;fixture.controls.eligible=false;
-  await button('Smart translation',toolbar);await enable(false);
+  await undoIfDirty();
+  await settings(false);await settings(true);await openProject();
   await field(projectEn,'translation test');await field(projectEn,'Community Map');
-  await includes(toolbar,'access is unavailable');
+  await includes(translationNotice,'access is unavailable');
   fixture.controls.eligible=true;
+  await undoIfDirty();
   mark('quota and qualification stop automatic requests; ordinary fields stay editable');
 
-  await button('Smart translation',toolbar);await enable(false);
+  await settings(false);await settings(true);await openProject();
   const previewGate=Promise.withResolvers();
   const beforeQueue=fixture.events.filter(row=>row.action==='reserve').length;
   fixture.controls.holdFinish=previewGate.promise;
@@ -336,7 +352,7 @@ async function inlineMock(){
     fixture.controls.holdFinish=null;
     previewGate.resolve();
   }
-  await includes('.inline-translation-excerpt','Community Map');
+  await includes('.inline-translation-chip','Translation');
   assert.equal(fixture.events.filter(row=>row.action==='reserve').length,beforeQueue+2);
   mark('only the newest edit dispatches after the previous in-flight request has settled');
 
@@ -368,24 +384,134 @@ async function inlineMock(){
 }
 
 async function inlineIdentity(){
-  await browser.native.navigate('/dashboard/editor#projects');
-  await uiLanguage('en');
-  await browser.ready('return !!document.querySelector(".record-title");');
-  await browser.native.pointerClick('.record-title');
-  await enable(false);
+  await settings(true);await openProject();
   fixture.controls.unknown=true;
   await field(projectZh,'社区地图');
-  await includes(toolbar,'Check the original translation request.');
+  await includes(translationNotice,'Check the request in AI assistant');
   await browser.native.pointerClick('.editor-action-buttons button:first-child');
   await browser.ready('return !!document.querySelector(".editor-change-summary [data-dirty=false]");');
   assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),1);
   await logout();
   await login('b');await browser.native.navigate('/dashboard/editor#projects');
-  await browser.ready('return document.querySelector(".inline-translation-toolbar [role=switch]").getAttribute("aria-checked")==="false";');
   await noGhost();
+  await locale('en');
+  await browser.ready('return document.querySelector(".translation-settings [role=switch]")?.getAttribute("aria-checked")==="false";');
   assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),0);
   assert.equal(fixture.editor.writes,0);
   mark('logout and another synthetic owner clear the old pending key and suggestions');
+}
+
+const fullFields=[];
+async function settings(enabled){
+  await locale('en');
+  const selector='.translation-settings [role=switch]';
+  await browser.ready('return !!document.querySelector(arguments[0]);',selector);
+  const selected=await browser.exec('return document.querySelector(arguments[0]).getAttribute("aria-checked")==="true";',selector);
+  if(selected!==enabled){
+    await button('Smart translation','.translation-settings');
+    if(enabled)await button('Enable',dialog);
+    await browser.ready('return document.querySelector(arguments[0]).getAttribute("aria-checked")===String(arguments[1]);',selector,enabled);
+  }
+}
+async function selectFullSection(section){
+  const hash='#'+section;
+  await browser.native.navigate('/dashboard/editor'+hash);
+  await browser.ready('return location.hash===arguments[0]&&!!document.querySelector(".resume-editor");',hash);
+  await uiLanguage('en');
+}
+function fieldLocator(section,fieldName,language){
+  const [group,name]=section==='contact'&&fieldName.includes('.')?fieldName.split('.'):[null,fieldName];
+  const key=section==='introduction'?'introduction':name;
+  return `[data-edit-field="${key}"][data-edit-locale="${language}"]`+(group?`[data-edit-item^="${group}:"]`:'');
+}
+async function fullField(section,name){
+  const rule=translationFields[section][name];
+  const zh=fieldLocator(section,name,'zh'),en=fieldLocator(section,name,'en');
+  const a=inlineExample(section,'zh',rule.format),b=inlineExample(section,'en',rule.format);
+  const original=await getField(zh);
+  try{
+    await field(en,'');await field(zh,'');await field(zh,a);
+    await ghost(en,b);
+    if(section==='introduction'){
+      await browser.screenshot('full-02-ghost');
+      await focus(zh);await browser.native.tab();
+      await browser.ready('return document.querySelector(arguments[0]).value===arguments[1];',en,b);
+      await browser.screenshot('full-03-adopted');
+      await field(en,'Existing content');await field(zh,'');await field(zh,a);
+      await browser.ready('return !!document.querySelector(".inline-translation-chip");');
+      await focus(zh);await browser.native.tab();
+      await includes(dialog,'Existing content');
+      await browser.screenshot('full-04-replacement');
+      await button('Cancel',dialog);
+      assert.equal(await getField(en),'Existing content');
+      await field(en,'');await field(zh,'');await field(zh,a);await ghost(en,b);
+      await narrow();
+      await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"center"});',en);
+      await browser.screenshot('full-05-narrow');
+      await browser.native.viewport({width:1440,height:940});
+    }
+    await field(zh,'');await field(en,'');await field(en,b);
+    await ghost(zh,a);
+    if(section==='introduction'){
+      await focus(en);await browser.native.escape();await noGhost();
+    }
+    fullFields.push({section,field:name,directions:['zh-en','en-zh']});
+  }catch(error){throw Error('Field not verified: '+section+'/'+name,{cause:error});}
+  finally{
+    if((await getField(en))!=null)await field(en,'');
+    if((await getField(zh))!=null)await field(zh,original??'');
+  }
+}
+async function clickVisible(selector){
+  if(kind!=='safari')return browser.native.pointerClick(selector);
+  const locate=`const e=document.querySelector(arguments[0]);if(!e||!e.getClientRects().length)return false;
+    e.scrollIntoView({block:'center',inline:'nearest'});
+    const box=e.getBoundingClientRect(),x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2);
+    return e.contains(document.elementFromPoint(x,y))?[x,y]:false;`;
+  await browser.ready(locate,selector);
+  await browser.native.clickAt(...await browser.exec(locate,selector));
+}
+async function fullScope(){
+  await settings(true);
+  const extended=kind==='chrome'||kind==='safari';
+  const sections=extended?Object.keys(translationFields):['introduction','profile','site-text'];
+  for(const section of sections){
+    await selectFullSection(section);
+    if(section==='introduction'){
+      assert.equal(await browser.exec('return document.querySelectorAll(".translation-settings,.inline-translation-toolbar,.inline-translation-examples").length;'),0);
+      await browser.ready('return !!document.querySelector(".editor-introduction .editor-ai-menu summary");');
+      await browser.screenshot('full-01-empty');
+      await clickVisible('.editor-introduction .editor-ai-menu summary');
+      await includes('.editor-introduction .editor-ai-menu[open]','Translate to English');
+      await clickVisible('.editor-introduction .editor-ai-menu summary');
+    }
+    const addLabels={education:'Add education',experience:'Add experience',projects:'Add project',skills:'Add skill group',awards:'Add award'};
+    if(Object.hasOwn(addLabels,section)){
+      const label=addLabels[section];
+      await button('＋ '+label,'.editor-pane');
+      await browser.ready('return !!document.querySelector(".editor-pane .record-title[aria-expanded=true]");');
+    }
+    if(section==='contact'){
+      for(const part of ['focus','status'])await clickVisible('section[aria-labelledby=editor-contact-'+part+'] .record-add');
+    }
+    if(section==='links'){
+      await browser.ready('return !!document.querySelector(".link-display-toggle");');
+      await clickVisible('.link-display-toggle');
+    }
+    const category='.editor-pane select[data-edit-field="shared:category"]';
+    if(section==='education')await field(category,'summerSchool');
+    if(section==='skills')await field(category,'custom');
+    for(const name of Object.keys(translationFields[section])){
+      if(section==='education'&&name==='customCategoryLabel')await field(category,'custom');
+      await fullField(section,name);
+    }
+    console.log('PASS both directions',section);
+  }
+  assert.equal(aiRequests().length,0);
+  assert.equal(writes().length,0);
+  await uiLanguage('zh');
+  await browser.screenshot('full-06-zh');
+  mark('both directions for '+fullFields.length+' fields; no AI or business writes in the local sample');
 }
 
 try{
@@ -437,12 +563,16 @@ try{
     await uiLanguage('en');
     await browser.ready('return document.querySelectorAll(arguments[0]).length===2;',intro);
     const initialEnglish=await browser.exec('return document.querySelectorAll(arguments[0])[1].value;',intro);
-    await field(intro+':nth-of-type(1)','Original sample Chinese');
-    await browser.exec(`const field=document.querySelectorAll(arguments[0])[1];
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Existing synthetic English');
-      field.dispatchEvent(new Event('input',{bubbles:true}));`,intro);
-    await button('Translate to English','.editor-ai');
-    await includes(dialog,'Existing synthetic English');
+    await browser.ready('return !!document.querySelector(".editor-introduction .editor-ai-menu summary");');
+    await field(introZh,'Original sample Chinese');
+    await field(introEn,'Existing synthetic English');
+    await includes('.editor-pane','Unsaved:');
+    await clickVisible('.editor-introduction .editor-ai-menu summary');await button('Translate to English','.editor-introduction .editor-ai');
+    try{await includes(dialog,'Existing synthetic English');}
+    catch(error){
+      const state=await browser.exec('return {modal:document.querySelector(arguments[0])?.textContent??null,open:document.querySelector(".editor-introduction details")?.open,zh:document.querySelector(arguments[1])?.value,en:document.querySelector(arguments[2])?.value};',dialog,introZh,introEn);
+      throw Error('Manual translation did not open the current comparison: '+JSON.stringify(state),{cause:error});
+    }
     await browser.ready('return document.activeElement.matches("[data-dialog-focus]");');
     await button('Review suggestion',dialog);
     await result('I used Figma');
@@ -450,9 +580,9 @@ try{
     await browser.screenshot('editor-compare-en');
     if(kind!=='safari')await closeDialog();
     else await button('Close',dialog);
-    await browser.ready('return !document.querySelector(arguments[0])&&document.activeElement.textContent.trim()==="Translate to English";',dialog);
+    await browser.ready('return !document.querySelector(arguments[0])&&document.activeElement.matches(".editor-introduction .editor-ai-menu summary");',dialog);
     assert.equal(await browser.exec('return document.querySelectorAll(arguments[0])[1].value;',intro),'Existing synthetic English');
-    await button('Translate to English','.editor-ai');await button('Review suggestion',dialog);await result('I used Figma');
+    await clickVisible('.editor-introduction .editor-ai-menu summary');await button('Translate to English','.editor-introduction .editor-ai');await button('Review suggestion',dialog);await result('I used Figma');
     await button('Apply to unsaved draft',dialog);await includes(dialog,'Applied to the unsaved draft');
     await button('Close',dialog);
     await browser.ready('return document.querySelectorAll(arguments[0])[1].value.includes("I used Figma");',intro);
@@ -463,7 +593,7 @@ try{
     await browser.native.pointerClick('.editor-preview .public-nav-language');
     await includes('.editor-preview','I used Figma');
     if(!split)await button('Edit','.editor-view-switch');
-    await button('Translate to English','.editor-ai');
+    await clickVisible('.editor-introduction .editor-ai-menu summary');await button('Translate to English','.editor-introduction .editor-ai');
     // Test-only event models a field edit arriving while a previously opened
     // suggestion still holds its original field snapshot.
     await browser.exec(`const field=document.querySelectorAll(arguments[0])[1];
@@ -514,9 +644,15 @@ try{
     else if(phase==='inline-mock')await inlineMock();
     else await inlineIdentity();
   }
-  writeFileSync(join(evidence,kind+(phase==='all'?'':'-'+phase)+'.json'),JSON.stringify({kind,version,phase,synthetic:true,checks,requests:recorded,admission:fixture?.events.map(row=>row.action)},null,2)+'\n',{mode:0o600});
+  if(phase==='full-scope'){
+    local=await start(true);browser=await open();version=browser.native.info;
+    await browser.native.viewport({width:1440,height:940});
+    await browser.native.navigate('/login');await login('a');await fullScope();
+  }
+  writeFileSync(join(evidence,kind+(phase==='all'?'':'-'+phase)+'.json'),JSON.stringify({kind,version,phase,synthetic:true,checks,fullFields,requests:recorded,admission:fixture?.events.map(row=>row.action)},null,2)+'\n',{mode:0o600});
 }catch(error){
   console.error('Browser acceptance failed:',error.message);
+  if(phase==='full-scope')writeFileSync(join(evidence,kind+'-partial.json'),JSON.stringify({kind,phase,checks,fullFields,requests:recorded,error:error.message},null,2)+'\n',{mode:0o600});
   throw error;
 }finally{
   try{await browser?.close();}

@@ -1,18 +1,20 @@
 import {uuid} from '../business/protocol.mjs';
+import {translationField,translationSections,type TranslationFormat,type TranslationSection} from './translation-fields.ts';
+import {hasAssistantDirective,preservesInstitution,trustworthyTranslation,verifiesName} from './translation-safety.ts';
 
 export const aiPath='/api/ai/suggest';
 export const aiSections=['introduction','experience','projects'] as const;
-export const translationPromptVersion=(format?:'title')=>format==='title'?'translate-title-v1':'translate-v1';
+export const translationPromptVersion=(format?:TranslationFormat)=>format?'translate-'+format+'-v2':'translate-v2';
 export const aiModes=['refine','generate','translate'] as const;
 export type AiSection=typeof aiSections[number];
 export type AiMode=typeof aiModes[number];
 export type AiLanguage='zh'|'en';
-export type AiTarget={siteId:string;section:AiSection;field:'description'|'title';recordId:string|null;revision:number};
+export type AiTarget={siteId:string;section:TranslationSection;field:string;recordId:string|null;revision:number};
 export const factKeys=['organization','role','activities','tools','outcomes'] as const;
 export type Facts=Record<typeof factKeys[number],string>;
-type SelectedText={mode:'refine'|'translate';text:string; format?:'title'};
+type SelectedText={mode:'refine'|'translate';text:string; format?:TranslationFormat; limit?:number};
 type SelectedFacts={mode:'generate';facts:Facts};
-export type AiInput=(SelectedText|SelectedFacts)&{section:AiSection;source:AiLanguage;target:AiLanguage};
+export type AiInput=(SelectedText|SelectedFacts)&{section:TranslationSection;source:AiLanguage;target:AiLanguage};
 export type AiCommand=AiInput&{requestId:string;binding:AiTarget|null;targetDigest?:string};
 export const maxInputBytes=4200;
 export const maxInputTokens=30_000;
@@ -45,8 +47,9 @@ const safeData=(value:unknown,max:number):value is string=>plain(value,max)&&!cr
 export function parseAiTarget(value:unknown):AiTarget|null|undefined{
   if(value===null)return null;
   const row=record(value,['siteId','section','field','recordId','revision']);
-  if(!row||!uuid(row.siteId)||!oneOf(row.section,aiSections)||(row.field!=='description'&&!(row.section==='projects'&&row.field==='title'))||
-    !(row.section==='introduction'?row.recordId===null||uuid(row.recordId):uuid(row.recordId))||
+  if(!row||!uuid(row.siteId)||!oneOf(row.section,translationSections)||typeof row.field!=='string')return;
+  const field=translationField(row.section,row.field);
+  if(!field||(field.record==='none'?row.recordId!==null:field.record==='introduction'?row.recordId!==null&&!uuid(row.recordId):!uuid(row.recordId))||
     typeof row.revision!=='number'||!Number.isSafeInteger(row.revision)||row.revision<0||row.revision>2147483647)return;
   return {siteId:row.siteId as string,section:row.section,field:row.field,recordId:row.recordId as string|null,revision:row.revision};
 }
@@ -54,12 +57,13 @@ export function parseAiCommand(value:unknown):AiCommand|undefined{
   const kind=value&&typeof value==='object'&&'mode' in value?value.mode:null;
   const inline=value!==null&&typeof value==='object'&&Object.hasOwn(value,'targetDigest');
   const row=record(value,['requestId','binding','section','mode','source','target',kind==='generate'?'facts':'text',...(inline?['targetDigest']:[])]);
-  if(!row||!uuid(row.requestId)||!oneOf(row.section,aiSections)||!oneOf(row.mode,aiModes)||!language(row.source)||!language(row.target)||
+  if(!row||!uuid(row.requestId)||!oneOf(row.section,translationSections)||!oneOf(row.mode,aiModes)||!language(row.source)||!language(row.target)||
     (row.mode==='translate'?row.source===row.target:row.source!==row.target))return;
   const binding=parseAiTarget(row.binding);
   if(binding===undefined||binding&&binding.section!==row.section)return;
   if(inline&&(row.mode!=='translate'||!binding||typeof row.targetDigest!=='string'||!/^[a-f0-9]{64}$/.test(row.targetDigest)))return;
-  if(binding?.field==='title'&&!inline)return;
+  const original=oneOf(row.section,aiSections)&&(!binding||binding.field==='description');
+  if(!original&&!inline)return;
   const info={requestId:row.requestId as string,binding,section:row.section,source:row.source,target:row.target};
   if(row.mode==='generate'){
     const facts=record(row.facts,factKeys);
@@ -68,15 +72,17 @@ export function parseAiCommand(value:unknown):AiCommand|undefined{
     if(bytes(JSON.stringify(selected))>maxInputBytes)return;
     return {...info,mode:row.mode,facts:selected};
   }
-  const title=binding?.field==='title';
-  if(!safeData(row.text,title?500:maxSuggestionLength)||!row.text.trim()||bytes(row.text)>maxInputBytes||
-    title&&/[\r\n]/.test(row.text))return;
+  const field=binding&&translationField(binding.section,binding.field);
+  if(!safeData(row.text,field?.maxLength??maxSuggestionLength)||!row.text.trim()||bytes(row.text)>maxInputBytes||
+    field?.format&&/[\r\n]/.test(row.text))return;
   return {...info,mode:row.mode,text:row.text,...(inline?{targetDigest:row.targetDigest as string}:{})};
 }
 export function selectedAiInput(command:AiCommand):AiInput{
   const {section,source,target}=command;
+  const field=command.binding&&translationField(section,command.binding.field);
   return command.mode==='generate'?{section,source,target,mode:command.mode,facts:command.facts}:
-    {section,source,target,mode:command.mode,text:command.text,...(command.binding?.field==='title'?{format:'title'}:{})};
+    {section,source,target,mode:command.mode,text:command.text,...(field?.format?{format:field.format}:{}),
+      ...(field&&field.maxLength!==500&&field.maxLength!==4000?{limit:field.maxLength}:{})};
 }
 
 export const suggestionSchema={
@@ -90,8 +96,13 @@ export function parseSuggestion(value:unknown,input:AiInput):AiSuggestion|undefi
   const notes=(part:unknown):part is string[]=>Array.isArray(part)&&part.length<=8&&part.every(line=>text(line,360)&&line.trim());
   if(!row||!text(row.suggestion,maxSuggestionLength)||bytes(row.suggestion)>maxInputBytes||
     !notes(row.change_notes)||!notes(row.facts_to_confirm)||!row.suggestion.trim()&&(row.suggestion!==''||!row.facts_to_confirm.length)||
-    input.mode!=='generate'&&input.format==='title'&&(row.suggestion.length>500||/[\r\n]/.test(row.suggestion)))return;
+    input.mode!=='generate'&&input.format&&(row.suggestion.length>(input.limit??(input.format==='name'&&input.section==='awards'?4000:500))||/[\r\n]/.test(row.suggestion)))return;
   const original=input.mode==='generate'?factKeys.map(key=>input.facts[key]).join('\n'):input.text;
+  if([row.suggestion,...row.change_notes,...row.facts_to_confirm].some(hasAssistantDirective))return;
+  if(input.mode==='translate'&&row.suggestion&&(
+    !trustworthyTranslation(input.text,row.suggestion,input.target)||
+    input.format==='name'&&!verifiesName(input.text,row.suggestion,row.facts_to_confirm)||
+    input.format==='degree'&&!preservesInstitution(input.text,row.suggestion)))return;
   const allowed=numberFacts(original);
   const proposed=numberFacts(row.suggestion);
   if([...proposed].some(number=>!allowed.has(number))||

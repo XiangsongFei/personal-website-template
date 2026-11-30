@@ -28,3 +28,9 @@
 .s412-ai-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start}
 .s412-ai-comparison p{overflow-wrap:anywhere;white-space:pre-wrap}
 @media(max-width:650px){.s412-ai-comparison{grid-template-columns:minmax(0,1fr)}}
+
+.translation-settings { display:flex; justify-content:space-between; align-items:center; gap:16px; border-block:1px solid #e6ede8; padding:13px 0; margin:0 0 16px; }
+.translation-settings p { color:#516057; font-size:0.84rem; margin:4px 0 0; }
+.translation-switch { border:1px solid #a8b6ad; border-radius:20px; width:38px; height:23px; background:#eaf0ec; cursor:pointer; padding:2px; flex:none; display:flex; align-items:center; }
+.translation-switch > span { border:1px solid #9eada3; border-radius:50%; background:#fff; width:16px; height:16px; }
+.translation-switch[aria-checked=true] { background:#47765b; border-color:#47765b; justify-content:flex-end; }

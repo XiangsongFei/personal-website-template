@@ -1,6 +1,6 @@
 'use client';
 
-import {useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes} from 'react';
+import {Fragment,useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes} from 'react';
 import {type FieldKey} from '../../lib/editor/bilingual-review';
 import {type ContentLocale} from '../../lib/editor/draft';
 import {ReviewField, useFieldFeedback} from './field-feedback';
@@ -9,24 +9,17 @@ import {useUiLocale} from './ui-locale';
 import {DashboardIcon} from './dashboard';
 import {ConfirmDraftDeletion} from './confirm-draft-deletion';
 
-export function EditorAiActions() {
-  const {locale} = useUiLocale();
-  return <div className="editor-ai" role="group" aria-label={locale === 'zh' ? 'AI 工具（尚未开放）' : 'AI tools (unavailable)'}>
-    <button type="button" className="dashboard-action dashboard-action-text" disabled><span aria-hidden="true">✧</span> {locale === 'zh' ? 'AI 优化' : 'AI refine'}</button>
-    <button type="button" className="dashboard-action dashboard-action-text" disabled><span aria-hidden="true">✧</span> {locale === 'zh' ? 'AI 生成' : 'AI generate'}</button>
-  </div>;
-}
-
 function singleLine(value: string) {
   return value.replace(/[\r\n]+/g, ' ');
 }
 
 export function RecordField({label, accessibleLabel, value, onChange, multiline = false, long = false, maxLength,
-  type = 'text', error, hint, count, describedBy, lang, identity, language = 'shared', matrix = false, compact = false, sharedRow = false, reviewBelow = false, inlineTranslation}: {
+  type = 'text', error, hint, count, describedBy, lang, identity, language = 'shared', matrix = false, compact = false, sharedRow = false, reviewBelow = false, inlineTranslation, labelAction}: {
   label: string; accessibleLabel?: string; value: string; onChange: (value: string) => void;
   multiline?: boolean; long?: boolean; maxLength?: number; type?: 'text' | 'url' | 'email';
   error?: string; hint?: string; count?: string; describedBy?: string; lang?: string; identity?: FieldKey; language?: ContentLocale | 'shared';
   matrix?: boolean; compact?: boolean; sharedRow?: boolean; reviewBelow?: boolean;
+  labelAction?:ReactNode;
   inlineTranslation?:{ghost?:string;keyDown:(event:KeyboardEvent<HTMLInputElement|HTMLTextAreaElement>)=>void;
     start:()=>void;end:(value:string)=>void;actions?:ReactNode};
 }) {
@@ -88,13 +81,15 @@ export function RecordField({label, accessibleLabel, value, onChange, multiline 
 
   const addressMode = type !== 'text' ? type : undefined;
   const kind = multiline ? long ? 'long' : 'multiline' : addressMode ? 'address' : compact ? 'short' : 'growing';
+  const InputWrap=inlineTranslation?'div':Fragment;
   const reviewAfterControl = matrix || sharedRow || Boolean(addressMode) || reviewBelow;
   return <div className={multiline ? 'editor-field record-description' : 'editor-field'} data-text-kind={kind}
     data-shared-row={sharedRow || undefined} data-matrix-control={matrix || undefined}
     data-address={addressMode} data-field={identity?.field} data-field-modified={feedback.modified || undefined}>
-    <div className="editor-field-label"><label htmlFor={id}>{label}</label>
+    <div className="editor-field-label"><label htmlFor={id}>{label}</label>{labelAction}
       {!reviewAfterControl && review}
     </div>
+    <InputWrap {...(inlineTranslation?{className:'editor-input-wrap', 'data-suggestion':Boolean(inlineTranslation.actions)||undefined}:{})}>
     {!multiline && (compact || addressMode) ? <input {...props} onKeyDown={inlineTranslation?.keyDown} type={type} autoComplete="off" autoCapitalize={addressMode ? 'none' : undefined}
       spellCheck={addressMode ? false : undefined} onPaste={addressMode ? pasteSingleLine : undefined}
       onChange={event => {
@@ -123,6 +118,7 @@ export function RecordField({label, accessibleLabel, value, onChange, multiline 
           }}/>
       </div>}
     {inlineTranslation?.actions}
+    </InputWrap>
     {reviewAfterControl && review}
     {(error || hint || count) && <p id={feedbackId} className={count && !error ? 'editor-note editor-character-count' : 'editor-note'}
       role={error ? 'status' : undefined}>{error || hint || count}</p>}
