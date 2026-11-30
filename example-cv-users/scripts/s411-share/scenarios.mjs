@@ -339,6 +339,8 @@ async function runFinalEvidence({probe,browser,save,prepare,committed,checkBytes
   const revoke=async(kind,link)=>{
     const result=await browser.revoke(kind,link);
     const independent=await probe.share('alice',result.revokeKey);
+    save('revokeComparison-'+kind,{originalKey:result.revokeKey,shareId:link.share.shareId,
+      browserUtc:result.revokedAt,postgresUtc:independent?.revokedAt??null});
     assert.deepEqual([independent.action,independent.shareId,independent.revokedAt],
       ['revoke',link.share.shareId,result.revokedAt]);
     revokes.push(result);

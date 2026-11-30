@@ -77,7 +77,7 @@ async function safariDownloadedBlob(browser,name){
   return browser.exec(`const result=window.downloadedShare;delete window.acceptedBlob;delete window.downloadedShare;return result;`);
 }
 
-async function safariDownload(browser,file,directory,{signal,requireDisk=false,afterSave}){
+async function safariDownload(browser,file,directory,{signal,requireDisk=false,onDisk,afterSave}){
   if(!directory)return {data:await safariDownloadedBlob(browser,file.name),osSaveObserved:false,
     reason:'dedicated Safari download directory not configured'};
   const name=file.name;
@@ -98,11 +98,13 @@ async function safariDownload(browser,file,directory,{signal,requireDisk=false,a
         const contents=readFileSync(path);
         const sha256=hash(contents);
         assert.equal(sha256,file.sha256,'Safari disk file differs from pinned Storage bytes');
+        const data={name,bytes:contents.length,sha256};
+        onDisk?.(data);
         if(afterSave){
           await afterSave();
           assert.deepEqual(readFileSync(path),contents,'A valid system copy remains after revocation');
         }
-        return {data:{name,bytes:contents.length,sha256},osSaveObserved:true};
+        return {data,osSaveObserved:true};
       }
       await wait(250,undefined,{signal});
     }
@@ -228,7 +230,8 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
             await browser.screenshot('download-after-revocation');
           }:undefined;
           const {data,osSaveObserved,reason}=await safariDownload(browser,link.file,safariDownloadDirectory,
-            {signal,requireDisk:finalEvidence,afterSave:finalEvidence?checkRevocation:undefined});
+            {signal,requireDisk:finalEvidence,afterSave:finalEvidence?checkRevocation:undefined,
+              onDisk:finalEvidence?proof=>save('safariDiskSave',proof):undefined});
           if(!finalEvidence)await checkRevocation?.();
           save('safariDownloadBoundary',{serverBytes:true,downloadBlob:true,osSaveObserved,...(reason?{reason}:{}),
             ...(retryDenied?{retryDenied}:{}),...(finalEvidence?{copyRetainedAfterRevoke:true,testCopyRemoved:true}:{}),

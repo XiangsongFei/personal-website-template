@@ -156,7 +156,8 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
     const row=observe(`SELECT coalesce((SELECT row_to_json(row) FROM (
     SELECT r.request_id AS key,r.share_id AS "shareId",r.action,r.changed,r.fingerprint,
       a.asset_id AS asset,a.object_version AS "objectVersion",a.native_version AS version,a.token_digest AS digest,
-      a.file_sha256 AS "fileSha256",a.created_at AS "createdAt",a.expires_at AS "expiresAt",a.revoked_at AS "revokedAt",
+      a.file_sha256 AS "fileSha256",a.created_at AS "createdAt",a.expires_at AS "expiresAt",
+      to_char(a.revoked_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "revokedAt",
       r.owner_uid AS uid,r.owner_sid AS sid,r.grant_id AS grant,'${name}' AS actor
     FROM site_private.pdf_share_receipts r LEFT JOIN site_private.pdf_shares a ON (a.site_id,a.id)=(r.site_id,r.share_id)
     WHERE r.site_id=${qid(owner.siteId)} AND r.request_id=${qid(key)}) row),'null'::json);`);

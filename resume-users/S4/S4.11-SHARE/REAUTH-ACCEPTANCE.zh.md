@@ -2,6 +2,8 @@
 
 `s411-share-reauth-r01` 使用一次独立的本机真实运行。达到 `S4_11_SHARE_LOCAL_ACCEPTANCE_PASS`。Safari 系统落盘保留为人工验证项，`S4_11_SHARE_DELEGATED_USER_ACCEPTANCE_PASS` 和 `S4_11_SHARE_READY_FOR_GITHUB_DELIVERY` 尚未授予。
 
+后续单独授权的两项补验见 [最后两项证据补验](FINAL-EVIDENCE.zh.md)。
+
 原 r01、r02 的回执和停机结果保持原样。r02 的四份原生 PDF、英文 V1/V2 固定版本、匿名接收、Chrome 实际下载、撤销、并发、原键恢复及回滚继续适用。本轮仅重新建立两个合成账户与两份合成 PDF。运行工件和候选 SQL 的 SHA-256 与原 r02 一致。
 
 ## 可信时间和真实自动过期
