@@ -17,6 +17,7 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
         en:{title:jointRehearsal&&index===1?'Original project':''}},methods:{zh:[],en:[]}},
       ...(site.sibling?[{id:site.sibling,position:1,translations:{zh:{title:'路线目录'},en:{title:'Route index'}},methods:{zh:[],en:[]}}]:[])]}}))):undefined;
   const events=[],receipts=new Map();
+  const pending=row=>row.state==='pending'&&!controls.agedRequests.has(row.requestId);
   const reply=state=>Response.json({state});
   const mf=runtime({
     bindings:{USERS_MODE:production?'production':'isolated',USERS_PROJECT_REF:project,USERS_AI_MODE:'mock',
@@ -32,12 +33,14 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
       if(controls.expiredSites.has(site.id))return Response.json({code:'42501'},{status:403});
       if(existing&&existing.sid!==identity.sid)return reply('denied');
       if(existing&&existing.fingerprint!==args.fingerprint)return reply('conflict');
-      const state=existing?.state==='pending'&&controls.agedRequests.has(args.requestId)?'unknown':existing?.state;
+      const state=existing?.state==='pending'&&!pending(existing)?'unknown':existing?.state;
       if(action==='receipt')return Response.json({state:state??'unknown',requestId:args.requestId});
       if(action==='finish'){
-        if(!existing||existing.permit!==args.permit||existing.state!=='pending')return reply('denied');
+        if(!existing)return reply('unknown');
+        if(existing.permit!==args.permit)return reply('denied');
         if(typeof controls.holdFinish==='function')await controls.holdFinish(args.requestId);
         else if(controls.holdFinish)await controls.holdFinish;
+        if(!pending(existing))return reply('unknown');
         if(controls.unknown==='before')return new Response(null,{status:503});
         existing.state=args.state;
         existing.units=args.units;
@@ -50,10 +53,10 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
       const revision=editor&&args.binding?
         editor.previewSections(site.id).find(row=>row.section===args.binding.section)?.revision:site.revision;
       if(args.binding&&args.binding.revision!==revision)return reply('stale');
-      if([...receipts.values()].some(row=>row.siteId===site.id&&row.state==='pending'))return reply('concurrent');
+      if([...receipts.values()].some(row=>row.siteId===site.id&&pending(row)))return reply('concurrent');
       if(controls.quota)return reply('quota');
       const permit=randomUUID();
-      receipts.set(key,{siteId:site.id,sid:identity.sid,permit,state:'pending',units:31500,fingerprint:args.fingerprint});
+      receipts.set(key,{requestId:args.requestId,siteId:site.id,sid:identity.sid,permit,state:'pending',units:31500,fingerprint:args.fingerprint});
       return Response.json({state:'reserved',permit});
     }},
     outboundService:request=>auth.fetch(request),

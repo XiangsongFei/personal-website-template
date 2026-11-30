@@ -112,3 +112,30 @@ test('inline project title uses the existing Worker admission and deducts one or
   assert.equal(app.events.filter(row=>row.action==='finish').length,1);
   assert.doesNotMatch(JSON.stringify([...app.receipts.values()]),/社区地图|Community Map/);
 });
+
+test('an aged reservation rejects late finish and stops blocking a new key at the same site',async t=>{
+  const app=await aiFixture();
+  t.after(()=>app.mf.dispose());
+  const actor=await login(app,'a');
+  const original=fixture();
+  const arrived=Promise.withResolvers(), release=Promise.withResolvers();
+  app.controls.holdFinish=requestId=>{
+    assert.equal(requestId,original.requestId);
+    arrived.resolve();
+    return release.promise;
+  };
+  const outstanding=post(app,actor,original);
+  try{
+    await Promise.race([arrived.promise,outstanding.then(()=>assert.fail('original finished before the hold'))]);
+    app.controls.holdFinish=null;
+    app.controls.agedRequests.add(original.requestId);
+    const receipt={requestId:original.requestId,fingerprint:await aiFingerprint(original)};
+    const checked=await post(app,actor,receipt,{path:'/receipt'});
+    assert.deepEqual([checked.status,(await checked.json()).state],[200,'unknown']);
+    assert.equal((await post(app,actor,fixture())).status,200);
+  }finally{release.resolve();}
+  const late=await outstanding;
+  assert.deepEqual([late.status,(await late.json()).state],[503,'unknown']);
+  const reservations=[...app.receipts.values()];
+  assert.deepEqual(reservations.map(({state,units})=>[state,units]),[['pending',31500],['complete',0]]);
+});

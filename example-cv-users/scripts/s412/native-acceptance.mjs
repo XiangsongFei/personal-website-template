@@ -239,12 +239,18 @@ async function click(browser,kind,selector){
 }
 async function locale(browser,kind){
   await browser.ready('return !!document.querySelector(".dashboard[data-settings-ready]");');
-  if(await browser.exec('return document.documentElement.lang;')==='en')return;
-  await browser.exec(`const choice=[...document.querySelectorAll('.ui-locale-switch button')]
-    .find(button=>button.textContent.trim()==='English');
-    if(choice)choice.dataset.s412Language='english';`);
-  await click(browser,kind,'[data-s412-language=english]');
-  await browser.ready('return document.documentElement.lang==="en";');
+  const english='.dashboard .ui-locale-switch button:last-child';
+  const isEnglish='return document.documentElement.lang==="en";';
+  if(await browser.exec(isEnglish))return;
+  await browser.ready('return document.querySelector(arguments[0])?.textContent.trim()==="English";',english);
+  for(let retry=0;retry<(kind==='safari'?3:1);retry++){
+    await browser.native.pointerClick(english);
+    for(let check=0;check<8;check++){
+      if(await browser.exec(isEnglish))return;
+      await wait(50);
+    }
+  }
+  await browser.ready(isEnglish);
 }
 async function translationSetting(browser,kind,enabled){
   await browser.native.navigate('/dashboard/ai');
