@@ -15,17 +15,18 @@ import {openShareBrowserSuite} from './browser.mjs';
 import {hash,runShareScenarios} from './scenarios.mjs';
 import {shareClients} from './wire.mjs';
 
-export async function rehearseShare({output,save}){
+export async function rehearseShare({output,save,targeted=false,safariDownloadDirectory}){
   const temp=mkdtempSync('/private/tmp/ecv-share-rehearsal-');
   const cleanup=[];
   const observations=[];
   const commands=[];
-  const budget=createShareBudget();
+  const budget=createShareBudget({targeted});
   let fixture,assets,offset=0,loseKey;
   const clock=()=>Date.now()+offset;
   const signal=new AbortController().signal;
   const nativeFiles=new Map();
   const denied=new Set();
+  const observedSessions=new Map();
   const actorName=uid=>uid===fixture.auth.ids.A?'alice':'bob';
   const identity=name=>fixture.auth.ids[name==='alice'?'A':'B'];
   const uidMap=()=>[fixture.auth.ids.A,fixture.auth.ids.B];
@@ -68,7 +69,7 @@ export async function rehearseShare({output,save}){
     const who=auth.principal(request);
     if(!who)return Response.json({code:'42501'},{status:403});
     const site=siteIds.get(who.id);
-    const items=events.filter(e=>e.siteId===site).map(({action},i)=>({id:'share-event:'+randomUUID(),
+    const items=events.filter(e=>e.siteId===site).map(({action,key},i)=>({id:'share-event:'+(key??randomUUID()),
       action:action+'-share',section:'files',at:new Date(clock()-i).toISOString()}));
     return Response.json({items,next:null});
   }
@@ -95,6 +96,19 @@ export async function rehearseShare({output,save}){
       return {links:fixture.records.size,shareEvents:fixture.events.length,published:0,snapshots:0,
         fileRefs:assets?[...assets.sites.values()].reduce((sum,site)=>sum+site.revision,0):0};
     },
+    historyAudit(){
+      takeObservation();
+      return fixture.events.map(({siteId,...event})=>({...event,site:siteId}));
+    },
+    expiry(shareId){
+      takeObservation();
+      const row=fixture.records.get(shareId);
+      const nowMs=clock();
+      return {zone:'Asia/Shanghai',type:'timestamp with time zone',nowMs,expiresMs:Date.parse(row.expiresAt),
+        at:new Date(nowMs).toISOString(),expiresAt:row.expiresAt,revoked:Boolean(row.revokedAt),
+        ownerOpen:fixture.controls.ownerEnabled,readerOpen:fixture.controls.readerEnabled};
+    },
+    pauseForExpiry(milliseconds){offset+=milliseconds;},
     grant(kind,who){
       budget.take('specialtyGrants');
       if(kind==='share')fixture.controls.shareActors.add(identity(who));
@@ -150,12 +164,23 @@ export async function rehearseShare({output,save}){
       for(const token of secrets)assert.ok(!saved.includes(token),'rehearsal token persistence');
       return {tokensChecked:secrets.size,synthetic:true};
     },
-    async security({http,unaffected,expect,verifyAccountSwitch}){
+    async security({http,unaffected,expect,verifyAccountSwitch,targeted:matrix}){
+      if(matrix)expect(await http.list('bob',undefined,{warm:true}),200,'owner valid before qualification expiry');
       denied.add(identity('bob'));
-      expect(await http.list('bob'),403,'independently blocked qualification');
+      const qualification=expect(await http.list('bob',undefined,matrix?{warm:true}:{}),403,'independently blocked qualification');
+      if(matrix)assert.equal(qualification.reusedSocket,true);
+      if(matrix)denied.delete(identity('bob'));
+      if(matrix)expect(await http.list('alice',undefined,{warm:true}),200,'owner valid before parent revoke');
       denied.add(identity('alice'));
-      expect(await http.list('alice'),403,'parent failed');
+      const parent=expect(await http.list('alice',undefined,matrix?{warm:true}:{}),403,'parent failed');
+      if(matrix)assert.equal(parent.reusedSocket,true);
       expect(await http.recipient(unaffected.token,{method:'HEAD',warm:true}),200,'recipient unaffected');
+      if(matrix){
+        expect(await http.list('bob'),200,'owner valid before Session expiry');
+        fixture.auth.expireSession(observedSessions.get(identity('bob')));
+        expect(await http.list('bob'),401,'expired owner session');
+        denied.add(identity('bob'));
+      }
       await verifyAccountSwitch();
       fixture.controls.readerEnabled=false;
       const reply=expect(await http.recipient(unaffected.token,{method:'HEAD',warm:true}),404,'gate closed');
@@ -167,7 +192,7 @@ export async function rehearseShare({output,save}){
       recordHttp:event=>observations.push(event),recordDispatched(){},makeRuntime(options){
         const creating=pdfShareFixture({origin:options.bindings.USERS_APP_ORIGIN,
           recipientOrigin:options.bindings.USERS_PDF_SHARE_ORIGIN,withNativeScenario:true,budget,routeAssets,routeHistory,clock,
-          observeCommand:row=>commands.push(row)});
+          observeCommand:row=>commands.push(row),observeActor:actor=>observedSessions.set(actor.id,actor.sid)});
         return {ready:creating.then(async value=>{
           fixture=value;
           fixture.controls.shareActors=new Set();
@@ -190,11 +215,11 @@ export async function rehearseShare({output,save}){
     cleanup.push(()=>agent.destroy());
     const http=shareClients({origin:local.origin,recipientOrigin:local.shareOrigin,headersFor:actor=>headers[actor],agent});
     const browser=await openShareBrowserSuite({origin:local.origin,recipientOrigin:local.shareOrigin,chromeOwner:chrome,
-      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands,accountSwitch:{
+      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands,safariDownloadDirectory,accountSwitch:{
         scope:headers.alice['x-workspace-draft-scope'],bob:{email:'user-b@example.invalid',password:TEST_PASSWORD},permit(){},
       }});
     budget.open(Date.now()+20*60_000);
-    await runShareScenarios({http,probe,browser,save,guard(){}});
+    await runShareScenarios({http,probe,browser,save,guard(){},targeted,signal});
     assert.ok(observations.filter(event=>event.recipient).every(event=>!event.accountCookie));
     for(const key of ['totalProtectedHttp','originalKeyReads','independentSqlObservations']){
       const cap=budget.snapshot();
@@ -215,7 +240,11 @@ export async function rehearseShare({output,save}){
     await wait(20);
   }finally{
     budget.close();
-    const cleaned=await Promise.allSettled(cleanup.reverse().map(async operation=>operation()));
+    const cleaned=[];
+    for(const operation of cleanup.reverse()){
+      try{await operation();cleaned.push({status:'fulfilled'});}
+      catch{cleaned.push({status:'rejected'});}
+    }
     rmSync(temp,{recursive:true});
     save('budget',budget.snapshot());
     save('workerObservations',observations);

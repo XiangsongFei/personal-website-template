@@ -23,7 +23,7 @@ export function createS49AuthWire({origin,adminToken,budget}){
   const accounts=new Map();
   const captures=new Map();
   const reservedPasswords=new Set();
-  let shareAccountSwitchUsed=false;
+  const shareAccountSwitches=new Set();
   async function createAccount(slot){
     const email=s49Project+'-'+slot+'@example.invalid';
     assert.ok(!accounts.has(email));
@@ -66,7 +66,7 @@ export function createS49AuthWire({origin,adminToken,budget}){
       return Object.fromEntries([...accounts.values()].map(record=>[record.slot,record]));
     },
     async loginShareReader(){
-      assert.match(s49Project,/^s411-share-acceptance-r0[12]$/);
+      assert.match(s49Project,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
       assert.equal(accounts.size,3);
       const {email,password:secret,uid}=await createAccount('pdf-reader');
       const response=await password({email,password:secret});
@@ -74,13 +74,14 @@ export function createS49AuthWire({origin,adminToken,budget}){
       await response.body?.cancel();
       return {uid,token:captures.get(email)};
     },
-    permitShareAccountSwitch(){
-      assert.match(s49Project,/^s411-share-acceptance-r0[12]$/);
-      assert.equal(shareAccountSwitchUsed,false);
+    permitShareAccountSwitch(browser='chrome'){
+      assert.match(s49Project,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
+      assert.ok(browser==='chrome'||browser==='safari'&&s49Project==='s411-share-reauth-r01');
+      assert.ok(!shareAccountSwitches.has(browser));
       assert.equal(accounts.size,4);
       const bob=[...accounts.values()].find(account=>account.slot==='bob');
       assert.ok(bob&&captures.has(bob.email)&&reservedPasswords.delete(bob.email));
-      shareAccountSwitchUsed=true;
+      shareAccountSwitches.add(browser);
     },
     async workerLogin(record){
       assert.equal(record.slot,'worker');
@@ -151,7 +152,7 @@ function callRpc({socketPath,name,token,args,observed,maximum=maximumRpcBytes}){
 }
 
 export function createS49ShareCheckRpc({socketPath,budget,observed}){
-  assert.match(s49Project,/^s411-share-acceptance-r0[12]$/);
+  assert.match(s49Project,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
   return async (name,token,args)=>{
     assert.ok(['s410_read_history','s411_owner_publication','s411_share_owner'].includes(name));
     assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);

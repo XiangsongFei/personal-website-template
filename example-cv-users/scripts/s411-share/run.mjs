@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmdirSync,writeFileSync} from 'node:fs';
+import {existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmdirSync,writeFileSync} from 'node:fs';
 import {Agent} from 'node:https';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -9,13 +9,14 @@ import {hash} from './scenarios.mjs';
 
 const runtime='.runtime/s4-11-share';
 const [mode,label]=process.argv.slice(2);
+const targeted=label==='s411-share-reauth-r01';
 assert.ok(mode==='--rehearse'||mode==='--run','Select the rehearsal or an authorized isolated run');
 // The Storage shared modules bind a fixture project at import time. The
 // environment identity is set by the caller and checked against the label.
 if(mode==='--run'){
-  assert.match(label,/^s411-share-acceptance-r0[12]$/);
+  assert.match(label,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
   assert.equal(process.env.S411_SHARE_ACCEPTANCE_RUN,label);
-}else assert.equal(label,undefined);
+}else assert.ok(label===undefined||targeted);
 assert.equal(process.cwd(),fileURLToPath(new URL('../../',import.meta.url)).replace(/\/$/,''));
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const inventory=shareSqlInventory();
@@ -31,6 +32,7 @@ const binding={
   closedLegacyAclSha256:hash(closeLegacyPublicationAcl),
   node:process.version,
   browserModule:hash(readFileSync(realpathSync(process.env.S47_PLAYWRIGHT_MODULE))),
+  ...(targeted?{scenario:'s411-share-reauth-r01'}:{}),
 };
 assert.equal(binding.node,'v24.22.1');
 const drivers=git('ls-files','-c','-o','--exclude-standard','scripts/s411-share','scripts/s49','tests/fixtures/pdf-share.mjs');
@@ -38,6 +40,39 @@ binding.driver=hash(drivers.split('\n').sort().map(path=>path+':'+hash(readFileS
 const files=readdirSync('dist',{recursive:true}).sort().filter(file=>lstatSync(join('dist',file)).isFile());
 assert.ok(files.some(file=>file==='server/index.js')&&files.some(file=>file.startsWith('client/')));
 binding.artifact=hash(files.map(path=>path+':'+hash(readFileSync(join('dist',path)))).join('\n'));
+let safariDownloadDirectory;
+if(targeted){
+  const saved=[
+    ['s411-share-acceptance-r01','ee8f6b99e5ff1fa70b0d95ab2c8467416cecd13559143c12d55220d82fe6e629'],
+    ['s411-share-acceptance-r02','ca27803ec42a78fabfb6017b4a01ffd0912ea85f0b81de2c0f38e8776468f985'],
+  ];
+  binding.priorReceipts=Object.fromEntries(saved.map(([name,expected])=>{
+    const contents=readFileSync(join(runtime,name,'receipt.json'));
+    assert.equal(hash(contents),expected);
+    const receipt=JSON.parse(contents);
+    assert.ok(receipt.cleanupPassed&&receipt.temporaryRootRemoved&&receipt.listenerClosed&&receipt.databaseStopped);
+    if(name.endsWith('r02')){
+      assert.equal(binding.artifact,receipt.binding.artifact,'product artifact differs from inherited native evidence');
+      assert.deepEqual(binding.sql,receipt.binding.sql,'candidate SQL differs from inherited native evidence');
+    }
+    return [name,expected];
+  }));
+  const prior=JSON.parse(readFileSync(join(runtime,saved[1][0],'receipt.json')));
+  const stock=join(stockRoot,'storage-source-v1.98.0');
+  assert.equal(hash(readFileSync(join(stock,'dist/start/server.js'))),prior.storageEntrySha256);
+  assert.equal(execFileSync('/private/var/tmp/ecv-s37-pg-build.mjCv9PFm/installed/bin/postgres',['--version'],{encoding:'utf8'}).trim(),prior.postgres);
+  if(process.env.S411_SAFARI_DOWNLOAD_DIR){
+    const allowed=join(realpathSync(runtime),'s411-share-reauth-downloads');
+    assert.equal(realpathSync(process.env.S411_SAFARI_DOWNLOAD_DIR),allowed);
+    const status=lstatSync(allowed);
+    assert.ok(status.isDirectory()&&!status.isSymbolicLink()&&status.uid===process.getuid()&&(status.mode&0o077)===0);
+    assert.deepEqual(readdirSync(allowed),[]);
+    const configured=execFileSync('/usr/bin/defaults',['read','com.apple.Safari','DownloadsPath'],{encoding:'utf8'}).trim();
+    assert.equal(realpathSync(configured.startsWith('~/')?join(process.env.HOME,configured.slice(2)):configured),allowed);
+    safariDownloadDirectory=allowed;
+  }
+  binding.safariDiskDestination=Boolean(safariDownloadDirectory);
+}
 
 function saveStore(output){
   const report={binding,mode,results:{}};
@@ -60,7 +95,7 @@ if(mode==='--rehearse'){
   const {save,report}=saveStore(output);
   const {rehearseShare}=await import('./rehearsal.mjs');
   try{
-    await rehearseShare({output,save});
+    await rehearseShare({output,save,targeted,safariDownloadDirectory});
     assert.equal(report.results.scenario.pass,true);
     save('result','SYNTHETIC_REPLAY_PASS');
     writeFileSync(join(runtime,'current-driver-rehearsal.json'),JSON.stringify({output,binding,pass:true},null,2)+'\n',{mode:0o600});
@@ -74,6 +109,13 @@ if(mode==='--rehearse'){
   }
 }else{
   const output=join(runtime,label);
+  const workerLog=targeted?join(runtime,'reauth-native-stdio.log'):undefined;
+  if(workerLog){
+    const log=lstatSync(workerLog);
+    const stdout=fstatSync(process.stdout.fd);
+    assert.ok(log.isFile()&&!log.isSymbolicLink()&&(log.mode&0o077)===0&&log.uid===process.getuid());
+    assert.deepEqual([log.dev,log.ino],[stdout.dev,stdout.ino],'Worker stdout must be in the private audit log');
+  }
   const rehearsal=JSON.parse(readFileSync(join(runtime,'current-driver-rehearsal.json')));
   assert.equal(rehearsal.pass,true);
   assert.deepEqual(rehearsal.binding,binding);
@@ -106,7 +148,7 @@ if(mode==='--rehearse'){
       import('../s49/isolated-stack.mjs'),import('../s49/stage-first-png.mjs'),import('../s49/run-control.mjs'),
       import('./scope.mjs'),import('./native.mjs'),import('./budget.mjs'),import('./wire.mjs'),import('./browser.mjs'),import('./scenarios.mjs'),
     ]);
-    const budget=createShareBudget();
+    const budget=createShareBudget({targeted});
     let control,scope,store;
     const {evidence,failure}=await withS49IsolatedStack({label,mode:'share',
       countStartupHttp:(layer,route)=>budget.http(layer,route),
@@ -126,20 +168,21 @@ if(mode==='--rehearse'){
         const stage=await stageFirstPng({stack,budget,control,saveEvidence:save,privateText:true,runPng:false,
           workerOptions:{share:native.workerShare}});
         const transport=await native.bind(stage);
-        const probe=createNativeShareProbe({stack,stage,budget,scope,transport,save});
+        const probe=createNativeShareProbe({stack,stage,budget,scope,transport,save,workerLog});
         const agent=new Agent({keepAlive:true,maxSockets:2});
         cleanupTasks.push(()=>agent.destroy());
         const headers={alice:stage.ownerHeaders,bob:stage.bobHeaders,anonymous:{}};
+        const responseAudit=[];
         const http=shareClients({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
-          headersFor:actor=>headers[actor],agent});
+          headersFor:actor=>headers[actor],agent,observe:targeted?reply=>responseAudit.push(reply):undefined});
         const browser=await openShareBrowserSuite({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
           chromeOwner:stage.aliceBrowser,root:stack.root,output:stack.output,screenshots:join(stack.output,'screenshots'),
-          cleanupTasks,signal,save,commands:transport.commands,accountSwitch:{
-            scope:headers.alice['x-workspace-draft-scope'],bob:stage.accounts.bob,permit:()=>stage.auth.permitShareAccountSwitch(),
+          cleanupTasks,signal,save,commands:transport.commands,safariDownloadDirectory,accountSwitch:{
+            scope:headers.alice['x-workspace-draft-scope'],bob:stage.accounts.bob,permit:kind=>stage.auth.permitShareAccountSwitch(kind),
           }});
         let scenarios;
         try{
-          await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;}});
+          await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;},targeted,signal,responseAudit});
           assert.equal(scenarios.size,0);
           if(report.results.safariDownloadBoundary?.osSaveObserved!==true)
             save('limitedSafariEvidence','Actual native HTTPS PDF and the download Blob were verified. The OS save was not exercised.');

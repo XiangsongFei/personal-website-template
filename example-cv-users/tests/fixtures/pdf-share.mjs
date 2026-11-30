@@ -26,7 +26,7 @@ export async function syntheticResume(title,identity){
 }
 
 export async function pdfShareFixture({origin='https://localhost:8795',port,productionShape=false,clock=Date.now,recipientOrigin=origin,
-  withNativeScenario=false,budget,routeAssets,routeHistory,observeCommand}={}){
+  withNativeScenario=false,budget,routeAssets,routeHistory,observeCommand,observeActor}={}){
   const auth=await realAuthority({now:clock,...(productionShape?{url:'https://makwjnbubmrmopjhzror.supabase.co'}:{})});
   const siteIds=new Map(Object.values(auth.ids).map(uid=>[uid,crypto.randomUUID()]));
   const service={uid:crypto.randomUUID(),sid:crypto.randomUUID()};
@@ -52,6 +52,7 @@ export async function pdfShareFixture({origin='https://localhost:8795',port,prod
     calls.owner++;
     budget?.http('postgrest',name,...(['receipt','settle'].includes(args.view_key)?['originalKeyReads']:[]));
     const actor=auth.principal(new Request('https://example.invalid',{headers:{authorization:'Bearer '+credential}}));
+    if(actor)observeActor?.(actor);
     if(!actor||!controls.ownerEnabled||!controls.qualification||!controls.grant||controls.blocked?.has(actor.id)||
       withNativeScenario&&!controls.shareActors?.has(actor.id))deny();
     const siteId=siteIds.get(actor.id);
@@ -89,7 +90,7 @@ export async function pdfShareFixture({origin='https://localhost:8795',port,prod
       if(changed)row.revokedAt=new Date(at).toISOString();
     }
     receipts.set(id,{row,sid:actor.sid,fingerprint:args.fingerprint_arg,action:command.action,changed});
-    if(changed)events.push({siteId,action:command.action});
+    if(changed)events.push({siteId,action:command.action,...(withNativeScenario?{key:command.key,actor:actor.id,shareId:row.shareId}:{})});
     if(controls.lost){controls.lost=false;throw new BusinessError('LOST',503);}
     return {state:'committed',key:command.key,action:command.action,changed,share:view(row)};
   }});

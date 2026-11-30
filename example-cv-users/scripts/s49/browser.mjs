@@ -58,6 +58,24 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,safar
         },
         cookies:()=>context.cookies(origin),
         setCookies:cookies=>context.addCookies(cookies),
+        async holdFirstReply(path){
+          assert.ok(path.startsWith('/')&&!path.startsWith('//'));
+          let arrived,release,finished;
+          const upstream=new Promise(resolve=>{arrived=resolve;});
+          const held=new Promise(resolve=>{release=resolve;});
+          const settled=new Promise(resolve=>{finished=resolve;});
+          await page.route(origin+path,async route=>{
+            try{
+              assert.equal(route.request().method(),'GET');
+              const response=await route.fetch({maxRedirects:0,timeout:8000});
+              arrived(response.status());
+              await held;
+              await route.fulfill({response});
+            }catch{arrived(null);}
+            finally{finished();}
+          },{times:1});
+          return {upstream,release,settled};
+        },
         async openTab(path){
           const other=await context.newPage();
           try{await other.goto(origin+path);}

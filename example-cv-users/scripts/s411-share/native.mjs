@@ -142,7 +142,7 @@ export function createNativeShareTransport({stack,budget,scope,save}){
   return {workerShare,bind};
 }
 
-export function createNativeShareProbe({stack,stage,budget,scope,transport,save}){
+export function createNativeShareProbe({stack,stage,budget,scope,transport,save,workerLog}){
   const {sql,pgSocket,source,signal,endpoint,output,database}=stack;
   const {observe,change}=scope;
   const names=['alice','bob'];
@@ -172,6 +172,21 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save}
      'published',(SELECT count(*) FROM site_data.site_publications WHERE state<>'unpublished'),
      'snapshots',(SELECT count(*) FROM site_data.published_snapshots),
      'fileRefs',(SELECT count(*) FROM site_private.s49_file_revisions));`);
+  function expiry(shareId){
+    return observe(`SELECT json_build_object(
+      'zone',current_setting('TimeZone'),'type',pg_typeof(s.expires_at)::text,
+      'nowMs',floor(extract(epoch FROM w.at)*1000),'expiresMs',floor(extract(epoch FROM s.expires_at)*1000),
+      'at',to_char(w.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'expiresAt',to_char(s.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'revoked',s.revoked_at IS NOT NULL,'readerOpen',cfg.reader_enabled,'ownerOpen',cfg.owner_enabled)
+      FROM site_private.pdf_shares s CROSS JOIN site_private.pdf_share_runtime cfg
+      CROSS JOIN (SELECT clock_timestamp() AS at) w WHERE s.id=${qid(shareId)} AND cfg.singleton;`);
+  }
+  function historyAudit(){
+    return observe(`SELECT coalesce(json_agg(json_build_object('key',r.request_id,'site',r.site_id,
+      'actor',r.owner_uid,'action',r.action,'shareId',r.share_id) ORDER BY r.request_id),'[]'::json)
+      FROM site_private.pdf_share_receipts r WHERE r.changed;`);
+  }
   async function concurrent(name,send){
     const {Client}=createRequire(join(source,'package.json'))('pg');
     const client=new Client({host:pgSocket,port:5432,user:'supabase_admin',database:'ecv_s49_r02',
@@ -220,7 +235,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save}
     save('nonShareableFixtures',rows.map(({label,key,file})=>({label,key,id:file.id})));
     return rows;
   }
-  async function security({http,unaffected,expect,verifyAccountSwitch}){
+  async function security({http,unaffected,expect,verifyAccountSwitch,targeted=false}){
     const alice=actor('alice'),bob=actor('bob');
     const check={};
     try{
@@ -252,27 +267,35 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save}
       check[kind+'Storage']=reply.status;
       await reply.body?.cancel();
     }
-    change(`UPDATE site_private.pdf_share_grants SET expires_at=clock_timestamp()+interval '1 second'
+    if(targeted)expect(await http.list('bob',undefined,{warm:true}),200,'valid owner before qualification timebox');
+    change(`UPDATE site_private.pdf_share_grants SET expires_at=clock_timestamp()+interval '3 seconds'
       WHERE site_id=${qid(bob.siteId)} AND revoked_at IS NULL;`);
     const expiry=observe(`SELECT to_json(expires_at) FROM site_private.pdf_share_grants WHERE site_id=${qid(bob.siteId)};`);
     await awaitExpiry(expiry);
-    expect(await http.list('bob'),403,'independent share qualification timeout');
+    const qualifiedDenied=expect(await http.list('bob',undefined,targeted?{warm:true}:{}),403,'independent share qualification timeout');
+    if(targeted){
+      assert.equal(qualifiedDenied.reusedSocket,true,'warm authenticated management connection');
+      check.warmManagement=true;
+    }
     check.qualificationTimeout=await reasons(bob);
     assert.deepEqual(check.qualificationTimeout,{qualification:false,grant:true,session:true});
     budget.take('specialtyGrants');
     change(`UPDATE site_private.pdf_share_grants SET granted_at=clock_timestamp(),expires_at=clock_timestamp()+interval '2 minutes',
       revoked_at=NULL WHERE site_id=${qid(bob.siteId)};`);
+    if(targeted)expect(await http.list('alice',undefined,{warm:true}),200,'valid owner before grant revoke');
     change(`UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout'
       WHERE id=${qid(alice.grantId)} AND revoked_at IS NULL;`);
-    expect(await http.list('alice'),403,'current account but revoked parent grant');
+    const grantDenied=expect(await http.list('alice',undefined,targeted?{warm:true}:{}),403,'current account but revoked parent grant');
+    if(targeted)assert.equal(grantDenied.reusedSocket,true,'warm connection after parent Grant revoke');
     expect(await http.recipient(unaffected.token,{method:'HEAD',warm:true}),200,'recipient independent from revoked Owner');
     check.parentRevoked=await reasons(alice);
     assert.deepEqual(check.parentRevoked,{qualification:true,grant:false,session:true});
-    change(`UPDATE auth.sessions SET not_after=clock_timestamp()+interval '1 second' WHERE id=${qid(bob.sid)};`);
+    if(targeted)expect(await http.list('bob'),200,'valid owner before Session timebox');
+    change(`UPDATE auth.sessions SET not_after=clock_timestamp()+interval '3 seconds' WHERE id=${qid(bob.sid)};`);
     const bobExpiry=observe(`SELECT to_json(not_after) FROM auth.sessions WHERE id=${qid(bob.sid)};`);
     await awaitExpiry(bobExpiry);
     const bobDenied=await http.list('bob');
-    assert.ok([401,403,503].includes(bobDenied.status));
+    assert.ok((targeted?[401,403]:[401,403,503]).includes(bobDenied.status));
     const stale=await transport.rpc('s411_share_owner',tokens.bob,{view_key:'list',command_raw:null,fingerprint_arg:null});
     assert.equal(stale.status,403);
     check.sessionExpired={...(await reasons(bob)),worker:safelyObservedStatus(bobDenied),nativeCode:stale.value.code};
@@ -308,21 +331,35 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save}
         DROP FUNCTION site_private.s411_share_test_reject_receipt();`);
     }
   }
-  function leaks(secrets){
+  function leaks(secrets,responses=[]){
     const rows=observe(`SELECT json_build_array(
       (SELECT json_agg(row_to_json(s)) FROM site_private.pdf_shares s),
       (SELECT json_agg(row_to_json(r)) FROM site_private.pdf_share_receipts r),
       (SELECT json_agg(row_to_json(l)) FROM site_private.pdf_share_read_leases l));`);
     const logs=[
+      ...(workerLog?[workerLog]:[]),
+      ...readdirSync(output).filter(name=>name.endsWith('.json')).map(name=>join(output,name)),
       ...readdirSync(output).filter(name=>name.endsWith('.log')).map(name=>join(output,name)),
       ...readdirSync(join(database,'log')).filter(name=>name.endsWith('.json')).map(name=>join(database,'log',name)),
     ].filter(existsSync);
-    const payload=[Buffer.from(JSON.stringify(rows)),...logs.map(path=>readFileSync(path))];
-    for(const token of secrets)assert.ok(!payload.some(bytes=>bytes.includes(token)),'SHARE_BEARER_LEAK');
-    return {tokensChecked:secrets.size,logs:logs.length,tables:3,noRawBearer:true};
+    const surfaces=new Map([['privateDatabase',Buffer.from(JSON.stringify(rows))],
+      ...logs.map((path,index)=>['file-'+index+'-'+path.split('/').at(-1),readFileSync(path)])]);
+    for(const [i,response] of responses.entries()){
+      surfaces.set('response-'+i+'-'+response.status+'-body',response.bytes);
+      surfaces.set('response-'+i+'-'+response.status+'-headers',Buffer.from(JSON.stringify(response.headers)));
+    }
+    const matches=[];
+    for(const [location,bytes] of surfaces){
+      const count=[...secrets].filter(token=>bytes.includes(token)).length;
+      if(count)matches.push({location,matchedTokens:count});
+    }
+    const result={tokensChecked:secrets.size,logs:logs.length,tables:3,responses:responses.length,matches,noRawBearer:!matches.length};
+    if(matches.length)save('tokenLeakAudit',result);
+    assert.equal(matches.length,0,'SHARE_BEARER_LEAK');
+    return result;
   }
   return {
-    share,reference,counters,concurrent,unshareable,serverUtc,awaitExpiry,security,rollbackReceipt,leaks,
+    share,reference,counters,concurrent,unshareable,serverUtc,awaitExpiry,expiry,historyAudit,security,rollbackReceipt,leaks,
     loseResponse:transport.loseResponse,holdRead:transport.holdRead,
     grant:(kind,name)=>scope.grant(kind,actor(name)),
     asset(name,id,key){

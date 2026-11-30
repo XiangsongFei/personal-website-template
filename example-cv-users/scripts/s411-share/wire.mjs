@@ -29,19 +29,24 @@ export function localShareHttp(origin,path,{method='GET',headers={},body,agent}=
   });
 }
 
-export function shareClients({origin,recipientOrigin,headersFor,agent}){
-  function owner(actor,path,{method='GET',headers={},body}={}){
-    return localShareHttp(origin,path,{method,headers:{...headersFor(actor),...headers,
-      ...(method!=='GET'?{origin}:{}),...(body!==undefined?{'content-length':Buffer.byteLength(body)}:{})},body});
+export function shareClients({origin,recipientOrigin,headersFor,agent,observe}){
+  async function request(origin,path,options){
+    const reply=await localShareHttp(origin,path,options);
+    observe?.(reply);
+    return reply;
+  }
+  function owner(actor,path,{method='GET',headers={},body,warm=false}={}){
+    return request(origin,path,{method,headers:{...headersFor(actor),...headers,
+      ...(method!=='GET'?{origin}:{}),...(body!==undefined?{'content-length':Buffer.byteLength(body)}:{})},body,agent:warm?agent:undefined});
   }
   return {
     owner,
-    list:(actor,headers)=>owner(actor,ownerSharePath,{headers}),
+    list:(actor,headers,options)=>owner(actor,ownerSharePath,{headers,...options}),
     submit:(actor,command)=>owner(actor,ownerSharePath,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(command)}),
     receipt:(actor,query)=>owner(actor,ownerSharePath+'/receipt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(query)}),
-    recipient:(token,{method='GET',headers={},warm=false}={})=>localShareHttp(recipientOrigin,recipientPdfPath,{
+    recipient:(token,{method='GET',headers={},warm=false}={})=>request(recipientOrigin,recipientPdfPath,{
       method,agent:warm?agent:undefined,headers:{...headers,...(token?{authorization:'Bearer '+token}:{})},
     }),
-    recipientPage:()=>localShareHttp(recipientOrigin,recipientSharePath),
+    recipientPage:()=>request(recipientOrigin,recipientSharePath),
   };
 }

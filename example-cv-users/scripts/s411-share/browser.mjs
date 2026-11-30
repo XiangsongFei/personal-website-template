@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {lstatSync,readFileSync,unlinkSync} from 'node:fs';
 import {openS49Browser} from '../s49/browser.mjs';
 import {freeLocalPort,startS49Child,stopS49Child,localSocketClosed} from '../s49/native-services.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -76,7 +77,36 @@ async function safariDownloadedBlob(browser,name){
   return browser.exec(`const result=window.downloadedShare;delete window.acceptedBlob;delete window.downloadedShare;return result;`);
 }
 
-export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch}){
+async function safariDownload(browser,file,directory,{signal}){
+  if(!directory)return {data:await safariDownloadedBlob(browser,file.name),osSaveObserved:false,
+    reason:'dedicated Safari download directory not configured'};
+  const name=file.name;
+  assert.match(name,/^[\p{L}\p{N} ._-]+[.]pdf$/u);
+  const path=join(directory,name);
+  function fileStatus(){
+    try{
+      const st=lstatSync(path);
+      assert.ok(st.isFile()&&!st.isSymbolicLink()&&st.uid===process.getuid());
+      return st;
+    }catch(error){if(error.code==='ENOENT')return null;throw error;}
+  }
+  assert.equal(fileStatus(),null,'dedicated download filename must be unused');
+  try{
+    await button(browser,'Download PDF',documentPanel);
+    for(let attempt=0;attempt<20;attempt++){
+      if(fileStatus()?.size===file.bytes.length){
+        const contents=readFileSync(path);
+        const sha256=hash(contents);
+        assert.equal(sha256,file.sha256,'Safari disk file differs from pinned Storage bytes');
+        return {data:{name,bytes:contents.length,sha256},osSaveObserved:true};
+      }
+      await wait(250,undefined,{signal});
+    }
+    return {data:await safariDownloadedBlob(browser,name),osSaveObserved:false,reason:'Safari produced no file in the dedicated location'};
+  }finally{if(fileStatus())unlinkSync(path);}
+}
+
+export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory}){
   const port=await freeLocalPort();
   const safariDriver='http://127.0.0.1:'+port;
   const driver=startS49Child('/usr/bin/safaridriver',['--port',String(port)],
@@ -163,7 +193,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         await browser.ready(selected,file.name);
       });
     },
-    receive(kind,link,{locale,previewOnly=false}){
+    receive(kind,link,{locale,previewOnly=false,revoke}){
       return inBrowser(kind,false,async browser=>{
         await browser.native.navigate(recipientSharePath+'#'+link.token);
         await browser.ready('return document.querySelector(".pdf-share-document strong")?.textContent===arguments[0];',link.file.name);
@@ -184,8 +214,17 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         await browser.ready('return !document.querySelector("dialog[open]");');
         if(previewOnly)return;
         if(kind==='safari'){
-          const data=await safariDownloadedBlob(browser,link.file.name);
-          save('safariDownloadBoundary',{serverBytes:true,downloadBlob:true,osSaveObserved:false});
+          const {data,osSaveObserved,reason}=await safariDownload(browser,link.file,safariDownloadDirectory,{signal});
+          let retryDenied;
+          if(revoke){
+            await revoke();
+            await button(browser,'Download PDF',documentPanel);
+            await browser.ready('return !document.querySelector(".pdf-share-document")&&!document.querySelector("dialog[open]");');
+            retryDenied=true;
+            await browser.screenshot('download-after-revocation');
+          }
+          save('safariDownloadBoundary',{serverBytes:true,downloadBlob:true,osSaveObserved,...(reason?{reason}:{}),
+            ...(retryDenied?{retryDenied}:{}),bytes:data.bytes,sha256:data.sha256});
           return data;
         }
         const data=await browser.native.privateDownload(en?'Shared résumé':'分享的简历',undefined,en?'Download PDF':'下载 PDF',documentPanel);
@@ -226,7 +265,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
       await chromeOwner.ready('return document.body.textContent.includes("创建简历分享")&&document.body.textContent.includes("撤销简历分享");');
       await chromeOwner.screenshot('share-history');
     },
-    async prepareAccountSwitch(fileName,{key,fingerprint}){
+    async prepareAccountSwitch(fileName,{key,fingerprint},{includeSafari=false}={}){
       assert.ok(assetId(key)&&/^[0-9a-f]{64}$/.test(fingerprint));
       assert.match(accountSwitch.scope,/^[0-9a-f]{64}$/);
       const filesNav='.dashboard-sidebar a[href="/dashboard/files"]';
@@ -237,19 +276,47 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
       // component stores. This checks cleanup, independently of unknown writes.
       await chromeOwner.exec('sessionStorage.setItem(arguments[0],arguments[1]);',pending,JSON.stringify({key,fingerprint}));
       assert.ok(await chromeOwner.exec('return sessionStorage.getItem(arguments[0])!==null;',pending));
+      let lateReply;
+      if(includeSafari){
+        lateReply=await chromeOwner.native.holdFirstReply('/api/resume-shares');
+        cleanupTasks.push(lateReply.release);
+        await chromeOwner.native.reload();
+        const status=await Promise.race([
+          lateReply.upstream,wait(10000,null,{signal}),
+        ]);
+        assert.equal(status,200,'prior Owner catalog response was held before account switch');
+      }
+      let safari;
+      if(includeSafari){
+        safari=await openS49Browser({kind:'safari',origin,evidence:screenshots,safariDriver});
+        let closed=false;
+        cleanupTasks.push(async()=>{if(!closed){closed=true;await safari.close();}});
+        await safari.native.setCookies(await chromeOwner.native.cookies());
+        await safari.native.navigate('/dashboard/files');
+        await safari.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes(arguments[0]);',fileName);
+        await safari.exec('sessionStorage.setItem(arguments[0],arguments[1]);',pending,JSON.stringify({key,fingerprint}));
+        await safari.native.navigate('/account');
+        await safari.ready('return !!document.querySelector(".account-email");');
+      }
       return async ()=>{
         const settings=await chromeOwner.native.openTab('/account');
         try{
           await settings.waitFor('.account-email');
-          await settings.click('.account-security button:has-text("退出登录")');
-          await settings.waitFor('.account-form');
+          const signOut=async()=>{
+            await settings.click('.account-security button:has-text("退出登录")');
+            await settings.waitFor('.account-form');
+          };
+          await Promise.all([signOut(),...(safari?[(async()=>{
+            await button(safari,'退出登录','.account-security');
+            await safari.ready('return location.pathname==="/login"&&!!document.querySelector(".account-form");');
+          })()]:[])]);
           await chromeOwner.ready(`
             const [name,pending]=arguments;
             return !document.body.textContent.includes(name)&&!document.querySelector(".pdf-share-copy")&&
               sessionStorage.getItem(pending)===null;`,fileName,pending);
           const cookies=await chromeOwner.native.cookies();
           assert.ok(!cookies.some(({name})=>name.startsWith('__Host-ecv-users-session')),'old account cookies cleared');
-          await accountSwitch.permit();
+          await accountSwitch.permit('chrome');
           await chromeOwner.login(accountSwitch.bob);
           assert.ok(await chromeOwner.exec(`
             const email=arguments[0];
@@ -258,13 +325,31 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
             });`,accountSwitch.bob.email),'fresh account identity');
           await chromeOwner.native.pointerClick(filesNav);
           await chromeOwner.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes("未能完成分享操作");');
+          if(lateReply){
+            lateReply.release();
+            await Promise.race([lateReply.settled,wait(4000,undefined,{signal}).then(()=>{throw Error('HELD_CATALOG_NOT_SETTLED');})]);
+          }
           assert.ok(await chromeOwner.exec(`
             const [name,pending]=arguments;
             return !document.body.textContent.includes(name)&&!document.querySelector(".pdf-share-copy")&&
               !document.querySelector("dialog[open]")&&sessionStorage.getItem(pending)===null;`,fileName,pending));
           await chromeOwner.screenshot('account-switch-cleared');
+          if(safari){
+            await accountSwitch.permit('safari');
+            await safari.login(accountSwitch.bob);
+            await safari.native.navigate('/account');
+            await safari.ready('return document.querySelector(".account-email")?.textContent===arguments[0];',accountSwitch.bob.email);
+            await safari.native.navigate('/dashboard/files');
+            await safari.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes("未能完成分享操作");');
+            assert.ok(await safari.exec(`
+              const [name,pending]=arguments;
+              return !document.body.textContent.includes(name)&&!document.querySelector(".pdf-share-copy,dialog[open]")&&
+                sessionStorage.getItem(pending)===null;`,fileName,pending));
+            await safari.screenshot('account-switch-cleared');
+          }
           return {crossTabLogout:true,oldPrivateViewCleared:true,oldPendingMetadataCleared:true,
-            bobSignedIn:true,newSessionDidNotInheritShareGrant:true};
+            bobSignedIn:true,newSessionDidNotInheritShareGrant:true,
+            ...(safari?{safariAccountSwitch:true,heldOldCatalogDidNotReplaceNewView:true}:{})};
         }finally{await settings.close();}
       };
     },

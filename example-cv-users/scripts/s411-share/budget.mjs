@@ -9,7 +9,9 @@ export const limits=Object.freeze({
 export const reserve=Object.freeze({totalProtectedHttp:200,independentSqlObservations:40,originalKeyReads:12,recipientHttp:12});
 export const businessMinutes=30;
 
-export function createShareBudget({now=Date.now}={}){
+export function createShareBudget({now=Date.now,targeted=false}={}){
+  const cap=targeted?{...limits,storageCreates:2,workerPermits:2,operationEntrances:4,
+    shareCreates:6,shareRevokes:6}:limits;
   const used=Object.fromEntries(Object.keys(limits).map(key=>[key,0]));
   const routes={};
   let phase='setup',deadline;
@@ -23,7 +25,7 @@ export function createShareBudget({now=Date.now}={}){
     for(const [key,count] of Object.entries(batch)){
       const ordinary=phase==='setup'||phase==='business';
       assert.ok(ordinary||Object.hasOwn(reserve,key),'SHARE_WRITE_FROZEN '+key);
-      assert.ok(used[key]+count<=limits[key]-(ordinary?reserve[key]??0:0),'SHARE_BUDGET_EXHAUSTED '+key);
+      assert.ok(used[key]+count<=cap[key]-(ordinary?reserve[key]??0:0),'SHARE_BUDGET_EXHAUSTED '+key);
     }
     for(const [key,count] of Object.entries(batch))used[key]+=count;
   }
@@ -47,6 +49,6 @@ export function createShareBudget({now=Date.now}={}){
       phase='reconcile';
     },
     close(){phase='close';},
-    snapshot:()=>({phase,used:{...used},routes:{...routes},limits,reserve,businessMinutes,cloudCostUsd:0}),
+    snapshot:()=>({phase,used:{...used},routes:{...routes},limits:cap,reserve,businessMinutes,cloudCostUsd:0}),
   };
 }
