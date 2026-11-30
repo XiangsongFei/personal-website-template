@@ -259,3 +259,14 @@ html:has(.site-preview-dialog[open]) { overflow: hidden; padding-inline-end: var
 @media (max-height: 520px) {
   .site-preview-toolbar { overflow: auto; max-block-size: 29dvh; }
 }
+
+.site-preview-dialog[data-preview-panel=appearance] { box-shadow: none; }
+.site-preview-dialog[data-preview-panel=appearance] .site-preview-header { border-block-end: 1px solid var(--preview-line); min-height: 54px; }
+.site-preview-dialog[data-preview-panel=appearance] .site-preview-appearance { flex-basis: clamp(238px, 28%, 300px); padding: 16px; }
+.site-preview-dialog[data-preview-panel=appearance] .site-preview-settings { gap: 14px; }
+.site-preview-dialog[data-preview-panel=appearance] .site-preview-picker { padding-block-end: 10px; border-block-end: 1px solid var(--preview-line); }
+.site-preview-dialog[data-preview-panel=appearance] .site-preview-frame { box-shadow: none; }
+.dashboard[data-input-modality=pointer] .site-preview-dialog[data-preview-panel=appearance] .site-preview-control:focus-visible { outline: none; }
+@media (max-width: 760px) {
+  .site-preview-dialog[data-preview-panel=appearance] .site-preview-appearance { flex-basis: auto; max-block-size: 36%; }
+}

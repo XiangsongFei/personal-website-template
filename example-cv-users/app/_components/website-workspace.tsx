@@ -65,10 +65,11 @@ export function WebsiteWorkspace({model,publicationScope}: {model: SiteViewModel
     </section>
     {guide && guideAvailable && <WebsiteGuide onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
     <section className="website-boundary">
+      <WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{text('预览与发布','Preview & publish')}</WorkspaceLink>
       <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-text">{text('完整网站预览','Full website preview')} →</WorkspaceLink>
       <h2>{text('公开地址与域名', 'Public address and domains')}</h2>
-      <p>{publicationScope?text('发布检查在完整预览的发布管理中。','Review publication in Manage publication in the full preview.'):
-        text('当前没有可显示的已验证公开地址。可在完整预览的发布管理中查看示例。', 'There is no verified public address to display. Open Manage publication in full site preview to explore an example.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
+      <p>{publicationScope?text('在「预览与发布」中检查发布内容。','Review publication in Preview & publish.'):
+        text('网站地址尚未配置。可在「预览与发布」中体验示例。', 'A website address has not been configured. Explore the example in Preview & publish.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
   </div>;
 }
 

@@ -305,7 +305,8 @@ async function scenario(name,engine,launch={}){
       await page.getByRole('button',{name:'中文',exact:true}).first().click();
     }
 
-    await page.locator('.dashboard-sidebar a[href="/dashboard/editor?preview=1"]').click();
+    await page.locator('.dashboard-sidebar a[href="/dashboard/editor?preview=publication"]').click();
+    await page.locator('.publication-workspace-heading').getByRole('button',{name:labels.preview,exact:true}).click();
     await choose('来源','saved');
     await title(page,savedName);
     const other=await context.newPage();

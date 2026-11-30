@@ -26,7 +26,11 @@ import {FieldFeedbackContext} from './field-feedback';
 import {isTextSection} from '../../lib/editor/resume-text';
 import {reloadInvalidWorkspace,useWorkspaceDraft} from './workspace-draft';
 import {watchAccountSession} from '../../lib/account/session-change';
-import {SitePreviewDialog,type PreviewPanel} from './site-preview-dialog';
+import {SitePreviewDialog,type PreviewSource} from './site-preview-dialog';
+import type {PreviewPanel} from '../../lib/context';
+import {PublicationWorkspace} from './publication-workspace';
+import {usePublicationCandidate} from './use-publication-candidate';
+import {exampleDraft,examplePreview,initialExample,type ExamplePublication} from '../../lib/publication/model';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {DraftDeletionScope} from './confirm-draft-deletion';
 import {mountEditorSections, selectEditorSection} from './editor-section-history';
@@ -96,8 +100,8 @@ function TextEditGate({disabled,children}: {disabled:boolean;children:ReactNode}
   return disabled ? <fieldset disabled style={{display:'contents'}}>{children}</fieldset> : <>{children}</>;
 }
 
-export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false}: {
-  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;
+export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false,publicationExample=false}: {
+  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;publicationExample?:boolean;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -105,11 +109,9 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [previewLocale, setPreviewLocale] = useState<ContentLocale>('zh');
   const [showExamples, setShowExamples] = useState(true);
   const [previewPanel,setPreviewPanel]=useState<PreviewPanel|undefined>(initialPreview);
+  const [publicationPreview,setPublicationPreview]=useState<PreviewSource>();
+  const [scopedExample,setScopedExample]=useState<{scope:string;value:ExamplePublication}>();
   const previewSessionChanged=useRef(false);
-  function openPreview(panel:PreviewPanel){
-    if(previewSessionChanged.current)return reloadInvalidWorkspace();
-    setPreviewPanel(panel);
-  }
   const [appearance,setAppearance]=useState<PreviewAppearance>(defaultPreviewAppearance);
   const [choice, setMode] = useState<Exclude<WorkspaceMode, 'split'>>('edit');
   const [wide, setWide] = useState(false);
@@ -117,6 +119,18 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [focused, setFocused] = useState<EditFeedback>();
   const mode = wide ? 'split' : choice;
   const {scope, draft, update: setDraft, undo, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady, persistence, textPersistence} = useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
+  const publicationOpen=previewPanel==='publication';
+  const allowExample=publicationExample&&!publicationCandidate;
+  const publication=usePublicationCandidate(scope??'',publicationOpen,!!scope&&publicationCandidate);
+  const example=scopedExample&&scopedExample.scope===scope?scopedExample.value:initialExample;
+  const previewExample=publicationOpen&&allowExample&&publicationPreview?example:undefined;
+  const reloadPublication=publication.reload;
+  function openPreview(panel:PreviewPanel){
+    if(previewSessionChanged.current)return reloadInvalidWorkspace();
+    if (panel==='publication' && publicationCandidate) reloadPublication();
+    setPublicationPreview(undefined);
+    setPreviewPanel(panel);
+  }
   const assets=useAssetWorkspace(scope,privateAssets,fileExperience,experienceProjectIds(draft.projects));
   const intro = introductionEnabled && module === 'introduction' ? persistence.state : undefined;
   const readiness = intro?.state;
@@ -201,8 +215,22 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   useLayoutEffect(() => mountEditorSections(scope, setModule), [scope]);
   useEffect(()=>{
     previewSessionChanged.current=false;
-    return watchAccountSession(()=>{previewSessionChanged.current=true;});
   },[scope]);
+  useEffect(()=>{
+    return watchAccountSession(()=>{
+      previewSessionChanged.current=true;
+      setScopedExample(undefined);
+      // Keep the preview's own session invalidation active until it can
+      // clear its private view. The inline workspace has no dialog watcher.
+      if(previewPanel==='publication')reloadInvalidWorkspace();
+    },true);
+  },[previewPanel]);
+  useEffect(()=>{
+    if(!publicationOpen||!publicationCandidate||publicationPreview)return;
+    const refresh=()=>{if(document.visibilityState==='visible')reloadPublication();};
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>document.removeEventListener('visibilitychange',refresh);
+  },[publicationOpen,publicationCandidate,publicationPreview,reloadPublication]);
 
   useLayoutEffect(() => {
     const element = workspace.current;
@@ -213,8 +241,9 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     return () => observer.disconnect();
   }, []);
 
-  return <DashboardShell section={activeSection} editorDraft={draft} onPreview={openPreview} fileNavigation={privateAssets||fileExperience}>
-    <div className="resume-editor" ref={workspace}>
+  return <DashboardShell section={publicationOpen?'publish':previewPanel==='appearance'?'site-settings':activeSection}
+    editorDraft={draft} onPreview={openPreview} onEditorNavigate={()=>setPreviewPanel(undefined)} fileNavigation={privateAssets||fileExperience}>
+    <div className="resume-editor" ref={workspace} hidden={publicationOpen}>
       <header className="editor-heading">
         <h1 className={custom ? 'dashboard-custom-label' : undefined} title={custom}>{custom ?? (contactArea ? text('联系与链接', 'Contact & links') : titles[module])}</h1>
         <div className="editor-view-switch"><EditorModeSwitcher options={[[ 'edit', text('编辑', 'Edit') ], [ 'preview', text('预览', 'Preview') ]]}
@@ -299,9 +328,22 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
         </section>
       </div>
     </div>
-    {scope&&previewPanel&&<SitePreviewDialog key={scope} assets={assets} draft={draft} scope={scope} dirty={dirtyModules.length>0}
+    {scope&&publicationOpen&&<PublicationWorkspace controller={publicationCandidate?publication:undefined}
+      example={allowExample?example:undefined} onExample={value=>setScopedExample({scope,value})}
+      dirty={dirtyModules.length>0} onPreview={setPublicationPreview}/>}
+    {scope&&previewPanel&&(!publicationOpen||publicationPreview)&&<SitePreviewDialog key={scope}
+      assets={assets} draft={draft} scope={scope} dirty={dirtyModules.length>0}
       guides={guideOverrides} modified={modified} showExamples={showExamples} savedEnabled={introductionEnabled&&resumeTextEnabled}
-      panel={previewPanel} publicationCandidate={publicationCandidate} appearance={appearance} onAppearance={setAppearance} onClose={()=>setPreviewPanel(undefined)}/>}
+      panel={previewPanel==='appearance'?'appearance':'preview'} initialSource={publicationPreview}
+      exampleSaved={previewExample?exampleDraft(previewExample.savedRevision):undefined}
+      published={previewExample?examplePreview(previewExample):undefined}
+      publicationCandidate={publicationCandidate} appearance={appearance} onAppearance={setAppearance}
+      onClose={()=>{
+        if(publicationOpen){
+          if(publicationCandidate)reloadPublication();
+          setPublicationPreview(undefined);
+        }else setPreviewPanel(undefined);
+      }}/>}
   </DashboardShell>;
 }
 

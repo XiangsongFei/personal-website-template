@@ -25,7 +25,6 @@ const fixture=candidate?await publicationFixture({onRequest(kind){
 const authority=candidate?null:await realAuthority({url:'https://'+project+'.supabase.co'});
 const appOrigin=candidate?TEST_ORIGIN:production;
 const requests=[];
-let safariPointerFallbacks=0;
 let worker,browser;
 
 try{
@@ -66,19 +65,21 @@ try{
     await exec(`const node=document.querySelector(arguments[0]);Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node),'value')
       .set.call(node,arguments[1]);node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input',{bubbles:true}));`,selector,value);
   }
+  async function changeAccount(){
+    await exec("void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(response=>{if(response.ok)location.assign('/login')})");
+    await ready('return location.pathname==="/login"');
+    await login('user-b@example.invalid');
+  }
   const noOverflow=()=>exec('return document.documentElement.scrollWidth<=innerWidth+1');
+  const canvasReady=()=>ready('return document.querySelector("dialog[open] .site-preview-frame")?.getBoundingClientRect().width>100');
   if(candidate){
     await native.navigate('/login');
     await login('user-a@example.invalid');
-    const route='/dashboard/editor?preview=1';
-    const manage='dialog .site-preview-header button[aria-pressed="false"]';
-    const review='#live-publication-review';
-    const primary='.publication-card .dashboard-action-primary';
-    const verifyStatus=label=>ready('return document.querySelector(".publication-title [role=status]")?.textContent===arguments[0]',label);
-    const enter=async()=>{
-      await ready('return !!document.querySelector("dialog[open]")');
-      await activate(manage);
-    };
+    const route='/dashboard/editor?preview=publication';
+    const review='dialog.publication-review[open]';
+    const primary=review+' .dashboard-action-primary';
+    const verifyStatus=label=>ready('return document.querySelector(".publication-state [role=status]")?.textContent===arguments[0]',label);
+    const enter=()=>ready('return !!document.querySelector("[data-publication-workspace]")');
     const confirm=async()=>{
       await ready('return !!document.querySelector(arguments[0])',review);
       assert.equal(await exec('return document.querySelector(arguments[0]).disabled',primary),true);
@@ -88,12 +89,13 @@ try{
     await native.navigate(route);
     await enter();
     await verifyStatus('未发布');
-    await activate(primary);
+    assert.equal(await exec('return document.querySelectorAll("[data-publication-scenario]").length'),0);
+    await activate('[data-publication-action=publish]');
     await ready('return document.querySelector(".publication-facts").textContent.includes("Example portfolio")');
     await screenshot('candidate-zh-review');
     fixture.controls.lose=true;
     await confirm();
-    const unresolved=()=>ready('return document.querySelector(".publication-card h4")?.textContent==="操作结果待核对"');
+    const unresolved=()=>ready('return document.querySelector(".publication-notice h3")?.textContent==="操作结果待核对"');
     await unresolved();
     await screenshot('candidate-zh-unknown');
     const [submission]=fixture.nativeHits.filter(hit=>hit.view==='submit');
@@ -107,13 +109,36 @@ try{
     await verifyStatus('已发布');
     assert.ok(fixture.nativeHits.some(hit=>hit.view==='receipt'&&hit.requestId===submission.requestId));
     assert.equal(fixture.pointers.get(fixture.siteA).revision,1);
-    await activate('.publication-card .publication-actions .dashboard-action-secondary');
+    await activate('[data-publication-preview]');
     await ready('return document.querySelector(".site-preview-body")?.textContent.includes("这是第一版已保存的示例内容")');
+    await canvasReady();
     await screenshot('candidate-zh-snapshot');
+    // Another client can commit a withdrawal while the modal is open. Drive the
+    // synthetic Worker directly so the preview receives no component event.
+    await exec(`
+      const siteId=arguments[0];
+      void fetch('/dashboard/editor',{method:'HEAD',cache:'no-store'}).then(async workspace=>{
+        const scope=workspace.headers.get('X-Workspace-Draft-Scope');
+        const command={action:'withdraw',requestId:crypto.randomUUID(),publicationRevision:1};
+        const response=await fetch('/api/sites/publication',{method:'POST',cache:'no-store',
+          headers:{'Content-Type':'application/json','X-Workspace-Draft-Scope':scope},
+          body:JSON.stringify({siteId,command})});
+        window.testExternalWithdrawal=(await response.json()).state;
+      });`,fixture.siteA);
+    await ready('return window.testExternalWithdrawal==="confirmed"');
+    await exec('document.dispatchEvent(new Event("visibilitychange"))');
+    const withdrawnPreview=()=>ready('return document.querySelector(".site-preview-status")?.textContent.includes("此站点已撤回发布")');
+    await withdrawnPreview();
+    assert.equal(await exec('return document.querySelectorAll("dialog[open] [data-full-site]").length'),0);
+    const source='dialog[open] select[aria-label="来源"]';
+    const reads=fixture.nativeHits.filter(hit=>hit.view==='status').length;
+    await input(source,'local');
+    await ready('return document.querySelector(".site-preview-status")?.textContent.includes("当前编辑器草稿")');
+    await input(source,'published');
+    await withdrawnPreview();
+    assert.ok(fixture.nativeHits.filter(hit=>hit.view==='status').length>reads);
+    await activate('.site-preview-close');
     await enter();
-    await verifyStatus('已发布');
-    await activate('.publication-card .publication-actions .dashboard-action-text');
-    await confirm();
     await verifyStatus('已撤回');
     assert.equal(fixture.pointers.get(fixture.siteA).snapshotId,null);
     assert.equal(fixture.pointers.has(fixture.siteB),false);
@@ -130,6 +155,15 @@ try{
     await activate('.history-important [data-related]');
     await ready('return document.querySelector(".history-dialog")?.textContent.includes("这是第一版已保存的示例内容")');
     await screenshot('candidate-zh-history-version');
+    fixture.controls.deny=true;
+    await native.navigate(route);
+    await verifyStatus('没有当前站点的发布资格');
+    assert.equal(await exec('return document.querySelectorAll("[data-publication-scenario],[data-publication-action]").length'),0);
+    fixture.controls.deny=false;
+    await changeAccount();
+    await native.navigate(route);
+    await verifyStatus('未发布');
+    assert.equal(await exec('return document.querySelectorAll("[data-publication-lookup]").length'),0);
     writeFileSync(join(evidence,browserName+'-candidate-result.json'),JSON.stringify({browser:native.info,synthetic:true,
       realWrites:0,workerHttp:requests.length,internalHttp,nativeViews:fixture.nativeHits.map(({view})=>view),passed:true},null,2)+'\n',{mode:0o600});
   }else{
@@ -144,102 +178,115 @@ try{
     await ready('return !!document.querySelector(arguments[0])',draft);
     await input(draft,'未保存的合成草稿');
     await ready('return !!document.querySelector(".dashboard-sidebar [data-unsaved-dot]")');
-    const entry='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor?preview=1"]';
-    await ready('return !!document.querySelector(arguments[0])',entry);
-    await exec('document.querySelector(arguments[0]).click()',entry);
-    const manage='dialog .site-preview-header button[aria-pressed]';
-    const panel='.publication-panel', review='.publication-review';
-    async function openManagement(){
-      await ready('return !!document.querySelector("dialog[open] .site-preview-toolbar")');
-      await activate(manage);
-      try{await ready('return !!document.querySelector(arguments[0])',panel);}
-      catch(error){
-        if(browserName!=='safari')throw error;
-        const box=await exec(`const button=document.querySelector(arguments[0]), rect=button.getBoundingClientRect();
-          const x=Math.round(rect.x+rect.width/2),y=Math.round(rect.y+rect.height/2);
-          return {x,y,clickable:document.elementFromPoint(x,y)===button&&button.getAttribute('aria-pressed')==='false'};`,manage);
-        if(!box.clickable)throw error;
-        safariPointerFallbacks++;
-        await exec('document.querySelector(arguments[0]).click()',manage);
-        await ready('return !!document.querySelector(arguments[0])',panel);
-      }
-    }
-    await openManagement();
-    if(browserName==='chrome'){
-      await native.clickAt(3,3);
-      await ready('return !document.querySelector(arguments[0])',panel);
-      await openManagement();
-    }
-    const start=panel+' .publication-title button';
+    const entry='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor?preview=publication"]';
+    const settings='.dashboard-sidebar .dashboard-nav-item[href="/dashboard/editor?preview=appearance"]';
+    const panel='.publication-panel', review='dialog.publication-review[open]';
     const action=id=>panel+' [data-publication-action="'+id+'"]';
-    const selected=label=>ready('return document.querySelector(".publication-card h4[role=status]")?.textContent===arguments[0]',label);
+    const selected=state=>ready('return document.querySelector(".publication-panel")?.dataset.publicationStatus===arguments[0]',state);
     const primary=review+' .dashboard-action-primary';
     async function confirm(){
       assert.equal(await exec('return document.querySelector(arguments[0]).disabled',primary),true);
       await activate(review+' input[type=checkbox]');
       await activate(primary);
+      await ready('return !document.querySelector(arguments[0])',review);
     }
+    await activate(entry);
+    await selected('unpublished');
+    assert.equal(await exec('return document.querySelectorAll("dialog[open]").length'),0);
     await ready('return document.querySelector(".publication-notice")?.textContent.includes("未保存")');
-    await activate(start);
-    await selected('未发布');
+    for(const state of ['unpublished','published','pending-update','withdrawn']){
+      await activate('[data-publication-scenario="'+state+'"]');
+      await selected(state);
+      await screenshot('zh-'+state);
+    }
+    await activate('.publication-domain-options summary');
+    assert.equal(await exec('return document.querySelectorAll(".publication-domain-options a").length'),0);
+    await activate('.publication-domain-options summary');
+    await activate('[data-publication-scenario=unpublished]');
     await activate(action('publish'));
-    await ready('return document.activeElement?.id==="publication-confirm-heading"');
+    await ready('return document.activeElement?.closest("dialog")?.classList.contains("publication-review")');
     await screenshot('zh-review');
+    await native.tab();
+    await ready('return !!document.activeElement?.closest("dialog.publication-review")');
     await native.escape();
-    await ready('return !document.querySelector(".publication-review")');
+    await ready('return !document.querySelector(arguments[0])',review);
     await ready('return document.activeElement?.dataset.publicationAction==="publish"');
     await activate(action('publish'));
     await confirm();
-    await selected('已发布');
-    await activate(panel+' .publication-card [data-publication-simulate]');
-    await selected('已发布 · 有待发布变化');
-    await activate(panel+' .publication-card [data-publication-preview]');
+    await selected('published');
+    await activate('[data-publication-simulate]');
+    await selected('pending-update');
+    await activate('[data-publication-preview]');
     await ready('return document.querySelector(".site-preview-status")?.textContent.includes("示例发布版本 1")');
     await ready('return document.querySelector(".site-preview-body")?.textContent.includes("第一版已保存的示例内容")');
+    await canvasReady();
     assert.equal(await exec('return document.querySelector(".site-preview-body").textContent.includes("未保存的合成草稿")'),false);
+    assert.equal(await exec('return document.querySelector(".site-preview-header").querySelectorAll("button").length'),1);
     await screenshot('zh-first-snapshot');
-    await openManagement();
+    await activate('.site-preview-close');
+    await selected('pending-update');
     await activate(action('update'));
+    await screenshot('zh-update');
     await confirm();
-    await selected('已发布');
+    await selected('published');
     await activate(action('withdraw'));
     await screenshot('zh-withdraw');
     await confirm();
-    await selected('已撤回');
+    await selected('withdrawn');
     await activate(action('republish'));
     await confirm();
-    await selected('已发布');
-    await activate(panel+' .publication-card [data-publication-preview]');
+    await selected('published');
+    await activate('[data-publication-preview]');
     await ready('return document.querySelector(".site-preview-body")?.textContent.includes("更新后已保存的示例内容")');
+    await activate('.site-preview-close');
+    await activate(settings);
+    await ready('return document.querySelector("dialog[open][data-preview-panel=appearance] h2")?.textContent==="网站设置"');
+    assert.equal(await exec('return document.querySelector("dialog[open]").querySelectorAll(".publication-panel").length'),0);
+    await canvasReady();
+    await screenshot('zh-website-settings');
+    await activate('.site-preview-palette:last-child > span');
+    await ready('return !!document.querySelector(".site-preview-appearance input[type=color]")');
+    await screenshot('zh-website-settings-custom');
+    await activate('.site-preview-close');
+    await activate('.dashboard-preview-button');
+    await ready('return document.querySelector("dialog[open][data-preview-panel=preview] h2")?.textContent==="完整网站预览"');
+    assert.equal(await exec('return document.querySelector(".site-preview-header").querySelectorAll("button").length'),1);
+    await canvasReady();
+    await screenshot('zh-full-preview');
     await activate('.site-preview-close');
     await ready('return document.querySelector(arguments[0])?.value==="未保存的合成草稿"',draft);
     await exec('const button=[...document.querySelectorAll("button")].find(button=>button.textContent==="English");button.click()');
     await ready('return document.documentElement.lang==="en"');
     await native.viewport({width:390,height:844});
-    // The sidebar may be collapsed at mobile width. Opening via its retained
-    // link preserves the editor workspace and exercises the same route.
-    await exec('document.querySelector(arguments[0]).click()',entry);
-    await openManagement();
-    await activate(start);
-    await selected('Unpublished');
+    await activate('.dashboard-menu-toggle');
+    await activate('.dashboard-mobile-navigation .dashboard-nav-item[href="/dashboard/editor?preview=publication"]');
+    await activate('[data-publication-scenario=unpublished]');
+    await selected('unpublished');
+    await screenshot('en-narrow-workspace');
     await activate(action('publish'));
-    await ready('return document.querySelector(".publication-review").textContent.includes("Review before publishing")');
+    await ready('return document.querySelector("dialog.publication-review")?.textContent.includes("Review before publishing")');
     await screenshot('en-narrow-review');
     assert.equal(await noOverflow(),true);
-    assert.equal(await exec('return document.querySelector(".publication-panel").scrollWidth<=document.querySelector(".publication-panel").clientWidth+1'),true);
+    assert.equal(await exec('const review=document.querySelector("dialog.publication-review");return review.scrollWidth<=review.clientWidth+1 && review.getBoundingClientRect().right<=innerWidth'),true);
+    assert.equal(await exec('const body=document.querySelector(".publication-review-body");body.scrollTop=body.scrollHeight;return body.scrollTop>0 && document.querySelector(".publication-review footer").getBoundingClientRect().bottom<=innerHeight'),true);
     await confirm();
-    await selected('Published');
-    await activate(panel+' .publication-card [data-publication-preview]');
+    await selected('published');
+    await activate('[data-publication-preview]');
     await ready('return document.querySelector(".site-preview-body")?.textContent.includes("This is the first saved example")');
+    await canvasReady();
     await screenshot('en-narrow-snapshot');
+    await changeAccount();
+    await native.navigate('/dashboard/editor?preview=publication');
+    await selected('unpublished');
+    assert.equal(await exec('return document.querySelector(".publication-notice")?.textContent.includes("unsaved")??false'),false);
     assert.equal(requests.filter(r=>r.path.startsWith('/api/sites/')||r.path.startsWith('/api/files')||r.path.startsWith('/api/publish')).length,0);
-    assert.ok(requests.filter(r=>r.body).every(r=>r.path==='/api/account/login'));
+    assert.ok(requests.filter(r=>r.body).every(r=>['/api/account/login','/api/account/logout'].includes(r.path)));
     writeFileSync(join(evidence,browserName+'-result.json'),JSON.stringify({browser:native.info,synthetic:true,
-      viewport:[390,844],safariPointerFallbacks,requests:requests.length,publicationRequests:0,realWrites:0,passed:true},null,2)+'\n',{mode:0o600});
+      viewport:[390,844],requests:requests.length,publicationRequests:0,realWrites:0,passed:true},null,2)+'\n',{mode:0o600});
   }
 }catch(error){
   await browser?.screenshot('diagnostic-failure').catch(()=>undefined);
-  writeFileSync(join(evidence,browserName+'-failure.json'),JSON.stringify({message:error.message,requests,
+  writeFileSync(join(evidence,browserName+(candidate?'-candidate':'')+'-failure.json'),JSON.stringify({message:error.message,stack:error.stack,requests,
     page:await browser?.exec(`return {path:location.pathname,failed:document.documentElement.dataset.failed,
       active:document.activeElement?.className,hasDialog:!!document.querySelector('dialog[open]')};`).catch(()=>undefined)},null,2));
   throw error;
