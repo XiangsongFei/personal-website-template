@@ -8,8 +8,11 @@ export const limits=Object.freeze({
 });
 export const reserve=Object.freeze({totalProtectedHttp:200,independentSqlObservations:40,originalKeyReads:12,recipientHttp:12});
 export const businessMinutes=30;
+const responseReserve=Object.freeze({totalProtectedHttp:150,independentSqlObservations:30,originalKeyReads:6,recipientHttp:12});
 
-export function createShareBudget({now=Date.now,targeted=false,finalEvidence=false}={}){
+export function createShareBudget({now=Date.now,targeted=false,finalEvidence=false,responseOnly=false}={}){
+  const headroom=responseOnly?responseReserve:reserve;
+  const windowMinutes=responseOnly?20:businessMinutes;
   const cap=finalEvidence?{...limits,totalProtectedHttp:640,independentSqlObservations:104,originalKeyReads:22,
     storageCreates:1,storageOwnerReadsAndVerifierReads:24,passwordLogins:5,shortGrants:2,specialtyGrants:2,
     operationEntrances:2,workerPermits:1,shareCreates:2,shareRevokes:2,recipientHttp:34}:
@@ -27,8 +30,8 @@ export function createShareBudget({now=Date.now,targeted=false,finalEvidence=fal
     if(phase==='business'&&now()>=deadline)throw Error('SHARE_BUSINESS_WINDOW_ENDED');
     for(const [key,count] of Object.entries(batch)){
       const ordinary=phase==='setup'||phase==='business';
-      assert.ok(ordinary||Object.hasOwn(reserve,key),'SHARE_WRITE_FROZEN '+key);
-      assert.ok(used[key]+count<=cap[key]-(ordinary?reserve[key]??0:0),'SHARE_BUDGET_EXHAUSTED '+key);
+      assert.ok(ordinary||Object.hasOwn(headroom,key),'SHARE_WRITE_FROZEN '+key);
+      assert.ok(used[key]+count<=cap[key]-(ordinary?headroom[key]??0:0),'SHARE_BUDGET_EXHAUSTED '+key);
     }
     for(const [key,count] of Object.entries(batch))used[key]+=count;
   }
@@ -43,7 +46,7 @@ export function createShareBudget({now=Date.now,targeted=false,finalEvidence=fal
     },
     open(ends){
       assert.equal(phase,'setup');
-      assert.ok(Number.isSafeInteger(ends)&&ends>now()&&ends<=now()+businessMinutes*60_000);
+      assert.ok(Number.isSafeInteger(ends)&&ends>now()&&ends<=now()+windowMinutes*60_000);
       deadline=ends;
       phase='business';
     },
@@ -52,6 +55,6 @@ export function createShareBudget({now=Date.now,targeted=false,finalEvidence=fal
       phase='reconcile';
     },
     close(){phase='close';},
-    snapshot:()=>({phase,used:{...used},routes:{...routes},limits:cap,reserve,businessMinutes,cloudCostUsd:0}),
+    snapshot:()=>({phase,used:{...used},routes:{...routes},limits:cap,reserve:headroom,businessMinutes:windowMinutes,cloudCostUsd:0}),
   };
 }

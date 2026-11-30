@@ -137,6 +137,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
           const bytes=sendBody?await completeBody(response.body):Buffer.alloc(0);
           responseAudit.response({requestId,route:label,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody},bytes);
           registeredResponse=true;
+          responseAudit.assertNoMatch();
           out.end(bytes);
           return;
         }

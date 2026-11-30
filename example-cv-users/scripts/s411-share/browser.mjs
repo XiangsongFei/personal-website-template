@@ -113,7 +113,7 @@ async function safariDownload(browser,file,directory,{signal,requireDisk=false,o
   }finally{if(fileStatus())unlinkSync(path);}
 }
 
-export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory,finalEvidence=false,networkAudit}){
+export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory,finalEvidence=false,networkAudit,recordToken}){
   const port=await freeLocalPort();
   const safariDriver='http://127.0.0.1:'+port;
   const driver=startS49Child('/usr/bin/safaridriver',['--port',String(port)],
@@ -186,6 +186,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         const token=url.hash.slice(1);
         assert.ok(shareTokenPattern.test(token));
         assert.equal(await tokenDigest(token),command.digest);
+        recordToken?.(token);
         if(kind==='chrome')await copyChrome(browser,link);
         return {actor:file.actor,file,token,input:command,response:{status,headers:{'cache-control':cache},json:()=>payload}};
       });
@@ -212,6 +213,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
             referrer:document.referrer,reportedResource:performance.getEntriesByType('resource').some(e=>e.name.includes(key)),
             serviceWorker:!!navigator.serviceWorker?.controller};`,link.token);
         assert.deepEqual(secrets,{fragment:'',privateUI:false,storage:false,external:false,referrer:'',reportedResource:false,serviceWorker:false});
+        save(kind+'RecipientPrivacy',secrets);
         const en=locale==='en';
         await button(browser,en?'English':'中文',documentPanel);
         await button(browser,en?'View PDF':'查看 PDF',documentPanel);
@@ -268,6 +270,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         await browser.ready(`return document.querySelector(arguments[0])?.textContent.includes('此分享已过期或被撤销。')||
           document.querySelector(arguments[0])?.textContent.includes('This share has expired or been revoked.');`,documentPanel);
         assert.equal(await browser.exec('return location.hash;'),'');
+        save(kind+'RecipientRevoked',{denied:true,fragmentCleared:true});
         await browser.screenshot('recipient-revoked');
       });
     },

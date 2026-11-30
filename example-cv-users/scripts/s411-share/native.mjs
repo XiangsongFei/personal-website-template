@@ -12,6 +12,7 @@ import {verifyGoTrueClaims} from '../s49/native-qualification.mjs';
 import {createS49ShareCheckRpc} from '../s49/native-wire.mjs';
 import {s49Issuer} from '../s49/grant-bootstrap.mjs';
 import {serverUtcSql,waitForServerExpiry} from './clock.mjs';
+import {tokenHits} from './response-audit.mjs';
 
 function qid(id){
   assert.ok(uuid(id),'Expected an isolated test UUID');
@@ -156,7 +157,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
     const row=observe(`SELECT coalesce((SELECT row_to_json(row) FROM (
     SELECT r.request_id AS key,r.share_id AS "shareId",r.action,r.changed,r.fingerprint,
       a.asset_id AS asset,a.object_version AS "objectVersion",a.native_version AS version,a.token_digest AS digest,
-      a.file_sha256 AS "fileSha256",a.created_at AS "createdAt",a.expires_at AS "expiresAt",
+      a.file_sha256 AS "fileSha256",a.created_at AS "createdAt",a.expires_at AS "expiresAt",r.occurred_at AS "occurredAt",
       to_char(a.revoked_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "revokedAt",
       r.owner_uid AS uid,r.owner_sid AS sid,r.grant_id AS grant,'${name}' AS actor
     FROM site_private.pdf_share_receipts r LEFT JOIN site_private.pdf_shares a ON (a.site_id,a.id)=(r.site_id,r.share_id)
@@ -176,7 +177,8 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
   function expiry(shareId){
     return observe(`SELECT json_build_object(
       'zone',current_setting('TimeZone'),'type',pg_typeof(s.expires_at)::text,
-      'nowMs',floor(extract(epoch FROM w.at)*1000),'expiresMs',floor(extract(epoch FROM s.expires_at)*1000),
+      'nowUs',(extract(epoch FROM w.at)*1000000)::bigint::text,
+      'expiresUs',(extract(epoch FROM s.expires_at)*1000000)::bigint::text,
       'at',to_char(w.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
       'expiresAt',to_char(s.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
       'revoked',s.revoked_at IS NOT NULL,'readerOpen',cfg.reader_enabled,'ownerOpen',cfg.owner_enabled)
@@ -185,7 +187,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
   }
   function historyAudit(){
     return observe(`SELECT coalesce(json_agg(json_build_object('key',r.request_id,'site',r.site_id,
-      'actor',r.owner_uid,'action',r.action,'shareId',r.share_id) ORDER BY r.request_id),'[]'::json)
+      'actor',r.owner_uid,'action',r.action,'shareId',r.share_id,'occurredAt',r.occurred_at) ORDER BY r.request_id),'[]'::json)
       FROM site_private.pdf_share_receipts r WHERE r.changed;`);
   }
   async function concurrent(name,send){
@@ -339,7 +341,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
       (SELECT json_agg(row_to_json(l)) FROM site_private.pdf_share_read_leases l));`);
     const logs=[
       ...(workerLog?[workerLog]:[]),
-      ...readdirSync(output).filter(name=>name.endsWith('.json')).map(name=>join(output,name)),
+      ...readdirSync(output).filter(name=>/\.(?:json|ndjson)$/.test(name)).map(name=>join(output,name)),
       ...readdirSync(output).filter(name=>name.endsWith('.log')).map(name=>join(output,name)),
       ...readdirSync(join(database,'log')).filter(name=>name.endsWith('.json')).map(name=>join(database,'log',name)),
     ].filter(existsSync);
@@ -347,7 +349,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
       ...logs.map((path,index)=>['file-'+index+'-'+path.split('/').at(-1),readFileSync(path)])]);
     const matches=[];
     for(const [location,bytes] of surfaces){
-      const count=[...secrets].filter(token=>bytes.includes(token)).length;
+      const count=tokenHits(bytes,secrets);
       if(count)matches.push({location,matchedTokens:count});
     }
     const workerResponses=await responseAudit?.scan(secrets);

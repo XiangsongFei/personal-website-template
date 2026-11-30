@@ -87,3 +87,18 @@ test('retains only redacted, incomplete evidence after an early stop',async()=>{
   assert.ok(!JSON.stringify(proof).includes(token));
   assert.equal(await audit.scanAfterStop(new Set([token])),undefined);
 });
+
+test('records redacted capture immediately and scans already captured bytes when a token becomes known',async()=>{
+  const evidence=[];
+  const audit=createShareResponseAudit({recordCapture:entry=>evidence.push(entry)});
+  const requestId=audit.request({method:'GET',url:'/share/resume/pdf',headers:{},browser:'safari'});
+  audit.response({...metadata,requestId},Buffer.from(token));
+  assert.equal(evidence[0].state,'captured');
+  audit.registerToken(token);
+  assert.equal(evidence[1].state,'scanned');
+  assert.equal(evidence[1].matches[0].matchedTokens,1);
+  assert.throws(()=>audit.assertNoMatch(),/SHARE_BEARER_LEAK/);
+  assert.ok(!JSON.stringify(evidence).includes(token));
+  const final=await audit.scan(new Set([token]));
+  assert.equal(final.scanned,1);
+});

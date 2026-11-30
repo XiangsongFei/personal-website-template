@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmdirSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmdirSync,writeFileSync} from 'node:fs';
 import {Agent} from 'node:https';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -13,7 +13,8 @@ import {approvedShareRunName} from './run-label.mjs';
 const runtime='.runtime/s4-11-share';
 const [mode,label]=process.argv.slice(2);
 const targeted=label==='s411-share-reauth-r01';
-const finalEvidence=label==='s411-share-final-evidence-r01';
+const responseOnly=label==='s411-share-final-evidence-r02';
+const finalEvidence=responseOnly||label==='s411-share-final-evidence-r01';
 assert.ok(mode==='--rehearse'||mode==='--run','Select the rehearsal or an authorized isolated run');
 // The Storage shared modules bind a fixture project at import time. The
 // environment identity is set by the caller and checked against the label.
@@ -51,6 +52,7 @@ if(targeted||finalEvidence){
     ['s411-share-acceptance-r01','ee8f6b99e5ff1fa70b0d95ab2c8467416cecd13559143c12d55220d82fe6e629'],
     ['s411-share-acceptance-r02','ca27803ec42a78fabfb6017b4a01ffd0912ea85f0b81de2c0f38e8776468f985'],
     ...(finalEvidence?[['s411-share-reauth-r01','b280b3ee0518b05f8cb9d095403f05722e02487486eec3b644ba9332ee3ee31f']]:[]),
+    ...(responseOnly?[['s411-share-final-evidence-r01','657a48941b126bb5832cc28cc2838a5b32b2da327a5e390ecc12eb3cdc7a8963']]:[]),
   ];
   const previousArtifacts={};
   binding.priorReceipts=Object.fromEntries(saved.map(([name,expected])=>{
@@ -83,7 +85,14 @@ if(targeted||finalEvidence){
   }
   binding.safariDiskDestination=Boolean(safariDownloadDirectory);
   if(finalEvidence){
-    assert.ok(safariDownloadDirectory,'Safari requires the dedicated test download directory');
+    if(responseOnly){
+      assert.equal(safariDownloadDirectory,undefined,'Safari system download has inherited evidence');
+      assert.equal(binding.artifact,previousArtifacts['s411-share-final-evidence-r01'],'Frozen native artifact differs');
+      const previous=readFileSync(join(runtime,'s411-share-final-evidence-r01','observations.json'));
+      assert.equal(hash(previous),'aea3c49568bffcac5a38ae63ef718b8c3b84e6feee8a07c81bec3ad6fc839c0c');
+      const manifest=JSON.parse(readFileSync(join(runtime,'final-evidence-build-manifest.json')));
+      assert.deepEqual(Object.fromEntries(files.map(path=>[path,hash(readFileSync(join('dist',path)))])),manifest);
+    }else assert.ok(safariDownloadDirectory,'Safari requires the dedicated test download directory');
     const differences=git('diff','--name-only','60ae667d..HEAD').split('\n').filter(Boolean);
     assert.ok(differences.every(path=>/^(example-cv-users\/(scripts|tests)\/|resume-users\/S4\/S4\.11-SHARE\/)/.test(path)),
       'Inherited native evidence requires unchanged product source, SQL and dependencies');
@@ -98,9 +107,12 @@ function saveStore(output){
   const report={binding,mode,results:{}};
   function save(key,value){
     report.results[key]=value;
-    writeFileSync(join(output,'observations.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
+    const temporary=join(output,'.observations.tmp');
+    writeFileSync(temporary,JSON.stringify(report,null,2)+'\n',{mode:0o600});
+    renameSync(temporary,join(output,'observations.json'));
   }
-  return {save,report};
+  const recordCapture=entry=>appendFileSync(join(output,'response-capture.ndjson'),JSON.stringify(entry)+'\n',{mode:0o600});
+  return {save,report,recordCapture};
 }
 function diagnostics(error){
   const safe=value=>typeof value==='number'||typeof value==='boolean'?value:
@@ -112,12 +124,25 @@ function diagnostics(error){
 
 if(mode==='--rehearse'){
   const output=mkdtempSync(join(runtime,'driver-rehearsal-'));
-  const {save,report}=saveStore(output);
+  const {save,report,recordCapture}=saveStore(output);
   const {rehearseShare}=await import('./rehearsal.mjs');
   try{
-    await rehearseShare({output,save,targeted,finalEvidence,safariDownloadDirectory});
+    await rehearseShare({output,save,targeted,finalEvidence,responseOnly,safariDownloadDirectory,recordCapture:responseOnly?recordCapture:undefined});
     assert.equal(report.results.scenario.pass,true);
-    if(finalEvidence){
+    if(responseOnly){
+      execFileSync(process.execPath,['--test','tests/pdf-share-clock.test.mjs','tests/pdf-share-response-audit.test.mjs']);
+      const stopped=mkdtempSync(join(runtime,'driver-stop-rehearsal-'));
+      const proof=saveStore(stopped);
+      await rehearseShare({output:stopped,save:proof.save,finalEvidence,responseOnly,recordCapture:proof.recordCapture,proveStop:true});
+      assert.ok(proof.report.results.chromeRecipientBytes.verified&&proof.report.results.stopAfterFirstBrowser);
+      const partial=proof.report.results.stoppedResponseAudit;
+      assert.equal(partial.completed,false);
+      assert.ok(partial.workerResponses.scanned>0);
+      assert.deepEqual(partial.workerResponses.matches,[]);
+      assert.ok(proof.report.results.rehearsalCleanup.resources.every(state=>state==='fulfilled'));
+      save('responsePreflight',{passed:true,clockAndCaptureTests:true,stopRehearsal:stopped,
+        stoppedObservationsSha256:hash(readFileSync(join(stopped,'observations.json')))});
+    }else if(finalEvidence){
       assert.ok(report.results.safariDownloadBoundary?.osSaveObserved);
       assert.deepEqual(readdirSync(safariDownloadDirectory),[],'Synthetic Safari downloads must be removed');
     }
@@ -133,7 +158,7 @@ if(mode==='--rehearse'){
   }
 }else{
   const output=join(runtime,label);
-  const workerLog=finalEvidence?join(runtime,'final-evidence-native-stdio.log'):
+  const workerLog=responseOnly?join(runtime,'final-evidence-r02-native-stdio.log'):finalEvidence?join(runtime,'final-evidence-native-stdio.log'):
     targeted?join(runtime,'reauth-native-stdio.log'):undefined;
   if(workerLog){
     const log=lstatSync(workerLog);
@@ -148,11 +173,16 @@ if(mode==='--rehearse'){
   assert.equal(git('rev-parse','origin/main'),binding.baseline);
   if(finalEvidence){
     const proof=JSON.parse(readFileSync(join(rehearsal.output,'observations.json'))).results;
-    assert.ok(proof.scenario.finalEvidence&&proof.safariDownloadBoundary.osSaveObserved);
+    assert.ok(proof.scenario.finalEvidence);
+    if(responseOnly){
+      assert.ok(proof.scenario.responseOnly&&proof.responsePreflight.passed);
+      const stopped=readFileSync(join(proof.responsePreflight.stopRehearsal,'observations.json'));
+      assert.equal(hash(stopped),proof.responsePreflight.stoppedObservationsSha256);
+    }else assert.ok(proof.safariDownloadBoundary.osSaveObserved);
     assert.deepEqual(proof.tokenLeakAudit.workerResponses.matches,[]);
     assert.ok(proof.rehearsalCleanup.resources.every(state=>state==='fulfilled'));
   }
-  if(label.endsWith('r02')){
+  if(label==='s411-share-acceptance-r02'){
     const priorDirectory=join(runtime,'s411-share-acceptance-r01');
     const priorBuffer=readFileSync(join(priorDirectory,'receipt.json'));
     const prior=JSON.parse(priorBuffer);
@@ -179,7 +209,7 @@ if(mode==='--rehearse'){
       import('../s49/isolated-stack.mjs'),import('../s49/stage-first-png.mjs'),import('../s49/run-control.mjs'),
       import('./scope.mjs'),import('./native.mjs'),import('./budget.mjs'),import('./wire.mjs'),import('./browser.mjs'),import('./scenarios.mjs'),
     ]);
-    const budget=createShareBudget({targeted,finalEvidence});
+    const budget=createShareBudget({targeted,finalEvidence,responseOnly});
     let control,scope,store,stoppedResponseAudit;
     const {evidence,failure}=await withS49IsolatedStack({label,mode:'share',
       countStartupHttp:(layer,route)=>budget.http(layer,route),
@@ -193,12 +223,13 @@ if(mode==='--rehearse'){
       },
       async perform(stack){
         const {readOnly,sql,cleanupTasks,signal}=stack;
-        const {save,report}=store;
+        const {save,report,recordCapture}=store;
         control=createS49RunControl({readOnly,sql,countObservation:()=>budget.take('independentSqlObservations')});
         const native=createNativeShareTransport({stack,budget,scope,save});
-        const responseAudit=targeted||finalEvidence?createShareResponseAudit():undefined;
+        const responseAudit=targeted||finalEvidence?createShareResponseAudit({recordCapture:responseOnly?recordCapture:undefined}):undefined;
         const networkAudit=finalEvidence?responseAudit:undefined;
         const bearerSecrets=new Set();
+        const recordToken=token=>{bearerSecrets.add(token);responseAudit?.registerToken(token);responseAudit?.assertNoMatch();};
         if(finalEvidence)stoppedResponseAudit={audit:responseAudit,bearerSecrets};
         const stage=await stageFirstPng({stack,budget,control,saveEvidence:save,privateText:true,runPng:false,
           workerOptions:{share:native.workerShare,responseAudit},networkAudit});
@@ -211,19 +242,20 @@ if(mode==='--rehearse'){
           headersFor:actor=>headers[actor],agent});
         const browser=await openShareBrowserSuite({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
           chromeOwner:stage.aliceBrowser,root:stack.root,output:stack.output,screenshots:join(stack.output,'screenshots'),
-          cleanupTasks,signal,save,commands:transport.commands,safariDownloadDirectory,finalEvidence,networkAudit,accountSwitch:{
+          cleanupTasks,signal,save,commands:transport.commands,safariDownloadDirectory,finalEvidence:finalEvidence&&!responseOnly,
+          networkAudit,recordToken,accountSwitch:{
             scope:headers.alice['x-workspace-draft-scope'],bob:stage.accounts.bob,permit:kind=>stage.auth.permitShareAccountSwitch(kind),
           }});
         let scenarios;
         try{
-          await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;},targeted,finalEvidence,signal,responseAudit,bearerSecrets,
+          await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;},targeted,finalEvidence,responseOnly,signal,responseAudit,bearerSecrets,
             finishBrowsers:()=>Promise.all([stage.aliceBrowser.close(),stage.bobBrowser.close()])});
           assert.equal(scenarios.size,0);
-          if(finalEvidence){
+          if(finalEvidence&&!responseOnly){
             assert.equal(report.results.safariDownloadBoundary?.osSaveObserved,true);
             assert.deepEqual(readdirSync(safariDownloadDirectory),[],'Safari test download remains');
           }
-          if(report.results.safariDownloadBoundary?.osSaveObserved!==true)
+          if(!responseOnly&&report.results.safariDownloadBoundary?.osSaveObserved!==true)
             save('limitedSafariEvidence','Actual native HTTPS PDF and the download Blob were verified. The OS save was not exercised.');
           return 'LOCAL_SHARE_PASS_PENDING_CLEANUP';
         }catch(error){

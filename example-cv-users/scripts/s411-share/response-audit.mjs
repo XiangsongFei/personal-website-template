@@ -6,8 +6,19 @@ import {brotliDecompressSync,gunzipSync,inflateSync} from 'node:zlib';
 
 const decode={'br':brotliDecompressSync,'gzip':gunzipSync,'deflate':inflateSync};
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+function decodedBody(item,body,byteLimit){
+  if(!body.length||!item.contentEncoding||item.contentEncoding==='identity')return null;
+  let decoded=body;
+  for(const encoding of item.contentEncoding.toLowerCase().split(',').map(value=>value.trim()).reverse()){
+    if(encoding==='identity')continue;
+    assert.ok(Object.hasOwn(decode,encoding));
+    decoded=decode[encoding](decoded,{maxOutputLength:byteLimit});
+  }
+  return decoded;
+}
 
-function tokenHits(bytes,tokens){
+export function tokenHits(bytes,tokens){
+  if(tokens.size===0)return 0;
   const literal=bytes.toString('latin1');
   const normalize=text=>text
     .replace(/%([a-f\d]{2})/gi,(_,value)=>String.fromCharCode(parseInt(value,16)))
@@ -20,14 +31,21 @@ function tokenHits(bytes,tokens){
   }).length;
 }
 
+function incompleteResponse(item,inbound,length){
+  return !item.complete||inbound?.method!=='HEAD'&&![204,304].includes(item.status)&&item.contentLength!==undefined&&
+    Number(item.contentLength)!==length;
+}
+
 // Retain the bytes only in memory until the browser-generated tokens are
 // known. The audit result contains route labels and counts, never the bytes.
-export function createShareResponseAudit({byteLimit=128*1024*1024}={}){
+export function createShareResponseAudit({byteLimit=128*1024*1024,recordCapture}={}){
   const responses=[];
   const requests=new Map();
   const browserIds={chrome:new Set(),safari:new Set()};
   const browserFaults={chrome:0,safari:0};
   const gatewayErrors={};
+  const registeredTokens=new Set();
+  let detected=false;
   let size=0,overflow=false,active=0,finished=false;
   function keep(bytes){
     size+=bytes.length;
@@ -57,6 +75,7 @@ export function createShareResponseAudit({byteLimit=128*1024*1024}={}){
     if(completeBody!==undefined){
       const saved=keep(completeBody);
       if(saved)item.chunks.push(saved);
+      if(recordCapture&&!overflow)inspectCaptured(item,completeBody);
       return;
     }
     if(!hasBody)return;
@@ -71,6 +90,35 @@ export function createShareResponseAudit({byteLimit=128*1024*1024}={}){
     tap.once('end',()=>{item.complete=true;});
     tap.once('close',()=>active--);
     return tap;
+  }
+  function inspectCaptured(item,body){
+    const inbound=requests.get(item.requestId);
+    const surfaces=[['headers',item.headers],['body',body]];
+    if(inbound)surfaces.push(['request URL or headers',inbound.inbound]);
+    let unreadable=false;
+    try{
+      const decoded=decodedBody(item,body,byteLimit);
+      if(decoded)surfaces.push(['decoded body',decoded]);
+    }catch{unreadable=true;}
+    const matches=surfaces.map(([surface,bytes])=>({surface,matchedTokens:tokenHits(bytes,registeredTokens)}))
+      .filter(match=>match.matchedTokens);
+    detected||=matches.length>0;
+    recordCapture({id:item.requestId,method:inbound?.method,browser:item.browser,route:item.route,status:item.status,
+      bodyBytes:body.length,bodySha256:digest(body),headersSha256:digest(item.headers),
+      state:incompleteResponse(item,inbound,body.length)?'incomplete':unreadable?'unreadable':registeredTokens.size?'scanned':'captured',
+      tokensChecked:registeredTokens.size,matches});
+  }
+  function registerToken(token){
+    if(!recordCapture||registeredTokens.has(token))return;
+    assert.equal(finished,false);
+    assert.equal(overflow,false,'Response audit exceeded its in-memory limit');
+    registeredTokens.add(token);
+    for(const item of responses){
+      if(item.complete)inspectCaptured(item,Buffer.concat(item.chunks));
+    }
+  }
+  function assertNoMatch(){
+    assert.equal(detected,false,'SHARE_BEARER_LEAK');
   }
   function browserObserved(browser,ids,unmatched=0){
     for(const id of ids)browserIds[browser].add(id);
@@ -95,7 +143,8 @@ export function createShareResponseAudit({byteLimit=128*1024*1024}={}){
       const browsers={chrome:0,safari:0,other:0};
       const safariPdfDenials={responses:0,completeEmptyNoStore:0};
       const index=[];
-      let unreadable=0,uncorrelated=0;
+      const noBody={};
+      let unreadable=0,uncorrelated=0,scanned=0;
       let interrupted=0;
       let decodedSize=0;
       for(const [position,item] of responses.entries()){
@@ -103,51 +152,59 @@ export function createShareResponseAudit({byteLimit=128*1024*1024}={}){
         const body=Buffer.concat(item.chunks);
         const inbound=requests.get(item.requestId);
         if(requests.size&&!inbound)uncorrelated++;
-        const incomplete=!item.complete||inbound?.method!=='HEAD'&&![204,304].includes(item.status)&&item.contentLength!==undefined&&
-            Number(item.contentLength)!==body.length;
+        const incomplete=incompleteResponse(item,inbound,body.length);
         if(incomplete)interrupted++;
         if(item.browser==='safari'&&item.route==='recipient_pdf'&&item.status===410){
           safariPdfDenials.responses++;
           if(item.complete&&body.length===0&&item.noStore)safariPdfDenials.completeEmptyNoStore++;
         }
         const surfaces=[['headers',item.headers],['body',body]];
+        let readable=true;
         if(body.length&&item.contentEncoding&&item.contentEncoding!=='identity'){
           try{
-            let decoded=body;
-            for(const encoding of item.contentEncoding.toLowerCase().split(',').map(value=>value.trim()).reverse()){
-              if(encoding==='identity')continue;
-              assert.ok(Object.hasOwn(decode,encoding));
-              decoded=decode[encoding](decoded,{maxOutputLength:byteLimit});
-            }
+            const decoded=decodedBody(item,body,byteLimit);
             decodedSize+=decoded.length;
             assert.ok(decodedSize<=byteLimit,'Decoded response limit exceeded');
             surfaces.push(['decoded body',decoded]);
-          }catch{unreadable++;}
+          }catch{unreadable++;readable=false;}
         }
         if(inbound)surfaces.push(['request URL or headers',inbound.inbound]);
         for(const [surface,bytes] of surfaces){
           const matchedTokens=tokenHits(bytes,tokens);
           if(matchedTokens)matches.push({index:position,route:item.route,status:item.status,surface,matchedTokens});
         }
+        if(!incomplete&&readable)scanned++;
+        let noBodyReason;
+        if(!incomplete&&!body.length){
+          noBodyReason=inbound?.method==='HEAD'?'HEAD':item.status===204?'204':item.status===304?'304':
+            item.route==='recipient_pdf'&&[404,410].includes(item.status)?'empty recipient denial':
+            item.route==='browser_icon'&&item.status===404?'optional browser icon unavailable':'empty response';
+          noBody[noBodyReason]=(noBody[noBodyReason]??0)+1;
+        }
         if(inbound)index.push({id:item.requestId,method:inbound.method,browser:item.browser,
-          route:item.route,status:item.status,complete:!incomplete,bodyBytes:body.length,bodySha256:digest(body),headersSha256:digest(item.headers)});
+          route:item.route,status:item.status,complete:!incomplete,scanned:!incomplete&&readable,noBodyReason,
+          bodyBytes:body.length,bodySha256:digest(body),headersSha256:digest(item.headers)});
       }
       const missing=[...requests.values()].filter(item=>item.responses===0).length;
       const duplicate=[...requests.values()].filter(item=>item.responses>1).length;
+      const requestsByBrowser={chrome:0,safari:0,other:0};
+      for(const item of requests.values())requestsByBrowser[item.browser]++;
       const browserCrosscheck=Object.fromEntries(Object.entries(browserIds).map(([browser,ids])=>[browser,{
         observed:ids.size,unmatched:[...ids].filter(id=>requests.get(id)?.browser!==browser).length+browserFaults[browser],
         gatewayOnly:index.filter(row=>row.browser===browser&&!ids.has(row.id))
           .map(({id,route,status})=>({id,route,status})),
       }]));
-      return {requests:requests.size,responses:responses.length,browsers,bytesScanned:size,interrupted,
+      return {requests:requests.size,requestsByBrowser,responses:responses.length,browsers,complete:responses.length-interrupted,
+        scanned,noBody,otherRequests:index.filter(row=>row.browser==='other').map(({id,method,route,status})=>({id,method,route,status})),
+        bytesScanned:size,interrupted,
         missing,duplicate,uncorrelated,unreadable,pendingResponses:active,safariPdfDenials,matches,index,browserCrosscheck,
         gatewayErrors};
-    }finally{responses.length=0;requests.clear();}
+    }finally{responses.length=0;requests.clear();registeredTokens.clear();}
   }
   async function scanAfterStop(tokens){
     if(finished||tokens.size===0)return;
     const workerResponses=await scan(tokens,{settle:false});
     return {completed:false,tokensChecked:tokens.size,workerResponses};
   }
-  return {request,response,browserObserved,gatewayFault,scan,scanAfterStop};
+  return {request,response,registerToken,assertNoMatch,browserObserved,gatewayFault,scan,scanAfterStop};
 }

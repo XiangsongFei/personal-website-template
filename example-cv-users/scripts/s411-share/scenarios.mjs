@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {createShareToken,shareFingerprint,tokenDigest} from '../../lib/pdf-share/contract.ts';
 import {syntheticResume} from '../../tests/fixtures/pdf-share.mjs';
-import {waitForTrustedEpoch} from './clock.mjs';
+import {compareInstants,instantMicros,waitForTrustedEpoch} from './clock.mjs';
 
 export const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const pdfSpecs=[
@@ -25,11 +25,20 @@ function receipt(response,input,changed=true){
   assert.ok(data.share?.shareId);
   return data.share;
 }
+function compareShareRecords(actual,expected){
+  const {createdAt,expiresAt,revokedAt,...details}=actual;
+  const {createdAt:expectedCreated,expiresAt:expectedExpiry,revokedAt:expectedRevoked,...expectedDetails}=expected;
+  assert.deepEqual(details,expectedDetails);
+  compareInstants(createdAt,expectedCreated,'Creation time');
+  compareInstants(expiresAt,expectedExpiry,'Expiry time');
+  if(revokedAt===null||expectedRevoked===null)assert.equal(revokedAt,expectedRevoked);
+  else compareInstants(revokedAt,expectedRevoked,'Revocation time');
+}
 const readHeaders=response=>Object.fromEntries(['cache-control','referrer-policy','content-type','content-disposition',
   'x-content-type-options','accept-ranges','x-robots-tag'].map(key=>[key,response.headers[key]??null]));
 
-export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,finalEvidence=false,signal,responseAudit,
-  finishBrowsers,bearerSecrets=new Set()}){
+export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,finalEvidence=false,responseOnly=false,signal,responseAudit,
+  finishBrowsers,bearerSecrets=new Set(),afterFirstBrowser}){
   const files=[], intents=new Map();
   guard(intents);
   const claimant=async (file,expiry,memo)=>{
@@ -51,10 +60,10 @@ export async function runShareScenarios({http,probe,browser,save,guard,targeted=
     assert.equal(record.digest,input.digest);
     assert.equal(record.fingerprint,await shareFingerprint(input));
     assert.deepEqual([record.asset,record.actor,record.action,record.changed],[file.id,actor,'create',true]);
-    assert.equal(Date.parse(record.createdAt),Date.parse(share.createdAt));
-    assert.equal(Date.parse(record.expiresAt),Date.parse(share.expiresAt));
-    if(input.expiry.minutes)assert.equal(Date.parse(share.expiresAt)-Date.parse(share.createdAt),input.expiry.minutes*60_000);
-    if(input.expiry.at)assert.equal(Date.parse(share.expiresAt),Date.parse(input.expiry.at));
+    compareInstants(record.createdAt,share.createdAt,'Creation time');
+    compareInstants(record.expiresAt,share.expiresAt,'Expiry time');
+    if(input.expiry.minutes)assert.equal(instantMicros(share.expiresAt)-instantMicros(share.createdAt),BigInt(input.expiry.minutes)*60_000_000n);
+    if(input.expiry.at)compareInstants(share.expiresAt,input.expiry.at,'Calendar expiry');
     save('shareReceipt-'+input.key,record);
     return {...candidate,share,record};
   };
@@ -120,6 +129,13 @@ export async function runShareScenarios({http,probe,browser,save,guard,targeted=
     return JSON.stringify(reply.headers).includes(token)||JSON.stringify(reply.headers).includes('users-site-assets-private');
   }
 
+  if(responseOnly){
+    await runResponseEvidence({http,probe,browser,save,prepare,committed,checkBytes,bearerSecrets,responseAudit,finishBrowsers,
+      afterFirstBrowser});
+    assert.equal(intents.size,0);
+    save('scenario',{pass:true,files:files.length,finalEvidence:true,responseOnly:true});
+    return;
+  }
   if(finalEvidence){
     await runFinalEvidence({probe,browser,save,prepare,committed,checkBytes,bearerSecrets,responseAudit,finishBrowsers});
     assert.equal(intents.size,0);
@@ -179,11 +195,11 @@ export async function runShareScenarios({http,probe,browser,save,guard,targeted=
   const two=await probe.concurrent('alice',()=>http.submit('alice',parallel.input));
   assert.equal(two.length,2);
   const custom=await committed(parallel,two[0]);
-  assert.deepEqual(receipt(two[1],parallel.input),custom.share);
+  compareShareRecords(receipt(two[1],parallel.input),custom.share);
   intents.delete(parallel.input.key);
   const conflict=await http.submit('alice',{...parallel.input,memo:'different content same key'});
   expect(conflict,409,'same key different normalized digest');
-  assert.deepEqual(json(await http.receipt('alice',{key:parallel.input.key,fingerprint}),200,'original key again').share,custom.share);
+  compareShareRecords(json(await http.receipt('alice',{key:parallel.input.key,fingerprint}),200,'original key again').share,custom.share);
   const nativeBefore=await checkBytes(original,{warm:true});
   expect(await http.recipient(original.token,{method:'HEAD',warm:true}),200,'pinned metadata');
   expect(await http.recipient(original.token,{headers:{range:'bytes=0-10'},warm:true}),416,'range denied before native bytes');
@@ -218,7 +234,7 @@ export async function runShareScenarios({http,probe,browser,save,guard,targeted=
   const lookup={key:lost.input.key,fingerprint:await shareFingerprint(lost.input)};
   const recovered=await committed(lost,await http.receipt('alice',lookup));
   intents.delete(lost.input.key);
-  assert.deepEqual(json(await http.receipt('alice',{...lookup,settle:true}),200,'committed operation wins settlement').share,recovered.share);
+  compareShareRecords(json(await http.receipt('alice',{...lookup,settle:true}),200,'committed operation wins settlement').share,recovered.share);
   const afterLost=await probe.counters();
   assert.equal(afterLost.links-beforeLost.links,1);
   assert.equal(afterLost.shareEvents-beforeLost.shareEvents,1);
@@ -276,9 +292,9 @@ export async function runShareScenarios({http,probe,browser,save,guard,targeted=
   const repeat={...revoke,key:firstRevoke.revokeKey};
   assert.ok((await probe.share('alice',repeat.key)).revokedAt);
   const replay=receipt(await http.submit('alice',repeat),repeat);
-  assert.equal(replay.revokedAt,firstRevoke.revokedAt);
+  compareInstants(replay.revokedAt,firstRevoke.revokedAt,'Idempotent revocation time');
   const secondRevoke={...revoke,key:randomUUID()};
-  assert.deepEqual(receipt(await http.submit('alice',secondRevoke),secondRevoke,false),replay);
+  compareShareRecords(receipt(await http.submit('alice',secondRevoke),secondRevoke,false),replay);
   const paths=[];
   for(const params of [{},{method:'HEAD'},{headers:{range:'bytes=0-4'}},{headers:{'if-none-match':'*'}}]){
     const read=expect(await http.recipient(original.token,{...params,warm:true}),410,'new read after revoke');
@@ -341,8 +357,8 @@ async function runFinalEvidence({probe,browser,save,prepare,committed,checkBytes
     const independent=await probe.share('alice',result.revokeKey);
     save('revokeComparison-'+kind,{originalKey:result.revokeKey,shareId:link.share.shareId,
       browserUtc:result.revokedAt,postgresUtc:independent?.revokedAt??null});
-    assert.deepEqual([independent.action,independent.shareId,independent.revokedAt],
-      ['revoke',link.share.shareId,result.revokedAt]);
+    assert.deepEqual([independent.action,independent.shareId],['revoke',link.share.shareId]);
+    compareInstants(independent.revokedAt,result.revokedAt,'Revocation time');
     revokes.push(result);
   };
   assert.deepEqual(await browser.receive('safari',safari,
@@ -356,6 +372,46 @@ async function runFinalEvidence({probe,browser,save,prepare,committed,checkBytes
   const audit=await probe.historyAudit();
   assert.deepEqual(audit.map(row=>row.key).sort(),[...links.map(link=>link.input.key),...revokes.map(row=>row.revokeKey)].sort());
   save('history',{events:audit.length,unchangedWebsite:true});
+  await completeResponseAudit({probe,save,bearerSecrets,responseAudit,finishBrowsers});
+}
+
+async function runResponseEvidence({http,probe,browser,save,prepare,committed,checkBytes,bearerSecrets,responseAudit,finishBrowsers,afterFirstBrowser}){
+  const before=await probe.counters();
+  await probe.grant('share','alice');
+  await probe.grant('history','alice');
+  const file=await prepare(1);
+  const candidate=await browser.create('chrome',file,{days:1,memo:'Final browser response coverage'});
+  const link=await committed(candidate,candidate.response);
+  const wanted={name:file.name,sha256:file.sha256,bytes:file.bytes.length};
+  await checkBytes(link);
+  for(const kind of ['chrome','safari']){
+    const received=await browser.receive(kind,link,{locale:kind==='chrome'?'zh':'en'});
+    assert.deepEqual(received,wanted);
+    save(kind+'RecipientBytes',{verified:true,systemDownload:kind==='chrome',...received});
+    if(kind==='chrome')await afterFirstBrowser?.();
+  }
+  const revoked=await browser.revoke('chrome',link);
+  const observed=await probe.share('alice',revoked.revokeKey);
+  assert.deepEqual([observed.action,observed.shareId],['revoke',link.share.shareId]);
+  compareInstants(observed.revokedAt,revoked.revokedAt,'Revocation time');
+  save('verifiedRevocation',{originalKey:revoked.revokeKey,shareId:observed.shareId,revokedAt:revoked.revokedAt});
+  for(const kind of ['chrome','safari'])await browser.revoked(kind,link);
+  const after=await probe.counters();
+  assert.deepEqual([after.links-before.links,after.shareEvents-before.shareEvents,after.published,after.snapshots],
+    [1,2,before.published,before.snapshots]);
+  const audit=await probe.historyAudit();
+  const history=json(await http.owner('alice','/api/sites/history/activity'),200,'independent history entrypoint');
+  assert.deepEqual(audit.map(row=>row.key).sort(),[link.input.key,revoked.revokeKey].sort());
+  for(const row of audit){
+    const item=history.items.find(event=>event.id==='share-event:'+row.key);
+    assert.equal(item?.action,row.action+'-share');
+    compareInstants(item.at,row.occurredAt,'History event time');
+  }
+  save('history',{events:audit.length,unchangedWebsite:true,instantsMatched:true});
+  await completeResponseAudit({probe,save,bearerSecrets,responseAudit,finishBrowsers});
+}
+
+async function completeResponseAudit({probe,save,bearerSecrets,responseAudit,finishBrowsers}){
   await finishBrowsers();
   const result=await probe.leaks(bearerSecrets,responseAudit);
   save('tokenLeakAudit',result);
@@ -374,6 +430,9 @@ async function runFinalEvidence({probe,browser,save,prepare,committed,checkBytes
       'two-way browser response coverage: '+browser);
   }
   assert.equal(worker.requests,worker.responses);
+  assert.equal(worker.complete,worker.responses);
+  assert.equal(worker.scanned,worker.complete);
+  assert.deepEqual(worker.requestsByBrowser,worker.browsers);
   assert.ok(worker.safariPdfDenials.responses>0);
   assert.equal(worker.safariPdfDenials.completeEmptyNoStore,worker.safariPdfDenials.responses);
 }
@@ -388,12 +447,13 @@ async function runRemainingAcceptance({http,probe,browser,save,prepare,create,co
   const before=await readExpiry();
   assert.deepEqual([before.type,before.revoked,before.ownerOpen,before.readerOpen],
     ['timestamp with time zone',false,true,true]);
-  assert.equal(before.expiresMs,Date.parse(short.record.expiresAt));
-  assert.equal(Date.parse(before.expiresAt),before.expiresMs);
-  assert.ok(before.nowMs<before.expiresMs,'database clock is inside validity');
+  compareInstants(before.expiresAt,short.record.expiresAt,'Persisted expiry');
+  assert.equal(instantMicros(before.expiresAt),BigInt(before.expiresUs));
+  assert.equal(instantMicros(before.at),BigInt(before.nowUs));
+  assert.ok(instantMicros(before.at)<instantMicros(before.expiresAt),'database clock is inside validity');
   const beforeResponse=await checkBytes(short,{warm:true});
   const beforeResponseClock=await readExpiry();
-  assert.ok(beforeResponseClock.nowMs<before.expiresMs,'first reply finished before expiry');
+  assert.ok(instantMicros(beforeResponseClock.at)<instantMicros(before.expiresAt),'first reply finished before expiry');
   save('expiryBefore',{...before,http:beforeResponse.status,bytes:beforeResponse.bytes.length,afterRead:beforeResponseClock});
   const after=await waitForTrustedEpoch({read:readExpiry,before:beforeResponseClock,signal,pause:probe.pauseForExpiry});
   const expired=await http.recipient(short.token,{warm:true});
@@ -402,8 +462,8 @@ async function runRemainingAcceptance({http,probe,browser,save,prepare,create,co
     bytesAfter:expired.bytes.length,privateCache:/\bprivate, no-store\b/.test(expired.headers['cache-control']??'')});
   expect(expired,410,'expired after confirmed database epoch');
   assert.equal(expired.bytes.length,0,'expiry denial returns no private bytes');
-  assert.deepEqual([finalExpiry.expiresMs,finalExpiry.revoked,finalExpiry.ownerOpen,finalExpiry.readerOpen],
-    [before.expiresMs,false,true,true]);
+  compareInstants(finalExpiry.expiresAt,before.expiresAt,'Expiry after denial');
+  assert.deepEqual([finalExpiry.revoked,finalExpiry.ownerOpen,finalExpiry.readerOpen],[false,true,true]);
 
   const bob=await prepare(3);
   await probe.grant('share','bob');

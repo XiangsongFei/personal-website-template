@@ -90,7 +90,8 @@ export async function pdfShareFixture({origin='https://localhost:8795',port,prod
       if(changed)row.revokedAt=new Date(at).toISOString();
     }
     receipts.set(id,{row,sid:actor.sid,fingerprint:args.fingerprint_arg,action:command.action,changed});
-    if(changed)events.push({siteId,action:command.action,...(withNativeScenario?{key:command.key,actor:actor.id,shareId:row.shareId}:{})});
+    if(changed)events.push({siteId,action:command.action,...(withNativeScenario?
+      {key:command.key,actor:actor.id,shareId:row.shareId,occurredAt:new Date(at).toISOString()}:{})});
     if(controls.lost){controls.lost=false;throw new BusinessError('LOST',503);}
     return {state:'committed',key:command.key,action:command.action,changed,share:view(row)};
   }});

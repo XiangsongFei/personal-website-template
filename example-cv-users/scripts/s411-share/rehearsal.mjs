@@ -14,15 +14,19 @@ import {createShareBudget} from './budget.mjs';
 import {openShareBrowserSuite} from './browser.mjs';
 import {createShareResponseAudit} from './response-audit.mjs';
 import {hash,runShareScenarios} from './scenarios.mjs';
+import {instantMicros,waitForServerExpiry} from './clock.mjs';
 import {shareClients} from './wire.mjs';
 
-export async function rehearseShare({output,save,targeted=false,finalEvidence=false,safariDownloadDirectory}){
+export async function rehearseShare({output,save,targeted=false,finalEvidence=false,responseOnly=false,safariDownloadDirectory,
+  recordCapture,proveStop=false}){
   const temp=mkdtempSync('/private/tmp/ecv-share-rehearsal-');
   const cleanup=[];
   const observations=[];
   const commands=[];
-  const budget=createShareBudget({targeted,finalEvidence});
-  const responseAudit=targeted||finalEvidence?createShareResponseAudit():undefined;
+  const budget=createShareBudget({targeted,finalEvidence,responseOnly});
+  const responseAudit=targeted||finalEvidence?createShareResponseAudit({recordCapture}):undefined;
+  const bearerSecrets=new Set();
+  const recordToken=token=>{bearerSecrets.add(token);responseAudit?.registerToken(token);responseAudit?.assertNoMatch();};
   const networkAudit=finalEvidence?responseAudit:undefined;
   let fixture,assets,offset=0,loseKey;
   const clock=()=>Date.now()+offset;
@@ -72,8 +76,9 @@ export async function rehearseShare({output,save,targeted=false,finalEvidence=fa
     const who=auth.principal(request);
     if(!who)return Response.json({code:'42501'},{status:403});
     const site=siteIds.get(who.id);
-    const items=events.filter(e=>e.siteId===site).map(({action,key},i)=>({id:'share-event:'+(key??randomUUID()),
-      action:action+'-share',section:'files',at:new Date(clock()-i).toISOString()}));
+    const items=events.filter(e=>e.siteId===site).sort((a,b)=>instantMicros(a.occurredAt)<instantMicros(b.occurredAt)?1:
+      instantMicros(a.occurredAt)>instantMicros(b.occurredAt)?-1:a.key.localeCompare(b.key)).map(({action,key,occurredAt})=>({id:'share-event:'+(key??randomUUID()),
+      action:action+'-share',section:'files',at:occurredAt}));
     return Response.json({items,next:null});
   }
   const takeObservation=()=>budget.take('independentSqlObservations');
@@ -107,7 +112,7 @@ export async function rehearseShare({output,save,targeted=false,finalEvidence=fa
       takeObservation();
       const row=fixture.records.get(shareId);
       const nowMs=clock();
-      return {zone:'Asia/Shanghai',type:'timestamp with time zone',nowMs,expiresMs:Date.parse(row.expiresAt),
+      return {zone:'Asia/Shanghai',type:'timestamp with time zone',nowUs:String(BigInt(nowMs)*1000n),expiresUs:String(instantMicros(row.expiresAt)),
         at:new Date(nowMs).toISOString(),expiresAt:row.expiresAt,revoked:Boolean(row.revokedAt),
         ownerOpen:fixture.controls.ownerEnabled,readerOpen:fixture.controls.readerEnabled};
     },
@@ -151,10 +156,8 @@ export async function rehearseShare({output,save,targeted=false,finalEvidence=fa
     },
     serverUtc(){takeObservation();return new Date(clock()).toISOString();},
     awaitExpiry(at){
-      takeObservation();
-      const before=new Date(clock()).toISOString();
-      offset=Math.max(offset,Date.parse(at)-Date.now()+200);
-      return {before,after:new Date(clock()).toISOString(),expiresAt:at};
+      return waitForServerExpiry(at,{observe(){takeObservation();return new Date(clock()).toISOString();},
+        pause(milliseconds){offset+=milliseconds;}});
     },
     async rollbackReceipt(key,operation){
       fixture.controls.rollbackKey=key;
@@ -223,12 +226,15 @@ export async function rehearseShare({output,save,targeted=false,finalEvidence=fa
     cleanup.push(()=>agent.destroy());
     const http=shareClients({origin:local.origin,recipientOrigin:local.shareOrigin,headersFor:actor=>headers[actor],agent});
     const browser=await openShareBrowserSuite({origin:local.origin,recipientOrigin:local.shareOrigin,chromeOwner:chrome,
-      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands,safariDownloadDirectory,finalEvidence,networkAudit,accountSwitch:{
+      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands,safariDownloadDirectory,finalEvidence:finalEvidence&&!responseOnly,
+      networkAudit,recordToken,accountSwitch:{
         scope:headers.alice['x-workspace-draft-scope'],bob:{email:'user-b@example.invalid',password:TEST_PASSWORD},permit(){},
       }});
     budget.open(Date.now()+20*60_000);
-    await runShareScenarios({http,probe,browser,save,guard(){},targeted,finalEvidence,signal,responseAudit,
-      finishBrowsers:()=>Promise.all([chrome.close(),bob.close()])});
+    await runShareScenarios({http,probe,browser,save,guard(){},targeted,finalEvidence,responseOnly,signal,responseAudit,bearerSecrets,
+      finishBrowsers:()=>Promise.all([chrome.close(),bob.close()]),
+      afterFirstBrowser:proveStop?()=>assert.fail('S411_EXPECTED_REHEARSAL_STOP'):undefined});
+    assert.equal(proveStop,false,'The stop rehearsal must reach the injected assertion');
     assert.ok(observations.filter(event=>event.recipient).every(event=>!event.accountCookie));
     for(const key of ['totalProtectedHttp','originalKeyReads','independentSqlObservations']){
       const cap=budget.snapshot();
@@ -247,6 +253,11 @@ export async function rehearseShare({output,save,targeted=false,finalEvidence=fa
     save('stopRehearsal',{deadlineBlocked:true,writeBlocked:true,reconcileOriginalAllowed:true,closeObservationAllowed:true,
       actors:uidMap().map(actorName)});
     await wait(20);
+  }catch(error){
+    if(!proveStop||error.code!=='ERR_ASSERTION'||error.message!=='S411_EXPECTED_REHEARSAL_STOP')throw error;
+    budget.reconcile();
+    assert.throws(()=>budget.take('shareCreates'),/SHARE_WRITE_FROZEN/);
+    save('stopAfterFirstBrowser',{injectedAssertionVerified:true,writesFrozen:true});
   }finally{
     budget.close();
     const cleaned=[];
@@ -258,6 +269,10 @@ export async function rehearseShare({output,save,targeted=false,finalEvidence=fa
     save('budget',budget.snapshot());
     save('workerObservations',observations);
     save('rehearsalCleanup',{synthetic:true,resources:cleaned.map(result=>result.status)});
+    if(proveStop){
+      const partial=await responseAudit.scanAfterStop(bearerSecrets);
+      if(partial)save('stoppedResponseAudit',partial);
+    }
     assert.ok(cleaned.every(result=>result.status==='fulfilled'),'rehearsal cleanup');
   }
 }
