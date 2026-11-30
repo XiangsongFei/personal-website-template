@@ -1,7 +1,7 @@
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
-import {useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
+import {useShareNavigation,useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import {WebsiteSettingsPreview,type SettingsPreview} from './website-settings-preview';
 import {useWebsiteSettingsNavigation} from './website-settings-navigation';
@@ -13,9 +13,9 @@ import {customSectionTitle} from '../../lib/editor/site-text';
 import {selectEditorSection} from './editor-section-history';
 import {siteStatusTitle, type SiteViewModel} from '../../lib/site/model';
 
-export type DashboardSection = 'overview' | 'website' | 'files' | 'history' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
+export type DashboardSection = 'overview' | 'website' | 'files' | 'shares' | 'history' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
 
-type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/files' | '/dashboard/history' | '/dashboard/editor?preview=publication' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
+type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/files' | '/dashboard/shares' | '/dashboard/history' | '/dashboard/editor?preview=publication' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
 type NavLabel = {id: string; zh: string; en: string};
 type NavItem = NavLabel & {href?: NavHref; children?: (NavLabel & {href: NavHref})[]};
 const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
@@ -35,6 +35,7 @@ const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
   ]},
   {id: 'tools', zh: '工具与发布', en: 'Tools & publishing', items: [
     {id: 'files', zh: '文件管理', en: 'File management'},
+    {id: 'shares', zh: '简历分享', en: 'Résumé sharing', href: '/dashboard/shares'},
     {id: 'history', zh: '历史记录', en: 'History', href: '/dashboard/history'},
     {id: 'ai', zh: 'AI 助手', en: 'AI assistant'},
     {id: 'publish', zh: '预览与发布', en: 'Preview & publish', href:'/dashboard/editor?preview=publication'},
@@ -99,12 +100,14 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
   onNavigate?: () => void; onEditorNavigate?:()=>void; onSettings?:()=>void; onPreview?:(panel:PreviewPanel)=>void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[]; fileNavigation?:boolean;
 }) {
   const {locale} = useUiLocale();
-  const inEditor = section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
+  const shares=useShareNavigation();
+  const inEditor = section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
 
   return <>
     {navigation.map(group => <details className="dashboard-nav-group" key={group.id} open>
       <summary><DashboardIcon kind={group.id}/><span>{locale === 'zh' ? group.zh : group.en}</span><DashboardIcon kind="chevron"/></summary>
       <ul>{group.items.map(item => {
+        if(item.id==='shares'&&!shares)return null;
         const href=item.id==='files'&&fileNavigation?'/dashboard/files':item.href;
         const childActive = item.children?.some(child => child.id === section);
         const custom = customSectionTitle(draft, item.id, locale);

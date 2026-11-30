@@ -54,7 +54,8 @@ async function completeBody(stream){
   }
 }
 
-export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,responseAudit,makeRuntime=runtime}){
+export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,responseAudit,completeResponses=false,makeRuntime=runtime}){
+  const auditedCapture=strictLocalTls||completeResponses;
   const port=await freeLocalPort();
   const origin='https://localhost:'+port;
   const shareOrigin=share?'https://127.0.0.1:'+port:undefined;
@@ -107,6 +108,8 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
         url.pathname===ownerSharePath+'/receipt'?'share_receipt':
         url.pathname===recipientSharePath?'recipient_page':url.pathname===recipientPdfPath?'recipient_pdf':undefined;
       const label=(share?shareLabel:undefined)??routeLabel(url.pathname,incoming.method)??(share?'page_or_asset':undefined);
+      const auditRoute=shareLabel??label??(url.pathname.startsWith('/_next/static/')?'static_asset':
+        url.pathname==='/login'?'login_page':'page_or_asset');
       const headers=new Headers(incoming.headers);
       if(label){
         const writing=label==='file_upload'||label==='file_reference'||label==='project_save';
@@ -130,18 +133,18 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       const sendBody=response.body!==null&&incoming.method!=='HEAD'&&![204,304].includes(response.status);
       let tap;
       if(responseAudit){
-        if(strictLocalTls){
+        if(auditedCapture){
           const mark='ecv_audit_'+requestId;
           const previous=out.getHeader('server-timing');
           out.setHeader('server-timing',previous?previous+', '+mark:mark);
           const bytes=sendBody?await completeBody(response.body):Buffer.alloc(0);
-          responseAudit.response({requestId,route:label,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody},bytes);
+          responseAudit.response({requestId,route:auditRoute,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody},bytes);
           registeredResponse=true;
           responseAudit.assertNoMatch();
           out.end(bytes);
           return;
         }
-        tap=responseAudit.response({requestId,route:label,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody});
+        tap=responseAudit.response({requestId,route:auditRoute,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody});
         registeredResponse=true;
       }
       if(sendBody)await pipeline(Readable.fromWeb(response.body),...(tap?[tap]:[]),out);
@@ -157,7 +160,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
         out.setHeader('cache-control','private, no-store');
         const failure=Buffer.from(JSON.stringify({code:'LOCAL_ACCEPTANCE_STOP'}));
         if(requestId&&!registeredResponse){
-          if(strictLocalTls)out.setHeader('server-timing','ecv_audit_'+requestId);
+          if(auditedCapture)out.setHeader('server-timing','ecv_audit_'+requestId);
           const tap=responseAudit.response({requestId,route:'local_failure',status:503,headers:out.getHeaders(),browser,hasBody:true});
           await pipeline(Readable.from([failure]),tap,out).catch(()=>out.destroy());
         }else out.end(failure);
@@ -165,7 +168,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       recordHttp({layer:'worker',route:'local_failure',status:503,error:error.name});
     }
   });
-  if(responseAudit&&strictLocalTls){
+  if(responseAudit&&auditedCapture){
     listener.on('tlsClientError',(error,socket)=>responseAudit.gatewayFault('tls',error,socket));
     listener.on('clientError',(error,socket)=>{
       const events=sockets.get(socket);

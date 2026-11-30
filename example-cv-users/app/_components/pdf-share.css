@@ -1,27 +1,86 @@
 .pdf-share-page{background:#fff}
-.pdf-share-owner,.pdf-share-receiver{color:#21352b;background:#fff}
-.pdf-share-owner{border-top:1px solid #dde5df;margin-top:28px;padding-top:20px}
-.pdf-share-owner h2,.pdf-share-owner h3,.pdf-share-receiver h1,.pdf-share-confirm h3{margin:0 0 8px}
-.pdf-share-owner p,.pdf-share-receiver p,.pdf-share-confirm p{color:#475a50;margin:0 0 10px}
-.pdf-share-list{list-style:none;padding:0;margin:0 0 18px}
-.pdf-share-list li,.pdf-share-document{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;border-top:1px solid #e2e8e3;padding:12px 0}
-.pdf-share-file,.pdf-share-document-details{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
-.pdf-share-file small,.pdf-share-list li>small{color:#4d6055}
-.pdf-share-state{font-size:.75rem;font-weight:600;color:#535e58;border:1px solid #dfe5e0;border-radius:4px;padding:2px 5px}
-.pdf-share-state[data-state=active]{color:#28583f;border-color:#bdd6c6}
-.pdf-share-actions,.pdf-share-language{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.pdf-share-copy{flex:1 0 100%;max-width:100%;min-width:0}
-.pdf-share-demo{border:1px solid #dde5df;padding:14px;margin:14px 0}
+.pdf-share-owner,.pdf-share-receiver{color:#21352b}
+.pdf-share-owner h1,.pdf-share-owner h2,.pdf-share-receiver h1{margin:0}
+.pdf-share-owner p,.pdf-share-receiver p,.pdf-share-confirm p{color:#475a50;line-height:1.5}
+.pdf-share-owner>header,.pdf-share-record-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}
+.pdf-share-owner>header p,.pdf-share-receiver-heading p{margin:6px 0 0}
+.pdf-share-owner>header .media-button{flex:none}
+.pdf-share-source{padding:12px 14px;margin:18px 0 10px;border-left:2px solid #bdd6c6;background:#f5f8f5;font-size:.88rem}
+.pdf-share-source p{margin:3px 0 0}
+.pdf-share-selection{font-size:.88rem;margin:12px 0}
+.pdf-share-notice:not(:empty){margin:12px 0 8px;font-size:.88rem;color:#375748}
+.pdf-share-reconcile{margin-bottom:12px}
+.pdf-share-record-heading{align-items:center;margin:24px 0 10px}
+.pdf-share-record-heading h2{font-size:1.06rem}
+.pdf-share-filters,.pdf-share-chips,.pdf-share-actions,.pdf-share-language{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pdf-share-filters .media-button,.pdf-share-chips .media-button{gap:5px;font-size:.83rem}
+.pdf-share-filters .media-button[aria-pressed=true],.pdf-share-chips .media-button[aria-pressed=true]{
+  color:#194c35;background:#edf5ed;border-color:#a5c5b2
+}
+.pdf-share-filters .media-button span{font-variant-numeric:tabular-nums;color:#4e6655}
+.pdf-share-list{list-style:none;padding:0;margin:0}
+.pdf-share-list li,.pdf-share-document{border-top:1px solid #e2e8e3;padding:14px 0}
+.pdf-share-list li{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(8rem,1fr) minmax(0,auto);gap:10px 16px;align-items:start}
+.pdf-share-record{display:flex;min-width:0;gap:9px}
+.pdf-share-file-icon{display:grid;place-items:center;flex:0 0 28px;height:29px;border-radius:5px;background:#edf4ee;color:#3f6b51}
+.pdf-share-file-icon .dashboard-icon{width:15px;height:15px}
+.pdf-share-file,.pdf-share-document-details,.pdf-share-record-status{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.pdf-share-file small,.pdf-share-record-status small,.pdf-share-details,.pdf-share-feedback{color:#4d6055;font-size:.8rem}
+.pdf-share-record-status{justify-items:start}
+.pdf-share-details summary{cursor:pointer;width:fit-content}
+.pdf-share-details small{display:block;margin-top:4px}
+.pdf-share-details code{overflow-wrap:anywhere}
+.pdf-share-state{font-size:.74rem;font-weight:600;color:#48564e;background:#eff1ef;border-radius:4px;padding:2px 6px;white-space:nowrap}
+.pdf-share-state[data-state=active]{color:#28583f;background:#eaf3eb}
+.pdf-share-state[data-state=revoked]{color:#75382f;background:#f8eeec}
+.pdf-share-record-actions{justify-content:flex-end}
+.pdf-share-record-actions .media-button{font-size:.8rem}
+.pdf-share-feedback{flex-basis:100%;color:#28583f}
+.pdf-share-empty{border-top:1px solid #e2e8e3;padding:14px 0;font-size:.88rem}
+.pdf-share-record-actions .pdf-share-revoke{color:#813d34}
+.pdf-share-document{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pdf-share-document p{margin:0;font-size:.86rem}
 .pdf-share-receiver{max-width:760px;padding:32px 22px;margin-inline:auto}
-.pdf-share-receiver header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #dde5df;padding-bottom:16px;margin-bottom:24px;gap:12px}
-.pdf-share-brand{color:#28523b;font-weight:650;font-size:1rem}
+.pdf-share-receiver header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #dde5df;padding-bottom:14px;margin-bottom:24px;gap:12px}
+.pdf-share-receiver-heading{margin-bottom:20px}
+.pdf-share-brand{color:#28523b;font-weight:650;font-size:.91rem}
 .pdf-share-language button{border:0;background:#fff;color:#385348;padding:6px;cursor:pointer}
 .pdf-share-language button[aria-pressed=true]{text-decoration:underline;text-underline-offset:4px}
 .pdf-share-status{border-top:1px solid #dde5df;padding:14px 0}
-.pdf-share-confirm{width:min(460px,calc(100vw - 28px));overflow-wrap:anywhere;box-shadow:none}
-.pdf-share-confirm form,.pdf-share-confirm label{display:grid;gap:8px}
-.pdf-share-duration{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.pdf-share-copy,.pdf-share-confirm input,.pdf-share-confirm select{background:#fff;border:1px solid #cbd8cd;border-radius:5px;padding:6px 9px;color:#21352b;font:inherit;min-height:36px;box-sizing:border-box}
-.pdf-share-confirm input,.pdf-share-confirm select{width:100%}
-.pdf-share-confirm .pdf-share-actions{justify-content:flex-end}
-@media(max-width:460px){.pdf-share-receiver{padding:22px 16px}.pdf-share-list li,.pdf-share-document{align-items:flex-start}.pdf-share-receiver .media-button,.pdf-share-owner .media-button,.pdf-share-confirm .media-button{min-height:40px}}
+.pdf-share-confirm{width:min(520px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;overflow-wrap:anywhere;box-shadow:none;color:#21352b}
+.pdf-share-confirm form,.pdf-share-result{display:grid;gap:10px}
+.pdf-share-confirm label,.pdf-share-confirm fieldset{display:grid;gap:4px;font-size:.86rem;font-weight:600;min-width:0}
+.pdf-share-confirm fieldset{padding:0;border:0;margin:0}
+.pdf-share-confirm legend{padding:0;margin-bottom:4px}
+.pdf-share-confirm p{margin:0}
+.pdf-share-confirm .pdf-share-duration{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
+.pdf-share-confirm input,.pdf-share-confirm select{width:100%;min-width:0;background:#fff;border:1px solid #cbd8cd;border-radius:5px;padding:6px 8px;color:#21352b;font:inherit;font-weight:400;min-height:35px;box-sizing:border-box}
+.pdf-share-confirm .pdf-share-select{position:relative}
+.pdf-share-confirm select{appearance:none;padding-right:24px}
+.pdf-share-select::after{content:'';border:solid #496557;border-width:0 1px 1px 0;width:6px;height:6px;position:absolute;right:11px;top:13px;transform:rotate(45deg);pointer-events:none}
+.pdf-share-confirm .pdf-share-expiry{color:#2c5d45;font-size:.82rem}
+.pdf-share-confirm .pdf-share-limit{font-size:.79rem}
+.pdf-share-confirm .pdf-share-error{color:#913d33}
+.pdf-share-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.pdf-share-viewer .local-media-heading{gap:7px;justify-content:flex-start}
+.pdf-share-viewer-title{flex:1;min-width:0}
+.pdf-share-viewer-meta{display:flex;align-items:baseline;gap:4px 9px;flex-wrap:wrap;color:#4d6055;font-size:.77rem;margin-bottom:3px}
+.pdf-share-viewer .local-media-heading .media-button{flex:none}
+.pdf-share-receiver-status .pdf-share-viewer-meta{margin-bottom:8px}
+.pdf-share-receiver-status p{margin-bottom:6px}
+.pdf-share-owner button:focus-visible,.pdf-share-confirm :is(button,input,select,summary):focus-visible,.pdf-share-viewer button:focus-visible,.pdf-share-receiver button:focus-visible{outline:2px solid #538667;outline-offset:2px}
+@media(max-width:720px){
+  .pdf-share-list li{grid-template-columns:minmax(0,1fr) minmax(7rem,auto);gap:9px}
+  .pdf-share-record-actions{grid-column:1/-1;justify-content:flex-start}
+}
+@media(max-width:460px){
+  .pdf-share-receiver{padding:22px 16px}
+  .pdf-share-owner .media-button,.pdf-share-confirm .media-button,.pdf-share-receiver .media-button{min-height:36px}
+  .pdf-share-list li{grid-template-columns:minmax(0,1fr)}
+  .pdf-share-record-status{display:flex;align-items:center;flex-wrap:wrap;gap:4px 7px;padding-inline-start:37px}
+  .pdf-share-record-actions{padding-inline-start:37px}
+  .pdf-share-confirm .pdf-share-duration{grid-template-columns:minmax(0,1fr)}
+  .pdf-share-viewer .local-media-heading{display:grid;grid-template-columns:minmax(0,1fr) auto auto}
+  .pdf-share-viewer-title{grid-column:1/-1}
+  .pdf-share-viewer .local-media-heading>.media-button-primary{grid-column:2}
+}

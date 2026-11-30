@@ -106,8 +106,8 @@ export function useViewerGestures(pane:RefObject<HTMLDivElement|null>,onZoom:Zoo
   },[pane]);
 }
 
-export function ViewerDialog({className,name,lifetime,dismiss,tools,children}:{
-  className:string;name:string;lifetime:AbortController;dismiss:()=>void;tools:ReactNode;children:ReactNode;
+export function ViewerDialog({className,name,lifetime,dismiss,tools,children,headingDetails,headingActions}:{
+  className:string;name:string;lifetime:AbortController;dismiss:()=>void;tools:ReactNode;children:ReactNode;headingDetails?:ReactNode;headingActions?:ReactNode;
 }){
   const {locale}=useUiLocale();
   const heading=useId(), dialog=useRef<HTMLDialogElement>(null), close=useRef<HTMLButtonElement>(null);
@@ -127,7 +127,9 @@ export function ViewerDialog({className,name,lifetime,dismiss,tools,children}:{
   return createPortal(<dialog ref={dialog} className={'local-media-viewer '+className} aria-labelledby={heading}
     onCancel={event=>{event.preventDefault();finish();}}>
     <header className="local-media-heading">
-      <h2 id={heading} title={name}>{name}</h2>
+      {headingDetails?<div className="pdf-share-viewer-title">{headingDetails}<h2 id={heading} title={name}>{name}</h2></div>:
+        <h2 id={heading} title={name}>{name}</h2>}
+      {headingActions}
       <button ref={close} className="media-button" type="button" onClick={finish}>{locale==='zh'?'关闭':'Close'}</button>
     </header>
     {tools}

@@ -8,6 +8,12 @@ import {useUiLocale} from './ui-locale';
 import './private-assets.css';
 import './pdf-share.css';
 
+export function formatShareTime(value:string,locale:string,zone?:string){
+  return new Date(value).toLocaleString(locale==='zh'?'zh-CN':'en',{
+    timeZone:zone,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short',
+  });
+}
+
 export type SharedPdf={name:string;expiresAt:string;load:(signal:AbortSignal)=>Promise<Blob>};
 export function saveSharePdf(blob:Blob,name:string){
   const source=URL.createObjectURL(blob);
@@ -15,6 +21,15 @@ export function saveSharePdf(blob:Blob,name:string){
   link.href=source;link.download=pdfDownloadName(name);
   document.body.appendChild(link);link.click();link.remove();
   window.setTimeout(()=>URL.revokeObjectURL(source),750);
+}
+
+export function ShareViewerHeading({expiresAt,example=false}:{expiresAt:string;example?:boolean}){
+  const {locale}=useUiLocale(),zh=locale==='zh';
+  return <div className="pdf-share-viewer-meta">
+    <span className="pdf-share-brand">Example CV</span>
+    <span>{example?(zh?'接收方示例':'Recipient example'):(zh?'限时分享':'Time-limited share')}</span>
+    <small>{zh?'失效':'Expires'} · <time dateTime={expiresAt}>{formatShareTime(expiresAt,locale)}</time></small>
+  </div>;
 }
 
 export function PdfShareDocument({file,lifetime,onUnavailable}:{file:SharedPdf;lifetime:AbortController;onUnavailable?:()=>void}){
@@ -46,21 +61,20 @@ export function PdfShareDocument({file,lifetime,onUnavailable}:{file:SharedPdf;l
       if(!signal.aborted){dismiss();onUnavailable?.();}
     }finally{if(!lifetime.signal.aborted)setLoading(false);}
   }
-  const download=<button type="button" className="media-button" disabled={loading}
+  const download=<button type="button" className="media-button media-button-primary" disabled={loading}
     onClick={()=>void access(false)}>{text('下载 PDF','Download PDF')}</button>;
   return <div className="pdf-share-document">
     <div className="pdf-share-document-details">
       <strong>{file.name}</strong>
-      <p>{text('失效时间','Expires')} <time dateTime={file.expiresAt}>{new Date(file.expiresAt).toLocaleString(locale==='zh'?'zh-CN':'en',{
-        year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short',
-      })}</time></p>
+      <p>{text('失效时间','Expires')} <time dateTime={file.expiresAt}>{formatShareTime(file.expiresAt,locale)}</time></p>
     </div>
     <div className="pdf-share-actions">
       <button ref={viewButton} type="button" className="media-button" aria-haspopup="dialog" disabled={loading}
         onClick={()=>void access(true)}>{text('查看 PDF','View PDF')}</button>
       {download}
     </div>
-    {opened&&<PdfPreviewDialog name={file.name} lifetime={opened.controller} read={read} dismiss={dismiss} download={download}/>}
+    {opened&&<PdfPreviewDialog name={file.name} lifetime={opened.controller} read={read} dismiss={dismiss} download={download}
+      shareHeading={<ShareViewerHeading expiresAt={file.expiresAt}/>}/>}
   </div>;
 }
 
@@ -91,7 +105,17 @@ export function PdfShareRecipient(){
     const lifetime=new AbortController();
     active.current=lifetime;
     const credential=token.current;
+    let expiryTimer:number|undefined;
     const clear=()=>{token.current=null;lifetime.abort();setResult(undefined);setStatus('unavailable');};
+    function watchExpiry(expiresAt:string){
+      const remaining=Date.parse(expiresAt)-Date.now();
+      if(lifetime.signal.aborted)return;
+      if(remaining>0){
+        expiryTimer=window.setTimeout(()=>watchExpiry(expiresAt),Math.min(remaining,2_147_483_647));
+        return;
+      }
+      token.current=null;lifetime.abort();setResult(undefined);setStatus('ended');
+    }
     window.addEventListener('pagehide',clear);
     const call=(method:string,signal:AbortSignal)=>{
       if(!credential||token.current!==credential)throw Error('SHARE_UNAVAILABLE');
@@ -114,18 +138,19 @@ export function PdfShareRecipient(){
           if(!data.size||data.size>pdfLimit)throw Error('SHARE_UNAVAILABLE');
           return data;
         }}});
-        setStatus('available');
+        setStatus('available');watchExpiry(expiresAt);
       }catch{if(!lifetime.signal.aborted){token.current=null;setStatus('unavailable');}}
     }
     void read();
-    return ()=>{window.removeEventListener('pagehide',clear);lifetime.abort();};
+    return ()=>{window.removeEventListener('pagehide',clear);window.clearTimeout(expiryTimer);lifetime.abort();};
   },[visit]);
   return <main className="pdf-share-receiver">
     <header><span className="pdf-share-brand">Example CV</span><div className="pdf-share-language" role="group" aria-label={text('界面语言','Language')}>
       <button type="button" aria-pressed={locale==='zh'} onClick={()=>setLocale('zh')}>中文</button>
       <button type="button" aria-pressed={locale==='en'} onClick={()=>setLocale('en')}>English</button>
     </div></header>
-    <h1>{text('分享的简历','Shared résumé')}</h1>
+    <div className="pdf-share-receiver-heading"><h1>{text('分享的简历','Shared résumé')}</h1>
+      <p>{text('此 PDF 由分享者提供，仅可在链接有效期内访问。','The sender has shared this PDF for a limited time.')}</p></div>
     {result&&status==='available'?<PdfShareDocument file={result.file} lifetime={result.lifetime} onUnavailable={()=>{
       token.current=null;result.lifetime.abort();setResult(undefined);setStatus('unavailable');
     }}/>:<div role="status" className="pdf-share-status">

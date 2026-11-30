@@ -60,6 +60,16 @@ test('built Worker keeps private sharing partitioned, restores original keys and
   assert.equal(list.recipientOrigin,recipientOrigin);
   assert.equal((await call({})).status,401);
   assert.equal((await call({...bob,[workspaceScopeHeader]:alice[workspaceScopeHeader]})).status,409);
+  await t.test('share workspace authenticates and keeps the recipient origin outside the Dashboard',async()=>{
+    const path='/dashboard/shares';
+    const anonymous=await mf.dispatchFetch(origin+path,{redirect:'manual'});
+    assert.equal(anonymous.status,303);
+    assert.equal(anonymous.headers.get('location'),'/login');
+    assert.match(anonymous.headers.get('cache-control'),/private, no-store/);
+    assert.equal((await mf.dispatchFetch(origin+path,{method:'HEAD',headers:alice})).headers.get(workspaceScopeHeader),alice[workspaceScopeHeader]);
+    assert.equal((await mf.dispatchFetch(origin+path+'/',{headers:alice})).status,404);
+    assert.equal((await mf.dispatchFetch(recipientOrigin+path,{headers:alice})).status,404);
+  });
   await t.test('candidate recipient has no Admin escape or query-token mode',async()=>{
     assert.equal((await mf.dispatchFetch(recipientOrigin+'/dashboard/files',{headers:bob})).status,404);
     assert.equal((await mf.dispatchFetch(recipientOrigin+'/api/files')).status,404);

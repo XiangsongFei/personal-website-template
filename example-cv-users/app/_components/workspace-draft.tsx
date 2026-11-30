@@ -27,6 +27,8 @@ const noGuideOverrides: GuideOverrides = {};
 const DraftScope = createContext<string | undefined>(undefined);
 type PreviewCapabilities={introduction?:boolean;text?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
+const ShareNavigationContext=createContext(false);
+export function useShareNavigation(){return useContext(ShareNavigationContext);}
 export function usePreviewCapabilities(){return useContext(PreviewCapabilitiesContext);}
 const listeners = new Set<() => void>();
 let currentScope: string | undefined;
@@ -83,8 +85,8 @@ export function reloadInvalidWorkspace() {
   location.reload();
 }
 
-export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, previewCapabilities={}, children}: {
-  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; previewCapabilities?:PreviewCapabilities; children: ReactNode;
+export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, shareNavigation=false, previewCapabilities={}, children}: {
+  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; shareNavigation?:boolean; previewCapabilities?:PreviewCapabilities; children: ReactNode;
 }) {
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
@@ -122,7 +124,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
     };
   }, []);
 
-  return <DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}>{children}</PreviewCapabilitiesContext.Provider></DraftScope.Provider>;
+  return <DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}><ShareNavigationContext.Provider value={shareNavigation}>{children}</ShareNavigationContext.Provider></PreviewCapabilitiesContext.Provider></DraftScope.Provider>;
 }
 
 const modules = Object.keys(editorModules) as EditorModule[];

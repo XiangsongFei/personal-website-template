@@ -14,7 +14,8 @@ import {readWorkspaceSnapshot,useWorkspaceSnapshot} from './workspace-draft';
 import {LocalPdfPreviewButton} from './local-pdf-preview';
 import {LocalImagePreviewButton} from './local-image-preview';
 import {MediaMenu} from './media-menu';
-import {PdfShareOwner} from './pdf-share-owner';
+import {sampleShareAssets} from '../../lib/pdf-share/examples';
+import {WorkspaceLink} from './workspace-link';
 import {FileConfirmation,FileDialog,useFileDialog} from './local-file-dialog';
 import {isLocalPdf,localFileAccept,localFileFitsSlot,localStorageLimit,type LocalFileFailure,type LocalFileKind} from '../../lib/assets/local-file-contract';
 import decoderNotices from '../../lib/assets/heif-decoder/THIRD-PARTY-NOTICES.txt?url&no-inline';
@@ -397,11 +398,11 @@ export function FilesWorkspace({scope,enabled,experience,share}:{scope:string|un
   const draft=useWorkspaceSnapshot()?.draft;
   const projects=draft?.projects??[];
   const workspace=useAssetWorkspace(scope,enabled,experience,experienceProjectIds(projects));
-  if(experience&&!enabled)return <LocalFilesWorkspace scope={scope} workspace={workspace?.mode==='experience'?workspace:undefined} projects={projects} initials={draft?.profile.shared.avatarInitials} share={scope?<PdfShareOwner key={scope} scope={scope} example/>:undefined}/>;
-  return <RealFilesWorkspace workspace={workspace?.mode==='real'?workspace:undefined} share={share&&scope?<PdfShareOwner key={scope} scope={scope} example={false}/>:undefined}/>;
+  if(experience&&!enabled)return <LocalFilesWorkspace scope={scope} workspace={workspace?.mode==='experience'?workspace:undefined} projects={projects} initials={draft?.profile.shared.avatarInitials}/>;
+  return <RealFilesWorkspace workspace={workspace?.mode==='real'?workspace:undefined} share={share}/>;
 }
 
-function RealFilesWorkspace({workspace,share}:{workspace?:RealWorkspace;share?:ReactNode}){
+function RealFilesWorkspace({workspace,share}:{workspace?:RealWorkspace;share:boolean}){
   const [inspecting,inspect]=useState<string>();
   const {t,labels}=useAssetCopy();
   return <div className="private-assets-workspace">
@@ -419,7 +420,8 @@ function RealFilesWorkspace({workspace,share}:{workspace?:RealWorkspace;share?:R
           {ready:t('可用','Ready'),pending:t('待验证','Awaiting verification'),failed:t('失败','Failed')}[asset.state]}</span>
         <span>{Object.values(workspace.catalog?.references??{}).includes(asset.id)?t('已被当前草稿引用','Referenced by current draft'):t('未被当前草稿引用','No current draft reference')}</span>
         {asset.state==='ready'&&workspace.scope&&(isPdf(asset.kind)
-          ?<PrivatePdfDownload scope={workspace.scope} asset={asset} label={t('私有下载','Private download')}/>
+          ?<div className="media-directory-actions"><PrivatePdfDownload scope={workspace.scope} asset={asset} label={t('私有下载','Private download')}/>
+            {share&&<ShareFileLink id={asset.id} name={asset.name}/>}</div>
           :<div>
             <button type="button" className="dashboard-action" aria-expanded={inspecting===asset.id}
               aria-label={t('查看图片','View image')+' '+asset.name}
@@ -428,7 +430,6 @@ function RealFilesWorkspace({workspace,share}:{workspace?:RealWorkspace;share?:R
           </div>)}
       </li>)}</ul>
     </>}
-    {share}
   </div>;
 }
 
@@ -570,8 +571,14 @@ function LocalAssetSlot({workspace,slot,initials,heading}:{
   </section>;
 }
 
-function LocalFilesWorkspace({scope,workspace,projects,initials,share}:{
-  scope?:string;workspace?:LocalWorkspace;projects:readonly ProjectDraft[];initials?:string;share?:ReactNode;
+function ShareFileLink({id,name,example=false}:{id:string;name:string;example?:boolean}){
+  const {t}=useAssetCopy();
+  const label=example?t('分享示例','Share sample'):t('分享','Share');
+  return <WorkspaceLink className="media-button" href={'/dashboard/shares?asset='+id} aria-label={label+' · '+name}>{label}</WorkspaceLink>;
+}
+
+function LocalFilesWorkspace({scope,workspace,projects,initials}:{
+  scope?:string;workspace?:LocalWorkspace;projects:readonly ProjectDraft[];initials?:string;
 }){
   const {t,locale,labels}=useAssetCopy();
   const [filter,setFilter]=useState<'all'|'images'|'pdf'>('all');
@@ -677,11 +684,20 @@ function LocalFilesWorkspace({scope,workspace,projects,initials,share}:{
             </li>;
           })}</ul>
         </section>}
+        {files.some(file=>isLocalPdf(file.kind))&&<p className="media-empty">{t('本地 PDF 保留在此浏览器。正式分享须等上传和验证服务开放后才能使用。','Local PDFs stay in this browser. Sharing them requires the online upload and verification service.')}</p>}
+        {filter!=='images'&&<section aria-labelledby="share-sample-files">
+          <h3 id="share-sample-files">{t('分享示例文件','Sharing samples')}</h3>
+          <ul className="private-assets-list media-file-list">{sampleShareAssets.map(file=><li key={file.id}>
+            <div className="media-directory-file media-file-copy"><strong>{file.name}</strong>
+              <small>{file.language==='zh'?t('中文 PDF','Chinese PDF'):t('英文 PDF','English PDF')}</small></div>
+            <span className="media-use">{t('合成文件','Sample file')}</span>
+            <div className="media-directory-actions"><ShareFileLink id={file.id} name={file.name} example/></div>
+          </li>)}</ul>
+        </section>}
       </section>
     </>}
     <footer className="media-licenses"><a href={decoderNotices} download="heif-decoder-licenses.txt">
       {t('开源软件许可','Open-source licenses')}
     </a></footer>
-    {share}
   </div>;
 }

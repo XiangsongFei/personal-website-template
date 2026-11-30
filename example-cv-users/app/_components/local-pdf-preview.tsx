@@ -64,9 +64,9 @@ function getViewportPages(pane:HTMLDivElement){
   return {page,paint};
 }
 
-export function PdfPreviewDialog({name,lifetime,read,dismiss,download}:{
+export function PdfPreviewDialog({name,lifetime,read,dismiss,download,shareHeading}:{
   name:string;lifetime:AbortController;read:()=>Blob|undefined;
-  dismiss:()=>void;download:ReactNode;
+  dismiss:()=>void;download:ReactNode;shareHeading?:ReactNode;
 }){
   const {locale}=useUiLocale(),text=(zh:string,en:string)=>locale==='zh'?zh:en;
   const pane=useRef<HTMLDivElement>(null);
@@ -204,9 +204,10 @@ export function PdfPreviewDialog({name,lifetime,read,dismiss,download}:{
       {typeof selectedPercent==='number'&&!fixedZoom.includes(selectedPercent)&&<option value={selectedPercent}>{selectedPercent}%</option>}
       {fixedZoom.map(percent=><option key={percent} value={percent}>{percent}%</option>)}
     </select>
-    {download}
+    {!shareHeading&&download}
   </div>;
-  return <ViewerDialog className="local-pdf-dialog" name={name} lifetime={lifetime} dismiss={dismiss} tools={toolbar}>
+  return <ViewerDialog className={'local-pdf-dialog'+(shareHeading?' pdf-share-viewer':'')} name={name} lifetime={lifetime} dismiss={dismiss}
+    tools={toolbar} headingDetails={shareHeading} headingActions={shareHeading&&download}>
     {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The reading area accepts keyboard scroll and zoom. */}
     <div className="local-media-pane local-pdf-pane" ref={pane} role="region" tabIndex={0} aria-label={text('PDF 阅读区','PDF reading area')}>
       {failed?<p role="alert">{text('此 PDF 无法预览。你仍可下载原文件。','This PDF could not be previewed. You can still download the original.')}</p>:
