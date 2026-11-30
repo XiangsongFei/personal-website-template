@@ -99,6 +99,8 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
           try{await other.goto(origin+path);}
           catch(error){await other.close();throw error;}
           return {
+            exec:(script,...args)=>other.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
+            screenshot:name=>evidence?other.screenshot({path:join(evidence,kind+'-'+name+'.png'),animations:'disabled'}):undefined,
             waitFor:selector=>other.locator(selector).waitFor(),
             click:selector=>other.locator(selector).click(),
             selectOption:(selector,value)=>other.locator(selector).selectOption(value),

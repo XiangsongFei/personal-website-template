@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {checkJointPlan,jointBudget,jointLimits} from '../scripts/s412/joint-budget.mjs';
+import {checkJointPlan,jointBudget,jointLimits,targetedRun} from '../scripts/s412/joint-budget.mjs';
 
 test('native AI plan preserves all nested reserves, the 20 minute cutoff, and settlement ownership',()=>{
   const plan=checkJointPlan();
@@ -87,4 +87,20 @@ test('last two native gate probes fit original sub-budgets after consolidating o
   assert.equal(budget.evidence().counts.suggest,32);
   assert.throws(()=>budget.step('session-and-emergency',{manual:1,suggest:1}));
   budget.step('cleanup',{sql:3});
+});
+
+test('r02 preserves eight manual safety entries separately from ordinary traffic and shares its suggestion cap',()=>{
+  const plan=checkJointPlan(targetedRun);
+  assert.deepEqual(plan.reserves,{http:140,sql:32,head:12,receiptHttp:10,receiptRpc:10});
+  assert.equal(plan.manualSecurityReserve,8);
+  const budget=jointBudget({run:targetedRun});
+  budget.step('ai-browser',{manual:10,automatic:14,suggest:24,sql:72,http:400,head:56});
+  assert.throws(()=>budget.step('ai-browser',{manual:1,suggest:1}),/MANUAL_SECURITY_RESERVE/);
+  assert.throws(()=>budget.step('ai-emergency',{sql:1}),/SQL|sql/);
+  assert.throws(()=>budget.step('ai-emergency',{head:1}),/HEAD|head/);
+  budget.step('ai-session',{manual:2,suggest:2,http:6});
+  budget.step('ai-emergency',{manual:6,suggest:6,http:14});
+  assert.throws(()=>budget.step('ai-emergency',{manual:1,suggest:1}),/S412_BUDGET/);
+  budget.step('cleanup',{http:140,sql:32,head:12,receiptHttp:10,receiptRpc:10});
+  assert.equal(budget.evidence().counts.suggest,32);
 });

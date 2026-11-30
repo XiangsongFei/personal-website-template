@@ -11,9 +11,9 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {openS49Browser} from '../s49/browser.mjs';
 import {localSocketClosed} from '../s49/native-services.mjs';
 import {createShareResponseAudit,tokenHits} from '../s411-share/response-audit.mjs';
-import {checkJointPlan,jointBudget,jointRun} from './joint-budget.mjs';
+import {checkJointPlan,jointBudget,jointRun,targetedRun} from './joint-budget.mjs';
 
-export {jointRun};
+export {jointRun,targetedRun};
 export const sqlPath='supabase/candidates/s412/01-closed-ai-admission.sql';
 const rpcName='s412_ai_admission',rpcSignature='site_api.'+rpcName+'(text,jsonb)';
 const receiptPath=aiPath+'/receipt';
@@ -24,17 +24,18 @@ const q=value=>{assert.ok(uuid(value));return "'"+value+"'::uuid";};
 const nameHash=value=>typeof value==='string'&&value?sha(value):null;
 const fixedHeaders={'Cache-Control':'no-store','Content-Type':'application/json'};
 
-export function verifyJointPreflight(stageDir,sourceHead,buildSHA256){
+export function verifyJointPreflight(stageDir,sourceHead,buildSHA256,run=jointRun){
   const bound=JSON.parse(readFileSync(join(stageDir,'preflight.json'),'utf8'));
   const replay=JSON.parse(readFileSync(join(stageDir,'rehearsal.json'),'utf8'));
-  assert.equal(bound.run,jointRun);
+  assert.equal(bound.run,run);
   assert.equal(bound.sourceHead,sourceHead);
   assert.equal(bound.buildSHA256,buildSHA256);
-  assert.deepEqual(bound.budget,checkJointPlan());
+  assert.deepEqual(bound.budget,checkJointPlan(run));
   for(const [path,digest] of Object.entries(bound.files))assert.equal(sha(readFileSync(path)),digest,path);
   assert.equal(replay.sourceHead,sourceHead);
   assert.equal(replay.buildSHA256,buildSHA256);
   assert.deepEqual(replay.browsers,['chrome','safari']);
+  if(run===targetedRun)assert.equal(replay.targeted,true);
   assert.equal(replay.complete,true);
   assert.equal(replay.nativeRuns,0);
   assert.equal(replay.externalCalls,0);
@@ -56,7 +57,7 @@ function requestBudget(path,method,value){
   return {};
 }
 
-export function createJointScope({meter=jointBudget()}={}){
+export function createJointScope({run=jointRun,meter=jointBudget({run})}={}){
   const captured=[],dispatches=[],calls=[];
   const audit=createShareResponseAudit({recordCapture:row=>captured.push(row)});
   audit.registerToken(marker);
@@ -219,6 +220,9 @@ const projectEn='.editor-pane [data-edit-field="title"][data-edit-locale="en"]';
 const inputValue=(browser,selector)=>browser.exec('return document.querySelector(arguments[0])?.value;',selector);
 async function fill(browser,selector,value){
   await browser.ready('return !!document.querySelector(arguments[0]);',selector);
+  await editField(browser,selector,value);
+}
+async function editField(browser,selector,value){
   await browser.exec(`const element=document.querySelector(arguments[0]);
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element),'value').set.call(element,arguments[1]);
     element.dispatchEvent(new Event('input',{bubbles:true}));
@@ -234,6 +238,7 @@ async function click(browser,kind,selector){
   await browser.native.clickAt(...await browser.exec(locate,selector));
 }
 async function locale(browser,kind){
+  await browser.ready('return !!document.querySelector(".dashboard[data-settings-ready]");');
   if(await browser.exec('return document.documentElement.lang;')==='en')return;
   await browser.exec(`const choice=[...document.querySelectorAll('.ui-locale-switch button')]
     .find(button=>button.textContent.trim()==='English');
@@ -261,6 +266,26 @@ async function undo(browser,kind){
   const button='.editor-action-buttons button:first-child';
   if(await browser.exec('return document.querySelector(arguments[0])?.disabled===false;',button))await click(browser,kind,button);
 }
+export async function browserManual(browser,kind,expected){
+  await browser.native.navigate('/dashboard/ai');
+  const action='.s412-ai-task > .s412-ai-actions .media-button-primary';
+  await locale(browser,kind);
+  await fill(browser,'.s412-ai-controls label:nth-of-type(2) select','en');
+  await fill(browser,'.s412-ai-controls + label textarea',inlineExample('introduction','en'));
+  await click(browser,kind,'.s412-ai-check input');
+  await click(browser,kind,action);
+  await browser.ready('return !!document.querySelector(".s412-ai-result textarea, .s412-ai-error");');
+  if(expected==='ready')assert.equal(await browser.exec('return document.querySelector(".s412-ai-result textarea")?.value;'),
+    'I used Figma to organize community navigation designs.');
+  else assert.equal(await browser.exec('return document.querySelector(".s412-ai-error")?.textContent;'),expected);
+}
+export async function browserManualEdit(browser,kind){
+  await editor(browser,kind,'projects');
+  await click(browser,kind,'.record-title');
+  await fill(browser,projectEn,'Temporary manual edit');
+  assert.equal(await inputValue(browser,projectEn),'Temporary manual edit');
+  await undo(browser,kind);
+}
 async function typeComposition(browser,selector,value){
   await browser.exec('document.querySelector(arguments[0]).dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));',selector);
   await fill(browser,selector,value);
@@ -277,6 +302,82 @@ async function selectTab(browser,selector){
   await browser.native.tab();
 }
 function fingerprint(context){return nameHash(JSON.stringify(context));}
+export function overlapCommand(actor,requestId,revision){
+  return {requestId,mode:'translate',section:'projects',source:'zh',target:'en',text:'社区地图',
+    targetDigest:sha(''),binding:{siteId:actor.site,section:'projects',field:'title',recordId:actor.record,revision}};
+}
+
+export async function browserOverlap(browser,actor,{holdFinish,readback,dispatchCount,mark,onHeld,onSettled,evidence=false}){
+  await browser.native.navigate('/login');
+  await browser.native.setCookies(actor.cookies);
+  await translationSetting(browser,'chrome',true);
+  await editor(browser,'chrome','projects');
+  const entry='[data-entry-id="local-'+actor.record+'"]';
+  assert.ok(uuid(actor.record));
+  await click(browser,'chrome',entry+' .record-title');
+  const before=await readback(actor);
+  const dispatchedBefore=dispatchCount();
+  const other=await browser.native.openTab('/dashboard/ai');
+  const pendingItems=`return Object.keys(sessionStorage).filter(key=>key.startsWith('ecv:ai-pending:'))
+    .map(key=>JSON.parse(sessionStorage.getItem(key)));`;
+  const gate=holdFinish();
+  const deadline=new AbortController();
+  try{
+    await fill(browser,projectZh,'社区地图');
+    const requestId=await Promise.race([gate.arrived,wait(8500,undefined,{signal:deadline.signal,ref:false}).then(()=>{
+      throw Error('S412_CHROME_OVERLAP_FINISH_NOT_REACHED');
+    })]);
+    assert.equal(dispatchCount(),dispatchedBefore+1);
+    const originalItems=await browser.exec(pendingItems);
+    assert.equal(originalItems.length,1);
+    assert.equal(originalItems[0].requestId,requestId);
+    await onHeld?.(originalItems[0],before);
+    assert.deepEqual(await other.exec(pendingItems),[]);
+    const source='.s412-ai-controls + label textarea';
+    await other.waitFor(source);
+    await editField(other,source,'I reviewed the map.');
+    await other.click('.s412-ai-check input');
+    await other.click('.s412-ai-actions button.media-button-primary');
+    await other.waitFor('.s412-ai-error[role=alert]');
+    assert.equal(await other.exec('return document.querySelector(".s412-ai-error").textContent;'),
+      'There is already a pending request for this site.');
+    assert.equal(await other.exec('return !!document.querySelector(".s412-ai-result");'),false);
+    assert.deepEqual(await other.exec(pendingItems),[]);
+    assert.deepEqual(await browser.exec(pendingItems),originalItems);
+    assert.equal(dispatchCount(),dispatchedBefore+1);
+    mark('Chrome tabs share admission, while pending metadata stays in its originating tab');
+
+    await click(browser,'chrome',entry+' .record-actions .record-delete');
+    await click(browser,'chrome','.record-confirm .record-delete');
+    await browser.ready('return !document.querySelector(arguments[0]);',entry);
+    gate.release();
+    await browser.ready('return !Object.keys(sessionStorage).some(key=>key.startsWith("ecv:ai-pending:"));');
+    await browser.ready('return !document.querySelector(arguments[0]);',entry);
+    if(actor.sibling){
+      const sibling='[data-entry-id="local-'+actor.sibling+'"]';
+      await click(browser,'chrome',sibling+' .record-title');
+      assert.deepEqual([await inputValue(browser,projectZh),await inputValue(browser,projectEn)],['路线目录','Route index']);
+    }
+    assert.equal(await browser.exec('return document.querySelectorAll("[data-translation-ghost], .inline-translation-chip").length;'),0);
+    if(evidence){
+      await browser.screenshot('native-r02-deleted-after-reply');
+      await other.screenshot('native-r02-overlap-rejection');
+    }
+    await undo(browser,'chrome');
+    await click(browser,'chrome',entry+' .record-title');
+    await browser.ready('return !!document.querySelector(arguments[0]);',projectEn);
+    assert.equal(await inputValue(browser,projectEn),'');
+    assert.equal(await browser.exec('return document.querySelectorAll("[data-translation-ghost], .inline-translation-chip").length;'),0);
+    assert.deepEqual(await readback(actor),before);
+    assert.equal(dispatchCount(),dispatchedBefore+1);
+    await onSettled?.(originalItems[0],before);
+    mark('Chrome discards a completed suggestion after deletion, with no persisted draft changes');
+  }finally{
+    deadline.abort();
+    gate.release();
+    await other.close();
+  }
+}
 
 export async function browserJoint(browser,kind,actor,{readback,mark,browserScope}){
   await browser.native.navigate('/login');
@@ -354,9 +455,177 @@ function buildManual(){
 const intervalWait=(milliseconds)=>wait(milliseconds);
 function beforeIfPresent(path){return existsSync(path)?readFileSync(path):null;}
 
+async function runTargetedJoint({a,b,origin,stageDir,sql,obs,dbRequest,phase,mark,report,witness,scope,
+  availablePort,start,stop,seed,readback,request,submit,receipt,ledger,counts,noDispatch}){
+  function sessionState(actor){
+    return obs("SELECT json_build_object('dbMicros',floor(extract(epoch FROM clock_timestamp())*1000000)::bigint,"
+      +"'deadlineMicros',floor(extract(epoch FROM s.not_after)*1000000)::bigint,"
+      +"'grantLive',g.expires_at>clock_timestamp() AND g.revoked_at IS NULL,"
+      +"'aiQualified',ai.expires_at>clock_timestamp() AND ai.revoked_at IS NULL,"
+      +"'aiOpen',(SELECT enabled FROM site_private.s412_ai_runtime WHERE singleton))"
+      +" FROM auth.sessions s JOIN site_private.business_session_grants g ON g.auth_session_id=s.id"
+      +" JOIN site_private.s412_ai_grants ai ON ai.grant_id=g.id WHERE s.id="+q(actor.sid)+" AND g.id="+q(actor.grant)+";");
+  }
+  function assertQualified(state,open=true){
+    assert.deepEqual([state.grantLive,state.aiQualified,state.aiOpen],[true,true,open]);
+    assert.ok(Number.isSafeInteger(state.dbMicros)&&Number.isSafeInteger(state.deadlineMicros));
+  }
+  async function storage(browser,kind){
+    const state=await browser.exec(`return {session:Object.entries(sessionStorage),local:Object.entries(localStorage),
+      cookies:document.cookie};`);
+    const databases=await browser.exec('return typeof indexedDB.databases==="function"?indexedDB.databases().then(rows=>rows.map(row=>row.name)):null;');
+    assert.ok(databases===null||Array.isArray(databases)&&databases.length===0,'S412_UNEXPECTED_BROWSER_DATABASE');
+    assert.equal(tokenHits(Buffer.from(JSON.stringify(state)),new Set([...privateMarkers,a.token,b.token])),0);
+    assert.ok(!JSON.stringify(state).includes('__Host-ecv-users-session'));
+    mark(kind+' browser storage is free of prohibited credentials and marker',{indexedDBEnumerable:databases!==null});
+  }
+  phase('ai-fixtures');
+  seed(a,'chrome');seed(b,'safari');
+  assert.deepEqual(counts(),{ai:0,saved:0,files:0,published:0,snapshots:0});
+  const qualified=buildManual();
+  const anonymous=await noDispatch('r02 anonymous baseline',qualified,()=>submit(undefined,qualified),[401,403]);
+  assert.equal(anonymous.value.state,'denied');
+
+  phase('ai-browser');
+  const chrome=await openS49Browser({kind:'chrome',origin,evidence:stageDir,networkAudit:scope.audit});
+  try{
+    const siblingBefore=obs("SELECT to_json(content#>'{entries,1}') FROM site_private.resume_text_revisions WHERE site_id="+q(a.site)+" AND section='projects' AND revision=1;");
+    let baseCalls;
+    await browserOverlap(chrome,a,{readback,mark,evidence:true,dispatchCount:()=>scope.count(),holdFinish:()=>scope.holdNextFinish(),
+      async onHeld(item,before){
+        const command=overlapCommand(a,item.requestId,before.projectsRevision);
+        assert.equal(await aiFingerprint(parseAiCommand(command)),item.fingerprint);
+        const pending=ledger(item.requestId);
+        assert.deepEqual([pending.state,pending.units,pending.site],['pending',31500,a.site]);
+        baseCalls=scope.calls.slice();
+        const replay=await submit(a,command);
+        assert.deepEqual([replay.status,replay.value.state],[409,'pending']);
+        assert.equal(scope.count(item.requestId),1);
+        mark('actual original key replay observes the held PostgreSQL reservation',
+          {requestHash:nameHash(item.requestId),status:409,state:'pending',units:pending.units});
+      },
+      async onSettled(item){
+        const settled=ledger(item.requestId);
+        assert.deepEqual([settled.state,settled.units,settled.site],['complete',0,a.site]);
+        const original=await request(a,receiptPath,item);
+        assert.deepEqual([original.status,original.value.state],[200,'complete']);
+        const rowAfter=obs("SELECT to_json(content#>'{entries,1}') FROM site_private.resume_text_revisions WHERE site_id="+q(a.site)+" AND section='projects' AND revision=1;");
+        assert.deepEqual(rowAfter,siblingBefore);
+        const changes=scope.calls.slice(baseCalls.length);
+        assert.deepEqual(changes.filter(row=>row.action==='reserve').map(row=>row.state),['pending','concurrent']);
+        assert.deepEqual(scope.calls.filter(row=>row.action==='finish').map(row=>row.state),['settled']);
+        assert.equal(counts().ai,1);
+        mark('independent native overlap and delayed-reply receipts',
+          {requestHash:nameHash(item.requestId),reserve:['reserved','pending','concurrent'],finish:1,replay:original.value.state,
+            settledUnits:0,siblingUnchanged:true});
+      }});
+    await storage(chrome,'Chrome');
+  }finally{await chrome.close();witness.aiChromeClosed=true;report();}
+
+  phase('ai-session');
+  // Set the isolated session's short deadline before the positive control.
+  // Neither clock, JWT, grant, nor session row is changed as it elapses.
+  sql("UPDATE auth.sessions SET not_after=clock_timestamp()+interval '8 seconds' WHERE id="+q(a.sid)+" AND user_id="+q(a.uid)+";");
+  const positive=buildManual();
+  const before=sessionState(a);
+  assertQualified(before);
+  assert.ok(before.dbMicros<before.deadlineMicros&&before.deadlineMicros<a.jwtExpires*1000000);
+  const live=await submit(a,positive);
+  assert.deepEqual([live.status,live.value.state,ledger(positive.requestId).state,scope.count(positive.requestId)],[200,'ready','complete',1]);
+  mark('live short native Session positive control',{dbMicros:before.dbMicros,deadlineMicros:before.deadlineMicros,status:200});
+  const unchanged=counts();
+  const now=sessionState(a).dbMicros;
+  await wait(Math.max(0,Math.ceil((before.deadlineMicros-now)/1000))+150);
+  const after=sessionState(a);
+  assertQualified(after);
+  assert.equal(after.deadlineMicros,before.deadlineMicros);
+  assert.ok(after.dbMicros>after.deadlineMicros&&after.dbMicros<a.jwtExpires*1000000);
+  const expired=buildManual(),rpcBefore=scope.calls.length;
+  const denied=await noDispatch('expired native Session denies a new actual Worker request with the original cookie',expired,
+    ()=>submit(a,expired),[401,403]);
+  assert.equal(denied.value.state,'denied');
+  const native = scope.calls.slice(rpcBefore).filter(row=>row.requestHash===nameHash(expired.requestId));
+  if(native.length)assert.deepEqual(native.map(({action,status,code})=>[action,status,code]),[['reserve',403,'42501']]);
+  assert.equal(ledger(expired.requestId),null);
+  assert.deepEqual(counts(),unchanged);
+  assert.equal(witness.aiAuth.filter(row=>row.stage==='ai-session'&&row.path.includes('refresh_token')).length,0);
+  mark('native deadline independently crossed while both Grants and JWT remain live',
+    {beforeMicros:before.dbMicros,deadlineMicros:after.deadlineMicros,afterMicros:after.dbMicros,
+      jwtExpires:a.jwtExpires,status:denied.status,admissionReached:native.length===1,refreshes:0,sideEffects:0});
+
+  phase('ai-emergency');
+  const safariPort=await availablePort();
+  const driver=start('/usr/bin/safaridriver',['-p',String(safariPort)],{});
+  let safari;
+  try{
+    for(let i=0;i<60&&await localSocketClosed({host:'127.0.0.1',port:safariPort});i++)await wait(100);
+    safari=await openS49Browser({kind:'safari',origin,evidence:stageDir,networkAudit:scope.audit,safariDriver:'http://127.0.0.1:'+safariPort});
+    await safari.native.navigate('/login');
+    await safari.native.setCookies(b.cookies);
+    const successes=scope.count();
+    const beforeSafari=readback(b);
+    await browserManual(safari,'safari','ready');
+    assert.equal(scope.count(),successes+1);
+    await safari.screenshot('native-r02-before-close');
+    const unresolved=buildManual();
+    unresolved.text='Factual draft private-marker '+marker;
+    scope.loseFinish(unresolved.requestId,'before');
+    const lost=await submit(b,unresolved);
+    assert.deepEqual([lost.status,lost.value.state],[503,'unknown']);
+    const budget=ledger(unresolved.requestId);
+    assert.deepEqual([budget.state,budget.units],['pending',31500]);
+    mark('uncertain settlement retained its actual native reservation',{requestHash:nameHash(unresolved.requestId),units:budget.units});
+    const ageMs=obs("SELECT ceil(extract(epoch FROM (started_at+interval '2 minutes'-clock_timestamp()))*1000)::bigint FROM site_private.s412_ai_receipts WHERE request_id="+q(unresolved.requestId)+";");
+    assert.ok(ageMs>0&&ageMs<=120000);
+    await wait(ageMs+150);
+    assert.equal((await receipt(b,unresolved)).value.state,'unknown');
+    const durableBefore=counts();
+    const scopeBefore=sessionState(b);
+    assertQualified(scopeBefore);
+    assert.ok(scopeBefore.dbMicros<scopeBefore.deadlineMicros&&scopeBefore.dbMicros<b.jwtExpires*1000000);
+    const apiReceipt={action:'receipt',args:{requestId:unresolved.requestId,fingerprint:await aiFingerprint(parseAiCommand(unresolved))}};
+    scope.meter.step(witness.stage,{http:1,receiptRpc:1});
+    assert.equal((await dbRequest(rpcName,apiReceipt,b.token)).value.state,'unknown');
+    scope.emergency(sql);
+    const scopeAfter=sessionState(b);
+    assertQualified(scopeAfter,false);
+    assert.ok(scopeAfter.dbMicros<scopeAfter.deadlineMicros&&scopeAfter.dbMicros<b.jwtExpires*1000000);
+    const closed=buildManual(),dispatched=scope.count();
+    const rejected=await noDispatch('new qualified Worker suggestion after emergency stop',closed,()=>submit(b,closed),[404]);
+    assert.equal(rejected.value.state,'closed');
+    const original=await receipt(b,unresolved);
+    assert.deepEqual([original.status,original.value.state],[404,'closed']);
+    const head=await request(b,'/dashboard/ai',null,{method:'HEAD'});
+    assert.deepEqual([head.status,head.workspace,head.noStore],[200,b.scope,true]);
+    scope.meter.step(witness.stage,{http:2,receiptRpc:2});
+    for(let i=0;i<2;i++){
+      const warm=await dbRequest(rpcName,apiReceipt,b.token);
+      assert.deepEqual([warm.status,warm.value.state,warm.reusedSocket],[200,'closed',true]);
+    }
+    await browserManual(safari,'safari','Live AI is unavailable.');
+    await safari.screenshot('native-r02-after-close');
+    await browserManualEdit(safari,'safari');
+    assert.deepEqual(readback(b),beforeSafari);
+    await storage(safari,'Safari');
+    assert.equal(ledger(closed.requestId),null);
+    assert.deepEqual(ledger(unresolved.requestId),budget);
+    assert.deepEqual(counts(),durableBefore);
+    assert.equal(scope.count(),dispatched);
+    mark('native emergency closed with valid identity, warm RPC and Safari refusal',
+      {suggest:404,receipt:404,head:200,warmRpc:200,unknownUnits:budget.units,sideEffects:0,manualEditing:true});
+  }finally{
+    try{await safari?.close();}
+    finally{
+      await stop(driver);
+      assert.ok(await localSocketClosed({host:'127.0.0.1',port:safariPort}));
+      witness.aiSafariDriverClosed=true;report();
+    }
+  }
+}
+
 export async function runJointAcceptance(context){
   const {a,b,origin,stageDir,mf,sql,obs,rest,dbRequest,checkDenial,witness,phase,mark,report,scope,
-    adoptSession,availablePort,start,stop}=context;
+    adoptSession,availablePort,start,stop,targeted}=context;
   let actorA=a,actorB=b;
   function ledger(id){
     return obs(`SELECT coalesce((SELECT json_build_object('state',state,'units',units,'site',site_id,
@@ -395,9 +664,17 @@ export async function runJointAcceptance(context){
         status:[{id:status,position:0,statusType:'open',translations:{zh:{title:'',detail:''},en:{title:'',detail:''}}}]},
     };
     actor.record=record;actor.focus=focus;actor.status=status;actor.experience=sectionRows.experience.entries[0].id;
+    if(targeted&&kind==='chrome'){
+      actor.sibling=randomUUID();
+      sectionRows.projects.entries.push({id:actor.sibling,position:1,
+        translations:{zh:{title:'路线目录',subtitle:'',period:'',description:'',href:''},
+          en:{title:'Route index',subtitle:'',period:'',description:'',href:''}},methods:{zh:[],en:[]}});
+    }
     const snapshot=obs(`SELECT json_build_object('record',payload#>>'{entries,0,id}') FROM site_data.draft_revisions
       WHERE site_id=${q(actor.site)} AND section_key='introduction' AND section_revision=0;`);
     actor.introRecord=uuid(snapshot?.record)?snapshot.record:null;
+    if(actor.sibling)sql("INSERT INTO site_private.resume_text_record_ids(record_id,site_id,section,record_scope) VALUES ("+
+      [q(actor.sibling),q(actor.site),"'projects'","'row'"].join(',')+");");
     const values=Object.entries(sectionRows).map(([section,content])=>
       `(${q(actor.site)},'${section}',1,'${JSON.stringify(content)}'::jsonb,${q(actor.uid)},${q(randomUUID())})`);
     sql(`INSERT INTO site_private.resume_text_revisions(site_id,section,revision,content,actor_uid,request_id) VALUES ${values.join(',')};
@@ -415,7 +692,8 @@ export async function runJointAcceptance(context){
     let value;
     try{value=bytes.length?JSON.parse(bytes):null;}catch{value=null;}
     const cookie=path==='/api/account/login'?response.headers.getSetCookie().map(item=>item.split(';',1)[0]).join('; '):undefined;
-    return {status:response.status,value,cookie};
+    return {status:response.status,value,cookie,workspace:response.headers.get(workspaceScopeHeader),
+      noStore:/\bno-store\b/.test(response.headers.get('cache-control')??'')};
   }
   async function submit(actor,command){return request(actor,aiPath,command);}
   async function receipt(actor,command){
@@ -439,6 +717,7 @@ export async function runJointAcceptance(context){
       FROM site_private.s412_ai_receipts WHERE uid=${q(actor.uid)} AND started_at>clock_timestamp()-interval '1 minute';`);
     if(rate.attempts>=3)await intervalWait(Math.max(0,rate.waitMs)+125);
   }
+  if(targeted)return runTargetedJoint({...context,seed,readback,request,submit,receipt,ledger,counts,noDispatch});
   phase('ai-fixtures');
   seed(a,'chrome');seed(b,'safari');
   const independentBefore=counts();

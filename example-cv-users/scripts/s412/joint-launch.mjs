@@ -5,11 +5,13 @@ import {chmodSync,copyFileSync,existsSync,mkdirSync,readFileSync,realpathSync,wr
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {previewBuildSHA} from '../s48/binding.mjs';
-import {checkJointPlan,jointRun} from './joint-budget.mjs';
+import {checkJointPlan,jointRun,targetedRun} from './joint-budget.mjs';
 import {sqlPath,verifyJointPreflight} from './native-acceptance.mjs';
 
 const command=process.argv[2];
 assert.ok(['--check','--run'].includes(command));
+const run=process.argv[3]??jointRun;
+assert.ok([jointRun,targetedRun].includes(run)&&process.argv.length<=4);
 const env={PATH:'/usr/bin:/bin',LC_ALL:'C'};
 const execute=(binary,args,options={})=>execFileSync(binary,args,{env,encoding:'utf8',timeout:15000,stdio:['ignore','pipe','pipe'],...options}).trim();
 const git=(...args)=>execute('/usr/bin/git',args);
@@ -42,6 +44,7 @@ for(const path of ['/usr/bin/safaridriver','/Applications/Google Chrome.app/Cont
 const files={
   'package-lock.json':null, [sqlPath]:null, 'scripts/s47/run-introduction.mjs':null,
   'scripts/s412/native-acceptance.mjs':null,'scripts/s412/joint-budget.mjs':null,'scripts/s412/joint-rehearsal.mjs':null,
+  ...(run===targetedRun?{'scripts/s49/browser.mjs':null,'tests/fixtures/ai-assistant.mjs':null}:{}),
   'supabase/candidates/s49/01-private-assets-closed.sql':null,'supabase/candidates/s49/02-native-binding-review.sql':null,
   'supabase/candidates/s410/01-owner-history-read.sql':null,
   'supabase/candidates/s47/01-resume-text.sql':null,'supabase/candidates/s47/02-repeatable-text.sql':null,
@@ -49,20 +52,21 @@ const files={
 };
 for(const path of Object.keys(files))files[path]=sha(readFileSync(path));
 const build=previewBuildSHA();
-const inventory={run:jointRun,sourceHead:head,buildSHA256:build,binary,archiveSha,files,budget:checkJointPlan(),
+const inventory={run,sourceHead:head,buildSHA256:build,binary,archiveSha,files,budget:checkJointPlan(run),
   nativeRunsBeforeLaunch:0,externalAI:0,cloudCost:0,target:{database:'ecv_s49_r02',listener:'local sockets only',owners:2}};
 const root=realpathSync('.runtime/s4-12');
-const rehearsalPath=join(root,'joint-rehearsal','rehearsal.json');
+const rehearsalPath=join(root,run===targetedRun?'joint-targeted-rehearsal':'joint-rehearsal','rehearsal.json');
 const rehearsal=JSON.parse(readFileSync(rehearsalPath,'utf8'));
 assert.equal(rehearsal.sourceHead,head);
 assert.equal(rehearsal.buildSHA256,build);
 assert.deepEqual(rehearsal.browsers,['chrome','safari']);
 assert.ok(rehearsal.complete&&rehearsal.nativeRuns===0&&rehearsal.externalCalls===0);
+if(run===targetedRun)assert.equal(rehearsal.targeted,true);
 if(command==='--check'){
   console.log(JSON.stringify(inventory,null,2));
   process.exit(0);
 }
-const stage=join(root,jointRun);
+const stage=join(root,run);
 mkdirSync(stage,{mode:0o700});
 const authBuild=join(stage,'build');
 mkdirSync(authBuild,{mode:0o700});
@@ -71,8 +75,8 @@ chmodSync(join(authBuild,'auth'),0o700);
 execute('/usr/bin/tar',['-xzf',archive,'migrations'],{cwd:authBuild});
 copyFileSync(rehearsalPath,join(stage,'rehearsal.json'));
 writeFileSync(join(stage,'preflight.json'),JSON.stringify(inventory,null,2)+'\n',{flag:'wx',mode:0o600});
-verifyJointPreflight(stage,head,build);
-const child=spawn(process.execPath,['scripts/s47/run-introduction.mjs','--ai-joint',jointRun],{stdio:'inherit'});
+verifyJointPreflight(stage,head,build,run);
+const child=spawn(process.execPath,['scripts/s47/run-introduction.mjs','--ai-joint',run],{stdio:'inherit'});
 const forward=signal=>child.kill(signal);
 process.on('SIGINT',forward);
 process.on('SIGTERM',forward);

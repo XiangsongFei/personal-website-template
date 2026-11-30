@@ -39,7 +39,8 @@ const mode=process.argv[2];
 const publication=mode==='--publication';
 const ai=mode==='--ai-joint';
 const aiTools=ai?await import('../s412/native-acceptance.mjs'):undefined;
-const aiScope=ai?aiTools.createJointScope():undefined;
+const aiTargeted=ai&&process.argv[3]===aiTools.targetedRun;
+const aiScope=ai?aiTools.createJointScope({run:process.argv[3]}):undefined;
 const history=mode==='--history'||publication||ai;
 const historyRpc='site_api.s410_read_history(text,jsonb)';
 const historySql=['supabase/candidates/s49/01-private-assets-closed.sql','supabase/candidates/s49/02-native-binding-review.sql','supabase/candidates/s410/01-owner-history-read.sql'];
@@ -55,7 +56,7 @@ const project=history?process.argv[3]:preview?previewRun:delegated?'s47-user-acc
 const issuer='https://users.auth.example.invalid/auth/v1';
 const privateOrigin='https://users.draft.example.invalid';
 const oldProject='ecv-s33a-20261109-7dd22a81', oldIssuer='http://127.0.0.1:56321/auth/v1';
-if(ai)assert.equal(project,aiTools.jointRun);
+if(ai)assert.ok(project===aiTools.jointRun||aiTargeted);
 else if(publication)assert.ok(publicationTargets.runs.includes(project));
 else if(history)assert.match(project,/^s410-history-acceptance-r0[1-4]$/);
 const remainingHistory=history&&!publication&&/r0[34]$/.test(project);
@@ -327,6 +328,10 @@ async function authProxy(request) {
   const body=submit?await request.json():undefined;
   if (submit) assert.ok(users.some(u=>body.email===u.email && body.password===u.password));
   const result=await authWire(target,{method:request.method,token,body});
+  if(aiTargeted){
+    (witness.aiAuth??=[]).push({stage:witness.stage,path:target,status:result.status});
+    report();
+  }
   if (submit && result.ok) loginReplies.set(body.email,await result.clone().json());
   return result;
 }
@@ -681,7 +686,7 @@ function validateBoundary() {
     assert.ok(changed.every(path=>/^(?:example-cv-users\/(?:scripts\/s47\/|tests\/browser\/)|resume-users\/S4\/S4\.7\/)/.test(path)),'DELEGATED_BASELINE_CHANGED');
     assert.equal(execute('/usr/bin/git',['branch','--show-current']),'codex/s4-7-complete-text-persistence-20261128');
   }
-  if(ai)aiTools.verifyJointPreflight(stageDir,sourceHead,previewBuildSHA());
+  if(ai)aiTools.verifyJointPreflight(stageDir,sourceHead,previewBuildSHA(),project);
   if(full){
     assert.equal(execute('/usr/bin/git',['status','--porcelain']),'');
     assert.equal(sha(readFileSync(authBin)),'0d9fed811548b67c45b6a97306ca4eefcb6714011e5294c836e8abdaacfaeda1');
@@ -1188,7 +1193,7 @@ try {
       return actor;
     };
     await aiTools.runJointAcceptance({a,b,origin,root,stageDir,mf,sql,obs,rest,dbRequest,
-      checkDenial,witness,phase,mark,report,scope:aiScope,adoptSession,availablePort,start,stop});
+      checkDenial,witness,phase,mark,report,scope:aiScope,adoptSession,availablePort,start,stop,targeted:aiTargeted});
   }else if(history){
     await runHistory({a,b,origin,mf,sql,obs,rest,take,mark,phase,witness,stageDir,availablePort,stop,start,remaining:remainingHistory,
       checkDenial,freeze:()=>{writesFrozen=true;}});
