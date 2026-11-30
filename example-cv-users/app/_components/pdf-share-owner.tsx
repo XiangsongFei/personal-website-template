@@ -15,7 +15,7 @@ import {DashboardIcon} from './dashboard';
 import {useUiLocale} from './ui-locale';
 import './pdf-share.css';
 
-const isCurrentlyActive=(record:ShareRecord)=>shareStatus(record,Date.now())==='active';
+const isActiveSample=(record:ShareRecord)=>shareStatus(record,Date.now())==='active';
 const pendingStoragePrefix='ecv:pdf-share-pending:';
 const sampleExpired:ShareRecord={...sampleShareAssets[0],shareId:'7b12de96-b0c3-4bd8-8f41-c372eb0c542a',memo:'',
   createdAt:'2026-11-01T00:00:00.000Z',expiresAt:'2026-11-02T00:00:00.000Z',revokedAt:null};
@@ -60,12 +60,21 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
   const previewLife=useRef<AbortController|null>(null);
   const previewTrigger=useRef<HTMLButtonElement>(null);
   const createButton=useRef<HTMLButtonElement>(null);
+  const serverClock=useRef<{at:number;observed:number}>(undefined);
   const resultTrigger=useRef<HTMLButtonElement>(null);
   const heading=useRef<HTMLHeadingElement>(null);
   const live=useRef<AbortController|null>(null),shortcuts=useRef<Map<string,string>>(new Map());
   const recipient=useRef<string|undefined>(undefined),busy=useRef(false),preparing=useRef(false);
   const submitted=useRef<ShareCommand|undefined>(undefined);
 
+  const currentClock=useCallback(()=>{
+    const anchor=serverClock.current;
+    return anchor?anchor.at+performance.now()-anchor.observed:Date.now();
+  },[]);
+  const observeClock=useCallback((response:Response)=>{
+    const time=Date.parse(response.headers.get('Date')??'');
+    if(Number.isFinite(time))serverClock.current={at:time,observed:performance.now()};
+  },[]);
   const refresh=useCallback(async(signal:AbortSignal,keepOnFailure=false)=>{
     try{
       const response=await request(scope,'',signal);
@@ -77,6 +86,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
       const json=await response.json(),catalog=shareCatalog(json);
       if(!catalog)throw Error('SHARE_CATALOG_UNAVAILABLE');
       signal.throwIfAborted();
+      observeClock(response);setNow(currentClock());
       recipient.current=json&&typeof json==='object'&&'recipientOrigin' in json&&typeof json.recipientOrigin==='string'?json.recipientOrigin:undefined;
       setAssets(recipient.current?catalog.assets:[]);
       setRecords(catalog.shares);setCatalogStatus('ready');
@@ -88,13 +98,13 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
       }
       return 'failed' as const;
     }
-  },[scope]);
+  },[scope,currentClock,observeClock]);
 
   useEffect(()=>{
     const controller=new AbortController();
     live.current=controller;
     const transientLinks=shortcuts.current;
-    const tick=()=>setNow(Date.now());
+    const tick=()=>setNow(currentClock());
     const interval=window.setInterval(tick,15_000);
     function clear(){
       controller.abort();previewLife.current?.abort();retain(scope);shortcuts.current.clear();submitted.current=undefined;setLinks(new Map());
@@ -121,7 +131,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
     return ()=>{
       window.clearInterval(interval);window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',resume);stop?.();controller.abort();transientLinks.clear();
     };
-  },[example,scope,refresh]);
+  },[example,scope,refresh,currentClock]);
 
   async function perform(command?:ShareCommand,settle=false){
     const signal=live.current?.signal;
@@ -138,6 +148,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
       const reply=await request(scope,command?'':'/receipt',signal,command??(settle?{...next,settle:true}:next));
       signal.throwIfAborted();
       if(reply.headers.get(workspaceScopeHeader)!==scope)throw Error('SHARE_WORKSPACE_CHANGED');
+      observeClock(reply);
       if(command&&[400,403,404,409,422,429].includes(reply.status)){
         retain(scope);setPending(undefined);setCanRetry(false);submitted.current=undefined;shortcuts.current.delete(next.key);
         setStatus(reply.status===429?'limited':command.action==='create'&&[400,422].includes(reply.status)?'invalid':'failed');return;
@@ -155,12 +166,14 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
       retain(scope);setPending(undefined);setCanRetry(false);submitted.current=undefined;shortcuts.current.delete(next.key);
       if(fresh==='denied'){setStatus('failed');return;}
       if(fresh==='failed')setRecords(rows=>[record,...rows.filter(item=>item.shareId!==record.shareId)]);
-      if(link&&isCurrentlyActive(record)){
+      if(link&&!record.revokedAt){
+        if(!serverClock.current&&command?.action==='create')
+          serverClock.current={at:Date.parse(record.createdAt),observed:performance.now()};
         setLinks(previous=>new Map(previous).set(record.shareId,link));
         if(result.action==='create')setResult(record);
       }
       if(record.revokedAt)setLinks(previous=>{const updated=new Map(previous);updated.delete(record.shareId);return updated;});
-      setStatus(result.action==='revoke'||link&&isCurrentlyActive(record)?'confirmed':'no-link');setNow(Date.now());
+      setStatus(result.action==='revoke'||link&&!record.revokedAt?'confirmed':'no-link');setNow(currentClock());
     }catch{if(!signal.aborted)setStatus('unknown');}
     finally{busy.current=false;}
   }
@@ -174,7 +187,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
     const digest=await tokenDigest(token).finally(()=>{preparing.current=false;});
     const draft=shareCommand({action:'create',key,assetId:asset.id,version:asset.version,digest,expiry,memo});
     if(signal.aborted)return;
-    if(!draft||draft.action!=='create'||'at' in draft.expiry&&Date.parse(draft.expiry.at)<=Date.now()){
+    if(!draft||draft.action!=='create'||'at' in draft.expiry&&Date.parse(draft.expiry.at)<=currentClock()){
       setStatus('invalid');return;
     }
     if(example){
@@ -237,7 +250,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
   }[status];
 
   function currentLink(item:ShareRecord){
-    return isCurrentlyActive(item)?links.get(item.shareId):undefined;
+    return shareStatus(item,currentClock())==='active'?links.get(item.shareId):undefined;
   }
   async function copyLink(item:ShareRecord){
     const link=currentLink(item),signal=live.current?.signal;
@@ -251,7 +264,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
       t('已复制','Copied'):t('复制失败，可手动复制链接。','Clipboard unavailable. Copy the link manually.')}</span>;
   }
   function openPreview(item:ShareRecord,event:MouseEvent<HTMLButtonElement>){
-    if(!example&&isCurrentlyActive(item)){
+    if(!example&&shareStatus(item,currentClock())==='active'){
       const link=currentLink(item);
       if(link)window.open(link,'_blank','noopener,noreferrer');
       return;
@@ -341,7 +354,7 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
         </div>
       </li>;
     })}</ul>
-    {dialog.open&&selected&&<ShareCreateDialog assets={assets} initial={selected} example={example} pending={!!pending}
+    {dialog.open&&selected&&<ShareCreateDialog assets={assets} initial={selected} example={example} pending={!!pending} clock={currentClock}
       problem={status==='invalid'||status==='limited'?status:undefined} onEdit={()=>{if(status==='invalid'||status==='limited')setStatus('ready');}} close={()=>{setSelected(undefined);dialog.close();}} onSubmit={(asset,expiry,memo)=>void create(asset,expiry,memo)}/>}
     {dialog.open&&revoke&&<FileDialog title={t('撤销此分享？','Revoke this share?')} close={()=>{setRevoke(undefined);dialog.close();}} className="pdf-share-confirm">
       <p><strong>{revoke.name}</strong></p>
@@ -400,7 +413,7 @@ function SampleSharePreview({sample,record,lifetime,close}:{
   return <PdfPreviewDialog name={record.name} lifetime={lifetime} read={read} dismiss={close}
     shareHeading={<ShareViewerHeading expiresAt={record.expiresAt} example/>}
     download={<button type="button" className="media-button media-button-primary" onClick={()=>{
-      if(!lifetime.signal.aborted&&isCurrentlyActive(record))saveSharePdf(bytes,record.name);
+      if(!lifetime.signal.aborted&&isActiveSample(record))saveSharePdf(bytes,record.name);
     }}>{t('下载 PDF','Download PDF')}</button>}/>;
 }
 

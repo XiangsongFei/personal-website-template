@@ -1,14 +1,14 @@
 'use client';
 
-import {useState,type FormEvent} from 'react';
+import {useEffect,useState,type FormEvent} from 'react';
 import {sharePresets,wallTimeUTC,type ShareAsset,type ShareExpiry} from '../../lib/pdf-share/contract';
 import {FileDialog} from './local-file-dialog';
 import {formatShareTime} from './pdf-share-recipient';
 import {useUiLocale} from './ui-locale';
 
-export function ShareCreateDialog({assets,initial,example,close,onSubmit,onEdit,problem,pending}:{
+export function ShareCreateDialog({assets,initial,example,close,onSubmit,onEdit,problem,pending,clock}:{
   assets:readonly ShareAsset[];initial:ShareAsset;example:boolean;close:()=>void;
-  onSubmit:(asset:ShareAsset,expiry:ShareExpiry,memo:string)=>void;onEdit:()=>void;problem?:'invalid'|'limited';pending:boolean;
+  onSubmit:(asset:ShareAsset,expiry:ShareExpiry,memo:string)=>void;onEdit:()=>void;problem?:'invalid'|'limited';pending:boolean;clock:()=>number;
 }){
   const {locale}=useUiLocale(),t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const [assetId,setAssetId]=useState(initial.id);
@@ -18,12 +18,20 @@ export function ShareCreateDialog({assets,initial,example,close,onSubmit,onEdit,
   const [calendar,setCalendar]=useState('');
   const [useUTC,setUseUTC]=useState(false);
   const [memo,setMemo]=useState('');
-  const [estimateStart]=useState(()=>Date.now());
-  const zone=useUTC?'UTC':Intl.DateTimeFormat().resolvedOptions().timeZone??'UTC';
+  const [estimateStart,setEstimateStart]=useState(clock);
+  const localZone=Intl.DateTimeFormat().resolvedOptions().timeZone??'UTC';
+  const zone=useUTC?'UTC':localZone;
+  useEffect(()=>{
+    function tick(){setEstimateStart(clock());}
+    const timer=window.setInterval(tick,30_000);
+    window.addEventListener('focus',tick);
+    return ()=>{window.clearInterval(timer);window.removeEventListener('focus',tick);};
+  },[clock]);
   const selected=assets.find(file=>file.id===assetId);
   const expiry:ShareExpiry=period==='calendar'?{at:wallTimeUTC(calendar,zone)??''}:
     {minutes:period==='custom'?Number(quantity)*(unit==='hours'?60:1440):Number(period)*1440};
   const estimate='at' in expiry?Date.parse(expiry.at):estimateStart+expiry.minutes*60_000;
+  const estimatedAt=Number.isFinite(estimate)&&Math.abs(estimate)<=8.64e15?new Date(estimate).toISOString():undefined;
 
   const revise=(change:()=>void)=>()=>{change();onEdit();};
   function submit(event:FormEvent){
@@ -62,11 +70,11 @@ export function ShareCreateDialog({assets,initial,example,close,onSubmit,onEdit,
         <label>{t('失效日期和时间','Expiry date and time')}<input type="datetime-local" step="60" required value={calendar} onChange={e=>setCalendar(e.target.value)}/></label>
         <fieldset>
           <legend>{t('时区','Time zone')}</legend>
-          <div className="pdf-share-chips"><button type="button" className="media-button" aria-pressed={!useUTC} onClick={revise(()=>setUseUTC(false))}>{t('本地','Local')}</button>
+          <div className="pdf-share-chips"><button type="button" className="media-button" aria-pressed={!useUTC} onClick={revise(()=>setUseUTC(false))}>{t('本地','Local')} · {localZone}</button>
             <button type="button" className="media-button" aria-pressed={useUTC} onClick={revise(()=>setUseUTC(true))}>UTC</button></div>
         </fieldset>
       </div>}
-      {Number.isFinite(estimate)&&Math.abs(estimate)<=8.64e15&&<p className="pdf-share-expiry">{t('预计失效','Estimated expiry')} · {formatShareTime(new Date(estimate).toISOString(),locale,zone)}</p>}
+      {estimatedAt&&<p className="pdf-share-expiry">{t('预计失效','Estimated expiry')} · <time dateTime={estimatedAt}>{formatShareTime(estimatedAt,locale,zone)}</time></p>}
       <label>{t('备注（可选）','Note (optional)')}<input value={memo} maxLength={120} onChange={e=>setMemo(e.target.value)} placeholder={t('例如公司或岗位','Company or role')}/></label>
       <p className="pdf-share-limit">{example?
         t('示例范围为 1 分钟至 90 天，最多 30 条有效分享及 200 条记录。','Examples allow 1 minute to 90 days, up to 30 active links and 200 records.'):

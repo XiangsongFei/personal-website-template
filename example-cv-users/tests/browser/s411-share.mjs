@@ -186,6 +186,7 @@ try{
   await browser.ready('return document.querySelector("dialog[open] img")?.naturalWidth===96;');
   await browser.native.escape();
   await browser.ready('return !document.querySelector("dialog[open]");');
+  await browser.exec("document.getElementById('share-sample-files')?.scrollIntoView({block:'center'});");
   await browser.screenshot('file-library-shortcuts');
   const shortcut='.media-directory a[aria-label$="resume-sample-en.pdf"]';
   await click(shortcut);
@@ -206,6 +207,12 @@ try{
     await button(label,dialog);
     assert.equal(await browser.exec('return document.querySelector("dialog .pdf-share-chips button[aria-pressed=true]").textContent.trim();'),label);
   }
+  const originalEstimate=await browser.exec('return Date.parse(document.querySelector(".pdf-share-expiry time").dateTime);');
+  await browser.exec(`const actual=Date.now;Date.now=()=>actual()+2*3600_000;
+    window.dispatchEvent(new Event('focus'));Date.now=actual;`);
+  await browser.ready('return Date.parse(document.querySelector(".pdf-share-expiry time").dateTime)>arguments[0]+3600_000;',originalEstimate);
+  await browser.exec("window.dispatchEvent(new Event('focus'));");
+  await browser.ready('return Math.abs(Date.parse(document.querySelector(".pdf-share-expiry time").dateTime)-arguments[0])<120_000;',originalEstimate);
   await browser.screenshot('create-presets-zh');
   await button('自定义时长',dialog);
   await field(dialog+' input[type=number]','91');
@@ -268,6 +275,8 @@ try{
   await browser.screenshot('workspace-en-390');
   await button('New share',owner);
   await button('Specific date and time',dialog);
+  const localZone=await browser.exec('return Intl.DateTimeFormat().resolvedOptions().timeZone;');
+  await shows('Local · '+localZone,dialog);
   await button('UTC',dialog);
   await field(dialog+' input[type=datetime-local]',new Date(Date.now()+7*86400_000).toISOString().slice(0,16));
   await shows('Estimated expiry',dialog);
@@ -346,8 +355,11 @@ try{
   await probeOwnerToken();
   await button('创建分享',owner);
   candidate.controls.catalogFault=true;
+  await browser.exec('const original=Date.now;window.restoreTestClock=()=>{Date.now=original;};Date.now=()=>original()+8*86400_000;');
   await button('确认创建',dialog);
   await shows('分享已创建',dialog);
+  await browser.ready('return !!document.querySelector(".pdf-share-copy")?.value;');
+  await browser.exec('window.restoreTestClock();delete window.restoreTestClock;');
   const link=await browser.exec('return document.querySelector(".pdf-share-copy").value;');
   const token=await collectOwnerToken();
   assert.equal(new URL(link).hash.slice(1),token);

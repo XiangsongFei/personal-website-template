@@ -688,9 +688,10 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
         {filter!=='images'&&<section aria-labelledby="share-sample-files">
           <h3 id="share-sample-files">{t('分享示例文件','Sharing samples')}</h3>
           <ul className="private-assets-list media-file-list">{sampleShareAssets.map(file=><li key={file.id}>
-            <div className="media-file-copy"><strong>{file.name}</strong>
-              <small>{file.language==='zh'?t('中文 PDF','Chinese PDF'):t('英文 PDF','English PDF')} · {t('合成文件','Sample file')}</small></div>
-            <ShareFileLink id={file.id} name={file.name} example/>
+            <div className="media-directory-file media-file-copy"><strong>{file.name}</strong>
+              <small>{file.language==='zh'?t('中文 PDF','Chinese PDF'):t('英文 PDF','English PDF')}</small></div>
+            <span className="media-use">{t('合成文件','Sample file')}</span>
+            <div className="media-directory-actions"><ShareFileLink id={file.id} name={file.name} example/></div>
           </li>)}</ul>
         </section>}
       </section>
