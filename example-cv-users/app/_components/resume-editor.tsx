@@ -124,11 +124,10 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const publication=usePublicationCandidate(scope??'',publicationOpen,!!scope&&publicationCandidate);
   const example=scopedExample&&scopedExample.scope===scope?scopedExample.value:initialExample;
   const previewExample=publicationOpen&&allowExample&&publicationPreview?example:undefined;
-  const livePreview=publication.read.state==='ready'?publication.read.data.preview:
-    publication.read.state==='denied'?{state:'denied'} as const:undefined;
+  const reloadPublication=publication.reload;
   function openPreview(panel:PreviewPanel){
     if(previewSessionChanged.current)return reloadInvalidWorkspace();
-    if (panel==='publication' && publicationCandidate) publication.reload();
+    if (panel==='publication' && publicationCandidate) reloadPublication();
     setPublicationPreview(undefined);
     setPreviewPanel(panel);
   }
@@ -226,6 +225,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       if(previewPanel==='publication')reloadInvalidWorkspace();
     },true);
   },[previewPanel]);
+  useEffect(()=>{
+    if(!publicationOpen||!publicationCandidate||publicationPreview)return;
+    const refresh=()=>{if(document.visibilityState==='visible')reloadPublication();};
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>document.removeEventListener('visibilitychange',refresh);
+  },[publicationOpen,publicationCandidate,publicationPreview,reloadPublication]);
 
   useLayoutEffect(() => {
     const element = workspace.current;
@@ -331,9 +336,14 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       guides={guideOverrides} modified={modified} showExamples={showExamples} savedEnabled={introductionEnabled&&resumeTextEnabled}
       panel={previewPanel==='appearance'?'appearance':'preview'} initialSource={publicationPreview}
       exampleSaved={previewExample?exampleDraft(previewExample.savedRevision):undefined}
-      published={previewExample?examplePreview(previewExample):publicationOpen&&publicationCandidate?livePreview:undefined}
-      publicationCandidate={publicationCandidate&&!publicationOpen} appearance={appearance} onAppearance={setAppearance}
-      onClose={()=>publicationOpen?setPublicationPreview(undefined):setPreviewPanel(undefined)}/>}
+      published={previewExample?examplePreview(previewExample):undefined}
+      publicationCandidate={publicationCandidate} appearance={appearance} onAppearance={setAppearance}
+      onClose={()=>{
+        if(publicationOpen){
+          if(publicationCandidate)reloadPublication();
+          setPublicationPreview(undefined);
+        }else setPreviewPanel(undefined);
+      }}/>}
   </DashboardShell>;
 }
 

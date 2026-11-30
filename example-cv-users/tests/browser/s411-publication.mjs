@@ -113,11 +113,32 @@ try{
     await ready('return document.querySelector(".site-preview-body")?.textContent.includes("这是第一版已保存的示例内容")');
     await canvasReady();
     await screenshot('candidate-zh-snapshot');
+    // Another client can commit a withdrawal while the modal is open. Drive the
+    // synthetic Worker directly so the preview receives no component event.
+    await exec(`
+      const siteId=arguments[0];
+      void fetch('/dashboard/editor',{method:'HEAD',cache:'no-store'}).then(async workspace=>{
+        const scope=workspace.headers.get('X-Workspace-Draft-Scope');
+        const command={action:'withdraw',requestId:crypto.randomUUID(),publicationRevision:1};
+        const response=await fetch('/api/sites/publication',{method:'POST',cache:'no-store',
+          headers:{'Content-Type':'application/json','X-Workspace-Draft-Scope':scope},
+          body:JSON.stringify({siteId,command})});
+        window.testExternalWithdrawal=(await response.json()).state;
+      });`,fixture.siteA);
+    await ready('return window.testExternalWithdrawal==="confirmed"');
+    await exec('document.dispatchEvent(new Event("visibilitychange"))');
+    const withdrawnPreview=()=>ready('return document.querySelector(".site-preview-status")?.textContent.includes("此站点已撤回发布")');
+    await withdrawnPreview();
+    assert.equal(await exec('return document.querySelectorAll("dialog[open] [data-full-site]").length'),0);
+    const source='dialog[open] select[aria-label="来源"]';
+    const reads=fixture.nativeHits.filter(hit=>hit.view==='status').length;
+    await input(source,'local');
+    await ready('return document.querySelector(".site-preview-status")?.textContent.includes("当前编辑器草稿")');
+    await input(source,'published');
+    await withdrawnPreview();
+    assert.ok(fixture.nativeHits.filter(hit=>hit.view==='status').length>reads);
     await activate('.site-preview-close');
     await enter();
-    await verifyStatus('已发布');
-    await activate('[data-publication-action=withdraw]');
-    await confirm();
     await verifyStatus('已撤回');
     assert.equal(fixture.pointers.get(fixture.siteA).snapshotId,null);
     assert.equal(fixture.pointers.has(fixture.siteB),false);
