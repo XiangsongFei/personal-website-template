@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import {createHash,randomUUID} from 'node:crypto';
+import {createShareToken,shareFingerprint,tokenDigest} from '../../lib/pdf-share/contract.ts';
+import {syntheticResume} from '../../tests/fixtures/pdf-share.mjs';
+
+export const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+export const pdfSpecs=[
+  ['alice','pdf-zh','本机中文简历.pdf','Chinese résumé'],
+  ['alice','pdf-en','Local resume v1.pdf','English résumé one'],
+  ['alice','pdf-en','Local resume v2.pdf','English résumé two'],
+  ['bob','pdf-en','Bob separate resume.pdf','Separate résumé'],
+];
+
+function expect(response,status,label){
+  assert.equal(response.status,status,label);
+  assert.match(response.headers['cache-control']??'',/\bno-store\b/,label+' cache');
+  return response;
+}
+function json(response,status,label){return expect(response,status,label).json();}
+function receipt(response,input,changed=true){
+  const data=json(response,200,'share '+input.action);
+  assert.deepEqual({state:data.state,key:data.key,action:data.action,changed:data.changed},
+    {state:'committed',key:input.key,action:input.action,changed});
+  assert.ok(data.share?.shareId);
+  return data.share;
+}
+const readHeaders=response=>Object.fromEntries(['cache-control','referrer-policy','content-type','content-disposition',
+  'x-content-type-options','accept-ranges','x-robots-tag'].map(key=>[key,response.headers[key]??null]));
+
+export async function runShareScenarios({http,probe,browser,save,guard}){
+  const files=[], intents=new Map();
+  const bearerSecrets=new Set();
+  guard(intents);
+  const claimant=async (file,expiry,memo)=>{
+    const token=createShareToken();
+    bearerSecrets.add(token);
+    const input={action:'create',key:randomUUID(),assetId:file.id,version:file.nativeVersion,digest:await tokenDigest(token),expiry,memo};
+    return {token,input,actor:file.actor,file};
+  };
+  const committed=async (candidate,response)=>{
+    const {actor,input,file}=candidate;
+    const share=receipt(response,input);
+    bearerSecrets.add(candidate.token);
+    assert.deepEqual([share.id,share.version,share.name],[file.id,file.nativeVersion,file.name]);
+    const record=await probe.share(actor,input.key);
+    assert.equal(record.shareId,share.shareId);
+    assert.equal(record.version,file.nativeVersion);
+    assert.equal(record.objectVersion,file.objectVersion);
+    assert.equal(record.fileSha256,file.sha256);
+    assert.equal(record.digest,input.digest);
+    assert.equal(record.fingerprint,await shareFingerprint(input));
+    assert.deepEqual([record.asset,record.actor,record.action,record.changed],[file.id,actor,'create',true]);
+    assert.equal(Date.parse(record.createdAt),Date.parse(share.createdAt));
+    assert.equal(Date.parse(record.expiresAt),Date.parse(share.expiresAt));
+    if(input.expiry.minutes)assert.equal(Date.parse(share.expiresAt)-Date.parse(share.createdAt),input.expiry.minutes*60_000);
+    if(input.expiry.at)assert.equal(Date.parse(share.expiresAt),Date.parse(input.expiry.at));
+    return {...candidate,share,record};
+  };
+  const submit=async candidate=>{
+    const fingerprint=await shareFingerprint(candidate.input);
+    intents.set(candidate.input.key,{actor:candidate.actor,key:candidate.input.key,fingerprint});
+    const response=await http.submit(candidate.actor,candidate.input);
+    if(response.status<500)intents.delete(candidate.input.key);
+    return response;
+  };
+  const create=async(file,expiry,memo)=>{
+    const candidate=await claimant(file,expiry,memo);
+    return committed(candidate,await submit(candidate));
+  };
+  async function checkBytes(link,{warm=false}={}){
+    const read=expect(await http.recipient(link.token,{warm}),200,'pinned recipient bytes');
+    assert.deepEqual(read.bytes,link.file.bytes);
+    assert.equal(read.headers['x-content-type-options'],'nosniff');
+    assert.equal(read.headers['referrer-policy'],'no-referrer');
+    assert.equal(read.headers['accept-ranges'],'none');
+    assert.equal(read.headers['content-type'],'application/pdf');
+    assert.match(read.headers['content-disposition'],/^attachment;/);
+    assert.equal(read.headers.etag,undefined);
+    assert.equal(read.headers['set-cookie'],undefined);
+    assert.equal(headerLeaks(read,link.token),false);
+    return read;
+  }
+  async function reference(actor,file,expectedRevision){
+    const input={requestId:randomUUID(),slot:'pdf-en',assetId:file?.id??null,expectedRevision};
+    const data=json(await http.owner(actor,'/api/files/reference',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify(input)}),200,'file reference');
+    assert.deepEqual([data.requestId,data.state,data.revision],[input.requestId,'ready',expectedRevision+1]);
+    const current=await probe.reference(actor);
+    assert.equal(current.asset,file?.id??null);
+    assert.equal(current.revision,data.revision);
+    return data.revision;
+  }
+
+  // V2 is uploaded after the V1 link serves actual bytes, so the replacement
+  // test cannot be satisfied by a seeded reference or a recirculated response.
+  async function prepare(index){
+    const [actor,kind,name,title]=pdfSpecs[index];
+    const bytes=Buffer.from(await syntheticResume(title,'S4.11-SHARE'));
+    const key=randomUUID();
+    const response=await http.owner(actor,'/api/files/upload',{method:'POST',headers:{
+      'x-asset-kind':kind,'x-asset-name':encodeURIComponent(name),'x-request-id':key,'content-type':'application/pdf'},body:bytes});
+    const ready=json(response,200,'real file upload and seal');
+    assert.deepEqual([ready.state,ready.requestId],['ready',key]);
+    const proof=await probe.asset(actor,ready.assetId,key);
+    assert.deepEqual([proof.asset,proof.request,proof.kind,proof.mime,proof.size,proof.sha256,proof.ready],
+      [ready.assetId,key,kind,'application/pdf',bytes.length,hash(bytes),'ready']);
+    assert.equal(proof.nativeVersion,proof.registryVersion);
+    assert.match(proof.sealDigest,/^[a-f0-9]{64}$/);
+    const read=expect(await http.owner(actor,'/api/files/'+ready.assetId+'/content'),200,'private owner bytes');
+    assert.deepEqual(read.bytes,bytes);
+    assert.equal(read.headers['content-type'],'application/pdf');
+    const result={...proof,id:ready.assetId,name,actor,bytes};
+    files.push(result);
+    save('files',files.map(entry=>Object.fromEntries(Object.entries(entry).filter(([field])=>field!=='bytes'))));
+    return result;
+  }
+  function headerLeaks(reply,token){
+    return JSON.stringify(reply.headers).includes(token)||JSON.stringify(reply.headers).includes('users-site-assets-private');
+  }
+
+  const initial=await probe.counters();
+  assert.deepEqual([initial.links,initial.shareEvents,initial.published],[0,0,0]);
+  const zh=await prepare(0);
+  const en=await prepare(1);
+  const bob=await prepare(3);
+  expect(await http.list('alice'),403,'file grant alone cannot manage shares');
+  await probe.grant('history','alice');
+  expect(await http.list('alice'),403,'history grant alone cannot manage shares');
+  await probe.grant('publication','bob');
+  expect(await http.list('bob'),403,'publication grant alone cannot manage shares');
+  expect(await http.list('anonymous'),401,'anonymous Owner list');
+  expect(await http.owner('anonymous','/api/files'),401,'anonymous private file directory');
+  const wrong=expect(await http.list('bob',{'x-workspace-draft-scope':'0'.repeat(64)}),409,'wrong workspace scope');
+  assert.equal(wrong.bytes.length,0);
+  expect(await http.owner('bob','/api/files/'+en.id+'/content'),404,'other owner file bytes');
+  await probe.grant('share','alice');
+  await probe.grant('share','bob');
+  const [aliceList,bobList]=await Promise.all([http.list('alice'),http.list('bob')]);
+  assert.deepEqual(json(aliceList,200,'Alice PDF list').assets.map(file=>file.id).sort(),[zh.id,en.id].sort());
+  assert.deepEqual(json(bobList,200,'Bob PDF list').assets.map(file=>file.id),[bob.id]);
+  save('qualification',{fileOnly:403,historyOnly:403,publicationOnly:403,wrongScope:409,crossSiteBytes:404});
+
+  const page=expect(await http.recipientPage(),200,'anonymous recipient page');
+  assert.equal(page.headers['referrer-policy'],'no-referrer');
+  assert.match(page.headers['content-security-policy'],/frame-ancestors 'none'/);
+  assert.match(page.headers['x-robots-tag'],/noindex/);
+  expect(await http.recipient(),404,'missing bearer');
+  expect(await http.recipient('invalid'),404,'invalid bearer');
+  expect(await http.recipient(createShareToken()),404,'unknown bearer');
+  const beforeReference=await reference('alice',en,0);
+
+  const short=await create(zh,{minutes:1},'short expiry');
+  expect(await http.recipient(short.token,{method:'HEAD'}),200,'before trusted expiry');
+  const chinese=await create(zh,{minutes:10080},'Chinese 7 day shortcut');
+  assert.equal(chinese.file.id,zh.id);
+  const originalBrowser=await browser.create('chrome',en,{minutes:360,memo:'Chrome English V1'});
+  const original=await committed(originalBrowser,originalBrowser.response);
+  const chromeRead=await browser.receive('chrome',original,{locale:'zh'});
+  assert.deepEqual(chromeRead,{bytes:en.bytes.length,sha256:en.sha256,name:en.name});
+  await browser.receive('chrome',chinese,{locale:'zh',previewOnly:true});
+  const parallel=await claimant(zh,{minutes:2880},'same key concurrency custom days');
+  const fingerprint=await shareFingerprint(parallel.input);
+  intents.set(parallel.input.key,{actor:'alice',key:parallel.input.key,fingerprint});
+  const two=await probe.concurrent('alice',()=>http.submit('alice',parallel.input));
+  assert.equal(two.length,2);
+  const custom=await committed(parallel,two[0]);
+  assert.deepEqual(receipt(two[1],parallel.input),custom.share);
+  intents.delete(parallel.input.key);
+  const conflict=await http.submit('alice',{...parallel.input,memo:'different content same key'});
+  expect(conflict,409,'same key different normalized digest');
+  assert.deepEqual(json(await http.receipt('alice',{key:parallel.input.key,fingerprint}),200,'original key again').share,custom.share);
+  const nativeBefore=await checkBytes(original,{warm:true});
+  expect(await http.recipient(original.token,{method:'HEAD',warm:true}),200,'pinned metadata');
+  expect(await http.recipient(original.token,{headers:{range:'bytes=0-10'},warm:true}),416,'range denied before native bytes');
+  const alteredToken=(original.token[0]==='A'?'B':'A')+original.token.slice(1);
+  expect(await http.recipient(alteredToken),404,'one-byte token change');
+  await checkBytes(original,{warm:true});
+  save('recipientHeaders',readHeaders(nativeBefore));
+
+  const en2=await prepare(2);
+  assert.notEqual(en.nativeVersion,en2.nativeVersion);
+  assert.notEqual(en.sha256,en2.sha256);
+  await browser.replaceReference('chrome',en2);
+  assert.deepEqual(await probe.reference('alice'),{asset:en2.id,revision:beforeReference+1});
+  await checkBytes(original,{warm:true});
+  const safariLink=await browser.create('safari',en2,{memo:'Safari calendar',calendar:true});
+  const replacement=await committed(safariLink,safariLink.response);
+  const safariRead=await browser.receive('safari',replacement,{locale:'en'});
+  assert.deepEqual(safariRead,{bytes:en2.bytes.length,sha256:en2.sha256,name:en2.name});
+  await checkBytes(replacement);
+  assert.deepEqual(await probe.protectedVersion(en),{shareForeignKey:true,currentReference:en2.id,oldVersionPresent:true});
+  await reference('alice',null,beforeReference+1);
+  await checkBytes(original);
+  await checkBytes(replacement);
+  save('pinnedVersions',{original:{id:en.id,version:en.nativeVersion,sha256:en.sha256},
+    replacement:{id:en2.id,version:en2.nativeVersion,sha256:en2.sha256},referenceRemoved:true});
+
+  const bo=await create(bob,{minutes:43200},'Bob 30 day shortcut');
+  const lost=await claimant(zh,{minutes:1440},'one day, response lost');
+  const beforeLost=await probe.counters();
+  await probe.loseResponse(lost.input.key);
+  assert.deepEqual(json(await submit(lost),503,'withheld response'),{state:'unknown',key:lost.input.key});
+  const lookup={key:lost.input.key,fingerprint:await shareFingerprint(lost.input)};
+  const recovered=await committed(lost,await http.receipt('alice',lookup));
+  intents.delete(lost.input.key);
+  assert.deepEqual(json(await http.receipt('alice',{...lookup,settle:true}),200,'committed operation wins settlement').share,recovered.share);
+  const afterLost=await probe.counters();
+  assert.equal(afterLost.links-beforeLost.links,1);
+  assert.equal(afterLost.shareEvents-beforeLost.shareEvents,1);
+  assert.equal(JSON.stringify(await probe.share('alice',lost.input.key)).includes(lost.token),false);
+  save('lostResponse',{key:lookup.key,shareId:recovered.share.shareId,persistent:true,newKeySent:false,response:503});
+  const rollback={action:'revoke',key:randomUUID(),shareId:bo.share.shareId};
+  const rollbackFingerprint=await shareFingerprint(rollback);
+  const preRollback=await probe.counters();
+  const failed=await probe.rollbackReceipt(rollback.key,()=>http.submit('bob',rollback));
+  expect(failed,400,'forced atomic receipt rollback');
+  assert.deepEqual(await probe.counters(),preRollback);
+  assert.equal(await probe.share('bob',rollback.key),null);
+  await checkBytes(bo);
+  const fenced={key:rollback.key,fingerprint:rollbackFingerprint};
+  assert.equal(json(await http.receipt('bob',fenced),200,'rollback key remains uncommitted').state,'unknown');
+  assert.equal(json(await http.receipt('bob',{...fenced,settle:true}),200,'explicitly fence uncommitted rollback').state,'abandoned');
+  assert.deepEqual(json(await http.submit('bob',rollback),200,'late same-key request fenced'),{key:rollback.key,state:'abandoned'});
+  assert.deepEqual(await probe.counters(),preRollback);
+  save('rollback',{key:rollback.key,initialRollback:400,afterFence:'abandoned',activeOriginalStillReadable:true});
+
+  const bad=await claimant(zh,{at:'2000-01-01T00:00:00.000Z'},'past expiry');
+  expect(await submit(bad),400,'past UTC instant');
+  const high=await claimant(zh,{minutes:129601},'above configured limit');
+  expect(await submit(high),400,'above configured limit');
+  const invalid=await claimant(zh,{at:'2040-02-30T02:15:00.000Z'},'invalid calendar date');
+  expect(await submit(invalid),400,'invalid calendar date');
+  const invalidLookup={key:bad.input.key,fingerprint:await shareFingerprint(bad.input)};
+  assert.equal(json(await http.receipt('alice',invalidLookup),200,'never committed key').state,'unknown');
+  assert.equal(json(await http.receipt('alice',{...invalidLookup,settle:true}),200,'settle uncommitted key').state,'abandoned');
+  assert.equal((await probe.share('alice',bad.input.key)).action,'abandon');
+
+  const deniedBefore=await probe.counters();
+  for(const {label,file} of [
+    {label:'wrong version',file:{...en,nativeVersion:randomUUID()}},
+    {label:'other tenant file',file:{...bob,actor:'alice'}},
+    ...await probe.unshareable(zh),
+  ]){
+    const impossible=await claimant(file,{minutes:60},label);
+    expect(await submit(impossible),404,label);
+  }
+  const denyRevoke={action:'revoke',key:randomUUID(),shareId:original.share.shareId};
+  expect(await http.submit('bob',denyRevoke),404,'Bob cannot revoke Alice share');
+  expect(await http.submit('alice',{...denyRevoke,key:randomUUID(),shareId:bo.share.shareId}),404,'Alice cannot revoke Bob share');
+  assert.deepEqual(await probe.counters(),deniedBefore);
+
+  const warm=await checkBytes(original,{warm:true});
+  assert.equal(warm.reusedSocket,true,'real reused recipient connection');
+  const revoke={action:'revoke',key:randomUUID(),shareId:original.share.shareId};
+  const {reading,release}=await probe.holdRead(()=>http.recipient(original.token,{warm:true}));
+  const firstRevoke=await browser.revoke('chrome',original);
+  assert.equal(firstRevoke.revokedAt!==null,true);
+  assert.equal(firstRevoke.shareId,original.share.shareId);
+  release();
+  expect(await reading,410,'revocation wins before admission');
+  const repeat={...revoke,key:firstRevoke.revokeKey};
+  assert.ok((await probe.share('alice',repeat.key)).revokedAt);
+  const replay=receipt(await http.submit('alice',repeat),repeat);
+  assert.equal(replay.revokedAt,firstRevoke.revokedAt);
+  const secondRevoke={...revoke,key:randomUUID()};
+  assert.deepEqual(receipt(await http.submit('alice',secondRevoke),secondRevoke,false),replay);
+  const paths=[];
+  for(const params of [{},{method:'HEAD'},{headers:{range:'bytes=0-4'}},{headers:{'if-none-match':'*'}}]){
+    const read=expect(await http.recipient(original.token,{...params,warm:true}),410,'new read after revoke');
+    assert.equal(read.bytes.length,0);
+    paths.push({status:read.status,reusedSocket:read.reusedSocket});
+  }
+  await browser.revoked('chrome',original);
+  await checkBytes(bo);
+  await checkBytes(custom);
+  await browser.revoke('safari',replacement);
+  await browser.revoked('safari',replacement);
+  save('revocation',{first:firstRevoke.revokeKey,delayedRead:410,subsequent:paths,duplicateChanged:false,otherShareUnaffected:true});
+
+  await probe.awaitExpiry(short.record.expiresAt);
+  expect(await http.recipient(short.token,{method:'HEAD',warm:true}),410,'server expiry reached');
+  save('trustedExpiry',{createdAt:short.record.createdAt,expiresAt:short.record.expiresAt,now:await probe.serverUtc()});
+
+  const history=json(await http.owner('alice','/api/sites/history/activity'),200,'independent history entrypoint');
+  const actions=history.items.filter(row=>['create-share','revoke-share'].includes(row.action)).map(row=>row.action);
+  assert.ok(actions.includes('create-share')&&actions.includes('revoke-share'));
+  assert.ok(!JSON.stringify(history).includes(chinese.token));
+  await browser.history();
+  const beforeSecurity=await probe.counters();
+  assert.equal(beforeSecurity.published,0);
+  save('security',await probe.security({http,unaffected:chinese,expect}));
+  assert.deepEqual(await probe.counters(),beforeSecurity);
+  save('tokenLeakAudit',await probe.leaks(bearerSecrets));
+  save('history',{actions,unchangedWebsite:true,audit:beforeSecurity.shareEvents});
+  assert.equal(intents.size,0);
+  save('scenario',{pass:true,files:files.length});
+}

@@ -18,7 +18,7 @@ const time=value=>{
 };
 const safeJson=value=>"'"+JSON.stringify(value).replaceAll("'","''")+"'::jsonb";
 
-function verifyGoTrueClaims(token,jwk){
+export function verifyGoTrueClaims(token,jwk){
   assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
   const [header,payload,signature]=token.split('.');
   const {alg,kid}=JSON.parse(Buffer.from(header,'base64url'));

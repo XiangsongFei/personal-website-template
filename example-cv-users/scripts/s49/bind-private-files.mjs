@@ -13,7 +13,7 @@ export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,wo
   const {socketPath,endpoint,sql,output,database,pgSocket,source,label,cleanupTasks}=stack;
   const filename=sql("SELECT pg_current_logfile('jsonlog');");
   assert.match(filename,/^log\/postgresql-[0-9_-]+[.]json$/);
-  const db=openS49DatabaseTransport({socketDirectory:pgSocket,port:5432,storageSource:source,
+  const db=openS49DatabaseTransport({socketDirectory:pgSocket,port:5432,storageSource:source,share:stack.mode==='share',
     admitObservation:()=>budget.take('independentSqlObservations')});
   cleanupTasks.push(()=>db.close());
   const worker={...qualification.worker,withCredential:callback=>callback(workerToken)};

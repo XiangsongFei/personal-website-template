@@ -54,7 +54,7 @@ async function until(child,signal,operation){
   throw Error('S49_NATIVE_SERVICE_NOT_READY');
 }
 
-export function createS49NativeServices({root,output,catalog,sql,evidence,signal}){
+export function createS49NativeServices({root,output,catalog,sql,evidence,signal,countStartupHttp}){
   const restBin=realpathSync(restBinPath);
   assert.equal(digest(readFileSync(restBin)),'458c268cd6099659e9ef985520d857000b5c99f5f9076e31a7dc8acfe70dbe92');
   assert.equal(digest(readFileSync(catalog.auth.binary)),'0d9fed811548b67c45b6a97306ca4eefcb6714011e5294c836e8abdaacfaeda1');
@@ -73,12 +73,14 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
         env:{...catalog.auth.env,API_EXTERNAL_URL:authOrigin,PORT:String(authPort)},
       });
       const authHealth=await until(auth,signal,async()=>{
+        countStartupHttp?.('auth','startup_health');
         try{
           const response=await fetch(authOrigin+'/health',{signal:AbortSignal.timeout(350),redirect:'error'});
           return response.ok?await response.json():null;
         }catch{return null;}
       });
       assert.equal(authHealth.version,'v2.198.0');
+      countStartupHttp?.('auth','startup_jwks');
       const response=await fetch(authOrigin+'/.well-known/jwks.json',{signal:AbortSignal.timeout(2000),redirect:'error'});
       assert.equal(response.status,200);
       const jwks=await response.json();
@@ -88,7 +90,7 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
       evidence.auth={version:authHealth.version,loopback:true,jwksSha256:digest(JSON.stringify(jwks))};
       return {authOrigin,jwks};
     },
-    async startPostgrest(jwks){
+    async startPostgrest(jwks,functions=21){
       const loginGuard=sql(`SELECT (NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
         AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT rolinherit)
         FROM pg_roles WHERE rolname='${apiLogin}';`);
@@ -97,7 +99,7 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
       temporaryLogin=true;
       rest=startS49Child(restBin,[],{cwd:root,path:restLog,env:{
         PATH:'/usr/bin:/bin',PGRST_DB_URI:catalog.dsn(apiLogin)+'&application_name=s49-native-postgrest',PGRST_DB_SCHEMAS:'site_api',
-        PGRST_DB_CONFIG:'false',PGRST_DB_CHANNEL_ENABLED:'false',PGRST_DB_POOL:'1',
+        PGRST_DB_CONFIG:'false',PGRST_DB_CHANNEL_ENABLED:'false',PGRST_DB_POOL:countStartupHttp?'4':'1',
         PGRST_OPENAPI_MODE:'disabled',PGRST_JWT_AUD:'authenticated',PGRST_JWT_SECRET:JSON.stringify(jwks),
         PGRST_SERVER_UNIX_SOCKET:socketPath,PGRST_SERVER_UNIX_SOCKET_MODE:'600',PGRST_LOG_LEVEL:'info',
       }});
@@ -105,7 +107,7 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
       const socket=lstatSync(socketPath);
       const mode=(socket.mode&0o777).toString(8);
       evidence.postgrestListener={socket:socket.isSocket(),owned:socket.uid===process.getuid(),mode,functions:Number(loaded[3])};
-      assert.deepEqual(evidence.postgrestListener,{socket:true,owned:true,mode:'600',functions:21});
+      assert.deepEqual(evidence.postgrestListener,{socket:true,owned:true,mode:'600',functions});
       assert.ok(Number(loaded[3])>=8);
       const logPath=sql("SELECT pg_current_logfile('jsonlog');");
       assert.match(logPath,/^log\/postgresql-[0-9_-]+[.]json$/);
@@ -126,11 +128,11 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
       evidence.postgrest={version:'16.6',schema:'site_api',functions:Number(loaded[3]),socketMode:'0600',...clients};
       return socketPath;
     },
-    async reloadPrivateTextSchema(){
+    async reloadPrivateTextSchema(functions=24){
       const prior=schemaLoads().length;
       assert.ok(rest?.kill('SIGUSR1'));
       const loaded=await until(rest,signal,()=>schemaLoads()[prior]);
-      assert.equal(Number(loaded[3]),24);
+      assert.equal(Number(loaded[3]),functions);
       return {functions:Number(loaded[3]),added:['s49_private_text','s49_catalog_context','s49_content_context']};
     },
     async close(){

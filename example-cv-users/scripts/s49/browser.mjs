@@ -4,9 +4,9 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 
-export async function openS49Browser({kind,origin,evidence,safariDriver=process.env.S47_SAFARI_DRIVER}){
+export async function openS49Browser({kind,origin,evidence,clipboard=false,safariDriver=process.env.S47_SAFARI_DRIVER}){
   assert.ok(kind==='chrome'||kind==='safari');
-  assert.match(origin,/^https:\/\/localhost:\d+$/);
+  assert.match(origin,/^https:\/\/(?:localhost|127[.]0[.]0[.]1):\d+$/);
   let close=()=>{};
   try{
     let native;
@@ -15,6 +15,7 @@ export async function openS49Browser({kind,origin,evidence,safariDriver=process.
       const browser=await chromium.launch({channel:'chrome'});
       close=()=>browser.close();
       const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1440,height:940},serviceWorkers:'block'});
+      if(clipboard)await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
       await context.route('**/*',route=>{
         const url=new URL(route.request().url());
         return url.origin===origin?route.continue():route.abort('blockedbyclient');

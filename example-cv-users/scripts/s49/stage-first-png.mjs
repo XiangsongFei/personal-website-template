@@ -17,7 +17,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 
 // First priority in the single acceptance window. This stage is shared by the
 // eventual approved entry and is never dispatched by the closed probes.
-export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true,prepareProjects,privateText=false}){
+export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true,prepareProjects,privateText=false,workerOptions}){
   const {root,output,authOrigin,adminToken,jwks,socketPath,sql,readOnly,cleanupTasks,signal}=stack;
   const resolvedControl=control??createS49RunControl({sql,readOnly,countObservation:()=>budget.take('independentSqlObservations')});
   const usernameSecrets=createS49AuthWire({origin:authOrigin,adminToken,budget});
@@ -68,7 +68,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     },
   }):undefined;
   const usersWorker=await openS49UsersWorker({root,auth:usernameSecrets,budget,
-    recordHttp:entry=>wire.push(entry),recordDispatched:entry=>dispatch.push(entry),authorizeTextRpc});
+    recordHttp:entry=>wire.push(entry),recordDispatched:entry=>dispatch.push(entry),authorizeTextRpc,...workerOptions});
   cleanupTasks.push(async()=>{
     assert.equal(await usersWorker.close(),true);
     saveEvidence('workerListenerClosed',true);
@@ -79,7 +79,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     if(privateText)saveEvidence('privateTextHttp',textHttp);
   });
 
-  const aliceBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin,evidence:browserEvidence});
+  const aliceBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin,evidence:browserEvidence,clipboard:stack.mode==='share'});
   cleanupTasks.push(()=>aliceBrowser.close());
   const bobBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin});
   cleanupTasks.push(()=>bobBrowser.close());
@@ -102,7 +102,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     textScope=preparePrivateTextScope({sql,evidence:stack.evidence,
       readOnly(query){budget.take('independentSqlObservations');return readOnly(query);}});
     textScope.install();
-    saveEvidence('privateTextSchema',await stack.reloadPrivateTextSchema());
+    saveEvidence('privateTextSchema',await stack.reloadPrivateTextSchema(stack.mode==='share'?27:24));
     const closed=await authorizeTextRpc(new Request('https://users.resume.example.invalid/rpc/get_my_site',{
       method:'POST',headers:{authorization:'Bearer '+ownerTokens[0],'content-type':'application/json'},body:'{}',
     }));
@@ -146,7 +146,7 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
   saveEvidence('qualification',{runId,scope,owners:qualification.owners,worker:qualification.worker,
     chrome:aliceBrowser.native.info});
   if(projects)saveEvidence('projectFixtures',projects);
-  const stage={png:null,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,workerToken,runId,
+  const stage={png:null,ownerHeaders,bobHeaders,aliceBrowser,bobBrowser,usersWorker,qualification,first,ownerTokens,workerToken,runId,auth:usernameSecrets,accounts,
     budget,rpc,writeJournal,projects,textIntents,authorizeTextRpc};
   if(privateText)return stage;
   const readDirectory=async headers=>{

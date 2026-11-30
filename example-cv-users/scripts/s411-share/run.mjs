@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmdirSync,writeFileSync} from 'node:fs';
+import {Agent} from 'node:https';
+import {join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {shareSqlInventory} from './scope.mjs';
+import {hash} from './scenarios.mjs';
+
+const runtime='.runtime/s4-11-share';
+const [mode,label]=process.argv.slice(2);
+assert.ok(mode==='--rehearse'||mode==='--run','Select the rehearsal or an authorized isolated run');
+// The Storage shared modules bind a fixture project at import time. The
+// environment identity is set by the caller and checked against the label.
+if(mode==='--run'){
+  assert.match(label,/^s411-share-acceptance-r0[12]$/);
+  assert.equal(process.env.S411_SHARE_ACCEPTANCE_RUN,label);
+}else assert.equal(label,undefined);
+assert.equal(process.cwd(),fileURLToPath(new URL('../../',import.meta.url)).replace(/\/$/,''));
+const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
+const inventory=shareSqlInventory();
+const stockRoot='../../s4-9-private-assets-storage-20261129/example-cv-users/.runtime/s4-9';
+const historicFile=join(stockRoot,'s49-private-assets-acceptance-r09/receipt.json');
+const historic=JSON.parse(readFileSync(historicFile));
+assert.ok(historic.cleanupPassed&&historic.revoked?.closed);
+const binding={
+  source:git('rev-parse','HEAD'),
+  baseline:git('rev-parse','740cfe872c6c8cebe173f9c9a76799a5d1c72cb2'),
+  historicalS49:hash(readFileSync(historicFile)),
+  sql:inventory.map(({body,...item})=>({...item,invocationSha256:hash(body)})),
+  node:process.version,
+  browserModule:hash(readFileSync(realpathSync(process.env.S47_PLAYWRIGHT_MODULE))),
+};
+assert.equal(binding.node,'v24.22.1');
+const drivers=git('ls-files','-c','-o','--exclude-standard','scripts/s411-share','scripts/s49','tests/fixtures/pdf-share.mjs');
+binding.driver=hash(drivers.split('\n').sort().map(path=>path+':'+hash(readFileSync(path))).join('\n'));
+const files=readdirSync('dist',{recursive:true}).sort().filter(file=>lstatSync(join('dist',file)).isFile());
+assert.ok(files.some(file=>file==='server/index.js')&&files.some(file=>file.startsWith('client/')));
+binding.artifact=hash(files.map(path=>path+':'+hash(readFileSync(join('dist',path)))).join('\n'));
+
+function saveStore(output){
+  const report={binding,mode,results:{}};
+  function save(key,value){
+    report.results[key]=value;
+    writeFileSync(join(output,'observations.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
+  }
+  return {save,report};
+}
+function diagnostics(error){
+  const safe=value=>typeof value==='number'||typeof value==='boolean'?value:
+    typeof value==='string'?{length:value.length,sha256:hash(value)}:undefined;
+  return {name:error?.name,code:error?.code,expected:safe(error?.expected),actual:safe(error?.actual),
+    source:error?.stack?.split('\n').filter(line=>line.includes(' at ')).slice(0,7),
+    ...(error?.message?{messageHash:hash(error.message)}:{})};
+}
+
+if(mode==='--rehearse'){
+  const output=mkdtempSync(join(runtime,'driver-rehearsal-'));
+  const {save,report}=saveStore(output);
+  const {rehearseShare}=await import('./rehearsal.mjs');
+  try{
+    await rehearseShare({output,save});
+    assert.equal(report.results.scenario.pass,true);
+    save('result','SYNTHETIC_REPLAY_PASS');
+    writeFileSync(join(runtime,'current-driver-rehearsal.json'),JSON.stringify({output,binding,pass:true},null,2)+'\n',{mode:0o600});
+    console.log('SYNTHETIC_REPLAY_PASS',output);
+  }catch(error){
+    const proof=diagnostics(error);
+    save('failure',proof);
+    console.log('SYNTHETIC_REPLAY_FAIL',output,JSON.stringify(proof));
+    if(process.env.S411_SHARE_REHEARSAL_DIAGNOSTICS==='1')console.error(error);
+    process.exitCode=1;
+  }
+}else{
+  const output=join(runtime,label);
+  const rehearsal=JSON.parse(readFileSync(join(runtime,'current-driver-rehearsal.json')));
+  assert.equal(rehearsal.pass,true);
+  assert.deepEqual(rehearsal.binding,binding);
+  assert.equal(git('status','--porcelain=v1'),'','The bound source must be committed and clean');
+  assert.equal(git('rev-parse','origin/main'),binding.baseline);
+  if(label.endsWith('r02')){
+    const prior=JSON.parse(readFileSync(join(runtime,'s411-share-acceptance-r01/receipt.json')));
+    assert.equal(prior.cleanupPassed,true);
+    assert.equal(prior.result,'STOPPED_AND_CLEANED');
+    assert.equal(prior.backupPermitted,true,'Backup requires a determinate, documented ordinary problem');
+  }
+  assert.equal(existsSync(output),false);
+  const lock=join(runtime,'formal-run-lock');
+  mkdirSync(lock,{mode:0o700});
+  try{
+    const [{withS49IsolatedStack},{stageFirstPng},{createS49RunControl},{createShareScope},
+      {createNativeShareTransport,createNativeShareProbe},{createShareBudget},
+      {shareClients},{openShareBrowserSuite},{runShareScenarios}]=await Promise.all([
+      import('../s49/isolated-stack.mjs'),import('../s49/stage-first-png.mjs'),import('../s49/run-control.mjs'),
+      import('./scope.mjs'),import('./native.mjs'),import('./budget.mjs'),import('./wire.mjs'),import('./browser.mjs'),import('./scenarios.mjs'),
+    ]);
+    const budget=createShareBudget();
+    let control,scope,store;
+    const {evidence,failure}=await withS49IsolatedStack({label,mode:'share',
+      countStartupHttp:(layer,route)=>budget.http(layer,route),
+      installClosed(stack){
+        store=saveStore(stack.output);
+        const {save}=store;
+        stack.evidence.binding=binding;
+        stack.evidence.rehearsal=hash(readFileSync(join(rehearsal.output,'observations.json')));
+        stack.cleanupTasks.push(()=>save('finalBudget',budget.snapshot()));
+        scope=createShareScope({stack,budget,inventory,save});
+        return scope.install();
+      },
+      async perform(stack){
+        const {readOnly,sql,cleanupTasks,signal}=stack;
+        const {save,report}=store;
+        control=createS49RunControl({readOnly,sql,countObservation:()=>budget.take('independentSqlObservations')});
+        const native=createNativeShareTransport({stack,budget,scope,save});
+        const stage=await stageFirstPng({stack,budget,control,saveEvidence:save,privateText:true,runPng:false,
+          workerOptions:{share:native.workerShare}});
+        const transport=await native.bind(stage);
+        const probe=createNativeShareProbe({stack,stage,budget,scope,transport,save});
+        const agent=new Agent({keepAlive:true,maxSockets:2});
+        cleanupTasks.push(()=>agent.destroy());
+        const headers={alice:stage.ownerHeaders,bob:stage.bobHeaders,anonymous:{}};
+        const http=shareClients({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
+          headersFor:actor=>headers[actor],agent});
+        const browser=await openShareBrowserSuite({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
+          chromeOwner:stage.aliceBrowser,root:stack.root,output:stack.output,screenshots:join(stack.output,'screenshots'),
+          cleanupTasks,signal,save,commands:transport.commands});
+        let scenarios;
+        try{
+          await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;}});
+          assert.equal(scenarios.size,0);
+          if(report.results.safariDownloadBoundary?.osSaveObserved!==true)
+            save('limitedSafariEvidence','Actual native HTTPS PDF and the download Blob were verified. The OS save was not exercised.');
+          return 'LOCAL_SHARE_PASS_PENDING_CLEANUP';
+        }catch(error){
+          budget.reconcile();
+          const reconciliation=[];
+          const pending=new Map(scenarios);
+          for(const row of transport.originals.values()){
+            if(!['dispatched','response-withheld','possibly-committed'].includes(row.state))continue;
+            const name=stage.qualification.owners[0].uid===row.uid?'alice':'bob';
+            if(!pending.has(row.key))pending.set(row.key,{actor:name,key:row.key,fingerprint:row.fingerprint});
+          }
+          for(const {actor,key,fingerprint} of pending.values()){
+            let result={actor,key,status:'UNKNOWN'};
+            try{
+              const db=await probe.share(actor,key);
+              const reply=await http.receipt(actor,{key,fingerprint});
+              const receipt=reply.status===200?reply.json():null;
+              if(db?.fingerprint===fingerprint&&receipt?.state==='committed'&&receipt.share.shareId===db.shareId)
+                result={actor,key,status:'COMMITTED_ORIGINAL_KEY'};
+              else if(db?.action==='abandon'&&receipt?.state==='abandoned')result={actor,key,status:'ABANDONED'};
+            }catch{/* A transport or observation failure preserves UNKNOWN. */}
+            reconciliation.push(result);
+          }
+          const assets=await stage.writeJournal.reconcile(error);
+          save('stopped',{failure:diagnostics(error),reconciliation,assets:assets.state});
+          stack.evidence.backupPermitted=false;
+          throw error;
+        }
+      },
+      verifyBeforeDatabaseStop(stack){
+        budget.close();
+        if(scope)stack.evidence.shareRevoked=scope.verifyClosed();
+        if(control)stack.evidence.revoked=control.observeRevoked();
+      },
+    });
+    console.log(JSON.stringify({label,result:evidence.result,cleanup:evidence.cleanupPassed,
+      ...(failure?{failure:diagnostics(failure)}:{})}));
+    if(failure||!evidence.cleanupPassed)process.exitCode=1;
+  }finally{rmdirSync(resolve(lock));}
+}

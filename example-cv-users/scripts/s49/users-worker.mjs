@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {uuid} from '../../lib/business/protocol.mjs';
+import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../../lib/pdf-share/contract.ts';
 import {runtime} from '../../tests/runtime.mjs';
 import {freeLocalPort,localSocketClosed} from './native-services.mjs';
 
@@ -26,12 +27,14 @@ function routeLabel(path,method){
   return undefined;
 }
 
-export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,makeRuntime=runtime}){
+export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,makeRuntime=runtime}){
   const port=await freeLocalPort();
   const origin='https://localhost:'+port;
+  const shareOrigin=share?'https://127.0.0.1:'+port:undefined;
   const key=join(root,'worker-local.key'), certificate=join(root,'worker-local.pem');
   execFileSync('/usr/bin/openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1',
-    '-subj','/CN=localhost','-keyout',key,'-out',certificate],{cwd:root,timeout:5000,stdio:'ignore'});
+    '-subj','/CN=localhost',...(share?['-addext','subjectAltName=DNS:localhost,IP:127.0.0.1']:[]),
+    '-keyout',key,'-out',certificate],{cwd:root,timeout:5000,stdio:'ignore'});
   chmodSync(key,0o600);
   let assets;
   const mf=makeRuntime({bindings:{
@@ -40,23 +43,31 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
     USERS_APP_ORIGIN:origin,USERS_PRIVATE_ASSETS_MODE:'candidate',
     ...(authorizeTextRpc?{USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic',
       USERS_RESUME_TEXT_PREVIEW_MODE:'batched-private'}:{}),
+    ...(share?{USERS_PDF_SHARE_MODE:'candidate',USERS_PDF_SHARE_ORIGIN:shareOrigin,USERS_HISTORY_MODE:'synthetic'}:{}),
   },serviceBindings:{
     USERS_PRIVATE_ASSETS:request=>assets?assets(request):Response.json({code:'ASSET_UNAVAILABLE'},{status:503}),
     ...(authorizeTextRpc?{USERS_INTRODUCTION_RPC:authorizeTextRpc,USERS_RESUME_TEXT_RPC:authorizeTextRpc}:{}),
+    ...(share?{USERS_PDF_SHARE_OWNER:share.owner,USERS_PDF_SHARE_READER:share.reader,USERS_HISTORY_RPC:share.history}:{}),
   },outboundService:request=>auth.fromWorker(request)});
   let internal;
   const listener=createServer({key:readFileSync(key),cert:readFileSync(certificate)},async(incoming,out)=>{
     try{
-      assert.equal(incoming.headers.host,'localhost:'+port);
+      const recipient=incoming.headers.host==='127.0.0.1:'+port&&Boolean(shareOrigin);
+      assert.ok(recipient||incoming.headers.host==='localhost:'+port);
       assert.ok(incoming.url?.startsWith('/')&&!incoming.url.startsWith('//'));
-      const url=new URL(incoming.url,origin);
-      assert.equal(url.origin,origin);
-      const label=routeLabel(url.pathname,incoming.method);
+      const boundOrigin=recipient?shareOrigin:origin;
+      const url=new URL(incoming.url,boundOrigin);
+      assert.equal(url.origin,boundOrigin);
+      const shareLabel=url.pathname===ownerSharePath?(incoming.method==='POST'?'share_submit':'share_list'):
+        url.pathname===ownerSharePath+'/receipt'?'share_receipt':
+        url.pathname===recipientSharePath?'recipient_page':url.pathname===recipientPdfPath?'recipient_pdf':undefined;
+      const label=(share?shareLabel:undefined)??routeLabel(url.pathname,incoming.method)??(share?'page_or_asset':undefined);
       const headers=new Headers(incoming.headers);
       if(label){
         const writing=label==='file_upload'||label==='file_reference'||label==='project_save';
-        const original=label==='file_original'||label==='project_original';
-        budget.http('worker',label,...(writing?['operationEntrances']:original?['originalKeyReads']:[]));
+        const original=label==='file_original'||label==='project_original'||label==='share_receipt';
+        budget.http('worker',label,...(writing?['operationEntrances']:original?['originalKeyReads']:[]),
+          ...(recipient&&shareLabel?['recipientHttp']:[]));
         if(label==='file_upload'){
           const key=headers.get('x-request-id');
           if(uuid(key))recordDispatched({label,key});
@@ -65,6 +76,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       const response=await mf.dispatchFetch(url.toString(),{method:incoming.method,headers,redirect:'manual',
         ...(!['GET','HEAD'].includes(incoming.method)?{body:Readable.toWeb(incoming),duplex:'half'}:{})});
       if(label)recordHttp({layer:'worker',route:label,status:response.status,
+        ...(recipient?{recipient:true,accountCookie:headers.has('cookie')}:{}),
         noStore:/\bno-store\b/.test(response.headers.get('cache-control')??'')});
       out.statusCode=response.status;
       for(const [name,value] of response.headers)if(name!=='set-cookie')out.setHeader(name,value);
@@ -92,7 +104,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
     throw error;
   }
   return {
-    port,origin,
+    port,origin,shareOrigin,
     bindAssets(handler){
       assert.equal(assets,undefined);
       assert.equal(typeof handler,'function');
