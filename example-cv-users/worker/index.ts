@@ -79,6 +79,9 @@ export default {
         if (namespace.replace(/\/+$/, '') === '/dashboard/files' &&
             (!(privateAssets || fileExperience || pdfShareOwner) || url.pathname !== '/dashboard/files'))
             return closedFileRoute();
+        if (namespace.replace(/\/+$/, '') === '/dashboard/shares' &&
+            (!(fileExperience || pdfShareOwner) || url.pathname !== '/dashboard/shares'))
+            return closedFileRoute();
         if ([...reservedFilePaths, ...assetAliases].some(prefix => namespace === prefix || namespace.startsWith(prefix + '/')))
             return closedFileRoute();
         // Serve only canonical build assets via the static binding. The image

@@ -21,15 +21,15 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         const requests=new Set(),responses=new Map();
         context.on('request',request=>requests.add(request));
         context.on('response',response=>{
-          responses.set(response.request(),response.headerValue('server-timing').then(value=>Number(value?.match(/\becv_audit_(\d+)\b/)?.[1]))
-            .catch(()=>NaN));
+          const timing=response.headers()['server-timing'];
+          responses.set(response.request(),Number(timing?.match(/\becv_audit_(\d+)\b/)?.[1]));
         });
         let closed=false;
         close=async()=>{
           if(closed)return;
           closed=true;
           await browser.close();
-          const ids=await Promise.all([...requests].map(request=>responses.get(request)));
+          const ids=[...requests].map(request=>responses.get(request));
           networkAudit.browserObserved('chrome',ids.filter(Number.isInteger),ids.filter(id=>!Number.isInteger(id)).length);
         };
       }
@@ -163,6 +163,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
       await wire(session+'/window/rect','POST',{width:1440,height:940,x:0,y:0});
       const element=async selector=>(await wire(session+'/element','POST',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf'];
       native={
+        snapshotNetwork:snapshot,
         navigate:async path=>{await snapshot();return wire(session+'/url','POST',{url:origin+path});},
         reload:async()=>{await snapshot();return wire(session+'/refresh','POST',{});},
         execute:(script,args)=>wire(session+'/execute/sync','POST',{script,args}),

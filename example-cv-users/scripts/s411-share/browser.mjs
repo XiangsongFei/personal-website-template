@@ -46,8 +46,8 @@ async function setField(browser,selector,value){
 
 async function copyChrome(browser,link){
   await browser.exec('void navigator.clipboard.readText().catch(()=>{}).finally(()=>{window.shareClipboardReady=true});');
-  await button(browser,'复制链接',panel);
-  await browser.ready('return document.querySelector(arguments[0]).textContent.includes("链接已复制。");',panel);
+  await button(browser,'复制链接',dialog);
+  await browser.ready('return document.querySelector(arguments[0]).textContent.includes("已复制");',dialog);
   await browser.exec('void navigator.clipboard.readText().then(value=>{window.copiedShare=value;});');
   await browser.ready('return typeof window.copiedShare==="string";');
   assert.ok(await browser.exec(`const same=window.copiedShare===arguments[0];
@@ -156,18 +156,19 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
     create(kind,file,choice){
       return inBrowser(kind,true,async browser=>{
         const en=kind==='safari';
-        await browser.native.navigate('/dashboard/files');
-        await rowButton(browser,en?'Share link':'分享链接',file.name);
-        const select=dialog+' select';
+        await browser.native.navigate('/dashboard/shares?asset='+file.id);
+        await browser.ready('return document.querySelector(".pdf-share-selection")?.textContent.includes(arguments[0]);',file.name);
+        await button(browser,en?'New share':'创建分享',panel);
+        assert.equal(await browser.exec('return document.querySelector("#share-file")?.value;'),file.id);
         if(choice.calendar){
           const end=new Date(Date.now()+48*3600_000);
           const value=end.toISOString().slice(0,16);
-          await setField(browser,select,'calendar');
-          await setField(browser,dialog+' select:has(option[value=utc])','utc');
+          await button(browser,en?'Specific date and time':'指定日期和时间',dialog);
+          await button(browser,'UTC',dialog);
           await setField(browser,dialog+' input[type=datetime-local]',value);
-        }else if(choice.days)await setField(browser,select,String(choice.days));
+        }else if(choice.days)await button(browser,en?choice.days+(choice.days===1?' day':' days'):choice.days+' 天',dialog);
         else {
-          await setField(browser,select,'custom');
+          await button(browser,en?'Custom duration':'自定义时长',dialog);
           await setField(browser,dialog+' input[type=number]',String(choice.minutes/60));
         }
         await setField(browser,dialog+' input[maxlength="120"]',choice.memo);
@@ -188,6 +189,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         assert.equal(await tokenDigest(token),command.digest);
         recordToken?.(token);
         if(kind==='chrome')await copyChrome(browser,link);
+        await button(browser,en?'Done':'完成',dialog);
         return {actor:file.actor,file,token,input:command,response:{status,headers:{'cache-control':cache},json:()=>payload}};
       });
     },
@@ -250,7 +252,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
     revoke(kind,link){
       return inBrowser(kind,true,async browser=>{
         const en=kind==='safari';
-        await browser.native.navigate('/dashboard/files');
+        await browser.native.navigate('/dashboard/shares');
         const label=en?'Revoke':'撤销';
         await rowButton(browser,label,link.file.name,link.share.memo);
         const after=commands.length;
@@ -285,8 +287,8 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
     async prepareAccountSwitch(fileName,{key,fingerprint},{includeSafari=false}={}){
       assert.ok(assetId(key)&&/^[0-9a-f]{64}$/.test(fingerprint));
       assert.match(accountSwitch.scope,/^[0-9a-f]{64}$/);
-      const filesNav='.dashboard-sidebar a[href="/dashboard/files"]';
-      await chromeOwner.native.pointerClick(filesNav);
+      const shareNav='.dashboard-sidebar a[href="/dashboard/shares"]';
+      await chromeOwner.native.pointerClick(shareNav);
       await chromeOwner.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes(arguments[0]);',fileName);
       const pending='ecv:pdf-share-pending:'+accountSwitch.scope;
       // Seed the same non-secret reconciliation metadata shape the live
@@ -309,7 +311,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         let closed=false;
         cleanupTasks.push(async()=>{if(!closed){closed=true;await safari.close();}});
         await safari.native.setCookies(await chromeOwner.native.cookies());
-        await safari.native.navigate('/dashboard/files');
+        await safari.native.navigate('/dashboard/shares');
         await safari.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes(arguments[0]);',fileName);
         await safari.exec('sessionStorage.setItem(arguments[0],arguments[1]);',pending,JSON.stringify({key,fingerprint}));
         await safari.native.navigate('/account');
@@ -340,8 +342,8 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
             return fetch('/api/account/session',{cache:'no-store'}).then(async response=>{
               return response.ok && (await response.json()).user?.email===email;
             });`,accountSwitch.bob.email),'fresh account identity');
-          await chromeOwner.native.pointerClick(filesNav);
-          await chromeOwner.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes("未能完成分享操作");');
+          await chromeOwner.native.pointerClick(shareNav);
+          await chromeOwner.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes("无法完成操作");');
           if(lateReply){
             lateReply.release();
             await Promise.race([lateReply.settled,wait(4000,undefined,{signal}).then(()=>{throw Error('HELD_CATALOG_NOT_SETTLED');})]);
@@ -356,8 +358,8 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
             await safari.login(accountSwitch.bob);
             await safari.native.navigate('/account');
             await safari.ready('return document.querySelector(".account-email")?.textContent===arguments[0];',accountSwitch.bob.email);
-            await safari.native.navigate('/dashboard/files');
-            await safari.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes("未能完成分享操作");');
+            await safari.native.navigate('/dashboard/shares');
+            await safari.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes("无法完成操作");');
             assert.ok(await safari.exec(`
               const [name,pending]=arguments;
               return !document.body.textContent.includes(name)&&!document.querySelector(".pdf-share-copy,dialog[open]")&&
