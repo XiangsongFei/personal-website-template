@@ -4,7 +4,7 @@ import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,real
 import {Agent} from 'node:https';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {shareSqlInventory} from './scope.mjs';
+import {closeLegacyPublicationAcl,shareSqlInventory} from './scope.mjs';
 import {hash} from './scenarios.mjs';
 
 const runtime='.runtime/s4-11-share';
@@ -28,6 +28,7 @@ const binding={
   baseline:git('rev-parse','740cfe872c6c8cebe173f9c9a76799a5d1c72cb2'),
   historicalS49:hash(readFileSync(historicFile)),
   sql:inventory.map(({body,...item})=>({...item,invocationSha256:hash(body)})),
+  closedLegacyAclSha256:hash(closeLegacyPublicationAcl),
   node:process.version,
   browserModule:hash(readFileSync(realpathSync(process.env.S47_PLAYWRIGHT_MODULE))),
 };
@@ -79,10 +80,21 @@ if(mode==='--rehearse'){
   assert.equal(git('status','--porcelain=v1'),'','The bound source must be committed and clean');
   assert.equal(git('rev-parse','origin/main'),binding.baseline);
   if(label.endsWith('r02')){
-    const prior=JSON.parse(readFileSync(join(runtime,'s411-share-acceptance-r01/receipt.json')));
+    const priorDirectory=join(runtime,'s411-share-acceptance-r01');
+    const priorBuffer=readFileSync(join(priorDirectory,'receipt.json'));
+    const prior=JSON.parse(priorBuffer);
+    const observations=JSON.parse(readFileSync(join(priorDirectory,'observations.json')));
     assert.equal(prior.cleanupPassed,true);
     assert.equal(prior.result,'STOPPED_AND_CLEANED');
-    assert.equal(prior.backupPermitted,true,'Backup requires a determinate, documented ordinary problem');
+    assert.ok(prior.temporaryRootRemoved&&prior.listenerClosed&&prior.databaseStopped&&prior.storageExited);
+    assert.deepEqual(prior.closedNativeServices,{authClosed:true,restClosed:true,temporaryLoginClosed:true});
+    const used=observations.results.finalBudget.used;
+    const stoppedDuringClosedInstallation=prior.error==='SQLSTATE_42501'&&
+      prior.applicationSql.at(-1).file==='s411/01-closed-publication-basis.sql'&&
+      Object.entries(used).every(([category,value])=>['totalProtectedHttp','independentSqlObservations'].includes(category)||value===0)&&
+      prior.storagePolicyCatalog.businessClosed&&prior.storagePolicyCatalog.textPublicOutboxClosed&&prior.db.objects===0;
+    assert.ok(stoppedDuringClosedInstallation,'Backup requires a determinate, documented ordinary problem');
+    binding.priorReceipt=hash(priorBuffer);
   }
   assert.equal(existsSync(output),false);
   const lock=join(runtime,'formal-run-lock');

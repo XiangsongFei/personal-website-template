@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {shareFingerprint,tokenDigest,createShareToken} from '../../lib/pdf-share/contract.ts';
+import {closeLegacyPublicationAcl} from '../../scripts/s411-share/scope.mjs';
 
 const {PGlite}=await import(pathToFileURL(process.env.S411_SHARE_PGLITE).href);
 const db=new PGlite();
@@ -95,6 +96,22 @@ try{
       SELECT EXISTS(SELECT FROM site_private.business_session_grants WHERE (id,uid,sid,closed)=(g,u,s,false)) $q$;
   `);
   const existing=sql('s410/01-owner-history-read.sql').split('CREATE FUNCTION site_api.s410_read_history')[1].split('ALTER FUNCTION site_api.s410_read_history')[0];
+  await exec(`
+    CREATE FUNCTION site_api.publish_site(uuid,jsonb,text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+    CREATE FUNCTION site_api.unpublish_site(uuid,jsonb,text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+    CREATE FUNCTION public.read_public_text(text,text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+    REVOKE ALL ON FUNCTION site_api.publish_site(uuid,jsonb,text),site_api.unpublish_site(uuid,jsonb,text),
+      public.read_public_text(text,text) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION site_api.publish_site(uuid,jsonb,text),site_api.unpublish_site(uuid,jsonb,text) TO authenticated;
+    GRANT EXECUTE ON FUNCTION public.read_public_text(text,text) TO anon;
+  `);
+  const publicationAccess=`SELECT
+    has_function_privilege('authenticated','site_api.publish_site(uuid,jsonb,text)','EXECUTE') AS publish,
+    has_function_privilege('authenticated','site_api.unpublish_site(uuid,jsonb,text)','EXECUTE') AS withdraw,
+    has_function_privilege('anon','public.read_public_text(text,text)','EXECUTE') AS public_read`;
+  assert.deepEqual((await query(publicationAccess))[0],{publish:true,withdraw:true,public_read:true});
+  await exec(closeLegacyPublicationAcl);
+  assert.deepEqual((await query(publicationAccess))[0],{publish:false,withdraw:false,public_read:false});
   await exec('CREATE FUNCTION site_api.s410_read_history'+existing);
   await exec(`ALTER FUNCTION site_api.s410_read_history(text,jsonb) OWNER TO ecv_s3_command_writer;
     GRANT EXECUTE ON FUNCTION site_api.s410_read_history(text,jsonb) TO authenticated;`);

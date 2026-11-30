@@ -9,6 +9,11 @@ const historyRpc='site_api.s410_read_history(text,jsonb)';
 const publicationRpc='site_api.s411_owner_publication(uuid,text,jsonb)';
 const readerRpc='site_private.pdf_share_resolve(text,uuid)';
 const storageRpc='s49_storage_gate.allow_pdf_share(text,text,text)';
+const legacyOwnerRpcs=['site_api.publish_site(uuid,jsonb,text)','site_api.unpublish_site(uuid,jsonb,text)'];
+const legacyPublicRpc='public.read_public_text(text,text)';
+export const closeLegacyPublicationAcl=`
+  REVOKE EXECUTE ON FUNCTION ${legacyOwnerRpcs.join(',')} FROM authenticated;
+  REVOKE EXECUTE ON FUNCTION ${legacyPublicRpc} FROM anon;`;
 const executor='ecv_pdf_share_executor';
 const internal='site_private.s411_share_owner_isolated_body';
 const guardedDatabase="current_database()<>'ecv_s411_local'";
@@ -116,7 +121,17 @@ export function createShareScope({stack,budget,inventory,save}){
   function install(){
     assert.deepEqual(inventory.map(({file,sha256})=>({file,sha256})),
       shareSqlInventory().map(({file,sha256})=>({file,sha256})));
+    // Stock S3.6 ships with these EXECUTEs present even when its runtime
+    // switches are false. The independent S4.11 guards require both layers
+    // closed before any of the new functions may be installed.
+    change(closeLegacyPublicationAcl);
+    const publicClosed=observe(`SELECT to_json(NOT bool_or(has_function_privilege(r,f,'EXECUTE')))
+      FROM unnest(ARRAY['anon','authenticated','authenticator','service_role']) r
+      CROSS JOIN unnest(ARRAY[${[...legacyOwnerRpcs,legacyPublicRpc].map(f=>"'"+f+"'").join(',')}]) f;`);
+    assert.equal(publicClosed,true);
+    save('legacyPublicationClosed',{aclClosed:publicClosed,sqlSha256:sha(closeLegacyPublicationAcl)});
     for(const {file,sha256,sourceSha256,body} of inventory){
+      save('installingCandidate',{file,sha256});
       sql(body);
       stack.evidence.applicationSql.push({file,sha256,sourceSha256});
     }
@@ -142,6 +157,7 @@ export function createShareScope({stack,budget,inventory,save}){
     assert.deepEqual(closed,{runtime:true,limits:[1,129600,30,200],rls:5,privateTables:true,fixedReadPolicy:true,
       functions:true,temporaryReaderClosed:true,executionClosed:true});
     save('closedInstallation',{identity,...closed});
+    save('installingCandidate',null);
     return 24;
   }
   function open({reader,runId}){
