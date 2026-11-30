@@ -272,6 +272,16 @@ test('an active request with a quota failure or switch-off does not dispatch the
   }
 });
 
+test('cached inline suggestions preserve verification notes until the workspace is cleared',async()=>{
+  const {createInlineRequests}=await import('../lib/ai/inline-requests.ts');
+  const requests=createInlineRequests();
+  const suggestion={text:'Northfield Community Lab',notes:['Synthetic name, unverified.']};
+  assert.deepEqual(await requests.run('name',()=>true,async()=>suggestion),suggestion);
+  assert.deepEqual(requests.get('name'),suggestion);
+  requests.clear();
+  assert.equal(requests.get('name'),undefined);
+});
+
 
 test('all localized AI fields bind to the exact saved record group and adopt either language',()=>{
   const siteId=randomUUID(),id=randomUUID(),rid='local-'+id,translate='Local test phrase';

@@ -114,10 +114,13 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
       const isCurrent=()=>version===job.current.version&&editor.baseline(section)===basis&&editor.editSequence()===editSequence;
       if(!isCurrent())return;
       const cached=key?inline.requests.get(key):undefined;
-      let output:InlineOutcome=cached?{text:cached}:{text:''};
+      let output:InlineOutcome=cached??{text:''};
       if(!cached){
         output=await inline.requests.run(key,isCurrent,async signal=>{
-          if(inline.mode==='example')return {text:parseSuggestion(mockSuggestion(input),input)?.suggestion??''};
+          if(inline.mode==='example'){
+            const suggestion=parseSuggestion(mockSuggestion(input),input);
+            return suggestion?{text:suggestion.suggestion,notes:suggestion.facts_to_confirm}:{text:''};
+          }
           if(!inline.scope)return {state:'denied'};
           if(readAiRequest(inline.scope))return {state:'pending'};
           const targetDigest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(values[target]))),
@@ -195,7 +198,7 @@ export function TranslationSuggestion({control,language}:{
   const {suggestion}=control;
   if(!suggestion||suggestion.source===language)return null;
   const filled=Boolean(suggestion.before[language]);
-  const label=filled?t('查看译文建议','Review translation'):t('采用译文建议','Apply translation');
+  const label=filled||suggestion.notes?.length?t('查看译文建议','Review translation'):t('采用译文建议','Apply translation');
   return <>
     <button type="button" className="inline-translation-chip" aria-label={label+(control.synthetic?' · '+t('合成示例','Synthetic example'):'')}
       aria-haspopup={filled||suggestion.notes?.length||suggestion.text.length>65?'dialog':undefined}

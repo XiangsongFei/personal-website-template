@@ -1,6 +1,7 @@
 import type {AiFailure} from './contract.ts';
 
-export type InlineOutcome={text:string;notes?:string[]}|{state:AiFailure};
+type InlineSuggestion={text:string;notes?:string[]};
+export type InlineOutcome=InlineSuggestion|{state:AiFailure};
 export const pausesInline=(state:AiFailure|undefined)=>
   state==='quota'||state==='rate-limited'||state==='denied'||state==='closed'||state==='workspace-changed';
 
@@ -8,7 +9,7 @@ export function createInlineRequests(){
   let active:{controller:AbortController;done:Promise<void>}|undefined;
   let waiting:symbol|undefined;
   let blocked:AiFailure|undefined;
-  const cache=new Map<string,string>();
+  const cache=new Map<string,InlineSuggestion>();
   return {
     get(key:string){return cache.get(key);},
     async run(key:string|undefined,isCurrent:()=>boolean,request:(signal:AbortSignal)=>Promise<InlineOutcome>):Promise<InlineOutcome>{
@@ -28,7 +29,7 @@ export function createInlineRequests(){
         if('state' in result&&pausesInline(result.state))blocked=result.state;
         if(key&&'text' in result&&result.text){
           if(cache.size===24)cache.delete(cache.keys().next().value!);
-          cache.set(key,result.text);
+          cache.set(key,result);
         }
         return result;
       }catch{return {state:'unavailable'};}

@@ -14,7 +14,7 @@ import {inlineExample} from '../../lib/ai/mock.ts';
 
 const kind=process.argv[2],evidence=resolve(process.argv[3]),phase=process.argv[4]??'all';
 assert.ok(['chrome','safari','firefox','webkit'].includes(kind));
-assert.ok(['all','sample','receipt','inline-sample','inline-mock','inline-identity','full-scope'].includes(phase));
+assert.ok(['all','sample','receipt','inline-sample','inline-name','inline-mock','inline-identity','full-scope'].includes(phase));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s412-browser-'));
 const productionOrigin='https://admin.example-cv.com';
@@ -270,6 +270,33 @@ async function inlineSample(){
   await browser.ready('return document.querySelector(arguments[0])?.value==="Community Map";',projectEn);
   assert.equal(writes().length,0);
   mark('English UI, project title sample and no implicit writes');
+}
+
+async function inlineName(){
+  await configureTranslation(false);
+  await browser.native.navigate('/dashboard/editor#profile');
+  await uiLanguage('en');
+  const source='.editor-pane [data-edit-field="name"][data-edit-locale="zh"]';
+  const target='.editor-pane [data-edit-field="name"][data-edit-locale="en"]';
+  await field(target,'');
+  const name=inlineExample('profile','zh','name');
+  await field(source,name);
+  await ghost(target,'Northfield Community Lab');
+  await focus(source);await browser.native.tab();
+  await includes(dialog,'Synthetic name, unverified.');
+  assert.equal(await getField(target),'');
+  await button('Cancel',dialog);
+  await field(source,'临时名称');await field(source,name);
+  await ghost(target,'Northfield Community Lab');
+  await button('Review translation · Synthetic example','.editor-pane');
+  await includes(dialog,'Synthetic name, unverified.');
+  assert.equal(await getField(target),'');
+  await browser.screenshot('inline-name-verification');
+  await button('Apply translation',dialog);
+  await browser.ready('return document.querySelector(arguments[0])?.value==="Northfield Community Lab";',target);
+  assert.equal(writes().length,0);
+  assert.equal(aiRequests().length,0);
+  mark('name verification is required before first or cached example adoption, with no AI or save requests');
 }
 
 const undoButton='.editor-action-buttons button:first-child';
@@ -635,12 +662,13 @@ try{
     mark('mock HTTP receipt recovery without a new key, logout and other-account cleanup');
   }
   if(phase.startsWith('inline-')){
-    local=await start(phase==='inline-sample');browser=await open();
+    local=await start(phase==='inline-sample'||phase==='inline-name');browser=await open();
     version=browser.native.info;
     await browser.native.viewport({width:1440,height:940});
     await browser.native.navigate('/login');
     await login('a');
     if(phase==='inline-sample')await inlineSample();
+    else if(phase==='inline-name')await inlineName();
     else if(phase==='inline-mock')await inlineMock();
     else await inlineIdentity();
   }
