@@ -135,7 +135,9 @@ export async function rehearseShare({output,save}){
     serverUtc(){takeObservation();return new Date(clock()).toISOString();},
     awaitExpiry(at){
       takeObservation();
+      const before=new Date(clock()).toISOString();
       offset=Math.max(offset,Date.parse(at)-Date.now()+200);
+      return {before,after:new Date(clock()).toISOString(),expiresAt:at};
     },
     async rollbackReceipt(key,operation){
       fixture.controls.rollbackKey=key;

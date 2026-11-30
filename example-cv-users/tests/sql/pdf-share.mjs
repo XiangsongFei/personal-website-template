@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {shareFingerprint,tokenDigest,createShareToken} from '../../lib/pdf-share/contract.ts';
 import {closeLegacyPublicationAcl} from '../../scripts/s411-share/scope.mjs';
+import {serverUtcSql,waitForServerExpiry} from '../../scripts/s411-share/clock.mjs';
 
 const {PGlite}=await import(pathToFileURL(process.env.S411_SHARE_PGLITE).href);
 const db=new PGlite();
@@ -21,6 +22,19 @@ const ownerCall=async(view,input,proof)=> (await query('SELECT site_api.s411_sha
 const readShare=async(digest,trace=null)=>(await query('SELECT site_private.pdf_share_resolve($1,$2) value',[digest,trace]))[0].value;
 
 try{
+  await exec("SET TIME ZONE 'Asia/Shanghai'");
+  const statement=`SELECT to_char(clock_timestamp(),'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS mislabeled,
+    extract(epoch FROM clock_timestamp())*1000 AS wall;`;
+  const [{mislabeled,wall}]=await query(statement);
+  assert.ok(Math.abs(Date.parse(mislabeled)-Number(wall)-8*3600_000)<100);
+  const observe=async statement=>Object.values((await query(statement))[0])[0];
+  const correct=await observe(serverUtcSql);
+  assert.ok(Math.abs(Date.parse(correct)-Number(wall))<1000);
+  const expiry=(await query("SELECT clock_timestamp()+interval '350 milliseconds' AS ends"))[0].ends;
+  const end=expiry instanceof Date?expiry.toISOString():expiry;
+  const boundary=await waitForServerExpiry(end,{observe});
+  assert.ok(Date.parse(boundary.before)<Date.parse(end)&&Date.parse(boundary.after)>=Date.parse(end));
+  await exec('RESET TIME ZONE');
   await exec(`
     CREATE ROLE supabase_admin SUPERUSER;
     CREATE ROLE ecv_s3_owner;

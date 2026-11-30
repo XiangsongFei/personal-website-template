@@ -115,7 +115,6 @@ if(mode==='--rehearse'){
         const {save}=store;
         stack.evidence.binding=binding;
         stack.evidence.rehearsal=hash(readFileSync(join(rehearsal.output,'observations.json')));
-        stack.cleanupTasks.push(()=>save('finalBudget',budget.snapshot()));
         scope=createShareScope({stack,budget,inventory,save});
         return scope.install();
       },
@@ -172,8 +171,10 @@ if(mode==='--rehearse'){
       },
       verifyBeforeDatabaseStop(stack){
         budget.close();
-        if(scope)stack.evidence.shareRevoked=scope.verifyClosed();
-        if(control)stack.evidence.revoked=control.observeRevoked();
+        try{
+          if(scope)stack.evidence.shareRevoked=scope.verifyClosed();
+          if(control)stack.evidence.revoked=control.observeRevoked();
+        }finally{store?.save('finalBudget',budget.snapshot());}
       },
     });
     console.log(JSON.stringify({label,result:evidence.result,cleanup:evidence.cleanupPassed,

@@ -54,6 +54,7 @@ export async function runShareScenarios({http,probe,browser,save,guard}){
     assert.equal(Date.parse(record.expiresAt),Date.parse(share.expiresAt));
     if(input.expiry.minutes)assert.equal(Date.parse(share.expiresAt)-Date.parse(share.createdAt),input.expiry.minutes*60_000);
     if(input.expiry.at)assert.equal(Date.parse(share.expiresAt),Date.parse(input.expiry.at));
+    save('shareReceipt-'+input.key,record);
     return {...candidate,share,record};
   };
   const submit=async candidate=>{
@@ -277,9 +278,11 @@ export async function runShareScenarios({http,probe,browser,save,guard}){
   await browser.revoked('safari',replacement);
   save('revocation',{first:firstRevoke.revokeKey,delayedRead:410,subsequent:paths,duplicateChanged:false,otherShareUnaffected:true});
 
-  await probe.awaitExpiry(short.record.expiresAt);
-  expect(await http.recipient(short.token,{method:'HEAD',warm:true}),410,'server expiry reached');
-  save('trustedExpiry',{createdAt:short.record.createdAt,expiresAt:short.record.expiresAt,now:await probe.serverUtc()});
+  const boundary=await probe.awaitExpiry(short.record.expiresAt);
+  const ended=await http.recipient(short.token,{method:'HEAD',warm:true});
+  save('trustedExpiry',{createdAt:short.record.createdAt,expiresAt:short.record.expiresAt,
+    boundary,now:await probe.serverUtc(),http:ended.status});
+  expect(ended,410,'server expiry reached');
 
   const history=json(await http.owner('alice','/api/sites/history/activity'),200,'independent history entrypoint');
   const actions=history.items.filter(row=>['create-share','revoke-share'].includes(row.action)).map(row=>row.action);

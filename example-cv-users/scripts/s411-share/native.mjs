@@ -11,6 +11,7 @@ import {openS49DatabaseTransport} from '../s49/local-database.node.mjs';
 import {verifyGoTrueClaims} from '../s49/native-qualification.mjs';
 import {createS49ShareCheckRpc} from '../s49/native-wire.mjs';
 import {s49Issuer} from '../s49/grant-bootstrap.mjs';
+import {serverUtcSql,waitForServerExpiry} from './clock.mjs';
 
 function qid(id){
   assert.ok(uuid(id),'Expected an isolated test UUID');
@@ -148,19 +149,20 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save}
   const actors=Object.fromEntries(names.map((name,index)=>[name,stage.qualification.owners[index]]));
   const tokens=Object.fromEntries(names.map((name,index)=>[name,stage.ownerTokens[index]]));
   const actor=name=>actors[name]??assert.fail('Unknown isolated Owner');
-  const serverUtc=()=>observe("SELECT to_json(to_char(clock_timestamp(),'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'));");
-  async function awaitExpiry(at){
-    const delta=Date.parse(at)-Date.parse(serverUtc());
-    if(delta>0)await pause(delta+200,signal);
-    assert.ok(Date.parse(serverUtc())>=Date.parse(at));
-  }
-  const share=(name,key)=>observe(`SELECT coalesce((SELECT row_to_json(row) FROM (
+  const serverUtc=()=>observe(serverUtcSql);
+  const awaitExpiry=at=>waitForServerExpiry(at,{observe,signal});
+  function share(name,key){
+    const owner=actor(name);
+    const row=observe(`SELECT coalesce((SELECT row_to_json(row) FROM (
     SELECT r.request_id AS key,r.share_id AS "shareId",r.action,r.changed,r.fingerprint,
       a.asset_id AS asset,a.object_version AS "objectVersion",a.native_version AS version,a.token_digest AS digest,
       a.file_sha256 AS "fileSha256",a.created_at AS "createdAt",a.expires_at AS "expiresAt",a.revoked_at AS "revokedAt",
       r.owner_uid AS uid,r.owner_sid AS sid,r.grant_id AS grant,'${name}' AS actor
     FROM site_private.pdf_share_receipts r LEFT JOIN site_private.pdf_shares a ON (a.site_id,a.id)=(r.site_id,r.share_id)
-    WHERE r.site_id=${qid(actor(name).siteId)} AND r.request_id=${qid(key)}) row),'null'::json);`);
+    WHERE r.site_id=${qid(owner.siteId)} AND r.request_id=${qid(key)}) row),'null'::json);`);
+    if(row)assert.deepEqual([row.uid,row.sid,row.grant],[owner.uid,owner.sid,owner.grantId]);
+    return row;
+  }
   const reference=name=>observe(`SELECT coalesce((SELECT json_build_object('asset',asset_id,'revision',revision)
     FROM site_private.s49_file_revisions WHERE site_id=${qid(actor(name).siteId)} AND slot='pdf-en'
     ORDER BY revision DESC LIMIT 1),'null'::json);`);
