@@ -104,10 +104,24 @@ async function login(id){
   try{await browser.ready('return location.pathname==="/dashboard";');}
   catch(error){console.error('Synthetic browser login failed:',await browser.exec('return {path:location.pathname,status:window.s412LoginStatus??null};'),recorded.map(row=>[row.path,row.status]));throw error;}
 }
+async function logout(){
+  await browser.native.navigate('/account');
+  const signOut='.account-security .account-settings-row:last-child button';
+  await browser.ready('return location.pathname==="/account"&&["Sign out","退出登录"].includes(document.querySelector(arguments[0])?.textContent.trim());',signOut);
+  await browser.native.pointerClick(signOut);
+  await browser.ready('return location.pathname==="/login";');
+}
+async function uiLanguage(value){
+  const language=value==='en'?'en':'zh-CN';
+  const label=value==='en'?'English':'中文';
+  await browser.ready('return !!document.querySelector(".ui-locale-switch button");');
+  if(await browser.exec('return document.documentElement.lang;')!==language)await button(label,'.ui-locale-switch');
+  await browser.ready('return document.documentElement.lang===arguments[0];',language);
+}
 async function locale(value){
-  await browser.exec("localStorage.setItem('example-cv-users:locale',arguments[0]);",value);
-  await browser.native.navigate('/dashboard/ai');
-  await browser.ready("return location.pathname==='/dashboard/ai'&&document.documentElement.lang===arguments[0]&&!!document.querySelector('.s412-ai-task');",value==='en'?'en':'zh-CN');
+  if(await browser.exec('return location.pathname;')!=='/dashboard/ai')await browser.native.navigate('/dashboard/ai');
+  await browser.ready("return location.pathname==='/dashboard/ai'&&!!document.querySelector('.s412-ai-task');");
+  await uiLanguage(value);
 }
 async function closeDialog(){
   await browser.native.escape();
@@ -195,7 +209,7 @@ async function inlineSample(){
   await ghost(introZh,chinese);
   await narrow();await browser.screenshot('inline-en-zh-narrow');
   await button('采用翻译','.editor-introduction');
-  assert.equal(await getField(introZh),chinese);
+  await browser.ready('return document.querySelector(arguments[0]).value===arguments[1];',introZh,chinese);
   mark('reverse ghost, Escape, restored guide, and click adoption at 390px');
 
   await browser.native.viewport({width:1440,height:940});
@@ -232,23 +246,24 @@ async function inlineSample(){
   assert.equal(aiRequests().length,0);
   mark('IME waits for composition end, source edit and switch-off discard suggestions, zero network/save/publication requests');
 
-  await locale('en');await editorSection('introduction');await enable(false);
+  await editorSection('introduction');await uiLanguage('en');await enable(false);
   await field(introZh,chinese);await ghost(introEn,english);
   await narrow();await browser.screenshot('inline-en-ui-narrow');
   await browser.native.viewport({width:1440,height:940});
   await browser.native.navigate('/dashboard/editor#projects');
+  await uiLanguage('en');
   await button('＋ Add project','.editor-pane');
   await enable(false);
   await field(projectZh,'社区地图');await ghost(projectEn,'Community Map');
   await button('Apply translation','.editor-matrix-row[data-field=title]');
-  assert.equal(await getField(projectEn),'Community Map');
+  await browser.ready('return document.querySelector(arguments[0])?.value==="Community Map";',projectEn);
   assert.equal(writes().length,0);
   mark('English UI, project title sample and no implicit writes');
 }
 
 async function inlineMock(){
-  await locale('en');
   await browser.native.navigate('/dashboard/editor#projects');
+  await uiLanguage('en');
   await browser.ready('return !!document.querySelector(".record-title");');
   await browser.native.pointerClick('.record-title');
   await browser.ready('return document.querySelector(arguments[0])?.value==="初始项目";',projectZh);
@@ -284,6 +299,7 @@ async function inlineMock(){
   await wait(1900);assert.equal(aiRequests().length,sent);
   fixture.controls.unknown=false;
   await browser.native.reload();
+  await uiLanguage('en');
   await button('Check original translation request',toolbar);
   await includes(toolbar,'cannot be recovered');
   await browser.native.pointerClick('.record-title');
@@ -352,8 +368,8 @@ async function inlineMock(){
 }
 
 async function inlineIdentity(){
-  await locale('en');
   await browser.native.navigate('/dashboard/editor#projects');
+  await uiLanguage('en');
   await browser.ready('return !!document.querySelector(".record-title");');
   await browser.native.pointerClick('.record-title');
   await enable(false);
@@ -363,11 +379,7 @@ async function inlineIdentity(){
   await browser.native.pointerClick('.editor-action-buttons button:first-child');
   await browser.ready('return !!document.querySelector(".editor-change-summary [data-dirty=false]");');
   assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),1);
-  await browser.native.navigate('/account');
-  const signOut='.account-security .account-settings-row:last-child button';
-  await browser.ready('return location.pathname==="/account"&&["Sign out","退出登录"].includes(document.querySelector(arguments[0])?.textContent.trim());',signOut);
-  await browser.native.pointerClick(signOut);
-  await browser.ready('return location.pathname==="/login";');
+  await logout();
   await login('b');await browser.native.navigate('/dashboard/editor#projects');
   await browser.ready('return document.querySelector(".inline-translation-toolbar [role=switch]").getAttribute("aria-checked")==="false";');
   await noGhost();
@@ -413,6 +425,7 @@ try{
     mark('protected workspace, Chinese refine, generate, and both translations');
 
     await locale('en');await includes('.s412-ai','Sample mode');
+    await button('Refine','.s412-ai');
     await field(source,'en');await button('Review suggestion','.s412-ai');await result('I used Figma');
     await browser.screenshot('workspace-en');
     await narrow();await browser.screenshot('workspace-en-narrow');
@@ -421,6 +434,7 @@ try{
     mark('English workspace, narrow layout and quota state');
     await browser.native.viewport({width:1440,height:940});
     await browser.native.navigate('/dashboard/editor#introduction');
+    await uiLanguage('en');
     await browser.ready('return document.querySelectorAll(arguments[0]).length===2;',intro);
     const initialEnglish=await browser.exec('return document.querySelectorAll(arguments[0])[1].value;',intro);
     await field(intro+':nth-of-type(1)','Original sample Chinese');
@@ -479,13 +493,12 @@ try{
     await button('Review suggestion','.s412-ai');
     await includes('.s412-ai [role="alert"]','unknown');
     await browser.native.reload();
+    await uiLanguage('en');
     await button('Check original request','.s412-ai');
     await includes('.s412-ai [role="alert"]','cannot be recovered');
     assert.equal(fixture.events.filter(event=>event.action==='reserve').length,1);
     assert.equal(fixture.events.filter(event=>event.action==='receipt').length,1);
-    await browser.native.navigate('/account');
-    await button('Sign out','.account-security');
-    await browser.ready('return location.pathname==="/login";');
+    await logout();
     await login('b');await locale('en');
     assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),0);
     assert.equal(await browser.exec('return document.querySelector(".s412-ai-task > label textarea").value;'),'');
