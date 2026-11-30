@@ -476,7 +476,8 @@ export async function runJointAcceptance(context){
   try{
     const reached=await Promise.race([valid.arrived,active.then(result=>{throw Error('FINISH_PRECONDITION '+JSON.stringify(result));})]);
     assert.equal(reached,original.requestId);
-    assert.deepEqual([ledger(original.requestId).state,ledger(original.requestId).units],['pending',31500]);
+    const pending=ledger(original.requestId);
+    assert.deepEqual([pending.state,pending.units],['pending',31500]);
     assert.equal((await receipt(a,original)).value.state,'pending');
     const duplicate=await submit(a,original);
     assert.equal(duplicate.value.state,'pending');assert.equal(scope.count(original.requestId),1);
@@ -606,13 +607,13 @@ export async function runJointAcceptance(context){
   }
   const privacy=buildManual();
   privacy.text='Factual draft private-marker '+marker;
-  await actorRate(actorA);
   const unresolved=privacy;
   await actorRate(actorA);
   scope.loseFinish(unresolved.requestId,'before');
   assert.equal((await submit(actorA,unresolved)).value.state,'unknown');
   assert.equal((await receipt(actorA,unresolved)).value.state,'pending');
-  assert.deepEqual([ledger(unresolved.requestId).state,ledger(unresolved.requestId).units],['pending',31500]);
+  const retained=ledger(unresolved.requestId);
+  assert.deepEqual([retained.state,retained.units],['pending',31500]);
   mark('unconfirmed finish retains original 31500 reservation');
   const clearAt=obs(`SELECT ceil(extract(epoch FROM started_at+interval '2 minutes'-clock_timestamp())*1000)::bigint
     FROM site_private.s412_ai_receipts WHERE request_id=${q(unresolved.requestId)};`);
@@ -687,7 +688,7 @@ export async function runJointAcceptance(context){
     assert.equal(rate.value.state,'rate-limited');
   }finally{sql(`DELETE FROM site_private.s412_ai_receipts WHERE fingerprint='${rateSeed}';`);}
 
-  const session=buildManual();
+  const session=buildCommand(actorA);
   sql(`UPDATE auth.sessions SET not_after=clock_timestamp()+interval '2 seconds' WHERE id=${q(actorA.sid)};`);
   await wait(2150);
   await noDispatch('natural auth session deadline rejects old JWT',session,()=>submit(actorA,session),[401,403]);

@@ -8,9 +8,9 @@ const reserves=Object.freeze({http:120,sql:24,receiptHttp:10,receiptRpc:10,head:
 const regular=Object.fromEntries(Object.entries(jointLimits).map(([key,max])=>[key,max-(reserves[key]??0)]));
 export const jointPlan=Object.freeze({
   setup:{http:52,sql:16,login:2,grant:2,aiGrant:2,generation:1},
-  browser:{http:198,sql:14,manual:2,automatic:10,suggest:12,reserve:12,finish:10,
+  browser:{http:220,sql:14,manual:2,automatic:10,suggest:12,reserve:12,finish:10,
     receiptHttp:2,receiptRpc:2,head:45,login:2,grant:2,aiGrant:2,save:2,nativeSave:2},
-  security:{http:119,sql:20,manual:6,automatic:14,suggest:20,reserve:20,finish:15,receiptHttp:5,receiptRpc:8,head:14},
+  security:{http:119,sql:33,manual:6,automatic:14,suggest:20,reserve:20,finish:15,receiptHttp:5,receiptRpc:8,head:14},
 });
 const initial=()=>Object.fromEntries(Object.keys(jointLimits).map(key=>[key,0]));
 export function checkJointPlan(){

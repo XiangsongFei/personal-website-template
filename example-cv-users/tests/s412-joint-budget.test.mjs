@@ -76,3 +76,15 @@ test('joint transport rehearsal traverses loaded gate, reserve, hold, replay, un
   assert.equal(scope.count(),1);
   assert.ok(seen.length>=8&&marks.length===1);
 });
+
+
+test('last two native gate probes fit original sub-budgets after consolidating observations',()=>{
+  const budget=jointBudget();
+  budget.step('tested-prefix',{http:332,sql:61,manual:8,automatic:22,suggest:30,reserve:25,finish:11,
+    receiptHttp:5,receiptRpc:10,head:18,login:4,grant:4,aiGrant:4,generation:1,save:2,nativeSave:2});
+  budget.step('session-and-emergency',{http:6,sql:2,automatic:2,suggest:2,reserve:2});
+  assert.equal(budget.evidence().counts.sql,63);
+  assert.equal(budget.evidence().counts.suggest,32);
+  assert.throws(()=>budget.step('session-and-emergency',{manual:1,suggest:1}));
+  budget.step('cleanup',{sql:3});
+});
