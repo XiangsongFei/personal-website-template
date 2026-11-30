@@ -216,13 +216,16 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   useLayoutEffect(() => mountEditorSections(scope, setModule), [scope]);
   useEffect(()=>{
     previewSessionChanged.current=false;
+  },[scope]);
+  useEffect(()=>{
     return watchAccountSession(()=>{
       previewSessionChanged.current=true;
       setScopedExample(undefined);
-      setPublicationPreview(undefined);
-      setPreviewPanel(undefined);
+      // Keep the preview's own session invalidation active until it can
+      // clear its private view. The inline workspace has no dialog watcher.
+      if(previewPanel==='publication')reloadInvalidWorkspace();
     },true);
-  },[scope]);
+  },[previewPanel]);
 
   useLayoutEffect(() => {
     const element = workspace.current;
