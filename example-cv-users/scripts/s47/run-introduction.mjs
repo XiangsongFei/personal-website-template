@@ -598,9 +598,9 @@ function validateBoundary() {
   assert.equal(sha(textSql),textDigest);
   for(const [name,source] of Object.entries(migrations)) assert.equal(sha(source),beforeMigrations[name]);
   assert.equal(sha(bound(migrations[m7.file],m7.before,m7.after)),m7.newSha256);
-  assert.equal(execute('/usr/bin/git',['rev-parse','origin/main']),baseline);
+  if(!publication)assert.equal(execute('/usr/bin/git',['rev-parse','origin/main']),baseline);
   if(publication){
-    publicationInventory=verifyPublicationInputs();
+    publicationInventory=verifyPublicationInputs(project);
     const reauthorization=verifyReauthorizedPublication(project,runtimeDir);
     if(reauthorization)publicationInventory.reauthorization=reauthorization;
     assert.ok(publicationInventory.worktreeClean);

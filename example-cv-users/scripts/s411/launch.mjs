@@ -7,7 +7,7 @@ import {publicationTargets,verifyPublicationInputs,verifyReauthorizedPublication
 
 const [project,rehearsalPath]=process.argv.slice(2);
 assert.ok(publicationTargets.runs.includes(project)&&rehearsalPath);
-const inventory=verifyPublicationInputs();
+const inventory=verifyPublicationInputs(project);
 assert.ok(inventory.worktreeClean);
 const rehearsal=JSON.parse(readFileSync(realpathSync(rehearsalPath),'utf8'));
 assert.equal(rehearsal.kind,'S411_FULL_DRIVER_OFFLINE');
