@@ -1,0 +1,205 @@
+import {strict as assert} from 'node:assert';
+import {createHash,randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {aiModes,aiSections,maxInputBytes,maxOutputTokens,parseAiCommand,parseSuggestion,reservationTokens,selectedAiInput} from '../lib/ai/contract.ts';
+import {adoptAiDraft,aiDraftTarget} from '../lib/ai/draft.ts';
+import {aiFingerprint} from '../lib/ai/fingerprint.ts';
+import {emptyFacts,exampleInput} from '../lib/ai/mock.ts';
+import {historicPromptText,promptFor} from '../lib/ai/prompts.ts';
+import {mockProvider,responsesProvider} from '../lib/ai/provider.ts';
+import {suggest} from '../lib/ai/service.ts';
+
+const suite=JSON.parse(readFileSync(new URL('./fixtures/s412-eval-v1.json',import.meta.url)));
+const command=(input=exampleInput('translate','projects','zh'),binding=null,requestId=randomUUID())=>({...input,binding,requestId});
+const payload=suggestion=>({suggestion,change_notes:[],facts_to_confirm:[]});
+const sha=value=>createHash('sha256').update(value).digest('hex');
+const generate=(section,source,facts)=>({mode:'generate',section,source,target:source,facts:{...emptyFacts(),...facts}});
+
+test('AI Lab prompts retain their exact bytes and each task has a versioned independent contract',()=>{
+  assert.equal(sha(historicPromptText.ai1),'28d3345916bb7ccf95b8304caccd61fabf3757b0bba5ee264bd09a938cec0aeb');
+  assert.equal(sha(historicPromptText.ai2),'611bb2bfa5fee5c28827ac538644b15d624981d87745b2542407749cc3e472c5');
+  assert.deepEqual(aiModes.map(mode=>promptFor(mode).version),['ai1-v2.s412-1','ai2-v3.s412-1','translate-v1']);
+  assert.equal(new Set(aiModes.map(mode=>sha(promptFor(mode).instructions))).size,3);
+});
+
+test('all 18 mode, locale and section combinations have stable validated samples',async()=>{
+  for(const mode of aiModes)for(const section of aiSections)for(const source of ['zh','en']){
+    const input=exampleInput(mode,section,source);
+    const parsed=parseAiCommand(command(input));
+    assert.deepEqual(selectedAiInput(parsed),input);
+    const reply=await mockProvider(input);
+    assert.equal(reply.state,'ready');
+    assert.equal(reply.synthetic,true);
+    assert.ok(reply.data.suggestion);
+    assert.deepEqual(reply,await mockProvider(input));
+  }
+  const unknown=await mockProvider(generate('introduction','en',{role:'Student'}));
+  assert.equal(unknown.data.suggestion,'');
+  assert.ok(unknown.data.facts_to_confirm.length);
+});
+
+for(const row of suite.cases)test('semantic evaluation fixture accepts the intended selected input: '+row.id,()=>{
+  const target=row.mode==='translate'?(row.source==='zh'?'en':'zh'):row.source;
+  const input=row.mode==='generate'?generate(row.section,row.source,row.facts):{mode:row.mode,section:row.section,source:row.source,target,text:row.text};
+  assert.deepEqual(selectedAiInput(parseAiCommand(command(input))),input);
+  assert.ok(row.rubric.length>=2);
+});
+
+test('strict input rejects unapproved fields, credentials, mismatched language and target identity',()=>{
+  const base=command();
+  const valid={siteId:randomUUID(),section:base.section,recordId:randomUUID(),revision:1,field:'description'};
+  assert.ok(parseAiCommand({...base,binding:valid}));
+  for(const bad of [
+    {...base,model:'another-model'},{...base,history:[]},{...base,section:'contact'},{...base,target:base.source},
+    {...base,binding:{...valid,recordId:null}},{...base,binding:{...valid,field:'title'}},
+    {...base,binding:{...valid,revision:-1}},{...base,binding:{...valid,section:'introduction'}},
+    {...base,text:' '.repeat(5)},{...base,text:'中'.repeat(maxInputBytes/3+1)},
+    {...base,text:'Authorization: Bearer synthetic-credential-test'},{...base,text:'https://x.example.invalid/share/resume#synthetic-secret'},
+    {...base,text:'https://x.example.invalid/storage/v1/object/private/cv.pdf'},{...base,text:'fake \u202e control'},
+    command(generate('projects','zh',{})),
+  ])assert.equal(parseAiCommand(bad),undefined);
+  assert.ok(parseAiCommand({...base,text:'中'.repeat(maxInputBytes/3)}));
+});
+
+test('result validation rejects malformed text, unapproved numerics and incomplete translation',()=>{
+  const input=exampleInput('translate','projects','zh');
+  assert.ok(parseSuggestion(payload('I checked 12 routes using QGIS.'),input));
+  for(const output of [payload('<script>example</script>'),payload('I checked 13 routes.'),payload('I checked the routes.'),payload(''),
+    {...payload('12 routes'),html:'<p>12</p>'},{...payload('12 routes'),change_notes:Array(9).fill('text')},
+    {...payload('12 routes'),facts_to_confirm:['Cookie: synthetic-token-value']}])assert.equal(parseSuggestion(output,input),undefined);
+  assert.ok(parseSuggestion({...payload(''),facts_to_confirm:['Please provide confirmed work.']},exampleInput('generate','introduction','en')));
+  assert.equal(parseSuggestion({...payload('  '),facts_to_confirm:['Confirm the scope.']},input),undefined);
+});
+
+function wire(text,overrides={}){
+  return {status:'completed',model:'gpt-6-luna',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(text)}]}],
+    usage:{input_tokens:100,output_tokens:20},...overrides};
+}
+test('candidate Responses API sends only selected fields and makes one call with a closed capability surface',async()=>{
+  let sent=0;
+  const provider=responsesProvider({model:'gpt-6-luna',apiKey:'synthetic-wire-only',transport:async(url,init)=>{
+    sent++;
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    assert.equal(init.method,'POST');
+    assert.equal(init.redirect,'error');
+    const body=JSON.parse(init.body);
+    assert.equal(body.store,false);
+    assert.equal(body.service_tier,'default');
+    assert.deepEqual(body.reasoning,{effort:'low'});
+    assert.equal(body.max_output_tokens,maxOutputTokens);
+    assert.equal(body.text.format.strict,true);
+    assert.equal(body.text.format.schema.additionalProperties,false);
+    assert.deepEqual(JSON.parse(body.input),exampleInput('translate','projects','zh'));
+    assert.equal(body.tools,undefined);
+    assert.equal(body.previous_response_id,undefined);
+    assert.ok(!init.body.includes('synthetic-wire-only'));
+    return Response.json(wire(payload('I checked 12 routes using QGIS.')));
+  }});
+  const result=await provider(exampleInput('translate','projects','zh'));
+  assert.equal(result.state,'ready');
+  assert.equal(result.synthetic,false);
+  assert.deepEqual(result.usage,{input:100,output:20});
+  assert.equal(sent,1);
+  assert.throws(()=>responsesProvider({model:'some-other-model',apiKey:'synthetic',transport:()=>assert.fail()}));
+});
+
+test('candidate separates provider failures, timeout and uncertain submissions without fallback or retry',async()=>{
+  const input=exampleInput('translate','projects','zh');
+  const cases=[
+    ['provider-rate',()=>new Response('',{status:429})],
+    ['provider-error',()=>new Response('',{status:403})],
+    ['unknown',()=>new Response('',{status:500})],
+    ['unknown',()=>{throw new TypeError('synthetic network error');}],
+    ['timeout',()=>{throw new DOMException('synthetic timeout','TimeoutError');}],
+    ['incomplete',()=>Response.json({status:'incomplete'})],
+    ['provider-error',()=>Response.json(wire({}, {output:[{type:'message',content:[{type:'refusal'}]}]}))],
+    ['output-invalid',()=>new Response('{')],
+    ['output-invalid',()=>Response.json(wire(payload('I checked 99 routes.')))],
+    ['output-invalid',()=>Response.json(wire(payload('I checked 12 routes.'),{usage:{input_tokens:1,output_tokens:maxOutputTokens+1}}))],
+  ];
+  for(const [state,outcome] of cases){
+    let calls=0;
+    const provider=responsesProvider({model:'gpt-6-luna',apiKey:'synthetic',transport:async()=>{calls++;return outcome();}});
+    assert.deepEqual(await provider(input),{state});
+    assert.equal(calls,1);
+  }
+});
+
+test('original request fingerprint binds site, data, revision and language but excludes request ID',async()=>{
+  const input=command(),digest=await aiFingerprint(input);
+  assert.match(digest,/^[a-f0-9]{64}$/);
+  assert.equal(await aiFingerprint({...input,requestId:randomUUID()}),digest);
+  assert.notEqual(await aiFingerprint({...input,text:input.text+'？'}),digest);
+  assert.notEqual(await aiFingerprint({...input,binding:{siteId:randomUUID(),recordId:randomUUID(),section:'projects',field:'description',revision:1}}),digest);
+});
+
+function ledger(){
+  const rows=new Map();
+  return {rows,async reserve({requestId,fingerprint}){
+    const existing=rows.get(requestId);
+    if(existing)return {state:existing.fingerprint===fingerprint?existing.state:'conflict'};
+    const permit=randomUUID();rows.set(requestId,{fingerprint,permit,state:'pending'});
+    return {state:'reserved',permit};
+  },async finish({requestId,fingerprint,permit,state,units}){
+    const row=rows.get(requestId);
+    assert.deepEqual(row,{fingerprint,permit,state:'pending'});
+    rows.set(requestId,{fingerprint,permit,state,units});
+    return true;
+  }};
+}
+test('same original key dispatches once during concurrent calls and never replays a completed payload',async()=>{
+  const admission=ledger(),input=command();
+  const gate=Promise.withResolvers(),started=Promise.withResolvers();
+  let calls=0;
+  const provider=async selected=>{calls++;started.resolve();await gate.promise;return mockProvider(selected);};
+  const first=suggest(admission,provider,input);
+  await started.promise;
+  assert.deepEqual(await suggest(admission,provider,input),{state:'pending'});
+  assert.deepEqual(await suggest(admission,provider,{...input,text:input.text+' Extra'}),{state:'conflict'});
+  gate.resolve();
+  assert.equal((await first).state,'ready');
+  assert.deepEqual(await suggest(admission,provider,input),{state:'result-unavailable'});
+  assert.equal(calls,1);
+  assert.deepEqual(Object.keys(admission.rows.get(input.requestId)).sort(),['fingerprint','permit','state','units']);
+});
+
+test('denied, revoked, closed and capped reservations cause zero provider calls',async()=>{
+  for(const state of ['denied','stale','closed','rate-limited','quota','concurrent','unavailable','unknown']){
+    assert.deepEqual(await suggest({reserve:async()=>({state})},()=>assert.fail('unexpected dispatch'),command()),{state});
+  }
+  await assert.rejects(suggest({reserve:async()=>{throw Error('unavailable');}},()=>assert.fail('unexpected dispatch'),command()),/unavailable/);
+});
+
+test('timeout settles as UNKNOWN for the full reserve and does not dispatch again',async()=>{
+  const admission=ledger(),input=command();
+  assert.deepEqual(await suggest(admission,async()=>({state:'timeout'}),input),{state:'timeout'});
+  assert.equal(admission.rows.get(input.requestId).units,reservationTokens);
+  assert.equal(admission.rows.get(input.requestId).state,'unknown');
+  assert.deepEqual(await suggest(admission,()=>assert.fail('unexpected new dispatch'),input),{state:'unknown'});
+});
+
+test('adoption changes only an unsaved selected language and refuses a stale or deleted record',()=>{
+  const intro={zh:'原文',en:'Old English'};
+  const project={clientId:randomUUID(),translations:{zh:{description:'原项目'},en:{description:'Old project',name:'Stable name'}}};
+  const draft={introduction:intro,experience:[],projects:[project]};
+  const output=adoptAiDraft(draft,{section:'introduction'},intro,'en','New English');
+  assert.deepEqual(output.introduction,{zh:'原文',en:'New English'});
+  assert.equal(output.projects,draft.projects);
+  assert.equal(draft.introduction.en,'Old English');
+  assert.equal(adoptAiDraft(output,{section:'introduction'},intro,'en','Late result'),undefined);
+  const location={section:'projects',item:project.clientId};
+  const before={zh:'原项目',en:'Old project'};
+  assert.equal(adoptAiDraft(draft,location,before,'en','New project').projects[0].translations.en.name,'Stable name');
+  assert.equal(adoptAiDraft({...draft,projects:[]},location,before,'en','New project'),undefined);
+});
+
+test('editor binds only a persisted work experience or project ID from the current saved revision',()=>{
+  const siteId=randomUUID(),savedId=randomUUID();
+  const baseline={siteId,revision:3,content:{entries:[{id:savedId}]}};
+  assert.deepEqual(aiDraftTarget({section:'projects',item:'local-'+savedId},baseline),{
+    section:'projects',field:'description',siteId,revision:3,recordId:savedId,
+  });
+  assert.equal(aiDraftTarget({section:'projects',item:'local-'+randomUUID()},baseline),null);
+  assert.equal(aiDraftTarget({section:'projects',item:'local-'+savedId},undefined),null);
+});

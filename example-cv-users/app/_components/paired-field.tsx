@@ -3,7 +3,9 @@
 import {createContext, useContext, type ReactNode} from 'react';
 import {editorLocales, type FieldKey} from '../../lib/editor/bilingual-review';
 import type {ContentLocale} from '../../lib/editor/draft';
-import {EditorAiActions, RecordField} from './repeatable-editor';
+import {EditorAiActions as DisabledAiActions, RecordField} from './repeatable-editor';
+import {EditorAiActions} from './ai-editor';
+import type {AiSection} from '../../lib/ai/contract';
 
 const localeNames = {zh: '中文', en: 'English'} as const;
 const controlLanguage = {zh: 'zh-CN', en: 'en'} as const;
@@ -20,9 +22,9 @@ export function FieldMatrix({children}: {children: ReactNode}) {
   </MatrixContext.Provider>;
 }
 
-export function PairedField({label, identity, value, onChange, multiline = false, long = false, hideLegend = false, compact = false, ai = false, type, maxLength, error, count, disabled}: {
+export function PairedField({label, identity, value, onChange, multiline = false, long = false, hideLegend = false, compact = false, ai, type, maxLength, error, count, disabled}: {
   label: string; identity: FieldKey; value: (locale: ContentLocale) => string; onChange: (locale: ContentLocale, value: string) => void;
-  multiline?: boolean; disabled?: boolean; long?: boolean; hideLegend?: boolean; compact?: boolean; ai?: boolean; type?: 'text' | 'url'; maxLength?: number;
+  multiline?: boolean; disabled?: boolean; long?: boolean; hideLegend?: boolean; compact?: boolean; ai?: AiSection|boolean; type?: 'text' | 'url'; maxLength?: number;
   error?: (value: string) => string | undefined; count?: (value: string) => string;
 }) {
   const matrix = useContext(MatrixContext) && !multiline && type !== 'url';
@@ -46,6 +48,6 @@ export function PairedField({label, identity, value, onChange, multiline = false
   return <fieldset className="editor-pair" data-field={identity.field} disabled={disabled}>
     <legend className={hideLegend ? 'dashboard-visually-hidden' : undefined}>{label}</legend>
     {controls}
-    {ai && <EditorAiActions/>}
+    {ai===true?<DisabledAiActions/>:ai&&<EditorAiActions location={{section:ai,item:identity.item}} label={label}/>}
   </fieldset>;
 }

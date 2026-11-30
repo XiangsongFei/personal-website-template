@@ -70,7 +70,7 @@ export function ProjectsEditor({rows, contentLocale, onChange,assets}: {
         update({...row, translations: editTranslation(row.translations, language, {[key]: value})});
       }
       const field = (key: keyof ProjectText, label: string, multiline = false) => <PairedField
-        identity={{item: row.clientId, field: key}} label={label} value={language => row.translations[language]?.[key] ?? ''} multiline={multiline} long={multiline} ai={multiline}
+        identity={{item: row.clientId, field: key}} label={label} value={language => row.translations[language]?.[key] ?? ''} multiline={multiline} long={multiline} ai={multiline?'projects':undefined}
         onChange={(language, value) => change(language, key, value)}/>;
       return <>
         <div className="editor-fields record-field-grid">

@@ -14,6 +14,7 @@ import {isolatedPublicPublication} from '../lib/publication/public-server';
 import { requestContext } from '../lib/context';
 import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../lib/pdf-share/contract';
 import {ownerShareAPI,recipientPageHeaders,recipientPdfAPI,shareOwnerEnabled,shareRecipientOrigin,shareUnavailable} from '../lib/pdf-share/server';
+import {aiAPI,aiMode} from '../lib/ai/server';
 export { RecoveryState } from './recovery-state';
 
 const reservedFilePaths = ['/api/assets', '/api/files', '/public/assets', '/private/s35', '/storage/v1'];
@@ -113,6 +114,7 @@ export default {
         const resumeText = resumeTextEnabled(env);
         if (resumeText && url.pathname.startsWith(resumeTextPath+'/'))
             return resumeTextAPI(request, env);
+        if(namespace==='/api/ai'||namespace.startsWith('/api/ai/')) return aiAPI(request,env);
         if (url.pathname.startsWith('/api/'))
             return Response.json({ ok: false, message: '接口不可用。' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
         if (['/reset-password', '/auth/callback'].includes(url.pathname) && url.search)
@@ -144,7 +146,7 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, pdfShareOwner, historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, pdfShareOwner, ai:aiMode(env), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

@@ -18,6 +18,7 @@ import {SiteLinksEditor} from './site-links-editor';
 import {SiteTextEditor, SiteTextField} from './site-text-editor';
 import {RecordField} from './repeatable-editor';
 import {FieldMatrix, PairedField} from './paired-field';
+import {AiEditorContext} from './ai-editor';
 import type {EditFeedback} from '../../lib/editor/bilingual-review';
 import {DashboardShell, UnsavedDot} from './dashboard';
 import {FullSitePreview} from './full-site-preview';
@@ -118,7 +119,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const workspace = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<EditFeedback>();
   const mode = wide ? 'split' : choice;
-  const {scope, draft, update: setDraft, undo, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady, persistence, textPersistence} = useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
+  const {scope, draft, update: setDraft, undo, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady, persistence, textPersistence, aiSnapshot, aiBaseline, applyAi} = useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
   const publicationOpen=previewPanel==='publication';
   const allowExample=publicationExample&&!publicationCandidate;
   const publication=usePublicationCandidate(scope??'',publicationOpen,!!scope&&publicationCandidate);
@@ -252,6 +253,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             label={text('工作区视图', 'Workspace view')}/></div>
       </header>
       <div className="editor-columns" data-mode={mode}>
+        <AiEditorContext.Provider value={{draft,baseline:aiBaseline,editSequence:aiSnapshot,adopt:applyAi}}>
         <FieldFeedbackContext.Provider value={fields}>
           <EditorPanel mode={mode} module={module} dirtyModules={dirtyModules} titles={titles} setFocused={setFocused}
             saveAction={textAction??saveAction} saveMessage={textMessage??saveMessage}
@@ -305,7 +307,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             module === 'site-text' ?
               <SiteTextEditor draft={draft['site-text']} onChange={updateSiteText} fileControlsAvailable={!!assets}/> :
               <div className="editor-introduction">
-                <PairedField identity={{field: 'introduction'}} label={text('个人介绍', 'Introduction')} value={language => draft.introduction[language]} multiline long hideLegend ai
+                <PairedField identity={{field: 'introduction'}} label={text('个人介绍', 'Introduction')} value={language => draft.introduction[language]} multiline long hideLegend ai="introduction"
                   maxLength={INTRODUCTION_LIMIT} disabled={introductionEnabled && readiness !== 'ready'}
                   onChange={(language, value) => setDraft(current => ({...current, introduction: {...current.introduction, [language]: value}}))}
                   count={value => value.length + ' / 20,000'}
@@ -315,6 +317,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             </TextEditGate>
           </EditorPanel>
         </FieldFeedbackContext.Provider>
+        </AiEditorContext.Provider>
         <section className="editor-preview" data-mode={mode} data-preview-source={showExamples ? 'mixed' : 'draft'} aria-label={text('网站预览', 'Website preview')}>
           <div className="editor-preview-guide">
             {showExamples && <span>{text('灰色为填写示例，不会保存', 'Gray text is an example and won’t be saved')}</span>}

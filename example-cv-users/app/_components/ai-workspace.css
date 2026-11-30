@@ -1,0 +1,30 @@
+.s412-ai,.s412-ai-dialog{color:#26352e;background:#fff}
+.s412-ai h1{margin:0 0 14px}
+.s412-ai-task{display:grid;gap:14px;font-size:.9rem}
+.s412-ai-source{background:#f5f8f5;border-inline-start:2px solid #afd0bb;padding:10px 13px}
+.s412-ai-source p,.s412-ai-note,.s412-ai-original p{margin:4px 0 0;color:#4b5e53;line-height:1.45}
+.s412-ai-choices,.s412-ai-controls,.s412-ai-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.s412-ai-controls{align-items:end}
+.s412-ai-controls p{margin:0;padding:8px 0}
+.s412-ai-task label{display:grid;gap:4px;font-weight:600;min-width:0}
+.s412-ai-task :is(textarea,select){background:#fff;color:#26352e;border:1px solid #cbd8cd;border-radius:5px;padding:7px 9px;font:inherit;font-weight:400;min-height:36px;width:100%;box-sizing:border-box}
+.s412-ai-task textarea{resize:vertical;line-height:1.45}
+.s412-ai-task :is(button,textarea,select,input):focus-visible{outline:2px solid #548568;outline-offset:2px}
+.s412-ai-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.s412-ai-choices [aria-pressed=true]{background:#eaf4eb;color:#214d35;border-color:#a5c5b2}
+.s412-ai-task .s412-ai-check{display:flex;align-items:center;gap:7px;font-weight:400}
+.s412-ai-original{border-inline-start:2px solid #dbe7de;padding-inline-start:10px;min-width:0}
+.s412-ai-original p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:10rem;overflow:auto}
+.s412-ai-result{border-top:1px solid #dce6de;padding-top:11px;display:grid;gap:8px}
+.s412-ai-result :is(h2,h3,p,ul){margin:0}
+.s412-ai-result h2{font-size:1.08rem}
+.s412-ai-result h3{font-size:.88rem}
+.s412-ai-result ul{padding-inline-start:18px}
+.s412-ai-error,.s412-ai-result [role=alert]{color:#88392e}
+.s412-ai-dialog{width:min(690px,calc(100% - 20px));max-height:calc(100dvh - 22px);overflow:auto;box-shadow:none}
+.s412-ai-dialog>.s412-ai-actions{justify-content:flex-end;margin-top:10px}
+@media(max-width:510px){.s412-ai-facts{grid-template-columns:minmax(0,1fr)}}
+
+.s412-ai-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start}
+.s412-ai-comparison p{overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:650px){.s412-ai-comparison{grid-template-columns:minmax(0,1fr)}}
