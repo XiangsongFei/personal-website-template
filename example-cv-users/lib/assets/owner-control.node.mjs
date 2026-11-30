@@ -27,6 +27,7 @@ function decode(reply,body,name,observeResponse){
   if(reply.statusCode===404&&value?.code==='PT404')deny('ASSET_NOT_AVAILABLE',404);
   if(reply.statusCode===409&&value?.code==='PT409')deny('ASSET_CONFLICT',409);
   if(reply.statusCode===400&&value?.code==='22023')deny('INVALID_INPUT',400);
+  if(name==='s411_share_owner'&&reply.statusCode===429&&value?.code==='PT429')deny('SHARE_LIMIT',429);
   fail();
 }
 
@@ -42,7 +43,7 @@ export function createPostgrestOwnerControl({socketPath,admitRequest,observeResp
   const credentials=new WeakMap();
   const reads=new WeakMap();
 
-  async function rpc(name,token,input,signal){
+  async function rpc(name,token,input,signal,limit=maxJson){
     await admitRequest(name);
     const body=JSON.stringify(input);
     const deadline=AbortSignal.timeout(5000);
@@ -58,7 +59,7 @@ export function createPostgrestOwnerControl({socketPath,admitRequest,observeResp
           let size=0;
           for await(const chunk of response){
             size+=chunk.length;
-            if(size>maxJson){response.destroy();fail();}
+            if(size>limit){response.destroy();fail();}
             parts.push(chunk);
           }
           resolve({reply:response,bytes:Buffer.concat(parts,size)});
@@ -76,6 +77,11 @@ export function createPostgrestOwnerControl({socketPath,admitRequest,observeResp
     return rpc(name,token,input,signal);
   };
   return {
+    async pdfShare(args, token, signal){
+      if(typeof token!=='string'||!/^[-_a-zA-Z0-9]+\.[-_a-zA-Z0-9]+\.[-_a-zA-Z0-9]+$/.test(token)||token.length>8192)
+        deny();
+      return rpc('s411_share_owner',token,args,signal,256*1024);
+    },
     async authority(input){
       const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(input.headers.get('authorization')??'');
       if(!match||match[0].length>8192)deny();

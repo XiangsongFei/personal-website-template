@@ -33,6 +33,7 @@ const actionLabels:Record<string,[string,string]>={
   remove:['移除文件引用','Removed file reference'],'create-version':['创建版本','Created version'],
   restore:['恢复为草稿','Restored to draft'],publish:['发布网站','Published'],unpublish:['撤回发布','Unpublished'],
   'update-publication':['更新发布','Updated publication'],republish:['重新发布','Republished'],
+  'create-share':['创建简历分享','Created résumé share'],'revoke-share':['撤销简历分享','Revoked résumé share'],
 };
 const labels:Record<string,[string,string]>={
   ...sectionLabels,...actionLabels,title:['标题','Title'],description:['说明','Description'],name:['名称','Name'],
@@ -198,6 +199,7 @@ function activityTitle(item:Activity,locale:Locale){
     'create-version':['创建了版本','Created a version'],restore:['恢复了草稿','Restored the draft'],
     publish:['发布了网站','Published the site'],unpublish:['撤回了网站发布','Unpublished the site'],
     'update-publication':['更新了网站发布','Updated the publication'],republish:['重新发布了网站','Republished the site'],
+    'create-share':['创建了简历分享','Created a résumé share'],'revoke-share':['撤销了简历分享','Revoked a résumé share'],
   };
   return text[item.action][locale==='zh'?0:1];
 }

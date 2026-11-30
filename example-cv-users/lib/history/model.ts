@@ -1,7 +1,7 @@
 export const historyPath = '/api/sites/history';
 export const sections = ['profile','introduction','education','experience','projects','skills','awards','contact','links','site-text','files','publication'] as const;
 export type Section = typeof sections[number];
-export const actions = ['save','upload','assign','remove','create-version','restore','publish','unpublish','update-publication','republish'] as const;
+export const actions = ['save','upload','assign','remove','create-version','restore','publish','unpublish','update-publication','republish','create-share','revoke-share'] as const;
 export type Action = typeof actions[number];
 
 export type Activity = {id:string;at:string;action:Action;section:Section;versionId?:string;revision?:number;slot?:string};

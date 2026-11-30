@@ -29,6 +29,10 @@ export interface UsersEnv {
     USERS_PUBLICATION_RPC?: Fetcher;
     USERS_PRIVATE_ASSETS_MODE?: string;
     USERS_PRIVATE_ASSETS?: Fetcher;
+    USERS_PDF_SHARE_MODE?: string;
+    USERS_PDF_SHARE_ORIGIN?: string;
+    USERS_PDF_SHARE_OWNER?: Fetcher;
+    USERS_PDF_SHARE_READER?: Fetcher;
     USERS_RECOVERY_STATE: DurableObjectNamespace<RecoveryState>;
     ASSETS: Fetcher;
 }
