@@ -37,6 +37,8 @@ r02 数据库日志使用本机 `CST`。原驱动直接以 `to_char(clock_timest
 
 Users 全量 306 项通过。S3 离线 988 项通过，4 项沿用跳过。TypeScript、改动范围 ESLint、Build 和嵌入式 PostgreSQL 守卫及 UTC 回归通过。
 
+后续离线补强在嵌入式 PostgreSQL 的 Asia/Shanghai 会话中通过 Owner RPC 创建一分钟分享。读角色在到期前读取到 `ready`，等到服务器墙钟越过实际失效时刻后读取到 `ended`，期间未改系统时间或链接有效期。合成 HTTPS 与 Chrome 回放也验证了跨标签退出、旧界面及待核对元数据清理、Bob 新会话隔离。旧 Owner 会话返回 401，现有接收链接仍返回 200，直至关闸。换号探针使用一次额外登录，不消耗分享写入次数。上述两组结果均为离线证据。
+
 ## 预算与退场
 
 | 项目 | r01 | r02 | 单次上限 |

@@ -4,6 +4,7 @@ import {openS49Browser} from '../s49/browser.mjs';
 import {freeLocalPort,startS49Child,stopS49Child,localSocketClosed} from '../s49/native-services.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {recipientSharePath,shareTokenPattern,tokenDigest} from '../../lib/pdf-share/contract.ts';
+import {assetId} from '../../lib/assets/contract.ts';
 import {hash} from './scenarios.mjs';
 
 const panel='.pdf-share-owner';
@@ -75,7 +76,7 @@ async function safariDownloadedBlob(browser,name){
   return browser.exec(`const result=window.downloadedShare;delete window.acceptedBlob;delete window.downloadedShare;return result;`);
 }
 
-export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands}){
+export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch}){
   const port=await freeLocalPort();
   const safariDriver='http://127.0.0.1:'+port;
   const driver=startS49Child('/usr/bin/safaridriver',['--port',String(port)],
@@ -224,6 +225,48 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
       await chromeOwner.native.navigate('/dashboard/history');
       await chromeOwner.ready('return document.body.textContent.includes("创建简历分享")&&document.body.textContent.includes("撤销简历分享");');
       await chromeOwner.screenshot('share-history');
+    },
+    async prepareAccountSwitch(fileName,{key,fingerprint}){
+      assert.ok(assetId(key)&&/^[0-9a-f]{64}$/.test(fingerprint));
+      assert.match(accountSwitch.scope,/^[0-9a-f]{64}$/);
+      const filesNav='.dashboard-sidebar a[href="/dashboard/files"]';
+      await chromeOwner.native.pointerClick(filesNav);
+      await chromeOwner.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes(arguments[0]);',fileName);
+      const pending='ecv:pdf-share-pending:'+accountSwitch.scope;
+      // Seed the same non-secret reconciliation metadata shape the live
+      // component stores. This checks cleanup, independently of unknown writes.
+      await chromeOwner.exec('sessionStorage.setItem(arguments[0],arguments[1]);',pending,JSON.stringify({key,fingerprint}));
+      assert.ok(await chromeOwner.exec('return sessionStorage.getItem(arguments[0])!==null;',pending));
+      return async ()=>{
+        const settings=await chromeOwner.native.openTab('/account');
+        try{
+          await settings.waitFor('.account-email');
+          await settings.click('.account-security button:has-text("退出登录")');
+          await settings.waitFor('.account-form');
+          await chromeOwner.ready(`
+            const [name,pending]=arguments;
+            return !document.body.textContent.includes(name)&&!document.querySelector(".pdf-share-copy")&&
+              sessionStorage.getItem(pending)===null;`,fileName,pending);
+          const cookies=await chromeOwner.native.cookies();
+          assert.ok(!cookies.some(({name})=>name.startsWith('__Host-ecv-users-session')),'old account cookies cleared');
+          await accountSwitch.permit();
+          await chromeOwner.login(accountSwitch.bob);
+          assert.ok(await chromeOwner.exec(`
+            const email=arguments[0];
+            return fetch('/api/account/session',{cache:'no-store'}).then(async response=>{
+              return response.ok && (await response.json()).user?.email===email;
+            });`,accountSwitch.bob.email),'fresh account identity');
+          await chromeOwner.native.pointerClick(filesNav);
+          await chromeOwner.ready('return document.querySelector(".pdf-share-owner")?.textContent.includes("未能完成分享操作");');
+          assert.ok(await chromeOwner.exec(`
+            const [name,pending]=arguments;
+            return !document.body.textContent.includes(name)&&!document.querySelector(".pdf-share-copy")&&
+              !document.querySelector("dialog[open]")&&sessionStorage.getItem(pending)===null;`,fileName,pending));
+          await chromeOwner.screenshot('account-switch-cleared');
+          return {crossTabLogout:true,oldPrivateViewCleared:true,oldPendingMetadataCleared:true,
+            bobSignedIn:true,newSessionDidNotInheritShareGrant:true};
+        }finally{await settings.close();}
+      };
     },
   };
 }

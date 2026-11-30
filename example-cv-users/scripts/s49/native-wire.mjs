@@ -23,6 +23,7 @@ export function createS49AuthWire({origin,adminToken,budget}){
   const accounts=new Map();
   const captures=new Map();
   const reservedPasswords=new Set();
+  let shareAccountSwitchUsed=false;
   async function createAccount(slot){
     const email=s49Project+'-'+slot+'@example.invalid';
     assert.ok(!accounts.has(email));
@@ -72,6 +73,14 @@ export function createS49AuthWire({origin,adminToken,budget}){
       assert.equal(response.status,200);
       await response.body?.cancel();
       return {uid,token:captures.get(email)};
+    },
+    permitShareAccountSwitch(){
+      assert.match(s49Project,/^s411-share-acceptance-r0[12]$/);
+      assert.equal(shareAccountSwitchUsed,false);
+      assert.equal(accounts.size,4);
+      const bob=[...accounts.values()].find(account=>account.slot==='bob');
+      assert.ok(bob&&captures.has(bob.email)&&reservedPasswords.delete(bob.email));
+      shareAccountSwitchUsed=true;
     },
     async workerLogin(record){
       assert.equal(record.slot,'worker');

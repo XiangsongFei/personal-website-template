@@ -150,12 +150,13 @@ export async function rehearseShare({output,save}){
       for(const token of secrets)assert.ok(!saved.includes(token),'rehearsal token persistence');
       return {tokensChecked:secrets.size,synthetic:true};
     },
-    async security({http,unaffected,expect}){
+    async security({http,unaffected,expect,verifyAccountSwitch}){
       denied.add(identity('bob'));
       expect(await http.list('bob'),403,'independently blocked qualification');
       denied.add(identity('alice'));
       expect(await http.list('alice'),403,'parent failed');
       expect(await http.recipient(unaffected.token,{method:'HEAD',warm:true}),200,'recipient unaffected');
+      await verifyAccountSwitch();
       fixture.controls.readerEnabled=false;
       const reply=expect(await http.recipient(unaffected.token,{method:'HEAD',warm:true}),404,'gate closed');
       return {recipient:reply.status,bob:403,alice:403};
@@ -189,7 +190,9 @@ export async function rehearseShare({output,save}){
     cleanup.push(()=>agent.destroy());
     const http=shareClients({origin:local.origin,recipientOrigin:local.shareOrigin,headersFor:actor=>headers[actor],agent});
     const browser=await openShareBrowserSuite({origin:local.origin,recipientOrigin:local.shareOrigin,chromeOwner:chrome,
-      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands});
+      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands,accountSwitch:{
+        scope:headers.alice['x-workspace-draft-scope'],bob:{email:'user-b@example.invalid',password:TEST_PASSWORD},permit(){},
+      }});
     budget.open(Date.now()+20*60_000);
     await runShareScenarios({http,probe,browser,save,guard(){}});
     assert.ok(observations.filter(event=>event.recipient).every(event=>!event.accountCookie));

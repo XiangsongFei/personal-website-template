@@ -134,7 +134,9 @@ if(mode==='--rehearse'){
           headersFor:actor=>headers[actor],agent});
         const browser=await openShareBrowserSuite({origin:stage.usersWorker.origin,recipientOrigin:stage.usersWorker.shareOrigin,
           chromeOwner:stage.aliceBrowser,root:stack.root,output:stack.output,screenshots:join(stack.output,'screenshots'),
-          cleanupTasks,signal,save,commands:transport.commands});
+          cleanupTasks,signal,save,commands:transport.commands,accountSwitch:{
+            scope:headers.alice['x-workspace-draft-scope'],bob:stage.accounts.bob,permit:()=>stage.auth.permitShareAccountSwitch(),
+          }});
         let scenarios;
         try{
           await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;}});

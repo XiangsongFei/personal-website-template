@@ -20,6 +20,7 @@ const admin=()=>exec('RESET ROLE; RESET SESSION AUTHORIZATION; SET SESSION AUTHO
 const ownerCall=async(view,input,proof)=> (await query('SELECT site_api.s411_share_owner($1,$2,$3) value',
   [view,input?JSON.stringify(input):null,proof??null]))[0].value;
 const readShare=async(digest,trace=null)=>(await query('SELECT site_private.pdf_share_resolve($1,$2) value',[digest,trace]))[0].value;
+const observer=async statement=>Object.values((await query(statement))[0])[0];
 
 try{
   await exec("SET TIME ZONE 'Asia/Shanghai'");
@@ -27,12 +28,11 @@ try{
     extract(epoch FROM clock_timestamp())*1000 AS wall;`;
   const [{mislabeled,wall}]=await query(statement);
   assert.ok(Math.abs(Date.parse(mislabeled)-Number(wall)-8*3600_000)<100);
-  const observe=async statement=>Object.values((await query(statement))[0])[0];
-  const correct=await observe(serverUtcSql);
+  const correct=await observer(serverUtcSql);
   assert.ok(Math.abs(Date.parse(correct)-Number(wall))<1000);
   const expiry=(await query("SELECT clock_timestamp()+interval '350 milliseconds' AS ends"))[0].ends;
   const end=expiry instanceof Date?expiry.toISOString():expiry;
-  const boundary=await waitForServerExpiry(end,{observe});
+  const boundary=await waitForServerExpiry(end,{observe:observer});
   assert.ok(Date.parse(boundary.before)<Date.parse(end)&&Date.parse(boundary.after)>=Date.parse(end));
   await exec('RESET TIME ZONE');
   await exec(`
@@ -218,8 +218,21 @@ try{
   await exec('SET SESSION AUTHORIZATION ecv_pdf_share_reader_login');
   assert.deepEqual(await readShare(digest),{state:'ended'});
   await admin();
+  await exec(`UPDATE site_private.pdf_share_runtime SET total_limit=2;
+    SET TIME ZONE 'Asia/Shanghai';`);
+  await ownerBinding();
+  const short={...command,key:randomUUID(),digest:await tokenDigest(createShareToken()),expiry:{minutes:1}};
+  const shortResult=await ownerCall('submit',short,await shareFingerprint(short));
+  const {createdAt,expiresAt}=shortResult.share;
+  assert.equal(Date.parse(expiresAt)-Date.parse(createdAt),60_000);
+  await exec('RESET ROLE; RESET SESSION AUTHORIZATION; SET SESSION AUTHORIZATION ecv_pdf_share_reader_login');
+  assert.equal((await readShare(short.digest)).state,'ready');
+  const elapsed=await waitForServerExpiry(expiresAt,{observe:observer});
+  assert.ok(Date.parse(elapsed.before)<Date.parse(expiresAt)&&Date.parse(elapsed.after)>=Date.parse(expiresAt));
+  assert.deepEqual(await readShare(short.digest),{state:'ended'});
+  await admin();
   await exec('UPDATE site_private.pdf_share_runtime SET reader_enabled=false,owner_enabled=false');
   await exec('SET SESSION AUTHORIZATION ecv_pdf_share_reader_login');
   assert.equal(await readShare(digest),null);
-  console.log('PASS embedded PostgreSQL 17 syntax and semantics: closed SQL, RLS, Owner, receipt, pinned lease, revoke, lifecycle FK, history splice');
+  console.log('PASS embedded PostgreSQL 17: closed SQL, RLS, Owner, receipt, pinned lease, revoke, lifecycle FK, history splice and real one-minute SQL expiry in a non-UTC session');
 }finally{await db.close();}

@@ -289,9 +289,17 @@ export async function runShareScenarios({http,probe,browser,save,guard}){
   assert.ok(actions.includes('create-share')&&actions.includes('revoke-share'));
   assert.ok(!JSON.stringify(history).includes(chinese.token));
   await browser.history();
+  const switchAccount=await browser.prepareAccountSwitch(chinese.file.name,
+    {key:chinese.input.key,fingerprint:await shareFingerprint(chinese.input)});
   const beforeSecurity=await probe.counters();
   assert.equal(beforeSecurity.published,0);
-  save('security',await probe.security({http,unaffected:chinese,expect}));
+  async function verifyAccountSwitch(){
+    const switched=await switchAccount();
+    const oldOwner=expect(await http.list('alice'),401,'old Owner session after browser logout');
+    const recipient=expect(await http.recipient(chinese.token,{method:'HEAD',warm:true}),200,'recipient after Owner logout');
+    save('accountSwitch',{...switched,oldOwnerStatus:oldOwner.status,recipientStatus:recipient.status});
+  }
+  save('security',await probe.security({http,unaffected:chinese,expect,verifyAccountSwitch}));
   assert.deepEqual(await probe.counters(),beforeSecurity);
   save('tokenLeakAudit',await probe.leaks(bearerSecrets));
   save('history',{actions,unchangedWebsite:true,audit:beforeSecurity.shareEvents});

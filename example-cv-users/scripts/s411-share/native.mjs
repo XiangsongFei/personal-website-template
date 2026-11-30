@@ -220,7 +220,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save}
     save('nonShareableFixtures',rows.map(({label,key,file})=>({label,key,id:file.id})));
     return rows;
   }
-  async function security({http,unaffected,expect}){
+  async function security({http,unaffected,expect,verifyAccountSwitch}){
     const alice=actor('alice'),bob=actor('bob');
     const check={};
     try{
@@ -278,6 +278,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save}
     check.sessionExpired={...(await reasons(bob)),worker:safelyObservedStatus(bobDenied),nativeCode:stale.value.code};
     assert.deepEqual({qualification:check.sessionExpired.qualification,grant:check.sessionExpired.grant,
       session:check.sessionExpired.session},{qualification:true,grant:true,session:false});
+    await verifyAccountSwitch();
     change(`UPDATE site_private.pdf_share_runtime SET reader_enabled=false,owner_enabled=false;`);
     const closed=await http.recipient(unaffected.token,{method:'HEAD',warm:true});
     expect(closed,404,'emergency close even on warm recipient connection');
