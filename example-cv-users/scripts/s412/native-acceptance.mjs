@@ -191,12 +191,12 @@ export function createJointScope({meter=jointBudget()}={}){
     hold={arrive:arrived.resolve,release:release.promise};
     return {arrived:arrived.promise,release:release.resolve};
   }
-  async function finishAudit({stageDir,mark,witness,credentials=[]}){
+  async function finishAudit({stageDir,mark,witness,credentials=[],postgresLog}){
     const auditTokens=new Set([...privateMarkers,...credentials]);
     const result=await audit.scan(auditTokens);
-    const files=['gotrue.log','postgrest.log','postgres.log'];
-    const logScans=files.filter(path=>existsSync(join(stageDir,path)))
-      .map(path=>({path,marked:tokenHits(readFileSync(join(stageDir,path)),auditTokens)}));
+    const files=[['gotrue',join(stageDir,'gotrue.log')],['postgrest',join(stageDir,'postgrest.log')],['postgres',postgresLog]];
+    const logScans=files.filter(([,path])=>path&&existsSync(path))
+      .map(([service,path])=>({service,marked:tokenHits(readFileSync(path),auditTokens)}));
     const summary={...result,positiveControl:markerProbe.length,logScans,workerLogMatches:logMatches,dispatch:dispatchObservation(),
       nativeCalls:calls,captureRows:captured.length};
     writeFileSync(join(stageDir,'response-audit.json'),JSON.stringify(summary,null,2)+'\n',{mode:0o600});

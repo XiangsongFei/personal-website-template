@@ -1341,7 +1341,7 @@ try {
   if(witness.operationWindow)witness.operationWindow.closedAt=new Date().toISOString();
   phase('cleanup');
   if(ai&&started){
-    try{await aiScope.finishAudit({stageDir,mark,witness,credentials:[...trustedTokens]});}
+    try{await aiScope.finishAudit({stageDir,mark,witness,credentials:[...trustedTokens],postgresLog:root?join(root,'pg.log'):undefined});}
     catch(error){failed=true;witness.aiAuditError=error.message;}
     try{aiScope.close({sql,obs,mark,witness});}
     catch(error){cleanupFailed=true;witness.aiCloseError=error.message;}

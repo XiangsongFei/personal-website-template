@@ -362,6 +362,14 @@ test('AI2 separates confirmed facts from gaps and withholds unsupported outcome 
   assert.equal(parseSuggestion(payload(full.replace(' Used SQL.','')),input),undefined);
   assert.equal(parseSuggestion({...payload(full),facts_to_confirm:['Was SQL used for the work?']},input),undefined);
   assert.equal(parseSuggestion(payload(full.replace('12 interviews','interviews')),input),undefined);
+  const qualitative=generate('experience','en',{role:'Research assistant',organization:'Example Research Lab',
+    activities:'Conducted interviews',tools:'SQL',outcomes:'The team reviewed coding categories'});
+  const grounded='Research assistant at Example Research Lab. Conducted interviews. The team reviewed coding categories. Tool: SQL.';
+  assert.ok(parseSuggestion(payload(grounded),qualitative));
+  assert.equal(parseSuggestion(payload(grounded.replace('Conducted interviews','Led a migration')),qualitative),undefined);
+  assert.equal(parseSuggestion(payload(grounded.replace('The team reviewed coding categories. ','')),qualitative),undefined);
+  assert.equal(parseSuggestion(payload(grounded.replace('Conducted interviews','Conducted interviews using SQL')),qualitative),undefined);
+  assert.equal(parseSuggestion(payload(grounded.replace('The team reviewed','I reviewed')),qualitative),undefined);
   const roleOnly=generate('experience','en',{role:'Research assistant'});
   assert.equal(parseSuggestion(payload('Led projects as a research assistant.'),roleOnly),undefined);
   const legitimate=generate('projects','en',{activities:'Used git status and reviewed 12 API routes.',outcomes:'Published the team’s approved report.'});

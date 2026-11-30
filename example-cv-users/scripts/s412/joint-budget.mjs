@@ -31,7 +31,7 @@ export function jointBudget({clock=()=>performance.now(),windowMs=1_200_000}={})
       .some(key=>delta[key]),'S412_RECOVERY_BUSINESS_FORBIDDEN');
     assert.equal(delta.suggest??0,(delta.manual??0)+(delta.automatic??0));
     assertBudgetHeadroom(counts,safety?jointLimits:regular,delta,'S412_BUDGET');
-    const current=phases[phase]??initial();
+    const current=phases[phase]??=initial();
     for(const [key,value] of Object.entries(delta)){counts[key]+=value;current[key]+=value;}
   }
   return {

@@ -50,7 +50,7 @@ export function mockSuggestion(input:AiInput):AiSuggestion{
     facts_to_confirm:[zh?'此 Mock 只演示固定合成案例。正式建议仍待真实模型验收。':'The mock covers fixed synthetic fixtures. Real suggestions require model evaluation.']};
   const chosen=examples[section][input.target];
   return {
-    suggestion:input.mode==='translate'?chosen.source:chosen.suggestion,
+    suggestion:input.mode==='refine'?chosen.suggestion:chosen.source,
     change_notes:[input.mode==='translate'?(zh?'按原文翻译并保留事实范围。':'Translated within the factual scope of the source.'):
       (zh?'调整了文字表达，保留已提供的事实。':'Reorganized the wording while preserving the supplied facts.')],
     facts_to_confirm:input.mode==='generate'?[zh?'如需加入成果，请先补充已确认的信息。':'Confirm any outcomes before including them.']:[],

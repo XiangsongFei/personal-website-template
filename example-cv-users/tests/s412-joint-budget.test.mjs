@@ -19,6 +19,8 @@ test('native AI plan preserves all nested reserves, the 20 minute cutoff, and se
   assert.throws(()=>meter.step('security',{sql:1}),/WINDOW/);
   meter.step('reconcile',{http:120,receiptHttp:10,receiptRpc:10,head:6});
   assert.equal(meter.evidence().counts.http,jointLimits.http);
+  assert.equal(meter.evidence().phases.browser.http,440);
+  assert.equal(meter.evidence().phases.reconcile.http,120);
   assert.throws(()=>meter.step('cleanup',{manual:1,suggest:1}),/BUSINESS_FORBIDDEN/);
 });
 
