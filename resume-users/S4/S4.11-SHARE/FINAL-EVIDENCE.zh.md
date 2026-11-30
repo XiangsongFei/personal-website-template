@@ -2,6 +2,8 @@
 
 `s411-share-final-evidence-r01` 使用了一次独立本机真实环境，原始结果为 `STOPPED_AND_CLEANED`。保留 `S4_11_SHARE_LOCAL_ACCEPTANCE_PASS`。浏览器真实全量响应扫描缺少结果，代执行验收和 GitHub 交付准入尚未授予。
 
+后续单独授权的真实补验见 [双浏览器响应证据](RESPONSE-EVIDENCE.zh.md)。本页保留 r01 的原始判断和证据范围。
+
 ## 真实结果
 
 - 原生 Safari 在专用下载目录生成 `Local resume v1.pdf`。运行进入了落盘文件读取及摘要断言之后的撤销回调。绑定的运行源码只有在文件确实存在、属于当前用户、长度和摘要吻合时才会进入该回调。独立 PostgreSQL 和原生 Storage 记录为 1,980 字节，原生版本 `2e19453b-7671-44c7-9260-999e683f64b7`，SHA-256 `e62ed6df245fab6cdf9767ef6cda80fb52dbf15db920e3a1b0de30eeab44f30d`。落盘结论来自原始执行栈、绑定源码及已获准的文件记录。干净的退出路径在回调后才会写独立下载回执，本轮未到达。
