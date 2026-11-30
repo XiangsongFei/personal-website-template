@@ -8,6 +8,7 @@ import {readStrictLocalIdentity,strictLocalTls} from '../s49/local-tls.mjs';
 import {createShareResponseAudit} from './response-audit.mjs';
 import {closeLegacyPublicationAcl,shareSqlInventory} from './scope.mjs';
 import {hash} from './scenarios.mjs';
+import {approvedShareRunName} from './run-label.mjs';
 
 const runtime='.runtime/s4-11-share';
 const [mode,label]=process.argv.slice(2);
@@ -17,7 +18,7 @@ assert.ok(mode==='--rehearse'||mode==='--run','Select the rehearsal or an author
 // The Storage shared modules bind a fixture project at import time. The
 // environment identity is set by the caller and checked against the label.
 if(mode==='--run'){
-  assert.match(label,/^s411-share-(?:acceptance-r0[12]|reauth-r01|final-evidence-r01)$/);
+  assert.match(label,approvedShareRunName);
   assert.equal(process.env.S411_SHARE_ACCEPTANCE_RUN,label);
 }else assert.ok(label===undefined||targeted||finalEvidence);
 if(finalEvidence)assert.ok(strictLocalTls,'Final evidence requires strict TLS in both browsers');

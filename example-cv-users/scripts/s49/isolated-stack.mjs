@@ -7,6 +7,7 @@ import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createS49NativeServices,freeLocalPort,localSocketClosed,stopS49Child} from './native-services.mjs';
 import {prepareClosedPolicyCatalog,s49StorageServiceRole,storageServiceAclReady} from './closed-policy-catalog.mjs';
+import {approvedShareRunName} from '../s411-share/run-label.mjs';
 
 
 // The caller binds the mode and owns any application-level revocation. Every
@@ -32,10 +33,10 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
     .map(name=>({name,sha256:sha(join(migrationDirectory,name))}));
   assert.ok(migrations.length>0);
   const output=join(runtime,label);
-  assert.match(label,/^(?:closed-[a-z0-9-]+|s49-private-assets-acceptance-r(?:0[4-9]|10)|s411-share-(?:acceptance-r0[12]|reauth-r01))$/);
+  assert.ok(/^(?:closed-[a-z0-9-]+|s49-private-assets-acceptance-r(?:0[4-9]|10))$/.test(label)||approvedShareRunName.test(label));
   assert.ok(['closed-component-check','closed-policy-review','closed-services-review','closed-bootstrap-review','formal','share'].includes(mode));
   assert.equal(mode==='formal',/^s49-private-assets-acceptance-r(?:0[4-9]|10)$/.test(label));
-  assert.equal(mode==='share',/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/.test(label));
+  assert.equal(mode==='share',approvedShareRunName.test(label));
   if(mode==='share')assert.ok(installClosed&&countStartupHttp&&verifyBeforeDatabaseStop);
   const review=mode!=='closed-component-check';
   const stack=mode!=='closed-component-check'&&mode!=='closed-policy-review';

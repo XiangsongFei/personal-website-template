@@ -3,6 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {request as unixRequest} from 'node:http';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
+import {approvedShareRunName} from '../s411-share/run-label.mjs';
 
 const authPaths=new Map([
   ['/.well-known/jwks.json',{method:'GET',label:'jwks'}],
@@ -66,7 +67,7 @@ export function createS49AuthWire({origin,adminToken,budget}){
       return Object.fromEntries([...accounts.values()].map(record=>[record.slot,record]));
     },
     async loginShareReader(){
-      assert.match(s49Project,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
+      assert.match(s49Project,approvedShareRunName);
       assert.equal(accounts.size,3);
       const {email,password:secret,uid}=await createAccount('pdf-reader');
       const response=await password({email,password:secret});
@@ -152,7 +153,7 @@ function callRpc({socketPath,name,token,args,observed,maximum=maximumRpcBytes}){
 }
 
 export function createS49ShareCheckRpc({socketPath,budget,observed}){
-  assert.match(s49Project,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
+  assert.match(s49Project,approvedShareRunName);
   return async (name,token,args)=>{
     assert.ok(['s410_read_history','s411_owner_publication','s411_share_owner'].includes(name));
     assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
