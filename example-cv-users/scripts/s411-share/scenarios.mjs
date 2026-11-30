@@ -28,9 +28,9 @@ function receipt(response,input,changed=true){
 const readHeaders=response=>Object.fromEntries(['cache-control','referrer-policy','content-type','content-disposition',
   'x-content-type-options','accept-ranges','x-robots-tag'].map(key=>[key,response.headers[key]??null]));
 
-export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,finalEvidence=false,signal,responseAudit,finishBrowsers}){
+export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,finalEvidence=false,signal,responseAudit,
+  finishBrowsers,bearerSecrets=new Set()}){
   const files=[], intents=new Map();
-  const bearerSecrets=new Set();
   guard(intents);
   const claimant=async (file,expiry,memo)=>{
     const token=createShareToken();

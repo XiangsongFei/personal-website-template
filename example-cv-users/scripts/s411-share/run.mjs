@@ -180,7 +180,7 @@ if(mode==='--rehearse'){
       import('./scope.mjs'),import('./native.mjs'),import('./budget.mjs'),import('./wire.mjs'),import('./browser.mjs'),import('./scenarios.mjs'),
     ]);
     const budget=createShareBudget({targeted,finalEvidence});
-    let control,scope,store;
+    let control,scope,store,stoppedResponseAudit;
     const {evidence,failure}=await withS49IsolatedStack({label,mode:'share',
       countStartupHttp:(layer,route)=>budget.http(layer,route),
       installClosed(stack){
@@ -198,6 +198,8 @@ if(mode==='--rehearse'){
         const native=createNativeShareTransport({stack,budget,scope,save});
         const responseAudit=targeted||finalEvidence?createShareResponseAudit():undefined;
         const networkAudit=finalEvidence?responseAudit:undefined;
+        const bearerSecrets=new Set();
+        if(finalEvidence)stoppedResponseAudit={audit:responseAudit,bearerSecrets};
         const stage=await stageFirstPng({stack,budget,control,saveEvidence:save,privateText:true,runPng:false,
           workerOptions:{share:native.workerShare,responseAudit},networkAudit});
         const transport=await native.bind(stage);
@@ -214,7 +216,7 @@ if(mode==='--rehearse'){
           }});
         let scenarios;
         try{
-          await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;},targeted,finalEvidence,signal,responseAudit,
+          await runShareScenarios({http,probe,browser,save,guard:intents=>{scenarios=intents;},targeted,finalEvidence,signal,responseAudit,bearerSecrets,
             finishBrowsers:()=>Promise.all([stage.aliceBrowser.close(),stage.bobBrowser.close()])});
           assert.equal(scenarios.size,0);
           if(finalEvidence){
@@ -251,12 +253,25 @@ if(mode==='--rehearse'){
           throw error;
         }
       },
-      verifyBeforeDatabaseStop(stack){
+      async verifyBeforeDatabaseStop(stack){
         budget.close();
         try{
           if(scope)stack.evidence.shareRevoked=scope.verifyClosed();
           if(control)stack.evidence.revoked=control.observeRevoked();
-        }finally{store?.save('finalBudget',budget.snapshot());}
+        }finally{
+          store?.save('finalBudget',budget.snapshot());
+          // The stack stops the gateway and browsers before this callback.
+          // Salvage only the responses already captured, without new network or SQL work.
+          if(stoppedResponseAudit&&store.report.results.scenario?.pass!==true){
+            const {audit,bearerSecrets}=stoppedResponseAudit;
+            try{
+              const partial=await audit.scanAfterStop(bearerSecrets);
+              if(partial)store.save('stoppedResponseAudit',partial);
+            }catch(error){
+              store.save('stoppedResponseAudit',{completed:false,failure:diagnostics(error)});
+            }
+          }
+        }
       },
     });
     console.log(JSON.stringify({label,result:evidence.result,cleanup:evidence.cleanupPassed,

@@ -82,11 +82,11 @@ export function createShareResponseAudit({byteLimit=128*1024*1024}={}){
     const category=kind+':'+code+':'+bytes+(settled?':completed-http':'');
     gatewayErrors[category]=(gatewayErrors[category]??0)+1;
   }
-  async function scan(tokens){
+  async function scan(tokens,{settle=true}={}){
     assert.equal(finished,false);
     assert.ok(tokens.size>0,'Response audit requires the actual test tokens');
     const deadline=performance.now()+4000;
-    while((active||responses.length<requests.size)&&performance.now()<deadline)await wait(20);
+    while(settle&&(active||responses.length<requests.size)&&performance.now()<deadline)await wait(20);
     assert.equal(finished,false);
     finished=true;
     try{
@@ -144,5 +144,10 @@ export function createShareResponseAudit({byteLimit=128*1024*1024}={}){
         gatewayErrors};
     }finally{responses.length=0;requests.clear();}
   }
-  return {request,response,browserObserved,gatewayFault,scan};
+  async function scanAfterStop(tokens){
+    if(finished||tokens.size===0)return;
+    const workerResponses=await scan(tokens,{settle:false});
+    return {completed:false,tokensChecked:tokens.size,workerResponses};
+  }
+  return {request,response,browserObserved,gatewayFault,scan,scanAfterStop};
 }

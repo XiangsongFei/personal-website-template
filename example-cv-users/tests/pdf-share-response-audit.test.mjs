@@ -68,3 +68,22 @@ test('waits for an in-flight body and reports a declared length mismatch',async(
   assert.equal(report.interrupted,1);
   assert.equal(report.missing,0);
 });
+
+test('retains only redacted, incomplete evidence after an early stop',async()=>{
+  const audit=createShareResponseAudit();
+  assert.equal(await audit.scanAfterStop(new Set()),undefined);
+  const request={method:'GET',url:'/share/resume/pdf',headers:{},browser:'safari'};
+  const requestId=audit.request(request);
+  await send(audit,{...metadata,requestId},[token]);
+  audit.request(request);
+
+  const proof=await audit.scanAfterStop(new Set([token]));
+  assert.equal(proof.completed,false);
+  assert.equal(proof.tokensChecked,1);
+  assert.equal(proof.workerResponses.missing,1);
+  assert.deepEqual(proof.workerResponses.matches,[
+    {index:0,route:'recipient_pdf',status:410,surface:'body',matchedTokens:1},
+  ]);
+  assert.ok(!JSON.stringify(proof).includes(token));
+  assert.equal(await audit.scanAfterStop(new Set([token])),undefined);
+});
