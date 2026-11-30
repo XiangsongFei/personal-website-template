@@ -24,9 +24,15 @@ export const reauthorizedPublication=Object.freeze({
   prior:'s411-publication-acceptance-r01',
   priorReceiptSha256:'fb31d129e7320737f3747105a0deb55990e4a5a1798135b6f568bdec3d75e2ad',
 });
+const revalidation=Object.freeze({
+  ...reauthorizedPublication,
+  run:'s411-publication-reauth-20261130',
+  previousReplay:reauthorizedPublication.run,
+  previousReplayReceiptSha256:'94a56ebeabafdc92754670c7f9f471fd2a276cdc4d84cb1ac4120f1f60199242',
+});
 export const publicationTargets=Object.freeze({
   dependencies:'ecv_s49_r02',publication:'ecv_s411_local',
-  runs:Object.freeze(['s411-publication-acceptance-r01','s411-publication-acceptance-r02',reauthorizedPublication.run]),
+  runs:Object.freeze(['s411-publication-acceptance-r01','s411-publication-acceptance-r02',reauthorizedPublication.run,revalidation.run]),
 });
 export const publicationSources=Object.freeze([
   's411/01-closed-publication-basis.sql',
@@ -36,8 +42,8 @@ export const publicationSources=Object.freeze([
 ]);
 
 export function verifyReauthorizedPublication(project,runtimeDir){
-  if(project!==reauthorizedPublication.run)return undefined;
-  const scope=reauthorizedPublication;
+  const scope=[reauthorizedPublication,revalidation].find(item=>item.run===project);
+  if(!scope)return undefined;
   localExec('/usr/bin/git',['merge-base','--is-ancestor',scope.base,'HEAD']);
   const priorPath=join(runtimeDir,scope.prior,'receipt.json');
   assert.equal(fileSha(priorPath),scope.priorReceiptSha256);
@@ -48,14 +54,32 @@ export function verifyReauthorizedPublication(project,runtimeDir){
   assert.ok(prior.cleanup.dbDirectoryRemoved&&prior.cleanup.postgresSocketRemoved&&prior.cleanup.postgrestExited);
   assert.ok(prior.publicationClosed.publicationClosed&&prior.publicationClosed.publicAndOutboxClosed);
   assert.equal(prior.publicationClosed.activeConnections,0);
+  if(scope===revalidation){
+    const previousPath=join(runtimeDir,scope.previousReplay,'receipt.json');
+    assert.equal(fileSha(previousPath),scope.previousReplayReceiptSha256);
+    const previous=JSON.parse(read(previousPath));
+    assert.equal(previous.outcome,'LOCAL_PASS_CLEANED');
+    assert.ok(previous.cleanup.dbDirectoryRemoved&&previous.cleanup.postgresSocketRemoved&&previous.cleanup.postgrestExited);
+    assert.ok(previous.publicationClosed.publicationClosed&&previous.publicationClosed.publicAndOutboxClosed);
+    assert.equal(previous.publicationClosed.activeConnections,0);
+  }
   return scope;
 }
 
-export function verifyPublicationInputs(){
+export function verifyPublicationInputs(project){
   assert.equal(realpathSync(process.cwd()),realpathSync(app),'S411_WRONG_WORKING_DIRECTORY');
   assert.equal(process.versions.node,'24.22.1');
   assert.equal(localExec('/usr/bin/git',['branch','--show-current']),'codex/s4-11-publication-and-withdrawal');
-  assert.equal(localExec('/usr/bin/git',['rev-parse','origin/main']),baseline);
+  const checkoutOriginMain=localExec('/usr/bin/git',['rev-parse','origin/main']);
+  if(project===revalidation.run){
+    localExec('/usr/bin/git',['merge-base','--is-ancestor',revalidation.base,checkoutOriginMain]);
+    const files=localExec('/usr/bin/git',['diff','--name-only',revalidation.base,'HEAD','--','.']).split('\n');
+    assert.ok(files.every(path=>[
+      'example-cv-users/scripts/s411/launch.mjs',
+      'example-cv-users/scripts/s411/preflight.mjs',
+      'example-cv-users/scripts/s47/run-introduction.mjs',
+    ].includes(path)), 'S411_APPLICATION_SOURCE_DRIFT');
+  }else assert.equal(checkoutOriginMain,baseline);
   localExec('/usr/bin/git',['merge-base','--is-ancestor',baseline,'HEAD']);
   const postgres=join(isolatedBin,'postgres');
   const auth=join(authMaterial,'auth');
@@ -103,11 +127,11 @@ export function verifyPublicationInputs(){
     bind('supabase/candidates/'+path,'supabase_admin',targets.publication);
 
   return {sourceHead:localExec('/usr/bin/git',['rev-parse','HEAD']),
-    worktreeClean:localExec('/usr/bin/git',['status','--porcelain'])==='',baseline,
+    worktreeClean:localExec('/usr/bin/git',['status','--porcelain'])==='',baseline,checkoutOriginMain,
     buildSHA256:previewBuildSHA(),services,authArchive:{path:authArchive,sha256:archiveSha},
     targets,sql,m7AdaptedSHA256:adaptation.newSha256,
     budget:{limits,reserves,plannedPhases,total:preflightPublicationBudget()},nativeRunsStarted:0};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  console.log(JSON.stringify(verifyPublicationInputs(),null,2));
+  console.log(JSON.stringify(verifyPublicationInputs(process.argv[2]),null,2));
