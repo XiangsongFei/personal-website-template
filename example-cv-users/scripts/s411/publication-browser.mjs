@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
 const editor='/dashboard/editor';
-const route=editor+'?preview=1';
-const primary='.publication-card .dashboard-action-primary';
-const review='#live-publication-review';
+const route=editor+'?preview=publication';
+const review='dialog.publication-review[open]';
+const primary=review+' .dashboard-action-primary';
+const publicationEntry='.dashboard-sidebar [href="/dashboard/editor?preview=publication"]';
 const introduction='.editor-introduction textarea[data-edit-locale="zh"]';
 const panel='.publication-panel';
 const openPreview='.dashboard-preview-entry button';
@@ -20,10 +21,8 @@ export function publicationBrowser(browser,kind){
     try{await ready('return document.querySelector(arguments[0])?.textContent.includes(arguments[1])',selector,value);}
     catch(error){throw Error('S411_BROWSER_TEXT '+selector+' '+value,{cause:error});}
   }
-  const status=value=>includes('.publication-title [role=status]',value);
+  const status=value=>includes('.publication-state [role=status]',value==='有待发布变化'?'待更新':value);
   async function manage(){
-    await ready('return !!document.querySelector("dialog[open]")');
-    await click('dialog .site-preview-header button[aria-pressed="false"]');
     await ready('return !!document.querySelector(arguments[0])',panel);
   }
   async function choose(label,value){
@@ -56,14 +55,16 @@ export function publicationBrowser(browser,kind){
           await screenshot('current-draft-diagnostic');
           throw error;
         }
+        await click('dialog .site-preview-close');
+        await click(publicationEntry);
       }else await native.navigate(route);
       await manage();
       if(dirty)await includes('.publication-notice','未保存修改');
     },
     status,
     async review(action,{saved}={}){
-      await click(action==='withdraw'?'.publication-card .publication-actions .dashboard-action-text':primary);
-      await includes(review,{publish:'首次发布',update:'更新发布',withdraw:'撤回发布',republish:'重新发布'}[action]);
+      await click('[data-publication-action="'+action+'"]');
+      await includes(review,{publish:'发布网站',update:'更新发布',withdraw:'撤回发布',republish:'重新发布'}[action]);
       if(saved)await includes('.publication-facts',saved);
       assert.equal(await exec('return document.querySelector(arguments[0]).disabled',primary),true);
       await screenshot(action+'-review');
@@ -83,10 +84,10 @@ export function publicationBrowser(browser,kind){
       await includes(panel,'持久回执已确认。');
     },
     async reloadStatus(){
-      await click('.publication-title button.dashboard-action-text');
+      await click('.publication-state button.dashboard-action-text:first-child');
     },
     async publishedPreview({zh,en}){
-      await click('.publication-card .publication-actions .dashboard-action-secondary');
+      await click('[data-publication-preview]');
       await includes('.site-preview-body',zh);
       await screenshot('published-zh');
       await native.viewport({width:390,height:844});
@@ -95,20 +96,22 @@ export function publicationBrowser(browser,kind){
       await screenshot('published-en-390');
       await native.viewport({width:1440,height:940});
       await choose('内容语言','zh');
+      await click('dialog .site-preview-close');
       await manage();
     },
     async savedPreview(zh){
-      await click('dialog .site-preview-header button[aria-pressed="true"]');
+      await click('.publication-workspace-heading button');
       await choose('来源','saved');
       await includes('.site-preview-body',zh);
       await screenshot('saved-zh');
+      await click('dialog .site-preview-close');
       await manage();
     },
     async assertDraft(dirty){
-      await click('dialog .site-preview-close');
+      await click('.dashboard-sidebar [href="#introduction"]');
       assert.equal(await exec('return document.querySelector(arguments[0])?.value',introduction),dirty);
       await ready('return !!document.querySelector(".dashboard-sidebar [data-unsaved-dot]")');
-      await click(openPreview);
+      await click(publicationEntry);
       await manage();
     },
     async history({activity,revision,text}){

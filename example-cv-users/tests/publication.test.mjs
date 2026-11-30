@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {actionFor,changeExample,exampleDraft,examplePreview,initialExample} from '../lib/publication/model.ts';
+import {actionFor,changeExample,exampleDraft,examplePreview,exampleScenario,exampleStatus,initialExample,publicationStates} from '../lib/publication/model.ts';
 import {anonymousPublication,candidatePublication,preparePublication,publicationBasis,publicationStatus,readOwnerPublication,reconcilePublication} from '../lib/publication/transaction.ts';
 import {resumePreviewSource} from '../lib/editor/resume-preview-source.ts';
 
@@ -55,6 +55,12 @@ function fixture(origin='https://alice.example.invalid'){
 }
 
 test('demo independently models publish, update, withdrawal and republishes a marked content snapshot',()=>{
+  for(const status of publicationStates)assert.equal(exampleStatus(exampleScenario(status)),status);
+  const pending=exampleScenario('pending-update');
+  assert.equal(pending.savedRevision,2);
+  assert.equal(pending.active.introduction.revision,1);
+  assert.equal(changeExample(pending,'update').active.introduction.revision,2);
+  assert.equal(exampleScenario('withdrawn').revision,2);
   const first=changeExample(initialExample,'publish');
   const editing={...first,savedRevision:2};
   const old=resumePreviewSource({kind:'published',publication:examplePreview(editing)},'en');

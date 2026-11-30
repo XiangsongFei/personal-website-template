@@ -120,7 +120,7 @@ test('Design V1 exposes Overview, local editor, website UI and S2 account links,
     await login(c);const html=await (await page(c)).text();
     const destinations=[...html.matchAll(/<a\b[^>]*href="([^"]*)"/g)].map(m=>m[1]);
     assert.ok(destinations.length>0);
-    assert.ok(destinations.every(href=>['/dashboard','/dashboard/website','/dashboard/history','/dashboard/editor#profile','/dashboard/editor#introduction','/dashboard/editor#education','/dashboard/editor#experience','/dashboard/editor#projects','/dashboard/editor#skills','/dashboard/editor#awards','/dashboard/editor#contact','/dashboard/editor?preview=1','/dashboard/editor?preview=appearance','/account','#overview','#dashboard-main'].includes(href)),destinations.join(','));
+    assert.ok(destinations.every(href=>['/dashboard','/dashboard/website','/dashboard/history','/dashboard/editor#profile','/dashboard/editor#introduction','/dashboard/editor#education','/dashboard/editor#experience','/dashboard/editor#projects','/dashboard/editor#skills','/dashboard/editor#awards','/dashboard/editor#contact','/dashboard/editor?preview=publication','/dashboard/editor?preview=appearance','/account','#overview','#dashboard-main'].includes(href)),destinations.join(','));
     assert.ok(destinations.includes('/dashboard/history'));
     assert.match(html, /href="\/dashboard\/editor#profile"[^>]*>编辑简历/);
     const shortcuts = html.match(/<ul class="dashboard-shortcuts">(.+?)<\/ul>/)?.[1];

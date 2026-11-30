@@ -47,3 +47,25 @@ export function examplePreview(example:ExamplePublication):PublishedPreview {
   if(example.active)return {state:'ready',siteId:example.active.siteId,publicationRevision:example.revision,snapshot:example.active};
   return {state:example.revision?'withdrawn':'unpublished'};
 }
+
+export const publicationStates=['unpublished','published','pending-update','withdrawn'] as const;
+export type PublicationState=(typeof publicationStates)[number];
+
+export function exampleStatus(example:ExamplePublication):PublicationState {
+  switch(actionFor(example)){
+    case 'publish':return 'unpublished';
+    case 'update':return 'pending-update';
+    case 'republish':return 'withdrawn';
+    default:return 'published';
+  }
+}
+
+export function exampleScenario(status:PublicationState):ExamplePublication {
+  const published=changeExample(initialExample,'publish');
+  switch(status){
+    case 'unpublished':return initialExample;
+    case 'published':return published;
+    case 'pending-update':return {...published,savedRevision:2};
+    case 'withdrawn':return changeExample(published,'withdraw');
+  }
+}

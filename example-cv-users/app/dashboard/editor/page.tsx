@@ -11,5 +11,7 @@ export default function EditorPage() {
       <h1>Example CV</h1><AccountUnavailable failure={ctx?.failure}/>
     </section></VerifiedWorkspace>;
   }
-  return <VerifiedWorkspace><ResumeEditor privateAssets={ctx.privateAssets} fileExperience={ctx.fileExperience} introductionEnabled={ctx.introduction} resumeTextEnabled={ctx.resumeText} initialPreview={ctx.previewPanel} publicationCandidate={ctx.publicationCandidate}/></VerifiedWorkspace>;
+  return <VerifiedWorkspace><ResumeEditor key={ctx.workspaceDraftScope} privateAssets={ctx.privateAssets} fileExperience={ctx.fileExperience}
+    introductionEnabled={ctx.introduction} resumeTextEnabled={ctx.resumeText} initialPreview={ctx.previewPanel}
+    publicationCandidate={ctx.publicationCandidate} publicationExample={ctx.publicationExample}/></VerifiedWorkspace>;
 }
