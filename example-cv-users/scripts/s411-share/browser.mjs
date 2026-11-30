@@ -77,7 +77,7 @@ async function safariDownloadedBlob(browser,name){
   return browser.exec(`const result=window.downloadedShare;delete window.acceptedBlob;delete window.downloadedShare;return result;`);
 }
 
-async function safariDownload(browser,file,directory,{signal}){
+async function safariDownload(browser,file,directory,{signal,requireDisk=false,afterSave}){
   if(!directory)return {data:await safariDownloadedBlob(browser,file.name),osSaveObserved:false,
     reason:'dedicated Safari download directory not configured'};
   const name=file.name;
@@ -93,20 +93,25 @@ async function safariDownload(browser,file,directory,{signal}){
   assert.equal(fileStatus(),null,'dedicated download filename must be unused');
   try{
     await button(browser,'Download PDF',documentPanel);
-    for(let attempt=0;attempt<20;attempt++){
+    for(let attempt=0;attempt<40;attempt++){
       if(fileStatus()?.size===file.bytes.length){
         const contents=readFileSync(path);
         const sha256=hash(contents);
         assert.equal(sha256,file.sha256,'Safari disk file differs from pinned Storage bytes');
+        if(afterSave){
+          await afterSave();
+          assert.deepEqual(readFileSync(path),contents,'A valid system copy remains after revocation');
+        }
         return {data:{name,bytes:contents.length,sha256},osSaveObserved:true};
       }
       await wait(250,undefined,{signal});
     }
+    assert.equal(requireDisk,false,'Safari produced no file in the dedicated location');
     return {data:await safariDownloadedBlob(browser,name),osSaveObserved:false,reason:'Safari produced no file in the dedicated location'};
   }finally{if(fileStatus())unlinkSync(path);}
 }
 
-export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory}){
+export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory,finalEvidence=false,networkAudit}){
   const port=await freeLocalPort();
   const safariDriver='http://127.0.0.1:'+port;
   const driver=startS49Child('/usr/bin/safaridriver',['--port',String(port)],
@@ -129,7 +134,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
   }
   async function inBrowser(kind,asOwner,callback){
     if(kind==='chrome'&&asOwner)return callback(chromeOwner);
-    const browser=await openS49Browser({kind,origin:asOwner?origin:recipientOrigin,evidence:screenshots,safariDriver});
+    const browser=await openS49Browser({kind,origin:asOwner?origin:recipientOrigin,evidence:screenshots,safariDriver,networkAudit});
     versions[kind]=browser.native.info;
     try{
       if(asOwner){
@@ -214,17 +219,20 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         await browser.ready('return !document.querySelector("dialog[open]");');
         if(previewOnly)return;
         if(kind==='safari'){
-          const {data,osSaveObserved,reason}=await safariDownload(browser,link.file,safariDownloadDirectory,{signal});
           let retryDenied;
-          if(revoke){
+          const checkRevocation=revoke?async()=>{
             await revoke();
             await button(browser,'Download PDF',documentPanel);
             await browser.ready('return !document.querySelector(".pdf-share-document")&&!document.querySelector("dialog[open]");');
             retryDenied=true;
             await browser.screenshot('download-after-revocation');
-          }
+          }:undefined;
+          const {data,osSaveObserved,reason}=await safariDownload(browser,link.file,safariDownloadDirectory,
+            {signal,requireDisk:finalEvidence,afterSave:finalEvidence?checkRevocation:undefined});
+          if(!finalEvidence)await checkRevocation?.();
           save('safariDownloadBoundary',{serverBytes:true,downloadBlob:true,osSaveObserved,...(reason?{reason}:{}),
-            ...(retryDenied?{retryDenied}:{}),bytes:data.bytes,sha256:data.sha256});
+            ...(retryDenied?{retryDenied}:{}),...(finalEvidence?{copyRetainedAfterRevoke:true,testCopyRemoved:true}:{}),
+            name:data.name,bytes:data.bytes,sha256:data.sha256});
           return data;
         }
         const data=await browser.native.privateDownload(en?'Shared résumé':'分享的简历',undefined,en?'Download PDF':'下载 PDF',documentPanel);
@@ -260,10 +268,13 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
         await browser.screenshot('recipient-revoked');
       });
     },
-    async history(){
-      await chromeOwner.native.navigate('/dashboard/history');
-      await chromeOwner.ready('return document.body.textContent.includes("创建简历分享")&&document.body.textContent.includes("撤销简历分享");');
-      await chromeOwner.screenshot('share-history');
+    history(kind='chrome'){
+      return inBrowser(kind,true,async browser=>{
+        await browser.native.navigate('/dashboard/history');
+        await browser.ready(`return /创建简历分享|Created résumé share/i.test(document.body.textContent)&&
+          /撤销简历分享|Revoked résumé share/i.test(document.body.textContent);`);
+        await browser.screenshot('share-history');
+      });
     },
     async prepareAccountSwitch(fileName,{key,fingerprint},{includeSafari=false}={}){
       assert.ok(assetId(key)&&/^[0-9a-f]{64}$/.test(fingerprint));

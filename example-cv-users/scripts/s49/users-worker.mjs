@@ -10,6 +10,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../../lib/pdf-share/contract.ts';
 import {runtime} from '../../tests/runtime.mjs';
 import {freeLocalPort,localSocketClosed} from './native-services.mjs';
+import {readStrictLocalIdentity,strictLocalTls} from './local-tls.mjs';
 
 function routeLabel(path,method){
   if(path==='/api/account/login'&&method==='POST')return 'login';
@@ -24,18 +25,49 @@ function routeLabel(path,method){
   if(path.startsWith('/api/sites/'))return 'site_data';
   if(path.startsWith('/api/'))return 'other_api';
   if(path==='/dashboard'||path.startsWith('/dashboard/'))return 'dashboard';
+  if(/^\/(?:favicon\.ico|apple-touch-icon(?:-precomposed)?\.png)$/.test(path))return 'browser_icon';
   return undefined;
+}
+
+async function completeBody(stream){
+  const reader=stream.getReader();
+  const parts=[];
+  let size=0,timedOut=false,atEnd=false;
+  const timer=setTimeout(()=>{
+    timedOut=true;
+    void reader.cancel('LOCAL_AUDIT_TIMEOUT').catch(()=>{});
+  },8000);
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done){atEnd=true;break;}
+      size+=value.byteLength;
+      assert.ok(size<=16*1024*1024,'Local response exceeds the audit limit');
+      parts.push(Buffer.from(value));
+    }
+    assert.equal(timedOut,false,'Local response did not reach EOF in the audit window');
+    return Buffer.concat(parts);
+  }finally{
+    clearTimeout(timer);
+    if(!atEnd)await reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
 }
 
 export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,responseAudit,makeRuntime=runtime}){
   const port=await freeLocalPort();
   const origin='https://localhost:'+port;
   const shareOrigin=share?'https://127.0.0.1:'+port:undefined;
-  const key=join(root,'worker-local.key'), certificate=join(root,'worker-local.pem');
-  execFileSync('/usr/bin/openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1',
-    '-subj','/CN=localhost',...(share?['-addext','subjectAltName=DNS:localhost,IP:127.0.0.1']:[]),
-    '-keyout',key,'-out',certificate],{cwd:root,timeout:5000,stdio:'ignore'});
-  chmodSync(key,0o600);
+  let tls;
+  if(strictLocalTls)tls=readStrictLocalIdentity();
+  else{
+    const key=join(root,'worker-local.key'),certificate=join(root,'worker-local.pem');
+    execFileSync('/usr/bin/openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1',
+      '-subj','/CN=localhost',...(share?['-addext','subjectAltName=DNS:localhost,IP:127.0.0.1']:[]),
+      '-keyout',key,'-out',certificate],{cwd:root,timeout:5000,stdio:'ignore'});
+    chmodSync(key,0o600);
+    tls={key:readFileSync(key),cert:readFileSync(certificate)};
+  }
   let assets;
   const mf=makeRuntime({bindings:{
     USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
@@ -50,8 +82,21 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
     ...(share?{USERS_PDF_SHARE_OWNER:share.owner,USERS_PDF_SHARE_READER:share.reader,USERS_HISTORY_RPC:share.history}:{}),
   },outboundService:request=>auth.fromWorker(request)});
   let internal;
-  const listener=createServer({key:readFileSync(key),cert:readFileSync(certificate)},async(incoming,out)=>{
+  const sockets=new WeakMap();
+  const listener=createServer({key:tls.key,cert:tls.cert},async(incoming,out)=>{
+    const socket=incoming.socket;
+    const state=sockets.get(socket)??{active:0,finished:0};
+    sockets.set(socket,state);
+    state.active++;
+    out.once('finish',()=>{state.finished++;state.active--;});
+    out.once('close',()=>{if(!out.writableFinished)state.active--;});
+    let browser,requestId,registeredResponse=false;
     try{
+      if(responseAudit){
+        const agent=incoming.headers['user-agent']??'';
+        browser=agent.includes('Chrome/')?'chrome':agent.includes('Version/')&&agent.includes('Safari/')?'safari':'other';
+        requestId=responseAudit.request({method:incoming.method,url:incoming.url,headers:incoming.headers,browser});
+      }
       const recipient=incoming.headers.host==='127.0.0.1:'+port&&Boolean(shareOrigin);
       assert.ok(recipient||incoming.headers.host==='localhost:'+port);
       assert.ok(incoming.url?.startsWith('/')&&!incoming.url.startsWith('//'));
@@ -82,23 +127,51 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       for(const [name,value] of response.headers)if(name!=='set-cookie')out.setHeader(name,value);
       const cookies=response.headers.getSetCookie();
       if(cookies.length)out.setHeader('set-cookie',cookies);
+      const sendBody=response.body!==null&&incoming.method!=='HEAD'&&![204,304].includes(response.status);
       let tap;
       if(responseAudit){
-        const agent=headers.get('user-agent')??'';
-        const browser=agent.includes('Chrome/')?'chrome':agent.includes('Version/')&&agent.includes('Safari/')?'safari':'other';
-        tap=responseAudit.response({route:label,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:response.body!==null});
+        if(strictLocalTls){
+          const mark='ecv_audit_'+requestId;
+          const previous=out.getHeader('server-timing');
+          out.setHeader('server-timing',previous?previous+', '+mark:mark);
+          const bytes=sendBody?await completeBody(response.body):Buffer.alloc(0);
+          responseAudit.response({requestId,route:label,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody},bytes);
+          registeredResponse=true;
+          out.end(bytes);
+          return;
+        }
+        tap=responseAudit.response({requestId,route:label,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody});
+        registeredResponse=true;
       }
-      if(response.body)await pipeline(Readable.fromWeb(response.body),...(tap?[tap]:[]),out);
-      else out.end();
+      if(sendBody)await pipeline(Readable.fromWeb(response.body),...(tap?[tap]:[]),out);
+      else{
+        out.end();
+        await response.body?.cancel().catch(()=>{});
+      }
     }catch(error){
       if(out.headersSent)out.destroy();
       else{
-        out.writeHead(503,{'Content-Type':'application/json','Cache-Control':'private, no-store'});
-        out.end(JSON.stringify({code:'LOCAL_ACCEPTANCE_STOP'}));
+        out.statusCode=503;
+        out.setHeader('content-type','application/json');
+        out.setHeader('cache-control','private, no-store');
+        const failure=Buffer.from(JSON.stringify({code:'LOCAL_ACCEPTANCE_STOP'}));
+        if(requestId&&!registeredResponse){
+          if(strictLocalTls)out.setHeader('server-timing','ecv_audit_'+requestId);
+          const tap=responseAudit.response({requestId,route:'local_failure',status:503,headers:out.getHeaders(),browser,hasBody:true});
+          await pipeline(Readable.from([failure]),tap,out).catch(()=>out.destroy());
+        }else out.end(failure);
       }
       recordHttp({layer:'worker',route:'local_failure',status:503,error:error.name});
     }
   });
+  if(responseAudit&&strictLocalTls){
+    listener.on('tlsClientError',(error,socket)=>responseAudit.gatewayFault('tls',error,socket));
+    listener.on('clientError',(error,socket)=>{
+      const events=sockets.get(socket);
+      responseAudit.gatewayFault('http',error,socket,events?.active===0&&events.finished>0);
+      socket.destroy();
+    });
+  }
   try{
     internal=await mf.ready;
     assert.equal(internal.hostname,'127.0.0.1');

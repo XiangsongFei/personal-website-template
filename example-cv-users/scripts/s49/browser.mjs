@@ -3,8 +3,9 @@ import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+import {strictLocalTls} from './local-tls.mjs';
 
-export async function openS49Browser({kind,origin,evidence,clipboard=false,safariDriver=process.env.S47_SAFARI_DRIVER}){
+export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,safariDriver=process.env.S47_SAFARI_DRIVER}){
   assert.ok(kind==='chrome'||kind==='safari');
   assert.match(origin,/^https:\/\/(?:localhost|127[.]0[.]0[.]1):\d+$/);
   let close=()=>{};
@@ -14,7 +15,24 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,safar
       const {chromium}=await import(pathToFileURL(process.env.S47_PLAYWRIGHT_MODULE).href);
       const browser=await chromium.launch({channel:'chrome'});
       close=()=>browser.close();
-      const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1440,height:940},serviceWorkers:'block'});
+      const context=await browser.newContext({ignoreHTTPSErrors:!strictLocalTls,viewport:{width:1440,height:940},
+        serviceWorkers:strictLocalTls?'allow':'block'});
+      if(networkAudit){
+        const requests=new Set(),responses=new Map();
+        context.on('request',request=>requests.add(request));
+        context.on('response',response=>{
+          responses.set(response.request(),response.headerValue('server-timing').then(value=>Number(value?.match(/\becv_audit_(\d+)\b/)?.[1]))
+            .catch(()=>NaN));
+        });
+        let closed=false;
+        close=async()=>{
+          if(closed)return;
+          closed=true;
+          await browser.close();
+          const ids=await Promise.all([...requests].map(request=>responses.get(request)));
+          networkAudit.browserObserved('chrome',ids.filter(Number.isInteger),ids.filter(id=>!Number.isInteger(id)).length);
+        };
+      }
       if(clipboard)await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
       await context.route('**/*',route=>{
         const url=new URL(route.request().url());
@@ -111,14 +129,42 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,safar
         assert.ok(response.ok,'NATIVE_SAFARI_HTTP_'+response.status+' '+(response.ok?'':await response.text()));
         return (await response.json()).value;
       }
-      const {sessionId,capabilities}=await wire('','POST',{capabilities:{alwaysMatch:{browserName:'safari',acceptInsecureCerts:true}}});
+      const {sessionId,capabilities}=await wire('','POST',{capabilities:{alwaysMatch:{browserName:'safari',acceptInsecureCerts:!strictLocalTls}}});
       const session='/'+sessionId;
       close=()=>wire(session,'DELETE');
+      if(strictLocalTls)assert.equal(capabilities.acceptInsecureCerts,false);
+      async function snapshot(){
+        if(!networkAudit)return;
+        const result=await wire(session+'/execute/sync','POST',{args:[origin],script:`
+          if(location.origin!==arguments[0])return null;
+          const rows=[...performance.getEntriesByType('navigation'),...performance.getEntriesByType('resource')];
+          const ids=[];
+          let unmatched=0;
+          for(const row of rows){
+            const url=new URL(row.name);
+            if(!['http:','https:'].includes(url.protocol))continue;
+            const id=row.serverTiming?.map(value=>value.name.match(/^ecv_audit_(\\d+)$/)?.[1]).find(Boolean);
+            if(url.origin!==location.origin)unmatched++;
+            else if(id)ids.push(Number(id));
+            else if(row.entryType==='navigation'||row.transferSize>0||row.responseStatus>=400)unmatched++;
+          }
+          return {ids,unmatched};`});
+        if(result)networkAudit.browserObserved('safari',result.ids,result.unmatched);
+      }
+      if(networkAudit){
+        let closed=false;
+        close=async()=>{
+          if(closed)return;
+          closed=true;
+          try{await snapshot();}
+          finally{await wire(session,'DELETE');}
+        };
+      }
       await wire(session+'/window/rect','POST',{width:1440,height:940,x:0,y:0});
       const element=async selector=>(await wire(session+'/element','POST',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf'];
       native={
-        navigate:path=>wire(session+'/url','POST',{url:origin+path}),
-        reload:()=>wire(session+'/refresh','POST',{}),
+        navigate:async path=>{await snapshot();return wire(session+'/url','POST',{url:origin+path});},
+        reload:async()=>{await snapshot();return wire(session+'/refresh','POST',{});},
         execute:(script,args)=>wire(session+'/execute/sync','POST',{script,args}),
         shot:async path=>{
           const root=await wire(session+'/element','POST',{using:'css selector',value:'body'});
@@ -169,6 +215,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,safar
         },
         cookies:()=>wire(session+'/cookie','GET'),
         async setCookies(cookies){
+          await snapshot();
           await wire(session+'/url','POST',{url:origin+'/login'});
           for(const {name,value,path,secure,httpOnly,sameSite} of cookies)
             await wire(session+'/cookie','POST',{cookie:{name,value,path,secure,httpOnly,sameSite}});

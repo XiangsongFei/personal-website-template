@@ -16,13 +16,14 @@ import {createShareResponseAudit} from './response-audit.mjs';
 import {hash,runShareScenarios} from './scenarios.mjs';
 import {shareClients} from './wire.mjs';
 
-export async function rehearseShare({output,save,targeted=false,safariDownloadDirectory}){
+export async function rehearseShare({output,save,targeted=false,finalEvidence=false,safariDownloadDirectory}){
   const temp=mkdtempSync('/private/tmp/ecv-share-rehearsal-');
   const cleanup=[];
   const observations=[];
   const commands=[];
-  const budget=createShareBudget({targeted});
-  const responseAudit=targeted?createShareResponseAudit():undefined;
+  const budget=createShareBudget({targeted,finalEvidence});
+  const responseAudit=targeted||finalEvidence?createShareResponseAudit():undefined;
+  const networkAudit=finalEvidence?responseAudit:undefined;
   let fixture,assets,offset=0,loseKey;
   const clock=()=>Date.now()+offset;
   const signal=new AbortController().signal;
@@ -160,11 +161,11 @@ export async function rehearseShare({output,save,targeted=false,safariDownloadDi
       try{return await operation();}
       finally{delete fixture.controls.rollbackKey;}
     },
-    leaks(secrets,audit){
+    async leaks(secrets,audit){
       takeObservation();
       const saved=JSON.stringify([...fixture.records.values()].map(({digest,shareId})=>({digest,shareId})));
       for(const token of secrets)assert.ok(!saved.includes(token),'rehearsal token persistence');
-      const workerResponses=audit?.scan(secrets);
+      const workerResponses=await audit?.scan(secrets);
       if(workerResponses){
         assert.ok(workerResponses.browsers.chrome&&workerResponses.browsers.safari,'Expected Chrome and Safari responses');
         assert.deepEqual(workerResponses.matches,[]);
@@ -211,9 +212,9 @@ export async function rehearseShare({output,save,targeted=false,safariDownloadDi
     cleanup.push(async()=>assert.ok(await local.close()));
     const screenshots=join(output,'screenshots');
     mkdirSync(screenshots,{mode:0o700});
-    const chrome=await openS49Browser({kind:'chrome',origin:local.origin,evidence:screenshots,clipboard:true});
+    const chrome=await openS49Browser({kind:'chrome',origin:local.origin,evidence:screenshots,clipboard:true,networkAudit});
     cleanup.push(()=>chrome.close());
-    const bob=await openS49Browser({kind:'chrome',origin:local.origin});
+    const bob=await openS49Browser({kind:'chrome',origin:local.origin,networkAudit});
     cleanup.push(()=>bob.close());
     await chrome.login({email:'user-a@example.invalid',password:TEST_PASSWORD});
     await bob.login({email:'user-b@example.invalid',password:TEST_PASSWORD});
@@ -222,11 +223,12 @@ export async function rehearseShare({output,save,targeted=false,safariDownloadDi
     cleanup.push(()=>agent.destroy());
     const http=shareClients({origin:local.origin,recipientOrigin:local.shareOrigin,headersFor:actor=>headers[actor],agent});
     const browser=await openShareBrowserSuite({origin:local.origin,recipientOrigin:local.shareOrigin,chromeOwner:chrome,
-      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands,safariDownloadDirectory,accountSwitch:{
+      root:temp,output,screenshots,cleanupTasks:cleanup,signal,save,commands,safariDownloadDirectory,finalEvidence,networkAudit,accountSwitch:{
         scope:headers.alice['x-workspace-draft-scope'],bob:{email:'user-b@example.invalid',password:TEST_PASSWORD},permit(){},
       }});
     budget.open(Date.now()+20*60_000);
-    await runShareScenarios({http,probe,browser,save,guard(){},targeted,signal,responseAudit});
+    await runShareScenarios({http,probe,browser,save,guard(){},targeted,finalEvidence,signal,responseAudit,
+      finishBrowsers:()=>Promise.all([chrome.close(),bob.close()])});
     assert.ok(observations.filter(event=>event.recipient).every(event=>!event.accountCookie));
     for(const key of ['totalProtectedHttp','originalKeyReads','independentSqlObservations']){
       const cap=budget.snapshot();

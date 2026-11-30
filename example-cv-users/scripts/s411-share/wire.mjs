@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {request} from 'node:https';
 import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../../lib/pdf-share/contract.ts';
+import {localTlsRequestOptions} from '../s49/local-tls.mjs';
 
 const safePath=/^\/(?:api\/(?:resume-shares(?:\/receipt)?|files(?:\/upload|\/reference|\/[a-f0-9-]+\/content|\/operations\/[a-f0-9-]+)?|sites\/history\/activity)|share\/resume(?:\/pdf)?|dashboard\/files)$/;
 
@@ -9,7 +10,7 @@ export function localShareHttp(origin,path,{method='GET',headers={},body,agent}=
   assert.match(path,safePath);
   assert.ok(!Object.hasOwn(headers,'referer'));
   return new Promise((resolve,reject)=>{
-    const wire=request(origin+path,{headers,method,agent,rejectUnauthorized:false,signal:AbortSignal.timeout(18_000)},async reply=>{
+    const wire=request(origin+path,{headers,method,agent,...localTlsRequestOptions(),signal:AbortSignal.timeout(18_000)},async reply=>{
       try{
         const parts=[];
         let size=0;

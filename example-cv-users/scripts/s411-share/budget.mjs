@@ -9,8 +9,11 @@ export const limits=Object.freeze({
 export const reserve=Object.freeze({totalProtectedHttp:200,independentSqlObservations:40,originalKeyReads:12,recipientHttp:12});
 export const businessMinutes=30;
 
-export function createShareBudget({now=Date.now,targeted=false}={}){
-  const cap=targeted?{...limits,storageCreates:2,workerPermits:2,operationEntrances:4,
+export function createShareBudget({now=Date.now,targeted=false,finalEvidence=false}={}){
+  const cap=finalEvidence?{...limits,totalProtectedHttp:640,independentSqlObservations:104,originalKeyReads:22,
+    storageCreates:1,storageOwnerReadsAndVerifierReads:24,passwordLogins:5,shortGrants:2,specialtyGrants:2,
+    operationEntrances:2,workerPermits:1,shareCreates:2,shareRevokes:2,recipientHttp:34}:
+    targeted?{...limits,storageCreates:2,workerPermits:2,operationEntrances:4,
     shareCreates:6,shareRevokes:6}:limits;
   const used=Object.fromEntries(Object.keys(limits).map(key=>[key,0]));
   const routes={};

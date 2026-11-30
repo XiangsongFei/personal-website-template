@@ -331,7 +331,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
         DROP FUNCTION site_private.s411_share_test_reject_receipt();`);
     }
   }
-  function leaks(secrets,responseAudit){
+  async function leaks(secrets,responseAudit){
     const rows=observe(`SELECT json_build_array(
       (SELECT json_agg(row_to_json(s)) FROM site_private.pdf_shares s),
       (SELECT json_agg(row_to_json(r)) FROM site_private.pdf_share_receipts r),
@@ -349,7 +349,7 @@ export function createNativeShareProbe({stack,stage,budget,scope,transport,save,
       const count=[...secrets].filter(token=>bytes.includes(token)).length;
       if(count)matches.push({location,matchedTokens:count});
     }
-    const workerResponses=responseAudit?.scan(secrets);
+    const workerResponses=await responseAudit?.scan(secrets);
     if(workerResponses)assert.ok(workerResponses.browsers.chrome&&workerResponses.browsers.safari,'Expected Chrome and Safari responses');
     const noRawBearer=matches.length===0&&!workerResponses?.matches.length;
     const result={tokensChecked:secrets.size,logs:logs.length,tables:3,workerResponses,matches,noRawBearer};

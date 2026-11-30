@@ -17,7 +17,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 
 // First priority in the single acceptance window. This stage is shared by the
 // eventual approved entry and is never dispatched by the closed probes.
-export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true,prepareProjects,privateText=false,workerOptions}){
+export async function stageFirstPng({stack,budget=createS49Budget(),control,saveEvidence,runPng=true,prepareProjects,privateText=false,workerOptions,networkAudit}){
   const {root,output,authOrigin,adminToken,jwks,socketPath,sql,readOnly,cleanupTasks,signal}=stack;
   const resolvedControl=control??createS49RunControl({sql,readOnly,countObservation:()=>budget.take('independentSqlObservations')});
   const usernameSecrets=createS49AuthWire({origin:authOrigin,adminToken,budget});
@@ -79,9 +79,9 @@ export async function stageFirstPng({stack,budget=createS49Budget(),control,save
     if(privateText)saveEvidence('privateTextHttp',textHttp);
   });
 
-  const aliceBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin,evidence:browserEvidence,clipboard:stack.mode==='share'});
+  const aliceBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin,evidence:browserEvidence,clipboard:stack.mode==='share',networkAudit});
   cleanupTasks.push(()=>aliceBrowser.close());
-  const bobBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin});
+  const bobBrowser=await openS49Browser({kind:'chrome',origin:usersWorker.origin,networkAudit});
   cleanupTasks.push(()=>bobBrowser.close());
   await aliceBrowser.login(accounts.alice);
   await bobBrowser.login(accounts.bob);

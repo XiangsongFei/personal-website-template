@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 export const s49RunNumber=process.env.S49_ACCEPTANCE_RUN??'r03';
 assert.match(s49RunNumber,/^r(?:0[3-9]|10)$/);
 const shareProject=process.env.S411_SHARE_ACCEPTANCE_RUN;
-if(shareProject!==undefined)assert.match(shareProject,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
+if(shareProject!==undefined)assert.match(shareProject,/^s411-share-(?:acceptance-r0[12]|reauth-r01|final-evidence-r01)$/);
 export const s49Project=shareProject??'s49-private-assets-acceptance-'+s49RunNumber;
 export const s49Issuer='https://users.auth.example.invalid/auth/v1';
 const oldProject='ecv-s33a-20261109-7dd22a81';

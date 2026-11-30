@@ -28,7 +28,7 @@ function receipt(response,input,changed=true){
 const readHeaders=response=>Object.fromEntries(['cache-control','referrer-policy','content-type','content-disposition',
   'x-content-type-options','accept-ranges','x-robots-tag'].map(key=>[key,response.headers[key]??null]));
 
-export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,signal,responseAudit}){
+export async function runShareScenarios({http,probe,browser,save,guard,targeted=false,finalEvidence=false,signal,responseAudit,finishBrowsers}){
   const files=[], intents=new Map();
   const bearerSecrets=new Set();
   guard(intents);
@@ -120,6 +120,12 @@ export async function runShareScenarios({http,probe,browser,save,guard,targeted=
     return JSON.stringify(reply.headers).includes(token)||JSON.stringify(reply.headers).includes('users-site-assets-private');
   }
 
+  if(finalEvidence){
+    await runFinalEvidence({probe,browser,save,prepare,committed,checkBytes,bearerSecrets,responseAudit,finishBrowsers});
+    assert.equal(intents.size,0);
+    save('scenario',{pass:true,files:files.length,finalEvidence:true});
+    return;
+  }
   if(targeted){
     await runRemainingAcceptance({http,probe,browser,save,prepare,create,committed,checkBytes,bearerSecrets,signal,responseAudit});
     assert.equal(intents.size,0);
@@ -313,6 +319,61 @@ export async function runShareScenarios({http,probe,browser,save,guard,targeted=
   save('history',{actions,unchangedWebsite:true,audit:beforeSecurity.shareEvents});
   assert.equal(intents.size,0);
   save('scenario',{pass:true,files:files.length});
+}
+
+async function runFinalEvidence({probe,browser,save,prepare,committed,checkBytes,bearerSecrets,responseAudit,finishBrowsers}){
+  const before=await probe.counters();
+  await probe.grant('share','alice');
+  await probe.grant('history','alice');
+  const file=await prepare(1);
+  const links=[];
+  for(const kind of ['chrome','safari']){
+    const candidate=await browser.create(kind,file,{days:1,memo:'Download verification '+kind});
+    links.push(await committed(candidate,candidate.response));
+  }
+  const [chrome,safari]=links;
+  const expected={name:file.name,sha256:file.sha256,bytes:file.bytes.length};
+  await checkBytes(safari);
+  assert.deepEqual(await browser.receive('chrome',chrome,{locale:'zh'}),expected);
+  const revokes=[];
+  const revoke=async(kind,link)=>{
+    const result=await browser.revoke(kind,link);
+    const independent=await probe.share('alice',result.revokeKey);
+    assert.deepEqual([independent.action,independent.shareId,independent.revokedAt],
+      ['revoke',link.share.shareId,result.revokedAt]);
+    revokes.push(result);
+  };
+  assert.deepEqual(await browser.receive('safari',safari,
+    {locale:'en',revoke:()=>revoke('chrome',safari)}),expected);
+  await revoke('safari',chrome);
+  await browser.revoked('chrome',chrome);
+  for(const kind of ['chrome','safari'])await browser.history(kind);
+  const after=await probe.counters();
+  assert.deepEqual([after.links-before.links,after.shareEvents-before.shareEvents,after.published,after.snapshots],
+    [2,4,before.published,before.snapshots]);
+  const audit=await probe.historyAudit();
+  assert.deepEqual(audit.map(row=>row.key).sort(),[...links.map(link=>link.input.key),...revokes.map(row=>row.revokeKey)].sort());
+  save('history',{events:audit.length,unchangedWebsite:true});
+  await finishBrowsers();
+  const result=await probe.leaks(bearerSecrets,responseAudit);
+  save('tokenLeakAudit',result);
+  const worker=result.workerResponses;
+  assert.deepEqual([worker.missing,worker.duplicate,worker.uncorrelated,worker.interrupted,worker.unreadable],[0,0,0,0,0]);
+  assert.equal(worker.pendingResponses,0);
+  assert.ok(Object.keys(worker.gatewayErrors).every(key=>['tls:ECONNRESET:none','http:ECONNRESET:bytes:completed-http'].includes(key)),
+    'Gateway protocol errors may indicate unmatched browser activity');
+  for(const browser of ['chrome','safari']){
+    assert.ok(worker.browserCrosscheck[browser].observed>0,'independent browser request evidence: '+browser);
+    assert.equal(worker.browserCrosscheck[browser].unmatched,0,'unmatched browser observations: '+browser);
+    const extras=worker.browserCrosscheck[browser].gatewayOnly;
+    assert.ok(extras.every(({route})=>browser==='safari'&&route==='browser_icon'),
+      'Only native Safari automatic icon requests may be absent from page resource timings');
+    assert.equal(worker.browserCrosscheck[browser].observed+extras.length,worker.browsers[browser],
+      'two-way browser response coverage: '+browser);
+  }
+  assert.equal(worker.requests,worker.responses);
+  assert.ok(worker.safariPdfDenials.responses>0);
+  assert.equal(worker.safariPdfDenials.completeEmptyNoStore,worker.safariPdfDenials.responses);
 }
 
 async function runRemainingAcceptance({http,probe,browser,save,prepare,create,committed,checkBytes,bearerSecrets,signal,responseAudit}){
