@@ -1,4 +1,5 @@
 import {bytes,maxInputTokens,maxOutputTokens,parseSuggestion,suggestionSchema,type AiInput,type AiResult,type AiFailure} from './contract.ts';
+import {generationEvidence} from './generation-evidence.ts';
 import {mockSuggestion} from './mock.ts';
 import {promptFor} from './prompts.ts';
 
@@ -15,21 +16,24 @@ type Model=typeof allowedModels[number];
 const safeUsage=(value:unknown,max:number):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<=max;
 const result=(state:AiFailure):AiResult=>({state});
 
-export function serializeResponseRequest(model:Model,input:AiInput){
+export function serializeResponseRequest(model:Model,input:AiInput,outputLimit=maxOutputTokens){
+  if(!Number.isSafeInteger(outputLimit)||outputLimit<128||outputLimit>maxOutputTokens)throw Error('AI_PROVIDER_OUTPUT_LIMIT');
   const {instructions}=promptFor(input.mode,input.mode==='translate'?input.format:undefined);
-  return JSON.stringify({model,instructions,input:JSON.stringify(input),store:false,service_tier:'default',
-    reasoning:{effort:'low'},max_output_tokens:maxOutputTokens,
+  const selected=input.mode==='generate'?{mode:input.mode,section:input.section,source:input.source,target:input.target,
+    ...generationEvidence(input.facts)}:input;
+  return JSON.stringify({model,instructions,input:JSON.stringify(selected),store:false,service_tier:'default',
+    reasoning:{effort:'low'},max_output_tokens:outputLimit,
     text:{format:{type:'json_schema',name:'resume_suggestion',strict:true,schema:suggestionSchema}}});
 }
 
 // This factory is an offline-tested candidate. The Users Worker has no live
 // provider activation path or key binding in this stage.
-export function responsesProvider(options:{model:Model;apiKey:string;transport:typeof fetch}):AiProvider{
-  const {model,apiKey,transport}=options;
+export function responsesProvider(options:{model:Model;apiKey:string;transport:typeof fetch;outputLimit?:number}):AiProvider{
+  const {model,apiKey,transport,outputLimit=maxOutputTokens}=options;
   if(!allowedModels.includes(model)||!apiKey)throw Error('AI_PROVIDER_CONFIGURATION');
   return async input=>{
     const {version}=promptFor(input.mode,input.mode==='translate'?input.format:undefined);
-    const body=serializeResponseRequest(model,input);
+    const body=serializeResponseRequest(model,input,outputLimit);
     // UTF-8 bytes upper-bound text tokens for these models. Leave space for
     // API framing, and recheck actual usage for every completed response.
     if(bytes(body)+512>maxInputTokens)return result('invalid');
@@ -66,7 +70,7 @@ export function responsesProvider(options:{model:Model;apiKey:string;transport:t
       const out=parts?.filter(part=>part.type==='output_text');
       const usage=reply.usage;
       if(reply.output?.some(item=>!['message','reasoning'].includes(item.type))||out?.length!==1||typeof out[0].text!=='string'||!usage||!safeUsage(usage.input_tokens,maxInputTokens)||
-        !safeUsage(usage.output_tokens,maxOutputTokens)||typeof reply.model!=='string'||
+        !safeUsage(usage.output_tokens,outputLimit)||typeof reply.model!=='string'||
         !(reply.model===model||new RegExp('^'+model.replaceAll('.','\\.')+'-\\d{4}-\\d{2}-\\d{2}$').test(reply.model)))return result('output-invalid');
       const data=parseSuggestion(JSON.parse(out[0].text),input);
       return data?{state:'ready',data,promptVersion:version,model:reply.model,usage:{input:usage.input_tokens,output:usage.output_tokens},synthetic:false}:

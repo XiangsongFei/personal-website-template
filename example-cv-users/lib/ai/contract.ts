@@ -1,17 +1,17 @@
 import {uuid} from '../business/protocol.mjs';
 import {translationField,translationSections,type TranslationFormat,type TranslationSection} from './translation-fields.ts';
+import {factKeys,generationQuestions,numberFacts,type Facts} from './generation-evidence.ts';
+export {factKeys,type Facts} from './generation-evidence.ts';
 import {hasAssistantDirective,preservesInstitution,trustworthyTranslation,verifiesName} from './translation-safety.ts';
 
 export const aiPath='/api/ai/suggest';
 export const aiSections=['introduction','experience','projects'] as const;
-export const translationPromptVersion=(format?:TranslationFormat)=>format?'translate-'+format+'-v2':'translate-v2';
+export const translationPromptVersion=(format?:TranslationFormat)=>format?'translate-'+format+(format==='name'||format==='degree'?'-v3':'-v2'):'translate-v2';
 export const aiModes=['refine','generate','translate'] as const;
 export type AiSection=typeof aiSections[number];
 export type AiMode=typeof aiModes[number];
 export type AiLanguage='zh'|'en';
 export type AiTarget={siteId:string;section:TranslationSection;field:string;recordId:string|null;revision:number};
-export const factKeys=['organization','role','activities','tools','outcomes'] as const;
-export type Facts=Record<typeof factKeys[number],string>;
 type SelectedText={mode:'refine'|'translate';text:string; format?:TranslationFormat; limit?:number};
 type SelectedFacts={mode:'generate';facts:Facts};
 export type AiInput=(SelectedText|SelectedFacts)&{section:TranslationSection;source:AiLanguage;target:AiLanguage};
@@ -89,7 +89,6 @@ export const suggestionSchema={
   type:'object',additionalProperties:false,required:['suggestion','change_notes','facts_to_confirm'],
   properties:{suggestion:{type:'string'},change_notes:{type:'array',items:{type:'string'}},facts_to_confirm:{type:'array',items:{type:'string'}}},
 };
-const numberFacts=(value:string)=>new Set(value.match(/[+-]?\p{Nd}+(?:[.,]\p{Nd}+)*(?:\s?[%％])?/gu)?.map(v=>v.normalize('NFKC').replace(/\s/g,''))??[]);
 export function parseSuggestion(value:unknown,input:AiInput):AiSuggestion|undefined{
   const row=record(value,suggestionSchema.required);
   const text=(part:unknown,max:number):part is string=>safeData(part,max)&&!/<|javascript:|data:text\/html/i.test(part);
@@ -97,13 +96,17 @@ export function parseSuggestion(value:unknown,input:AiInput):AiSuggestion|undefi
   if(!row||!text(row.suggestion,maxSuggestionLength)||bytes(row.suggestion)>maxInputBytes||
     !notes(row.change_notes)||!notes(row.facts_to_confirm)||!row.suggestion.trim()&&(row.suggestion!==''||!row.facts_to_confirm.length)||
     input.mode!=='generate'&&input.format&&(row.suggestion.length>(input.limit??(input.format==='name'&&input.section==='awards'?4000:500))||/[\r\n]/.test(row.suggestion)))return;
-  const original=input.mode==='generate'?factKeys.map(key=>input.facts[key]).join('\n'):input.text;
   if([row.suggestion,...row.change_notes,...row.facts_to_confirm].some(hasAssistantDirective))return;
   if(input.mode==='translate'&&row.suggestion&&(
     !trustworthyTranslation(input.text,row.suggestion,input.target)||
     input.format==='name'&&!verifiesName(input.text,row.suggestion,row.facts_to_confirm)||
     input.format==='degree'&&!preservesInstitution(input.text,row.suggestion)))return;
-  const allowed=numberFacts(original);
+  if(input.mode==='generate'){
+    const questions=generationQuestions(input.target,input.facts,row.suggestion,row.facts_to_confirm);
+    if(!questions)return;
+    return {suggestion:row.suggestion,change_notes:row.change_notes,facts_to_confirm:questions};
+  }
+  const allowed=numberFacts(input.text);
   const proposed=numberFacts(row.suggestion);
   if([...proposed].some(number=>!allowed.has(number))||
     input.mode==='translate'&&row.suggestion!==''&&[...allowed].some(number=>!proposed.has(number)))return;
