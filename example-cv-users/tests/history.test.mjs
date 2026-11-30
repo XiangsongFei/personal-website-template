@@ -116,3 +116,25 @@ test('linked activity revisions stay in the event section and historical compari
   assert.ok(important.every(detail=>detail.content.groups.some(group=>group.key==='experience')&&
     detail.content.files.some(file=>file.slot==='pdf-en')));
 });
+
+test('publication history only admits committed action identities and public snapshot fields on the candidate route',async()=>{
+  const at='2026-11-28T12:00:00Z';
+  const activity={id:'publication-event:4',at,section:'publication',action:'republish',revision:4,versionId:'publication:1'};
+  const version={id:'publication:1',at,section:'publication',kind:'published',number:1};
+  const content={zh:{name:'甲',introduction:'已发布',email:'filtered'},en:{name:'A',introduction:'Published'},file:'filtered'};
+  const params=new URLSearchParams('section=publication&action=republish');
+  assert.throws(()=>historyQuery('activity',params),{status:400});
+  assert.deepEqual(historyQuery('activity',params,undefined,true),{section:'publication',action:'republish'});
+  assert.throws(()=>historyQuery('activity',new URLSearchParams('include_publication=yes'),undefined,true),{status:400});
+  assert.throws(()=>parseHistoryPage({items:[version],next:null},'versions'),{status:503});
+  assert.throws(()=>parseHistoryPage({items:[{...activity,versionId:'projects:1'}],next:null},'activity',true),{status:503});
+  assert.throws(()=>parseHistoryPage({items:[{...activity,action:'unpublish'}],next:null},'activity',true),{status:503});
+  assert.throws(()=>parseHistoryPage({items:[{...activity,versionId:'publication:5'}],next:null},'activity',true),{status:503});
+  assert.deepEqual(parseHistoryPage({items:[activity],next:null},'activity',true).items,[activity]);
+  const detail=parseVersionDetail({version,content,current:null},'publication:1',true);
+  assert.deepEqual(detail.content.fields.map(field=>field.value),['甲','已发布','A','Published']);
+  assert.deepEqual(detail.content.files,[]);
+  assert.throws(()=>parseVersionDetail({version,content,current:content},'publication:1',true),{status:503});
+  const {activityRevisionId}=await import('../lib/history/reading.ts');
+  assert.equal(activityRevisionId(activity,false),'publication:1');
+});

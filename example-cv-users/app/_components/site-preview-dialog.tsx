@@ -19,6 +19,10 @@ import {PreviewAppearancePanel,PreviewCanvas,PreviewChoice,ViewportControls,pres
 import {watchAccountSession} from '../../lib/account/session-change';
 import {useUiLocale} from './ui-locale';
 import {reloadInvalidWorkspace} from './workspace-draft';
+import {PublicationPanel} from './publication-panel';
+import {LivePublicationPanel} from './live-publication-panel';
+import {usePublicationCandidate} from './use-publication-candidate';
+import {examplePreview,type ExamplePublication} from '../../lib/publication/model';
 import './site-preview-dialog.css';
 
 export type PreviewPanel='preview'|'appearance';
@@ -68,16 +72,18 @@ async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean)
 }
 
 export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExamples,savedEnabled,panel,appearance,onAppearance,onClose,
-  published=noPublication,assets}:{
+  published=noPublication,assets,publicationCandidate=false}:{
   draft:LocalDraft;scope:string;dirty:boolean;guides:GuideOverrides;modified:readonly EditFeedback[];showExamples:boolean;savedEnabled:boolean;
   panel:PreviewPanel;appearance:PreviewAppearance;onAppearance:(value:PreviewAppearance)=>void;onClose:()=>void;
-  published?:PublishedPreview;assets?:AssetProjection;
+  published?:PublishedPreview;assets?:AssetProjection;publicationCandidate?:boolean;
 }){
   const {locale:ui}=useUiLocale();
   const text=(zh:string,en:string)=>ui==='zh'?zh:en;
   const heading=useId();
   const modal=useRef<HTMLDialogElement>(null);
   const [source,setSource]=useState<Source>('local');
+  const [management,setManagement]=useState(false);
+  const [example,setExample]=useState<ExamplePublication|null>(null);
   const [language,setLanguage]=useState<ContentLocale>(ui);
   const [preset,setPreset]=useState<PreviewPreset>('desktop');
   const [size,setSize]=useState<PreviewSize>(viewportPresets.desktop);
@@ -95,6 +101,11 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   const [request,setRequest]=useState(0);
   const [covered,setCovered]=useState(false);
   const [sessionChanged,setSessionChanged]=useState(false);
+  const live=usePublicationCandidate(scope,!covered&&!sessionChanged&&(management||source==='published'),publicationCandidate);
+  const refreshPublication=live.reload;
+  const publication=publicationCandidate
+    ?live.read.state==='ready'?live.read.data.preview:live.read.state==='denied'?{state:'denied'} as const:noPublication
+    :example?examplePreview(example):published;
   const [saved,setSaved]=useState<SavedState>({state:'loading'});
   const includeAssets=assets?.mode==='real';
   useLayoutEffect(()=>{
@@ -109,9 +120,21 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       if(origin instanceof HTMLElement&&origin.isConnected)origin.focus({preventScroll:true});
     };
   },[]);
+  useEffect(()=>{
+    if(!management)return;
+    const dialog=modal.current;
+    const dismissBackdrop=(event:MouseEvent)=>{
+      if(!dialog||event.target!==dialog)return;
+      const {left,right,top,bottom}=dialog.getBoundingClientRect();
+      if(event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom)setManagement(false);
+    };
+    dialog?.addEventListener('click',dismissBackdrop);
+    return ()=>dialog?.removeEventListener('click',dismissBackdrop);
+  },[management]);
   useEffect(()=>watchAccountSession(()=>{
     setSaved({state:'loading'});
     setSessionChanged(true);
+    setExample(null);
     reloadInvalidWorkspace();
   }),[]);
   useEffect(()=>{
@@ -119,11 +142,14 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       const hidden=document.visibilityState==='hidden';
       setSaved({state:'loading'});
       setCovered(hidden);
-      if(!hidden)setRequest(value=>value+1);
+      if(!hidden){
+        setRequest(value=>value+1);
+        if(publicationCandidate)refreshPublication();
+      }
     };
     document.addEventListener('visibilitychange',changed);
     return ()=>document.removeEventListener('visibilitychange',changed);
-  },[]);
+  },[publicationCandidate,refreshPublication]);
   useEffect(()=>{
     if(source!=='saved'||!savedEnabled||covered||sessionChanged)return;
     const controller=new AbortController();
@@ -138,15 +164,16 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets]);
 
   function select(next:Source){
+    if(publicationCandidate&&next==='published')live.reload();
     setSaved({state:'loading'});
     setSource(next);
   }
 
-  const mapped=sessionChanged||covered?undefined:source==='local'
+  const mapped=sessionChanged||covered||management?undefined:source==='local'
     ?resumePreviewSource({kind:'local',draft,guides,showExamples:guidance},language)
     :source==='saved'
       ?savedEnabled&&saved.state==='ready'?resumePreviewSource({kind:'saved',snapshot:saved.snapshot},language):undefined
-      :resumePreviewSource({kind:'published',publication:published},language);
+      :resumePreviewSource({kind:'published',publication},language);
   const local=source==='local';
   const previewAssets=local?assets:source==='saved'&&saved.state==='ready'&&saved.catalog?
     {mode:'real' as const,scope,catalog:saved.catalog}:undefined;
@@ -161,23 +188,30 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
         incomplete:text('缺少完整的已保存栏目，无法展示全站草稿。','Some saved sections are missing. A full draft cannot be displayed.'),
         ready:text('已确认保存的私人草稿','Confirmed private saved draft'),
       }[saved.state])):
-        source==='published'?({
+        source==='published'?(publicationCandidate&&live.read.state==='loading'?
+          text('正在读取当前发布版本。','Reading the current published revision.'):({
           unavailable:text('已发布快照读取尚未开放。','Published snapshots are unavailable.'),
           denied:text('当前账户无权查看已发布快照。','This account cannot read the published snapshot.'),
-          unpublished:text('此站点尚未发布。','This website has not been published.'),
-          withdrawn:text('此站点已撤回发布。','This website publication was withdrawn.'),
-          ready:mapped&&'revision'in mapped?text('已发布版本 '+mapped.revision,'Published revision '+mapped.revision):
+          unpublished:example?text('示例网站尚未发布。','The example website has not been published.'):text('此站点尚未发布。','This website has not been published.'),
+          withdrawn:example?text('示例网站已撤回。','The example publication was withdrawn.'):text('此站点已撤回发布。','This website publication was withdrawn.'),
+          ready:mapped&&'revision'in mapped?(example?text('示例发布版本 ','Example publication revision '):text('已发布版本 ','Published revision '))+mapped.revision:
             text('发布快照内容不完整。','The published snapshot is incomplete.'),
-        }[published.state]):
+        }[publication.state])):
           (dirty?text('当前草稿含未保存修改','Current draft includes unsaved changes'):text('当前编辑器草稿','Current editor draft'));
   return <dialog ref={modal} className="site-preview-dialog" aria-labelledby={heading}
-    onCancel={event=>{event.preventDefault();onClose();}}>
+    onCancel={event=>{event.preventDefault();if(management)setManagement(false);else onClose();}}>
     <div className="site-preview-header">
       <h2 id={heading}>{text('完整网站预览','Full website preview')}</h2>
+      {panel==='preview'&&!sessionChanged&&<button type="button" className="site-preview-control" aria-pressed={management}
+        onClick={()=>{if(!management&&publicationCandidate)refreshPublication();setManagement(!management);}}>{management?text('返回完整预览','Back to full preview'):text('发布管理','Manage publication')}</button>}
       <button type="button" className="site-preview-control site-preview-close" onClick={onClose}>
         {text('关闭预览','Close preview')}<DashboardIcon kind="close"/>
       </button>
     </div>
+    {management&&!sessionChanged&&!covered?<div className="site-preview-body site-preview-management">
+      {publicationCandidate?<LivePublicationPanel controller={live} dirty={dirty} onPreview={()=>{select('published');setManagement(false);}}/>:
+        <PublicationPanel example={example} onExample={setExample} dirty={dirty} onPreview={()=>{select('published');setManagement(false);}}/>}
+    </div>:<>
     <div className="site-preview-toolbar">
       <div><PreviewChoice label={text('来源','Source')} value={source} values={['local','saved','published']} onChange={select}
         names={{local:text('当前草稿','Current draft'),saved:text('已保存草稿','Saved draft'),published:text('已发布快照','Published snapshot')}}/></div>
@@ -214,5 +248,6 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
           modified={local?modified:undefined} showExamples={local&&guidance}/>}
       </PreviewCanvas>
     </div>
+    </>}
   </dialog>;
 }

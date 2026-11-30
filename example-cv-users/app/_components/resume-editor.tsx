@@ -96,8 +96,8 @@ function TextEditGate({disabled,children}: {disabled:boolean;children:ReactNode}
   return disabled ? <fieldset disabled style={{display:'contents'}}>{children}</fieldset> : <>{children}</>;
 }
 
-export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false}: {
-  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;
+export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false}: {
+  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -301,7 +301,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     </div>
     {scope&&previewPanel&&<SitePreviewDialog key={scope} assets={assets} draft={draft} scope={scope} dirty={dirtyModules.length>0}
       guides={guideOverrides} modified={modified} showExamples={showExamples} savedEnabled={introductionEnabled&&resumeTextEnabled}
-      panel={previewPanel} appearance={appearance} onAppearance={setAppearance} onClose={()=>setPreviewPanel(undefined)}/>}
+      panel={previewPanel} publicationCandidate={publicationCandidate} appearance={appearance} onAppearance={setAppearance} onClose={()=>setPreviewPanel(undefined)}/>}
   </DashboardShell>;
 }
 
