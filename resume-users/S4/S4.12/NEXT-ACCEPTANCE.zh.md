@@ -62,6 +62,12 @@
 
 一次原生运行按 C 部分完成，状态为 `STOPPED_AND_CLEANED`。会话到期及关闸后拒绝尚缺真实证据。复用已验证的关闭、隔离、暖连接、预算、原键、Chrome 和 Safari 显式保存。在另行批准的定向联合运行中，用已有真实样本建立最少前置状态，优先执行过期和关闸后拒绝，再补实际双标签页和删除／迟到场景。必须先冻结每项调用和包括 Native observation 的独立计数。当前经合成回放修正手动／自动分配，未使用额外真实运行。 [r01 实际结果](NATIVE-JOINT-ACCEPTANCE-R01.zh.md)
 
-从 Users 目录运行 `node scripts/s412/joint-rehearsal.mjs --overlap-only` 可复演真实 Chrome 双标签页和迟到场景。两页共用同一合成身份。首页自动翻译的原键、摘要仍在原页，第二页手动请求返回 409，且只有首页调度一次 Mock。删除首页记录后释放已阻塞结算，原请求返回 200；撤销删除后，原字段状态恢复，未出现迟到建议，文本修订和保存回执未变。私有证据保存在 `example-cv-users/.runtime/s4-12/joint-overlap-rehearsal/`，独立于 r01 原始目录。这里使用合成 Auth、准入及保存夹具。下一次获准运行应通过实际准入 RPC 暂停首次 finish，并用独立 PostgreSQL 核对原键、拒绝副作用、结算和正文版本。
+从 Users 目录，将 `S47_PLAYWRIGHT_MODULE` 指向已安装的 Playwright 模块入口，再运行 `node scripts/s412/joint-rehearsal.mjs --overlap-only`，可复演 Chrome 双标签页和迟到场景。两页共用同一合成身份。首页自动翻译的原键、摘要仍在原页，第二页手动请求返回 409，且只有首页调度一次 Mock。删除首页记录后释放已阻塞结算，原请求返回 200。撤销删除后，原字段状态恢复，未出现迟到建议，文本修订和保存回执未变。私有证据保存在 `example-cv-users/.runtime/s4-12/joint-overlap-rehearsal/`，独立于 r01 原始目录。这里使用合成 Auth、准入及保存夹具。
 
-第三轮模型复评取得对 Sol 完整资格。额外外部端到端仅在单独批准时实施，建议上限 4 次、US$0.05775，仅合成材料，核对 SaaS 准入、Worker 发出字段、真实供应商结果、结算、资格撤销、关闸，以及完整隐私取证。 [第三轮模型评测](MODEL-EVALUATION-R03.zh.md)
+第三轮模型复评取得对 Sol 完整资格。当时的双模型端到端备选方案为 4 次、US$0.05775。按首版 Sol 固定候选执行时，使用 E 部分的两次 Sol 方案。 [第三轮模型评测](MODEL-EVALUATION-R03.zh.md)
+
+## E. r02 已完成
+
+单次定向补验确认 Session 自然过期、急停后新请求拒绝、Chrome 真实双标签页、删除记录后迟到保护均通过。原生 Safari 结合同一有效身份核对急停前后及普通手动编辑。新增真实证据和独立退场结果见 [r02 验收报告](NATIVE-JOINT-ACCEPTANCE-R02.zh.md)。
+
+实际 Worker 出站验收须另行批准。采用两个 Sol 合成调用和零调度权限拒绝，费用上限 US$0.055。详细预算与生产启用边界见同一报告。
