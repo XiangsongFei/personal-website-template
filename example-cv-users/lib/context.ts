@@ -10,6 +10,7 @@ export const requestContext = new AsyncLocalStorage<{
     fileExperience?: boolean;
     pdfShareOwner?: boolean;
     pdfShareRecipient?: boolean;
+    ai?: 'closed'|'example'|'mock';
     historyRead?: boolean;
     historyPublication?: boolean;
     publicationCandidate?: boolean;

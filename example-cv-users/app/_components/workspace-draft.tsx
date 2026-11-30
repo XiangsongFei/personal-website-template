@@ -2,6 +2,8 @@
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
 import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
+import {forgetTranslation} from '../../lib/ai/translation-preference';
+import {forgetAiRequests} from '../../lib/ai/pending';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
@@ -28,6 +30,8 @@ const DraftScope = createContext<string | undefined>(undefined);
 type PreviewCapabilities={introduction?:boolean;text?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
 const ShareNavigationContext=createContext(false);
+const AiModeContext=createContext<'closed'|'example'|'mock'>('closed');
+export function useAiMode(){return useContext(AiModeContext);}
 export function useShareNavigation(){return useContext(ShareNavigationContext);}
 export function usePreviewCapabilities(){return useContext(PreviewCapabilitiesContext);}
 const listeners = new Set<() => void>();
@@ -43,6 +47,7 @@ type TextPersistence = {phase:'loading'|'ready'|'saving'|'unknown'|'failure'|'co
   snapshot?:TextSnapshot; pending?:TextReceiptKey; submitted?:TextSnapshot['content']};
 let textDrafts: ReadonlyMap<TextSection,TextPersistence> = new Map();
 let operationSequence=0;
+let draftEditSequence=0;
 
 function notify() {
   for (const listener of listeners) listener();
@@ -57,6 +62,7 @@ function warnBeforeLeaving(event: BeforeUnloadEvent) {
 }
 export function clearWorkspaceDraft() {
   if (!entry && !introduction && !textDrafts.size) return;
+  draftEditSequence++;
   entry = undefined;
   introduction = undefined;
   textDrafts = new Map();
@@ -71,6 +77,8 @@ function forgetTextScope(scope?: string) {
 }
 export function leaveWorkspace() {
   clearFileExperience();
+  forgetAiRequests();
+  forgetTranslation();
   forgetTextScope(currentScope);
   currentScope = undefined;
   clearWorkspaceDraft();
@@ -79,26 +87,28 @@ export function leaveWorkspace() {
 
 export function reloadInvalidWorkspace() {
   clearFileExperience();
+  forgetAiRequests();
+  forgetTranslation();
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();
   location.reload();
 }
 
-export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, shareNavigation=false, previewCapabilities={}, children}: {
-  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; shareNavigation?:boolean; previewCapabilities?:PreviewCapabilities; children: ReactNode;
+export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, aiMode='closed', shareNavigation=false, previewCapabilities={}, children}: {
+  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; shareNavigation?:boolean; aiMode?:'closed'|'example'|'mock'; previewCapabilities?:PreviewCapabilities; children: ReactNode;
 }) {
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
     if (!unavailable) {
-      if (currentScope !== scope) { forgetTextScope(currentScope); clearWorkspaceDraft(); }
+      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); clearWorkspaceDraft(); }
       currentScope = scope;
     }
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);
   }, [scope, path, unavailable]);
 
   useLayoutEffect(() => {
-    if (scope && verifyFileSession) return watchAccountSession(reloadInvalidWorkspace, true);
+    if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>{forgetAiRequests();forgetTranslation();},true);
   }, [scope, verifyFileSession]);
 
   useLayoutEffect(() => {
@@ -124,7 +134,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
     };
   }, []);
 
-  return <DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}><ShareNavigationContext.Provider value={shareNavigation}>{children}</ShareNavigationContext.Provider></PreviewCapabilitiesContext.Provider></DraftScope.Provider>;
+  return <DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}><ShareNavigationContext.Provider value={shareNavigation}><AiModeContext.Provider value={aiMode}>{children}</AiModeContext.Provider></ShareNavigationContext.Provider></PreviewCapabilitiesContext.Provider></DraftScope.Provider>;
 }
 
 const modules = Object.keys(editorModules) as EditorModule[];
@@ -489,11 +499,13 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
   const current = useMemo(() => collectEditorFields(draft, module), [draft, module]);
   const siteBaseline = useMemo(() => collectEditorFields(initial, 'site-text'), [initial]);
   const siteCurrent = useMemo(() => collectEditorFields(draft, 'site-text'), [draft]);
-  const update = (change: (previous: LocalDraft) => LocalDraft, undo = false) => {
+  const update = (change: (previous: LocalDraft) => LocalDraft|undefined, undo = false) => {
     if (!scope || scope !== currentScope) return;
     const previous = read();
     const before = previous?.draft ?? initial;
     const next = change(before);
+    if(!next)return;
+    draftEditSequence++;
     const nextDirty = modules.filter(module => moduleIsDirty(next, module, initial));
     const guideOverrides = updateGuideOverrides(previous?.guideOverrides ?? noGuideOverrides, before, next, module, undo);
     if (!nextDirty.length && !Object.keys(guideOverrides).length) {
@@ -523,6 +535,23 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
         : guidePlaceholder(owner, field.field, language, field.item, draft),
   });
   const undo = () => update(current => cancelModule(current, module, initial), true);
-  return {scope, draft, persistence, textPersistence, update, undo, guideOverrides, dirtyModules, modified, fields: feedback(module, baseline, current),
+  const aiSnapshot=()=>draftEditSequence;
+  const aiBaseline=(section:EditorModule=module)=>{
+    if(section==='introduction'){
+      return introduction?.scope===scope&&introduction?.state==='ready'?introduction.baseline:undefined;
+    }
+    return textDrafts.get(section)?.snapshot;
+  };
+  function applyAi(expected:{siteId:string;revision:number}|undefined,editSequence:number,change:(previous:LocalDraft)=>LocalDraft|undefined,section:EditorModule=module){
+    if(!scope||scope!==currentScope||aiBaseline(section)!==expected||draftEditSequence!==editSequence)return false;
+    let accepted=false;
+    update(previous=>{
+      const next=change(previous);
+      accepted=!!next;
+      return next;
+    });
+    return accepted;
+  }
+  return {scope, draft, persistence, textPersistence, update, undo, aiSnapshot, aiBaseline, applyAi, guideOverrides, dirtyModules, modified, fields: feedback(module, baseline, current),
     siteTextFields: feedback('site-text', siteBaseline, siteCurrent),siteTextReady};
 }

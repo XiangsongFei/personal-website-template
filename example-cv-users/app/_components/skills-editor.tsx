@@ -34,7 +34,7 @@ export function SkillsEditor({rows, contentLocale, onChange}: {
           {category === 'custom' && <FieldMatrix><PairedField identity={{item: row.clientId, field: 'title'}} label={text('技能分组名称', 'Skill group name')} value={language => row.translations[language]?.title ?? ''}
             onChange={(language, title) => update({...row, category: 'custom', translations: editTranslation(row.translations, language, {title})})}/></FieldMatrix>}
         </div>
-        <PairedField identity={{item: row.clientId, field: 'items'}} label={text('技能内容', 'Skills content')} value={language => row.translations[language]?.items ?? ''} multiline ai
+        <PairedField identity={{item: row.clientId, field: 'items'}} label={text('技能内容', 'Skills content')} value={language => row.translations[language]?.items ?? ''} multiline
           onChange={(language, items) => update({...row, translations: editTranslation(row.translations, language, {items})})}/>
       </>;
     }}/>

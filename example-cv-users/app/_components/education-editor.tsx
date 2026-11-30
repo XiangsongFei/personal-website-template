@@ -30,7 +30,7 @@ export function EducationEditor({rows, contentLocale, onChange}: {
       }
       const field = (key: keyof EducationText, label: string, multiline = false) => <PairedField identity={{item: row.clientId, field: key}} label={label}
         value={language => key === 'title' ? educationTitle(row, language) : row.translations[language]?.[key] ?? ''}
-        multiline={multiline} ai={multiline} onChange={(language, value) => change(language, key, value)}/>;
+        multiline={multiline} onChange={(language, value) => change(language, key, value)}/>;
 
       return <>
         <div className="editor-fields record-field-grid">

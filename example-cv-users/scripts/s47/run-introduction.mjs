@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {createHash,createPublicKey,generateKeyPairSync,randomBytes,randomUUID,sign,verify} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync,lstatSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {closeSync,existsSync,lstatSync,mkdtempSync,openSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {Agent as UnixAgent,request as unixRequest} from 'node:http';
 import {createServer} from 'node:net';
 import {join} from 'node:path';
@@ -37,7 +37,11 @@ import {preparePublication} from '../../lib/publication/transaction.ts';
 
 const mode=process.argv[2];
 const publication=mode==='--publication';
-const history=mode==='--history'||publication;
+const ai=mode==='--ai-joint';
+const aiTools=ai?await import('../s412/native-acceptance.mjs'):undefined;
+const aiTargeted=ai&&process.argv[3]===aiTools.targetedRun;
+const aiScope=ai?aiTools.createJointScope({run:process.argv[3]}):undefined;
+const history=mode==='--history'||publication||ai;
 const historyRpc='site_api.s410_read_history(text,jsonb)';
 const historySql=['supabase/candidates/s49/01-private-assets-closed.sql','supabase/candidates/s49/02-native-binding-review.sql','supabase/candidates/s410/01-owner-history-read.sql'];
 assert.ok(history||mode===undefined||mode==='--all-text'||mode==='--follow-up'||mode==='--follow-up-r02'||mode==='--delegated'||mode==='--preview','UNRECOGNIZED_MODE');
@@ -52,13 +56,14 @@ const project=history?process.argv[3]:preview?previewRun:delegated?'s47-user-acc
 const issuer='https://users.auth.example.invalid/auth/v1';
 const privateOrigin='https://users.draft.example.invalid';
 const oldProject='ecv-s33a-20261109-7dd22a81', oldIssuer='http://127.0.0.1:56321/auth/v1';
-if(publication)assert.ok(publicationTargets.runs.includes(project));
+if(ai)assert.ok(project===aiTools.jointRun||aiTargeted);
+else if(publication)assert.ok(publicationTargets.runs.includes(project));
 else if(history)assert.match(project,/^s410-history-acceptance-r0[1-4]$/);
 const remainingHistory=history&&!publication&&/r0[34]$/.test(project);
-const runHistory=history&&!publication?(await import('../s410/history-acceptance.mjs')).runHistory:undefined;
+const runHistory=history&&!publication&&!ai?(await import('../s410/history-acceptance.mjs')).runHistory:undefined;
 const publicationFileFixtures=publication?(await import('../s410/history-acceptance.mjs')).fixtureFiles:undefined;
 const runPublication=publication?(await import('../s411/run-publication.mjs')).runPublication:undefined;
-const runtimeDir=publication?'.runtime/s4-11':history?'.runtime/s4-10':preview?'.runtime/s4-8':'.runtime/s4-7';
+const runtimeDir=ai?'.runtime/s4-12':publication?'.runtime/s4-11':history?'.runtime/s4-10':preview?'.runtime/s4-8':'.runtime/s4-7';
 const stageDir=realpathSync(join(runtimeDir,project)), build=join(stageDir,'build');
 assert.ok(!existsSync(join(stageDir,'manifest.json')), 'one shot');
 if(delegated||history){
@@ -69,7 +74,7 @@ const authBin=join(build,'auth');
 const pgBin='/private/var/tmp/ecv-s37-pg-build.mjCv9PFm/installed/bin';
 const restBin=realpathSync('../../s35-hosted-acceptance-20261122-58ae9ac7/example-cv-users/.runtime/s37-b-chain-20261126/postgrest');
 const textSqlPath='/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOINT-20261127/restricted/supplement/s37-independent/historical/supabase/candidates/s36-text-only/01-text-publication.sql';
-const baseline=publication?publicationBaseline:history?'9bc0eca0bc9228f7d2444d70e2059956b2534233':preview?'16cb3e2836bb348cf80e12e573ed3ebcbf2b77d2':'c0a9588254fab69e379d66e501b4e434d392e41c';
+const baseline=ai?'05f94be89c349ae0772f5fd7b846b1f1d2d30723':publication?publicationBaseline:history?'9bc0eca0bc9228f7d2444d70e2059956b2534233':preview?'16cb3e2836bb348cf80e12e573ed3ebcbf2b77d2':'c0a9588254fab69e379d66e501b4e434d392e41c';
 const sourceHead=full?execFileSync('/usr/bin/git',['rev-parse','HEAD'],{encoding:'utf8'}).trim():baseline;
 let root, db, restSock, historyWorker, historyInstalled=false, database='postgres';
 let publicationInventory,publicationInstalled,publicationRpcs,anonRestChild,anonSock,publicIngress,publicationOpenedAt;
@@ -94,7 +99,10 @@ const witness={project,sourceHead,counts,limits,cases:[],saves:[],upstream:[],st
 let stopRequested=false;
 for(const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>{stopRequested=true;writesFrozen=true;});
 const note=e=>{witness.saves.push(e);report();};
-const report=()=>writeFileSync(join(stageDir,'receipt.json'),JSON.stringify(witness,null,2)+'\n',{mode:0o600});
+const report=()=>{
+  if(ai)witness.aiBudget=aiScope.meter.evidence();
+  writeFileSync(join(stageDir,'receipt.json'),JSON.stringify(witness,null,2)+'\n',{mode:0o600});
+};
 const phase=name=>{witness.stage=name;report();console.log('STAGE',name);};
 const mark=(name,data={})=>{witness.cases.push({name,...data});report();console.log('PASS',name);};
 function ensureBudget(allocation,label) {
@@ -104,6 +112,19 @@ function ensureBudget(allocation,label) {
 }
 const delegatedHttpReserve=24;
 function take(...kinds) {
+  if(ai){
+    const group=witness.stage==='cleanup'?'cleanup':witness.stage;
+    if(stopRequested&&group!=='cleanup'&&group!=='reconcile')throw Error('STOP_REQUESTED');
+    const delta={};
+    const mapped={textHTTP:'http',sqlObservation:'sql',passwordLogins:'login',grants:'grant',generations:'generation',nativeSaves:'nativeSave'};
+    for(const kind of kinds){
+      const key=mapped[kind];
+      if(key)delta[key]=(delta[key]??0)+1;
+    }
+    aiScope.meter.step(group,delta);
+    report();
+    return;
+  }
   if(publication){
     const allocation={};
     const names={textHTTP:'http',sqlObservation:'sql',passwordLogins:'login',grants:'grant',generations:'generation',
@@ -263,7 +284,11 @@ const nativeCounts={};
 const transportProbe=preview?previewTransportProbe():null;
 let bobCookies,historyRestAgent;
 function start(bin,args,localEnv) {
-  return spawn(bin,args,{env:{...env,...localEnv},cwd:build,stdio:'ignore'});
+  if(!ai)return spawn(bin,args,{env:{...env,...localEnv},cwd:build,stdio:'ignore'});
+  const label=bin===authBin?'gotrue':bin===restBin?'postgrest':'safari-driver';
+  const fd=openSync(join(stageDir,label+'.log'),'a',0o600);
+  try{return spawn(bin,args,{env:{...env,...localEnv},cwd:build,stdio:['ignore',fd,fd]});}
+  finally{closeSync(fd);}
 }
 async function stop(child) {
   if (!child || child.exitCode!==null || child.signalCode!==null) return;
@@ -303,6 +328,10 @@ async function authProxy(request) {
   const body=submit?await request.json():undefined;
   if (submit) assert.ok(users.some(u=>body.email===u.email && body.password===u.password));
   const result=await authWire(target,{method:request.method,token,body});
+  if(aiTargeted){
+    (witness.aiAuth??=[]).push({stage:witness.stage,path:target,status:result.status});
+    report();
+  }
   if (submit && result.ok) loginReplies.set(body.email,await result.clone().json());
   return result;
 }
@@ -632,7 +661,7 @@ function validateBoundary() {
     assert.equal(receipt.historyClosed.grants,0);
     assert.ok(!receipt.saves?.some(event=>event.state==='UNKNOWN')&&!receipt.securityStop);
   }
-  if(history&&!publication){
+  if(history&&!publication&&!ai){
     assert.equal(execute('/usr/bin/git',['branch','--show-current']),'codex/s4-10-activity-and-version-history');
     execute('/usr/bin/git',['merge-base','--is-ancestor',baseline,'HEAD']);
     assert.ok(existsSync('/usr/bin/safaridriver'),'SAFARI_DRIVER_MISSING');
@@ -657,6 +686,7 @@ function validateBoundary() {
     assert.ok(changed.every(path=>/^(?:example-cv-users\/(?:scripts\/s47\/|tests\/browser\/)|resume-users\/S4\/S4\.7\/)/.test(path)),'DELEGATED_BASELINE_CHANGED');
     assert.equal(execute('/usr/bin/git',['branch','--show-current']),'codex/s4-7-complete-text-persistence-20261128');
   }
+  if(ai)aiTools.verifyJointPreflight(stageDir,sourceHead,previewBuildSHA(),project);
   if(full){
     assert.equal(execute('/usr/bin/git',['status','--porcelain']),'');
     assert.equal(sha(readFileSync(authBin)),'0d9fed811548b67c45b6a97306ca4eefcb6714011e5294c836e8abdaacfaeda1');
@@ -733,7 +763,7 @@ try {
   pg('initdb',['-D',db,'-U','supabase_admin','--auth-local=trust','--auth-host=reject','--no-locale','--encoding=UTF8']);
   pg('pg_ctl',['-D',db,'-l',join(root,'pg.log'),'-o',
     '-c listen_addresses= -k '+root+' -p '+dbPort+' -c unix_socket_permissions=0700 -c s47.fixture='+project+
-      (history?' -c ecv.s410_target=s410-local-candidate':'')+(publication?' -c ecv.s411_target=s411-local-candidate':''),'-w','start']);
+      (history?' -c ecv.s410_target=s410-local-candidate':'')+(publication?' -c ecv.s411_target=s411-local-candidate':'')+(ai?' -c ecv.ai_target=s412-ai-local-candidate':''),'-w','start']);
   started=true;
   const pin=obs(`SELECT json_build_object('scope',current_setting('s47.fixture'),
     'fingerprint',encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||
@@ -829,19 +859,22 @@ try {
   if(publication)publicationRpcs=bindNativePublicationRpc();
   const workerOptions={port:appPort,...(full&&!history?{https:true}:{}),bindings:{USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
     USERS_SUPABASE_URL:'https://users.auth.example.invalid',USERS_PUBLISHABLE_KEY:credential,USERS_APP_ORIGIN:origin,
-    USERS_INTRODUCTION_MODE:'synthetic',...(history?{USERS_HISTORY_MODE:'synthetic'}:{}),...(full?{USERS_RESUME_TEXT_MODE:'synthetic'}:{}),
+    USERS_INTRODUCTION_MODE:'synthetic',...(ai?{USERS_AI_MODE:'mock'}:{}),...(history&&!ai?{USERS_HISTORY_MODE:'synthetic'}:{}),...(full?{USERS_RESUME_TEXT_MODE:'synthetic'}:{}),
     ...(publication?{USERS_PUBLICATION_MODE:'candidate',USERS_PUBLICATION_HISTORY_MODE:'candidate',USERS_PUBLICATION_PUBLIC_MODE:'candidate'}:{})},
     serviceBindings:{USERS_INTRODUCTION_RPC:rpcProxy,...(full?{USERS_RESUME_TEXT_RPC:rpcProxy}:{}),
-      ...(history?{USERS_HISTORY_RPC:rpcProxy}:{}),
+      ...(history&&!ai?{USERS_HISTORY_RPC:rpcProxy}:{}),
+      ...(ai?{USERS_AI_ADMISSION:request=>aiScope.fromWorker(request,{stage:()=>witness.stage,dbRequest,trustedTokens,report})}:{}),
       ...(publication?{USERS_PUBLICATION_RPC:publicationRpcs.owner,USERS_PUBLICATION_PUBLIC_RPC:publicationRpcs.publicSnapshot}:{})},outboundService:authProxy};
   if(history){
     historyWorker=await openS49UsersWorker({root,auth:{publishableKey:credential},
-      budget:{http(){if(!publication)take('textHTTP',...(remainingHistory?['browserHTTP']:[]));}},recordHttp(entry){
+      ...(ai?{responseAudit:aiScope.audit,completeResponses:true}:{}),
+      budget:{http(){if(!publication&&!ai)take('textHTTP',...(remainingHistory?['browserHTTP']:[]));}},recordHttp(entry){
         (witness.browserHttp??=[]).push({...entry,browser:witness.currentBrowser});
       },recordDispatched(){},makeRuntime(options){
-        mf=runtime({...workerOptions,port:0,https:false,bindings:{...workerOptions.bindings,USERS_APP_ORIGIN:options.bindings.USERS_APP_ORIGIN}});
+        mf=runtime({...workerOptions,...(ai?{handleStructuredLogs:aiScope.onRuntimeLog}:{}),port:0,https:false,bindings:{...workerOptions.bindings,USERS_APP_ORIGIN:options.bindings.USERS_APP_ORIGIN}});
         return {ready:mf.ready,dispose:()=>mf.dispose(),dispatchFetch(target,init){
           if(publication)return publicationWorkerFetch(target,init);
+          if(ai)return aiScope.dispatch(target,init,{origin:options.bindings.USERS_APP_ORIGIN,mf,witness,report});
           const path=new URL(target).pathname;
           if(remainingHistory&&!/^\/(?:api\/|dashboard(?:\/|$))/.test(path)) take('browserStaticHTTP');
           assert.ok(['GET','HEAD'].includes(init.method)||(init.method==='POST'&&path==='/api/account/logout'),
@@ -1020,7 +1053,11 @@ try {
       FROM pg_proc p WHERE p.oid='${historyRpc}'::regprocedure;`);
     assert.deepEqual(closedHistory,{tableRls:true,definer:true,owner:'ecv_s3_command_writer',callable:false,closed:true});
     mark('S4.10 closed RLS, definer and EXECUTE catalog',closedHistory);
-    sql(`GRANT EXECUTE ON FUNCTION ${historyRpc} TO authenticated;`);
+    if(!ai)sql(`GRANT EXECUTE ON FUNCTION ${historyRpc} TO authenticated;`);
+  }
+  if(ai){
+    phase('S4.12-closed-install');
+    aiScope.install({sql,obs,mark});
   }
   if(publication){
     phase('S4.11-closed-install');
@@ -1064,7 +1101,7 @@ try {
   historyRestAgent?.destroy();
   await stop(restChild);
   await startRest();
-  if(history){
+  if(history&&!ai){
     const closed=await rest('s410_read_history',{view_key:'activity',args:{}},a.token);
     assert.deepEqual([closed.status,closed.value.code],[503,'PT503']);
     mark('refreshed PostgREST reaches closed S4.10 gate',{status:closed.status,code:closed.value.code});
@@ -1122,7 +1159,9 @@ try {
     mark('Private preview reached loaded native RPC while business remained closed',
       verifyClosedPreview(response,witness.upstream.at(-1)));
   }
+  if(ai)await aiScope.closedProbe({a,dbRequest,stage:()=>witness.stage,mark});
   gate(true,true);
+  if(ai){aiScope.meter.open();aiScope.enable({sql,actors:users,stage:()=>witness.stage});}
   if(publication){
     bindPublicationOwners({sql,actors:users,charge:chargePublication});
     publicationOpenedAt=performance.now();
@@ -1132,7 +1171,7 @@ try {
     delegatedTimer=setTimeout(()=>{
       stopRequested=true;
       writesFrozen=true;
-      try {gate(false,true);} catch {witness.deadlineGateError='CLOSE_RETRIED_IN_FINALLY';report();}
+      try {if(ai)aiScope.emergency(sql);gate(false,true);} catch {witness.deadlineGateError='CLOSE_RETRIED_IN_FINALLY';report();}
       void sessionBrowser?.close().catch(()=>{});
       void stop(safariChild).catch(()=>{});
     },1200_000);
@@ -1144,6 +1183,17 @@ try {
       bindHistoricalFiles:(owner,projectId)=>publicationFileFixtures(sql,owner,projectId).length,
       freeze:()=>{writesFrozen=true;},
       gate:val=>sql(`UPDATE site_private.s411_publication_runtime SET enabled=${val===true};`)});
+  }else if(ai){
+    const adoptSession=async owner=>{
+      const actor={...owner};
+      bindNativeLogin(actor);
+      loginReplies.delete(owner.email);
+      await grant(actor);
+      aiScope.addGrant(sql,actor,witness.stage);
+      return actor;
+    };
+    await aiTools.runJointAcceptance({a,b,origin,root,stageDir,mf,sql,obs,rest,dbRequest,
+      checkDenial,witness,phase,mark,report,scope:aiScope,adoptSession,availablePort,start,stop,targeted:aiTargeted});
   }else if(history){
     await runHistory({a,b,origin,mf,sql,obs,rest,take,mark,phase,witness,stageDir,availablePort,stop,start,remaining:remainingHistory,
       checkDenial,freeze:()=>{writesFrozen=true;}});
@@ -1281,7 +1331,7 @@ try {
      /^[A-Z_0-9]+$/.test(error?.message??'')?error.message:undefined,
     ...(error?.code==='ERR_ASSERTION' && typeof error.actual==='number' && typeof error.expected==='number'?
       {actual:error.actual,expected:error.expected}:{}),
-    ...(delegated||history?{browserStep:error?.stack?.match(/(?:run-introduction|run-publication|publication-browser|outbox-flow|delegated|history-acceptance|acceptance)\.mjs:\d+:\d+/)?.[0]}:{}),
+    ...(delegated||history?{browserStep:error?.stack?.match(/(?:run-introduction|run-publication|publication-browser|outbox-flow|delegated|history-acceptance|native-acceptance|acceptance)\.mjs:\d+:\d+/)?.[0]}:{}),
     ...(history?{detail:error?.message?.slice(0,550),cause:error?.cause?.name}:{}),
     sourceLine:error?.stack?.match(/(?:run-introduction|full-text|targeted)\.mjs:(\d+):/)?.[1]};
   if(delegated&&sessionBrowser?.pending.size)await reconcileDelegated();
@@ -1295,6 +1345,12 @@ try {
   clearTimeout(delegatedTimer);
   if(witness.operationWindow)witness.operationWindow.closedAt=new Date().toISOString();
   phase('cleanup');
+  if(ai&&started){
+    try{await aiScope.finishAudit({stageDir,mark,witness,credentials:[...trustedTokens],postgresLog:root?join(root,'pg.log'):undefined});}
+    catch(error){failed=true;witness.aiAuditError=error.message;}
+    try{aiScope.close({sql,obs,mark,witness});}
+    catch(error){cleanupFailed=true;witness.aiCloseError=error.message;}
+  }
   if(started) {
     if(publicationInstalled){
       try {closePublicationScope(sql);}
