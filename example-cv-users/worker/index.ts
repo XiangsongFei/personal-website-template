@@ -12,6 +12,8 @@ import {publicationEnabled,ownerPublicationAPI} from '../lib/publication/server'
 import {publicationPath} from '../lib/publication/model';
 import {isolatedPublicPublication} from '../lib/publication/public-server';
 import { requestContext } from '../lib/context';
+import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../lib/pdf-share/contract';
+import {ownerShareAPI,recipientPageHeaders,recipientPdfAPI,shareOwnerEnabled,shareRecipientOrigin,shareUnavailable} from '../lib/pdf-share/server';
 export { RecoveryState } from './recovery-state';
 
 const reservedFilePaths = ['/api/assets', '/api/files', '/public/assets', '/private/s35', '/storage/v1'];
@@ -31,6 +33,26 @@ function closedFileRoute(status = 404) {
 export default {
     async fetch(request: Request, env: UsersEnv, ctx: ExecutionContext) {
         const url = new URL(request.url);
+        const recipientOrigin=shareRecipientOrigin(env);
+        if(recipientOrigin&&url.origin===recipientOrigin){
+            if(url.pathname===recipientPdfPath)return recipientPdfAPI(request,env);
+            if(url.pathname===recipientSharePath){
+                if(url.search||!['GET','HEAD'].includes(request.method))return shareUnavailable();
+                const pageHeaders=new Headers(request.headers);
+                pageHeaders.delete('cookie');
+                pageHeaders.delete('authorization');
+                const page=new Request(request,{headers:pageHeaders});
+                const rendered=await requestContext.run({pdfShareRecipient:true},()=>handler.fetch(page,env,ctx));
+                const response=new Response(rendered.body,{status:rendered.status,headers:rendered.headers});
+                recipientPageHeaders(response.headers);
+                return response;
+            }
+            if(url.origin!==env.USERS_APP_ORIGIN){
+                if(staticModulePath.test(url.pathname)&&['GET','HEAD'].includes(request.method))
+                    return env.ASSETS.fetch(new Request(url.toString(),{method:request.method}));
+                return shareUnavailable();
+            }
+        }
         if (url.origin !== env.USERS_APP_ORIGIN) {
             return await isolatedPublicPublication(request,url,env)??closedFileRoute(421);
         }
@@ -46,12 +68,16 @@ export default {
             /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
             return closedFileRoute();
         const privateAssets=assetsEnabled(env);
+        const pdfShareOwner=shareOwnerEnabled(env);
+        if(namespace.replace(/\/+$/,'')===ownerSharePath||namespace.startsWith(ownerSharePath+'/'))
+            return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
+        if(namespace===recipientSharePath||namespace.startsWith(recipientSharePath+'/'))return shareUnavailable();
         const fileExperience=env.USERS_MODE==='production';
         if(privateAssets&&pagePath===url.pathname&&namespace===pagePath&&
             (pagePath===filesPath||pagePath.startsWith(filesPath+'/')))
             return privateAssetsAPI(request,env);
         if (namespace.replace(/\/+$/, '') === '/dashboard/files' &&
-            (!(privateAssets || fileExperience) || url.pathname !== '/dashboard/files'))
+            (!(privateAssets || fileExperience || pdfShareOwner) || url.pathname !== '/dashboard/files'))
             return closedFileRoute();
         if ([...reservedFilePaths, ...assetAliases].some(prefix => namespace === prefix || namespace.startsWith(prefix + '/')))
             return closedFileRoute();
@@ -115,7 +141,7 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, pdfShareOwner, historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

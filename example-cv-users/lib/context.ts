@@ -8,6 +8,8 @@ export const requestContext = new AsyncLocalStorage<{
     resumeText?: boolean;
     privateAssets?: boolean;
     fileExperience?: boolean;
+    pdfShareOwner?: boolean;
+    pdfShareRecipient?: boolean;
     historyRead?: boolean;
     historyPublication?: boolean;
     publicationCandidate?: boolean;

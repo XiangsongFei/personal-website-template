@@ -3,6 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {request as unixRequest} from 'node:http';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
+import {approvedShareRunName} from '../s411-share/run-label.mjs';
 
 const authPaths=new Map([
   ['/.well-known/jwks.json',{method:'GET',label:'jwks'}],
@@ -23,6 +24,19 @@ export function createS49AuthWire({origin,adminToken,budget}){
   const accounts=new Map();
   const captures=new Map();
   const reservedPasswords=new Set();
+  const shareAccountSwitches=new Set();
+  async function createAccount(slot){
+    const email=s49Project+'-'+slot+'@example.invalid';
+    assert.ok(!accounts.has(email));
+    const password='S49-'+randomBytes(24).toString('base64url');
+    const response=await wire('/admin/users',{token:adminToken(),body:{email,password,email_confirm:true}});
+    assert.equal(response.status,200);
+    const user=await response.json();
+    assert.ok(uuid(user.id)&&user.email===email&&!user.is_anonymous);
+    const account={slot,uid:user.id,email,password};
+    accounts.set(email,account);
+    return account;
+  }
   async function wire(path,{token,body}={}){
     const rule=authPaths.get(path);
     assert.ok(rule,'Unexpected GoTrue path');
@@ -49,16 +63,26 @@ export function createS49AuthWire({origin,adminToken,budget}){
     publishableKey,
     async createAccounts(){
       assert.equal(accounts.size,0);
-      for(const slot of ['alice','bob','worker']){
-        const email=s49Project+'-'+slot+'@example.invalid';
-        const password='S49-'+randomBytes(24).toString('base64url');
-        const response=await wire('/admin/users',{token:adminToken(),body:{email,password,email_confirm:true}});
-        assert.equal(response.status,200);
-        const user=await response.json();
-        assert.ok(uuid(user.id)&&user.email===email&&!user.is_anonymous);
-        accounts.set(email,{slot,uid:user.id,email,password});
-      }
+      for(const slot of ['alice','bob','worker'])await createAccount(slot);
       return Object.fromEntries([...accounts.values()].map(record=>[record.slot,record]));
+    },
+    async loginShareReader(){
+      assert.match(s49Project,approvedShareRunName);
+      assert.equal(accounts.size,3);
+      const {email,password:secret,uid}=await createAccount('pdf-reader');
+      const response=await password({email,password:secret});
+      assert.equal(response.status,200);
+      await response.body?.cancel();
+      return {uid,token:captures.get(email)};
+    },
+    permitShareAccountSwitch(browser='chrome'){
+      assert.match(s49Project,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
+      assert.ok(browser==='chrome'||browser==='safari'&&s49Project==='s411-share-reauth-r01');
+      assert.ok(!shareAccountSwitches.has(browser));
+      assert.equal(accounts.size,4);
+      const bob=[...accounts.values()].find(account=>account.slot==='bob');
+      assert.ok(bob&&captures.has(bob.email)&&reservedPasswords.delete(bob.email));
+      shareAccountSwitches.add(browser);
     },
     async workerLogin(record){
       assert.equal(record.slot,'worker');
@@ -126,6 +150,16 @@ function callRpc({socketPath,name,token,args,observed,maximum=maximumRpcBytes}){
       connection.once('error',reject);
       connection.end(body);
   });
+}
+
+export function createS49ShareCheckRpc({socketPath,budget,observed}){
+  assert.match(s49Project,approvedShareRunName);
+  return async (name,token,args)=>{
+    assert.ok(['s410_read_history','s411_owner_publication','s411_share_owner'].includes(name));
+    assert.match(token,/^[\w-]+[.][\w-]+[.][\w-]+$/);
+    budget.http('postgrest',name,...(name==='s411_share_owner'&&['receipt','settle'].includes(args.view_key)?['originalKeyReads']:[]));
+    return callRpc({socketPath,name,token,args,observed,maximum:1_600_000});
+  };
 }
 
 const textEndpoints=new Map([

@@ -3,19 +3,22 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useStat
 import {leaveWorkspace} from './workspace-draft';
 import { translate, type UiLocale } from '../../lib/account/messages';
 export const UI_LOCALE_KEY = 'example-cv-users:locale';
-const LocaleContext = createContext({ locale: 'zh' as UiLocale, setLocale: (_: UiLocale) => {}, t: (text: string) => text });
+const LocaleContext = createContext<{locale:UiLocale;setLocale:(next:UiLocale)=>void;t:(text:string)=>string}>({
+  locale:'zh',setLocale:()=>{},t:text=>text,
+});
 
-export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = 'account' }: { children: ReactNode; initialLocale?: UiLocale; pageTitle?: 'account' | 'dashboard' }) {
+export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = 'account' }: { children: ReactNode; initialLocale?: UiLocale; pageTitle?: 'account' | 'dashboard' | 'share' }) {
   const [locale, setLocaleState] = useState<UiLocale>(initialLocale);
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(UI_LOCALE_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate the client-only language preference after SSR.
       if (saved === 'zh' || saved === 'en') setLocaleState(saved);
     } catch { /* A blocked preference store must not block the form. */ }
   }, []);
   useEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
-    document.title = pageTitle === 'dashboard' ? (locale === 'zh' ? 'EXAMPLE_CV · 工作区' : 'EXAMPLE_CV · Dashboard') : (locale === 'zh' ? 'EXAMPLE_CV · 账户' : 'EXAMPLE_CV · Account');
+    document.title = pageTitle === 'share' ? (locale === 'zh' ? 'Example CV · 简历 PDF' : 'Example CV · Résumé PDF') : pageTitle === 'dashboard' ? (locale === 'zh' ? 'EXAMPLE_CV · 工作区' : 'EXAMPLE_CV · Dashboard') : (locale === 'zh' ? 'EXAMPLE_CV · 账户' : 'EXAMPLE_CV · Account');
   }, [locale, pageTitle]);
   const value = useMemo(() => ({ locale, t: (text: string) => translate(text, locale), setLocale: (next: UiLocale) => {
     setLocaleState(next);
@@ -36,6 +39,7 @@ export function AccountShell({children, clearDraftOnEntry = true}: {children: Re
   useLayoutEffect(() => { if (clearDraftOnEntry) leaveWorkspace(); }, [clearDraftOnEntry]);
   return <main className="auth-screen"><section className="auth-content">
     <header className="auth-header">
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- The account brand performs a full document navigation. */}
       <a className="auth-brand" href="/"><span>EXAMPLE_CV</span><span>{t('账户中心')}</span></a>
       <div className="ui-locale-switch" role="group" aria-label={t('界面语言')}>
         <button type="button" aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button>

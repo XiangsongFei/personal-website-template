@@ -14,6 +14,7 @@ import {readWorkspaceSnapshot,useWorkspaceSnapshot} from './workspace-draft';
 import {LocalPdfPreviewButton} from './local-pdf-preview';
 import {LocalImagePreviewButton} from './local-image-preview';
 import {MediaMenu} from './media-menu';
+import {PdfShareOwner} from './pdf-share-owner';
 import {FileConfirmation,FileDialog,useFileDialog} from './local-file-dialog';
 import {isLocalPdf,localFileAccept,localFileFitsSlot,localStorageLimit,type LocalFileFailure,type LocalFileKind} from '../../lib/assets/local-file-contract';
 import decoderNotices from '../../lib/assets/heif-decoder/THIRD-PARTY-NOTICES.txt?url&no-inline';
@@ -392,15 +393,15 @@ function RealAssetSlot({workspace,slot}:{workspace:RealWorkspace;slot:string}){
   </section>;
 }
 
-export function FilesWorkspace({scope,enabled,experience}:{scope:string|undefined;enabled:boolean;experience:boolean}){
+export function FilesWorkspace({scope,enabled,experience,share}:{scope:string|undefined;enabled:boolean;experience:boolean;share:boolean}){
   const draft=useWorkspaceSnapshot()?.draft;
   const projects=draft?.projects??[];
   const workspace=useAssetWorkspace(scope,enabled,experience,experienceProjectIds(projects));
-  if(experience&&!enabled)return <LocalFilesWorkspace scope={scope} workspace={workspace?.mode==='experience'?workspace:undefined} projects={projects} initials={draft?.profile.shared.avatarInitials}/>;
-  return <RealFilesWorkspace workspace={workspace?.mode==='real'?workspace:undefined}/>;
+  if(experience&&!enabled)return <LocalFilesWorkspace scope={scope} workspace={workspace?.mode==='experience'?workspace:undefined} projects={projects} initials={draft?.profile.shared.avatarInitials} share={scope?<PdfShareOwner key={scope} scope={scope} example/>:undefined}/>;
+  return <RealFilesWorkspace workspace={workspace?.mode==='real'?workspace:undefined} share={share&&scope?<PdfShareOwner key={scope} scope={scope} example={false}/>:undefined}/>;
 }
 
-function RealFilesWorkspace({workspace}:{workspace?:RealWorkspace}){
+function RealFilesWorkspace({workspace,share}:{workspace?:RealWorkspace;share?:ReactNode}){
   const [inspecting,inspect]=useState<string>();
   const {t,labels}=useAssetCopy();
   return <div className="private-assets-workspace">
@@ -427,6 +428,7 @@ function RealFilesWorkspace({workspace}:{workspace?:RealWorkspace}){
           </div>)}
       </li>)}</ul>
     </>}
+    {share}
   </div>;
 }
 
@@ -568,8 +570,8 @@ function LocalAssetSlot({workspace,slot,initials,heading}:{
   </section>;
 }
 
-function LocalFilesWorkspace({scope,workspace,projects,initials}:{
-  scope?:string;workspace?:LocalWorkspace;projects:readonly ProjectDraft[];initials?:string;
+function LocalFilesWorkspace({scope,workspace,projects,initials,share}:{
+  scope?:string;workspace?:LocalWorkspace;projects:readonly ProjectDraft[];initials?:string;share?:ReactNode;
 }){
   const {t,locale,labels}=useAssetCopy();
   const [filter,setFilter]=useState<'all'|'images'|'pdf'>('all');
@@ -680,5 +682,6 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
     <footer className="media-licenses"><a href={decoderNotices} download="heif-decoder-licenses.txt">
       {t('开源软件许可','Open-source licenses')}
     </a></footer>
+    {share}
   </div>;
 }

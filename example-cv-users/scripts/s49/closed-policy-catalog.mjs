@@ -17,7 +17,7 @@ const archivedS36='/Users/xiangsongfei/.codex/local-archives/S3-PAUSED-CHECKPOIN
 const sha=input=>createHash('sha256').update(input).digest('hex');
 const read=path=>readFileSync(resolve(path),'utf8');
 
-export function prepareClosedPolicyCatalog({run,observerEnv,socket,source,evidence}){
+export function prepareClosedPolicyCatalog({run,observerEnv,socket,source,evidence,authMigrationsDirectory}){
   // These aliases, extensions and auth column grants are the prior validated
   // native S4.7 bootstrap on this fresh cluster. They are not business grants.
   const sql=(text,role='supabase_admin')=>run('psql',['-Xq','-Atw','-U',role,'-v','ON_ERROR_STOP=1'],{input:text}).trim();
@@ -42,7 +42,8 @@ GRANT ${s49StorageServiceRole} TO supabase_storage_admin WITH INHERIT FALSE, SET
 CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   const gotrue=join(source,'toolchain/gotrue');
   assert.equal(sha(readFileSync(join(gotrue,'auth.tar.gz'))),'c28c3d67476cf1a76b0bff40fe8b839cbb8a68cc81d7b135a18c1081de3c6ba8');
-  execFileSync('/usr/bin/tar',['-xzf','auth.tar.gz','migrations'],{cwd:gotrue,timeout:10000});
+  const authCwd=authMigrationsDirectory??gotrue;
+  execFileSync('/usr/bin/tar',['-xzf',join(gotrue,'auth.tar.gz'),'migrations'],{cwd:authCwd,timeout:10000});
   const dsn=role=>'postgresql://'+role+'@localhost/'+observerEnv.PGDATABASE+'?host='+encodeURIComponent(socket)+'&sslmode=disable';
   const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const key={...privateKey.export({format:'jwk'}),kid:'s49-policy-review',alg:'ES256',use:'sig',key_ops:['sign']};
@@ -63,7 +64,7 @@ CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
   });
   const jwtSecret=randomBytes(32).toString('hex');
   const binary=join(gotrue,'auth');
-  execFileSync(binary,['migrate'],{cwd:gotrue,timeout:20000,encoding:'utf8',stdio:['ignore','pipe','pipe'],env:authEnv()});
+  execFileSync(binary,['migrate'],{cwd:authCwd,timeout:20000,encoding:'utf8',stdio:['ignore','pipe','pipe'],env:authEnv()});
   sql(`SET ROLE supabase_auth_admin;
 GRANT USAGE ON SCHEMA auth TO postgres;
 GRANT SELECT(id,email_confirmed_at,banned_until,is_anonymous), REFERENCES(id) ON auth.users TO postgres;
@@ -101,7 +102,7 @@ RESET ROLE;`);
   observerEnv.PGDATABASE='ecv_s49_r02';
   return {
     dsn,
-    auth:{binary,cwd:gotrue,env:authEnv(),adminToken,publicKey:{...publicKey.export({format:'jwk'}),kid:key.kid}},
+    auth:{binary,cwd:authCwd,env:authEnv(),adminToken,publicKey:{...publicKey.export({format:'jwk'}),kid:key.kid}},
     installAndObserve(){
       for(const file of ['01-private-assets-closed','02-native-binding-review','03-native-storage-policy-review','04-owner-repository-review',
         '05-verifier-seal-review','06-owner-read-reference-review','07-grant-bootstrap-review']){

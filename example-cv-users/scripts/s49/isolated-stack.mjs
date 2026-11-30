@@ -7,14 +7,22 @@ import {join,resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createS49NativeServices,freeLocalPort,localSocketClosed,stopS49Child} from './native-services.mjs';
 import {prepareClosedPolicyCatalog,s49StorageServiceRole,storageServiceAclReady} from './closed-policy-catalog.mjs';
+import {approvedShareRunName} from '../s411-share/run-label.mjs';
 
 
 // The caller binds the mode and owns any application-level revocation. Every
 // process, socket and temporary directory belongs to this stack invocation.
-export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatabaseStop}){
-  const runtime = realpathSync('.runtime/s4-9');
-  const source = realpathSync(join(runtime,'storage-source-v1.98.0'));
-  assert.equal(source,join(runtime,'storage-source-v1.98.0'));
+export function s49StockSource(mode){
+  const runtime=realpathSync(mode==='share'
+    ? '../../s4-9-private-assets-storage-20261129/example-cv-users/.runtime/s4-9' : '.runtime/s4-9');
+  const expected=join(runtime,'storage-source-v1.98.0');
+  assert.equal(realpathSync(expected),expected);
+  return expected;
+}
+
+export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatabaseStop,installClosed,countStartupHttp}){
+  const runtime = realpathSync(mode==='share'?'.runtime/s4-11-share':'.runtime/s4-9');
+  const source = s49StockSource(mode);
   const binary = join(source,'toolchain/node-v26.13.1-darwin-arm64/bin/node');
   const entry = join(source,'dist/start/server.js');
   const pg = '/private/var/tmp/ecv-s37-pg-build.mjCv9PFm/installed/bin';
@@ -25,9 +33,11 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
     .map(name=>({name,sha256:sha(join(migrationDirectory,name))}));
   assert.ok(migrations.length>0);
   const output=join(runtime,label);
-  assert.match(label,/^(?:closed-[a-z0-9-]+|s49-private-assets-acceptance-r(?:0[4-9]|10))$/);
-  assert.ok(['closed-component-check','closed-policy-review','closed-services-review','closed-bootstrap-review','formal'].includes(mode));
+  assert.ok(/^(?:closed-[a-z0-9-]+|s49-private-assets-acceptance-r(?:0[4-9]|10))$/.test(label)||approvedShareRunName.test(label));
+  assert.ok(['closed-component-check','closed-policy-review','closed-services-review','closed-bootstrap-review','formal','share'].includes(mode));
   assert.equal(mode==='formal',/^s49-private-assets-acceptance-r(?:0[4-9]|10)$/.test(label));
+  assert.equal(mode==='share',approvedShareRunName.test(label));
+  if(mode==='share')assert.ok(installClosed&&countStartupHttp&&verifyBeforeDatabaseStop);
   const review=mode!=='closed-component-check';
   const stack=mode!=='closed-component-check'&&mode!=='closed-policy-review';
   mkdirSync(output,{mode:0o700});
@@ -77,7 +87,8 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
     assert.equal(sql("SELECT current_setting('listen_addresses')='' AND inet_server_addr() IS NULL;"),'t');
     // Standard role names in the fresh target. Runtime deliberately has no
     // login membership outside the three Storage request roles and no RLS bypass.
-    const policyCatalog=review?prepareClosedPolicyCatalog({run,observerEnv,socket,source,evidence}):null;
+    const policyCatalog=review?prepareClosedPolicyCatalog({run,observerEnv,socket,source,evidence,
+      authMigrationsDirectory:mode==='share'?root:undefined}):null;
     if(!review)sql(`CREATE ROLE anon NOLOGIN NOINHERIT;
   CREATE ROLE authenticated NOLOGIN NOINHERIT;
   CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
@@ -85,7 +96,7 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
   GRANT anon,authenticated,service_role TO supabase_storage_admin;
   CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin;`);
     if(stack){
-      native=createS49NativeServices({root,output,catalog:policyCatalog,sql,evidence,signal:stop.signal});
+      native=createS49NativeServices({root,output,catalog:policyCatalog,sql,evidence,signal:stop.signal,countStartupHttp});
       ({jwks,authOrigin}=await native.start());
     }
     const out=openSync(join(output,'storage.log'),'wx',0o600);
@@ -108,6 +119,7 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
     for(let i=0;i<60;i++){
       stop.signal.throwIfAborted();
       if(server.exitCode!==null||server.signalCode!==null)throw Error('STORAGE_PROCESS_EXITED');
+      countStartupHttp?.('storage','startup_health');
       try{
         const response=await fetch(endpoint+'/status',{redirect:'error',signal:AbortSignal.timeout(400)});
         if(response.status===200){evidence.health=200;break;}
@@ -126,12 +138,14 @@ export async function withS49IsolatedStack({mode,label,perform,verifyBeforeDatab
     assert.ok(evidence.db.noNetwork&&evidence.db.migrations>0&&evidence.db.objectsRls);
     assert.deepEqual([evidence.db.objects,evidence.db.buckets,evidence.db.loginBypassesRls,evidence.db.authenticatorCreated],[0,0,false,review]);
     if(policyCatalog)policyCatalog.installAndObserve();
-    if(mode==='formal')assert.ok(storageServiceAclReady(evidence.storagePolicyCatalog.storageServiceAcl),
+    if(mode==='formal'||mode==='share')assert.ok(storageServiceAclReady(evidence.storagePolicyCatalog.storageServiceAcl),
       'S49_STORAGE_SERVICE_ACL_UNBOUND');
-    if(native)socketPath=await native.startPostgrest(jwks);
-    context={label,mode,sql,readOnly,root,output,endpoint,database:db,pgSocket:socket,socketPath,source,authOrigin,jwks,
+    context={label,mode,sql,readOnly,root,output,endpoint,database:db,pgSocket:socket,source,authOrigin,jwks,
       adminToken:policyCatalog?.auth.adminToken,evidence,signal:stop.signal,cleanupTasks,
       reloadPrivateTextSchema:native?.reloadPrivateTextSchema};
+    const expectedFunctions=installClosed?.(context);
+    if(native)socketPath=await native.startPostgrest(jwks,expectedFunctions);
+    context.socketPath=socketPath;
     evidence.result=await perform(context);
   }catch(error){
     evidence.result='STORAGE_COMPONENT_CLOSED_STOP';

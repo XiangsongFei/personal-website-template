@@ -4,6 +4,7 @@ import {request} from 'node:https';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {fixturePng} from '../../tests/fixtures/private-assets.mjs';
 import {nativeSealFingerprint} from '../../lib/assets/verifier-control.node.mjs';
+import {localTlsRequestOptions} from './local-tls.mjs';
 
 const scopeHeader='x-workspace-draft-scope';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -20,7 +21,7 @@ export function localWorkerRequest(origin,path,{method='GET',headers,body,agent}
   assert.match(origin,/^https:\/\/localhost:\d+$/);
   assert.match(path,/^\/(?:dashboard\/files|api\/files(?:\/reference|\/[a-f0-9-]+\/content|\/operations\/[a-f0-9-]+)?|api\/sites\/resume-text\/(?:projects|preview|save|operation))$/);
   return new Promise((resolve,reject)=>{
-    const wire=request(origin+path,{headers,method,agent,rejectUnauthorized:false,signal:AbortSignal.timeout(6500)},
+    const wire=request(origin+path,{headers,method,agent,...localTlsRequestOptions(),signal:AbortSignal.timeout(6500)},
       async reply=>{
         try{
           let size=0;

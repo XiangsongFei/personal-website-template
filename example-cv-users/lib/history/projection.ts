@@ -71,6 +71,11 @@ function parseActivity(value:unknown,publishing:boolean):Activity{
       return unavailable();
     return {id,at,section,action,revision,versionId:related as string|undefined};
   }
+  if(action==='create-share'||action==='revoke-share'){
+    if(typeof id!=='string'||!/^share-event:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)||
+      section!=='files'||!validTime(at)||related!==undefined||slot!==undefined||revision!==undefined)return unavailable();
+    return {id,at,section,action};
+  }
   if(!boundedString(id,100)||!id||!validTime(at)||!isSection(section)||
     !(action==='save'||action==='assign'||action==='remove'||action==='upload'||action==='publish'||action==='unpublish')||
     revision!==undefined&&!validRevision(revision)||related!==undefined&&!versionId(related)||
