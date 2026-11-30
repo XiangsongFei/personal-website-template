@@ -199,11 +199,11 @@ BEGIN
   THEN RETURN jsonb_build_object('state','concurrent'); END IF;
   IF (SELECT count(*) FROM site_private.s412_ai_receipts r WHERE r.uid=actor.uid AND r.started_at>now_at-interval '1 minute')>=3
   THEN RETURN jsonb_build_object('state','rate-limited'); END IF;
-  IF (SELECT count(*) FROM site_private.s412_ai_receipts r WHERE r.uid=actor.uid AND r.started_at>=date_trunc('day',now_at))>=30
-    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.site_id=g.site_id AND r.started_at>=date_trunc('day',now_at))+token_reserve>315000
-    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.site_id=g.site_id AND r.started_at>=date_trunc('month',now_at))+token_reserve>3150000
-    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.started_at>=date_trunc('day',now_at))+token_reserve>1260000
-    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.started_at>=date_trunc('month',now_at))+token_reserve>12600000
+  IF (SELECT count(*) FROM site_private.s412_ai_receipts r WHERE r.uid=actor.uid AND r.started_at>=date_trunc('day',now_at,'UTC'))>=30
+    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.site_id=g.site_id AND r.started_at>=date_trunc('day',now_at,'UTC'))+token_reserve>315000
+    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.site_id=g.site_id AND r.started_at>=date_trunc('month',now_at,'UTC'))+token_reserve>3150000
+    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.started_at>=date_trunc('day',now_at,'UTC'))+token_reserve>1260000
+    OR (SELECT coalesce(sum(units),0) FROM site_private.s412_ai_receipts r WHERE r.started_at>=date_trunc('month',now_at,'UTC'))+token_reserve>12600000
   THEN RETURN jsonb_build_object('state','quota'); END IF;
   INSERT INTO site_private.s412_ai_receipts VALUES(g.site_id,request_key,g.grant_id,actor.uid,actor.sid,digest_arg,
     gen_random_uuid(),now_at,'pending',token_reserve) RETURNING * INTO prior;

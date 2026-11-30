@@ -72,7 +72,10 @@ export async function aiAPI(request:Request,env:UsersEnv){
     }
     const command=parseAiCommand(value);
     if(!command)return fail('invalid');
-    const result=await suggest(admission,mockProvider,command);
+    const result=await suggest(admission,async input=>{
+      console.log(JSON.stringify({event:'users_ai_mock_dispatch',requestId:command.requestId}));
+      return mockProvider(input);
+    },command);
     return result.state==='ready'?Response.json({...result,requestId:command.requestId},{headers}):fail(result.state);
   }catch(error){
     if(error instanceof BusinessError){

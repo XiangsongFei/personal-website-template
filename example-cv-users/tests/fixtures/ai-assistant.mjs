@@ -4,15 +4,16 @@ import {realAuthority,TEST_KEY} from '../auth-fixture.mjs';
 import {createResumeTextRpc} from './resume-text-rpc.mjs';
 import {runtime} from '../runtime.mjs';
 
-export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false}={}){
+export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false,jointRehearsal=false,withRuntime={}}={}){
   const project=production?'makwjnbubmrmopjhzror':'isolated-users';
   const authUrl=production?'https://'+project+'.supabase.co':'https://users.auth.example.invalid';
   const auth=await realAuthority({url:authUrl,now,sessionLifetime});
   const sites=new Map(Object.values(auth.ids).map(uid=>[uid,{id:randomUUID(),record:randomUUID(),revision:1}]));
   const controls={closed:false,revoked:false,eligible:true,quota:false,unknown:false,holdFinish:null};
   const editor=withEditor?createResumeTextRpc(auth,new Map([...sites].map(([uid,site])=>[uid,site.id])),
-    undefined,[...sites.values()].map(site=>({siteId:site.id,section:'projects',revision:site.revision,
-      content:{entries:[{id:site.record,position:0,translations:{zh:{title:'初始项目'},en:{title:''}},methods:{zh:[],en:[]}}]}}))):undefined;
+    undefined,[...sites.values()].map((site,index)=>({siteId:site.id,section:'projects',revision:site.revision,
+      content:{entries:[{id:site.record,position:0,translations:{zh:{title:jointRehearsal&&index===1?'':'初始项目'},
+        en:{title:jointRehearsal&&index===1?'Original project':''}},methods:{zh:[],en:[]}}]}}))):undefined;
   const events=[],receipts=new Map();
   const reply=state=>Response.json({state});
   const mf=runtime({
@@ -37,7 +38,8 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
       }
       assert.equal(action,'reserve');
       if(existing)return reply(existing.state);
-      if(args.binding&&(args.binding.siteId!==site.id||args.binding.recordId!==site.record))return reply('denied');
+      if(args.binding&&(args.binding.siteId!==site.id||
+        args.binding.recordId!==(jointRehearsal&&args.binding.section==='profile'?null:site.record)))return reply('denied');
       const revision=editor&&args.binding?
         editor.previewSections(site.id).find(row=>row.section===args.binding.section)?.revision:site.revision;
       if(args.binding&&args.binding.revision!==revision)return reply('stale');
@@ -47,6 +49,7 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
       return Response.json({state:'reserved',permit});
     }},
     outboundService:request=>auth.fetch(request),
+    ...withRuntime,
   });
   return {mf,auth,sites,controls,events,receipts,editor};
 }
