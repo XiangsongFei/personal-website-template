@@ -626,8 +626,11 @@ export async function runJointAcceptance(context){
   const actual=obs(`SELECT json_build_object('live',(SELECT count(*) FROM auth.sessions WHERE id=${q(actorB.sid)} AND not_after>clock_timestamp()),
     'revoked',(SELECT revoked_at IS NOT NULL FROM site_private.business_session_grants WHERE id=${q(actorB.grant)}));`);
   assert.deepEqual(actual,{live:1,revoked:true});
-  scope.meter.step(witness.stage,{http:1,receiptRpc:1});
-  const warm=await dbRequest(rpcName,{action:'receipt',args:{requestId:revoke.requestId,fingerprint:'0'.repeat(64)}},actorB.token);
+  const deniedReceipt={action:'receipt',args:{requestId:revoke.requestId,fingerprint:'0'.repeat(64)}};
+  scope.meter.step(witness.stage,{http:2,receiptRpc:2});
+  const firstDenial=await dbRequest(rpcName,deniedReceipt,actorB.token);
+  assert.equal(firstDenial.status,403);
+  const warm=await dbRequest(rpcName,deniedReceipt,actorB.token);
   assert.equal(warm.status,403);
   assert.equal(warm.value.code,'42501');
   assert.equal(warm.reusedSocket,true);

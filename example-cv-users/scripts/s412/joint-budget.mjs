@@ -10,7 +10,7 @@ export const jointPlan=Object.freeze({
   setup:{http:52,sql:16,login:2,grant:2,aiGrant:2,generation:1},
   browser:{http:198,sql:14,manual:2,automatic:10,suggest:12,reserve:12,finish:10,
     receiptHttp:2,receiptRpc:2,head:45,login:2,grant:2,aiGrant:2,save:2,nativeSave:2},
-  security:{http:119,sql:20,manual:6,automatic:13,suggest:19,reserve:19,finish:15,receiptHttp:5,receiptRpc:6,head:14},
+  security:{http:119,sql:20,manual:6,automatic:14,suggest:20,reserve:20,finish:15,receiptHttp:5,receiptRpc:8,head:14},
 });
 const initial=()=>Object.fromEntries(Object.keys(jointLimits).map(key=>[key,0]));
 export function checkJointPlan(){
