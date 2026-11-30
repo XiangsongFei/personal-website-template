@@ -108,7 +108,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [module, setModule] = useState<EditorModule>('profile');
   const [previewLocale, setPreviewLocale] = useState<ContentLocale>('zh');
   const [showExamples, setShowExamples] = useState(true);
-  const [previewPanel,setPreviewPanel]=useState<PreviewPanel|undefined>(initialPreview);
+  const [previewPanel,setPreviewPanel]=useState<PreviewPanel|undefined>(initialPreview==='appearance'?undefined:initialPreview);
   const [publicationPreview,setPublicationPreview]=useState<PreviewSource>();
   const [scopedExample,setScopedExample]=useState<{scope:string;value:ExamplePublication}>();
   const previewSessionChanged=useRef(false);
@@ -241,7 +241,8 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     return () => observer.disconnect();
   }, []);
 
-  return <DashboardShell section={publicationOpen?'publish':previewPanel==='appearance'?'site-settings':activeSection}
+  return <DashboardShell section={publicationOpen?'publish':activeSection}
+    initialSettings={initialPreview==='appearance'} settingsPreview={{appearance,onAppearance:setAppearance,assets,modified,showExamples}}
     editorDraft={draft} onPreview={openPreview} onEditorNavigate={()=>setPreviewPanel(undefined)} fileNavigation={privateAssets||fileExperience}>
     <div className="resume-editor" ref={workspace} hidden={publicationOpen}>
       <header className="editor-heading">
@@ -334,7 +335,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     {scope&&previewPanel&&(!publicationOpen||publicationPreview)&&<SitePreviewDialog key={scope}
       assets={assets} draft={draft} scope={scope} dirty={dirtyModules.length>0}
       guides={guideOverrides} modified={modified} showExamples={showExamples} savedEnabled={introductionEnabled&&resumeTextEnabled}
-      panel={previewPanel==='appearance'?'appearance':'preview'} initialSource={publicationPreview}
+      panel="preview" initialSource={publicationPreview}
       exampleSaved={previewExample?exampleDraft(previewExample.savedRevision):undefined}
       published={previewExample?examplePreview(previewExample):undefined}
       publicationCandidate={publicationCandidate} appearance={appearance} onAppearance={setAppearance}

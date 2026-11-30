@@ -1,8 +1,11 @@
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
-import {useWorkspaceSnapshot} from './workspace-draft';
+import {useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
+import {WebsiteSettingsPreview,type SettingsPreview} from './website-settings-preview';
+import {useWebsiteSettingsNavigation} from './website-settings-navigation';
+import {defaultPreviewAppearance} from '../../lib/editor/preview-appearance';
 import type {PreviewPanel} from '../../lib/context';
 
 import {moduleFromHash, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
@@ -92,8 +95,8 @@ export function UnsavedDot() {
   return <span className="dashboard-dirty-dot" data-unsaved-dot title={label}><span className="dashboard-visually-hidden"> · {label}</span></span>;
 }
 
-function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,section,draft,dirtyModules,fileNavigation}: {
-  onNavigate?: () => void; onEditorNavigate?:()=>void; onPreview?:(panel:PreviewPanel)=>void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[]; fileNavigation?:boolean;
+function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,section,draft,dirtyModules,fileNavigation}: {
+  onNavigate?: () => void; onEditorNavigate?:()=>void; onSettings?:()=>void; onPreview?:(panel:PreviewPanel)=>void; section: DashboardSection; draft?: LocalDraft; dirtyModules: readonly EditorModule[]; fileNavigation?:boolean;
 }) {
   const {locale} = useUiLocale();
   const inEditor = section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
@@ -118,10 +121,11 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,section,draf
                 onEditorNavigate?.();
               }
             }
-            if(onPreview&&(item.id==='publish'||item.id==='site-settings')&&!event.defaultPrevented&&event.button===0&&
+            if((item.id==='publish'&&onPreview||item.id==='site-settings'&&onSettings)&&!event.defaultPrevented&&event.button===0&&
               !event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey){
               event.preventDefault();
-              onPreview(item.id==='publish'?'publication':'appearance');
+              if(item.id==='publish')onPreview?.('publication');
+              else {event.currentTarget.focus();onSettings?.();}
             }
             onNavigate?.();
           }}>{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
@@ -136,11 +140,18 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,section,draf
   </>;
 }
 
-export function DashboardShell({children,section='overview',editorDraft,onPreview,onEditorNavigate,fileNavigation}: {
+export function DashboardShell({children,section:originSection='overview',editorDraft,onPreview,onEditorNavigate,fileNavigation,initialSettings=false,settingsPreview}: {
   children: ReactNode; section?: DashboardSection; fileNavigation?:boolean; onEditorNavigate?:()=>void; editorDraft?: LocalDraft; onPreview?:(panel:PreviewPanel)=>void;
+  initialSettings?:boolean;
+  settingsPreview?:SettingsPreview;
 }) {
   const {locale, setLocale} = useUiLocale();
+  const scope=useWorkspaceScope();
   const workspace = useWorkspaceSnapshot();
+  const settings=useWebsiteSettingsNavigation(scope,initialSettings);
+  const [appearance,setAppearance]=useState(defaultPreviewAppearance);
+  const section=settings.open?'site-settings':originSection;
+
   const draft = editorDraft ?? workspace?.draft;
   const dirtyModules = workspace?.dirtyModules ?? [];
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -185,11 +196,11 @@ export function DashboardShell({children,section='overview',editorDraft,onPrevie
     };
   },[open]);
   const closeNavigation = () => { setOpen(false); main.current?.focus(); };
-  return <div className="dashboard" ref={root}>
+  return <div className="dashboard" ref={root} data-settings-ready={settings.ready?'':undefined}>
     <a className="dashboard-skip" href="#dashboard-main">{text('跳至主要内容', 'Skip to main content')}</a>
     <aside className="dashboard-sidebar">
       <WorkspaceLink className="dashboard-brand" href="/dashboard"><strong>EXAMPLE_CV</strong><span>{text('个人工作台', 'Personal workspace')}</span></WorkspaceLink>
-      <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
+      <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} onSettings={scope?settings.show:undefined} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
     </aside>
     <div className="dashboard-body">
       <header className="dashboard-header">
@@ -216,11 +227,13 @@ export function DashboardShell({children,section='overview',editorDraft,onPrevie
           <WorkspaceLink className="dashboard-account-link dashboard-action dashboard-action-icon" href="/account" aria-label={text('账户与安全', 'Account & security')}><DashboardIcon kind="account"/><span>{text('账户', 'Account')}</span></WorkspaceLink>
         </div>
       </header>
-      <nav className="dashboard-mobile-navigation" id="dashboard-mobile-navigation" hidden={!open} aria-label={text('移动端工作台导航', 'Mobile workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} section={section} draft={draft} dirtyModules={dirtyModules} onNavigate={closeNavigation}/></nav>
+      <nav className="dashboard-mobile-navigation" id="dashboard-mobile-navigation" hidden={!open} aria-label={text('移动端工作台导航', 'Mobile workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} onSettings={scope?settings.show:undefined} section={section} draft={draft} dirtyModules={dirtyModules} onNavigate={closeNavigation}/></nav>
       <main className="dashboard-main" id="dashboard-main" ref={main} tabIndex={-1}>
         {children}
       </main>
     </div>
+    {scope&&settings.open&&<WebsiteSettingsPreview key={scope} scope={scope} editorDraft={editorDraft} editorPreview={settingsPreview}
+      appearance={appearance} onAppearance={setAppearance} onClose={settings.close}/>}
   </div>;
 }
 

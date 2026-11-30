@@ -1,6 +1,10 @@
 'use client';
 
-import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {useRouter} from 'vinext/shims/navigation';
+import {WorkspaceLink} from './workspace-link';
+import {publicationExampleActivities,publicationExampleDetails} from '../../lib/history/publication-examples';
+import {publicationHistoryHref,type HistoryTab} from '../../lib/history/publication-location';
 import {useUiLocale} from './ui-locale';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {readWorkspaceSnapshot} from './workspace-draft';
@@ -14,7 +18,8 @@ import './history-workspace.css';
 
 type Locale='zh'|'en';
 type Source='example'|'account'|'unopened';
-type Tab='activity'|'versions';
+type Tab=HistoryTab;
+const publicationActions=['publish','update-publication','unpublish','republish'] as const;
 type Filters={search:string;section:string;action:string;from:string;through:string};
 type State<T>={key:string;result:T}|{key:string;error:'loading'|'denied'|'unavailable'|'failed'|'unopened'};
 const emptyFilters:Filters={search:'',section:'',action:'',from:'',through:''};
@@ -271,11 +276,15 @@ function Comparison({before,after,sources,activity=false}:{before:Content;after:
   </div>;
 }
 
-export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;scope:string;publishing?:boolean}){
+export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:{source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
-  const [tab,setTab]=useState<Tab>('activity');
-  const [filters,setFilters]=useState(emptyFilters), [applied,setApplied]=useState(emptyFilters);
+  const router=useRouter();
+  const publicationOnly=!!publicationTab;
+  const defaults=publicationOnly?{...emptyFilters,section:'publication'}:emptyFilters;
+  const [selectedTab,setTab]=useState<Tab>('activity');
+  const tab=publicationTab??selectedTab;
+  const [filters,setFilters]=useState(defaults), [applied,setApplied]=useState(defaults);
   const [dateFilter,setDateFilter]=useState<DateFilter>('all');
   const [versionView,setVersionView]=useState<'content'|'compare'|'restore'>('content');
   const [restoreReturn,setRestoreReturn]=useState<'content'|'compare'>('content');
@@ -292,6 +301,12 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
   const [name,setName]=useState(''),[note,setNote]=useState('');
   const tabsId=useId();
   const tabs={activity:useRef<HTMLButtonElement>(null),versions:useRef<HTMLButtonElement>(null)};
+  const activeTabRef=tabs[tab];
+  useLayoutEffect(()=>{
+    if(!publicationTab)return;
+    const focus=requestAnimationFrame(()=>activeTabRef.current?.focus({preventScroll:true}));
+    return ()=>cancelAnimationFrame(focus);
+  },[publicationTab,activeTabRef]);
   useEffect(()=>watchAccountSession(()=>{
     setAccountEnded(true);
     setModal(undefined);setRelatedVersion(undefined);setComparison('');
@@ -302,7 +317,7 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
   },[tab,relatedVersion,modal,accountEnded]);
   const query=new URLSearchParams(Object.entries(applied).filter(([,value])=>value));
   if(cursor)query.set('cursor',cursor);
-  const mode=accountEnded?'unopened':source;
+  const mode=accountEnded||publicationOnly&&source==='account'&&!publishing?'unopened':source;
   const remote=mode==='account';
   const listing=useHistoryRequest<HistoryPage<Activity|Version>>(scope,remote?'/'+tab+'?'+query:null,epoch);
   const activity=modal?.kind==='activity'?modal.item:null;
@@ -310,15 +325,15 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
   const selected=modal?.kind==='version'?modal.id:activityRevision;
   const detailRead=useHistoryRequest<VersionDetail>(scope,remote&&selected?'/version/'+selected:null,epoch);
   const compareRead=useHistoryRequest<VersionDetail>(scope,remote&&comparison&&comparison!=='current'?'/version/'+comparison:null,epoch);
-  const examples=[...versionsCreated,...exampleDetails];
+  const examples=publicationOnly?publicationExampleDetails:[...versionsCreated,...exampleDetails];
   const detail=remote?(detailRead&&'result' in detailRead?detailRead.result:undefined):examples.find(entry=>entry.version.id===selected);
   const matchingActivityDetail=activity&&detail?.version.id===activityRevision&&detail?.version.section===activity.section&&
     (activity.section==='publication'||detail.version.number===activity.revision)?detail:undefined;
-  const activityBefore=mode==='example'&&activity&&matchingActivityDetail?exampleActivityBefore(activity):undefined;
+  const activityBefore=mode==='example'&&!publicationOnly&&activity&&matchingActivityDetail?exampleActivityBefore(activity):undefined;
   const compared=remote?(compareRead&&'result' in compareRead?compareRead.result:undefined):examples.find(entry=>entry.version.id===comparison);
   const endDate=applied.through, startDate=applied.from;
   const term=applied.search.trim().toLowerCase();
-  const filteredExamples=(tab==='activity'?exampleActivities:examples.filter(entry=>entry.version.kind==='revision').map(entry=>entry.version)).filter(item=>{
+  const filteredExamples=(tab==='activity'?(publicationOnly?publicationExampleActivities:exampleActivities):examples.filter(entry=>entry.version.kind===(publicationOnly?'published':'revision')).map(entry=>entry.version)).filter(item=>{
     const date=utcDay(item.at);
     if((startDate&&date<startDate)||(endDate&&date>endDate)||(applied.section&&item.section!==applied.section))return false;
     if('action' in item)return (!applied.action||item.action===applied.action)&&
@@ -334,15 +349,17 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
   const statuses={
     loading:t('正在读取历史记录…','Loading history…'),
     denied:t('当前会话没有权限读取历史记录。','This session cannot access the history.'),
-    unopened:t('本站历史业务暂未开放。','Site history is currently unavailable for this workspace.'),
+    unopened:publicationOnly?t('本站的发布历史尚未开放。','Publication history is not enabled for this site.'):t('本站历史业务暂未开放。','Site history is currently unavailable for this workspace.'),
     unavailable:t('历史记录服务暂不可用。','The history service is temporarily unavailable.'),
     failed:t('未能读取历史记录。','History could not be loaded.'),
   };
   function resetFilters(){
-    setFilters(emptyFilters);setApplied(emptyFilters);setCursor(null);setDateFilter('all');setRelatedVersion(undefined);
+    setFilters(defaults);setApplied(defaults);setCursor(null);setDateFilter('all');setRelatedVersion(undefined);
   }
   function switchTab(next:Tab){
-    if(next!==tab){setTab(next);resetFilters();}
+    if(next===tab)return;
+    if(publicationOnly)router.push(publicationHistoryHref(next));
+    else {setTab(next);resetFilters();}
   }
   function close(){
     setModal(undefined);setComparison('');setRestoreNotice(false);
@@ -352,6 +369,7 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
     setModal({kind:'version',id});
   }
   function goToVersion(version:Version){
+    if(publicationOnly){openVersion(version.id);return;}
     close();switchTab('versions');setRelatedVersion(version);
   }
   function describe(version:Version){
@@ -359,8 +377,8 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
   }
   const setFilter=(key:keyof Filters,value:string)=>setFilters(current=>({...current,[key]:value}));
   const dateConflict=dateFilter==='custom'&&!!filters.from&&!!filters.through&&filters.from>filters.through;
-  const items=accountEnded?[]:data?.items??[];
-  const important=mode==='example'?examples.filter(entry=>entry.version.kind==='named').map(entry=>entry.version):
+  const items=accountEnded?[]:(data?.items??[]).filter(item=>!publicationOnly||item.section==='publication'&&('action' in item?publicationActions.some(action=>action===item.action):item.kind==='published'));
+  const important=mode==='example'&&!publicationOnly?examples.filter(entry=>entry.version.kind==='named').map(entry=>entry.version):
     items.filter((item):item is Version=>!('action' in item)&&item.kind==='published');
   if(relatedVersion?.kind==='published'&&!important.some(version=>version.id===relatedVersion.id)&&(!state||state==='loading'))
     important.unshift(relatedVersion);
@@ -369,17 +387,21 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
     &&(!state||state==='loading')?[relatedVersion,...revisions]:revisions;
   return <HistorySamples.Provider value={mode==='example'}><section className="history-workspace">
     <h1>{t('历史记录','History')}</h1>
+    {publicationOnly&&<div className="history-publication-scope">
+      <p>{t('仅显示网站发布相关记录','Showing website publications only')}</p>
+      <WorkspaceLink href="/dashboard/history" className="dashboard-action dashboard-action-text">{t('全部历史记录','All history')}</WorkspaceLink>
+    </div>}
     <div className="history-tabs" role="tablist" aria-label={t('历史记录类型','History type')}>
       {(['activity','versions'] as const).map(value=><button key={value} type="button" role="tab" ref={tabs[value]}
         id={tabsId+value} aria-selected={tab===value} aria-controls={tabsId+'panel'} tabIndex={tab===value?0:-1}
         onClick={()=>switchTab(value)} onKeyDown={event=>{
           const next=event.key==='Home'?'activity':event.key==='End'?'versions':
             ['ArrowLeft','ArrowRight'].includes(event.key)?value==='activity'?'versions':'activity':null;
-          if(next){event.preventDefault();switchTab(next);tabs[next].current?.focus();}
+          if(next){event.preventDefault();switchTab(next);if(!publicationOnly)tabs[next].current?.focus();}
         }}>{value==='activity'?t('修改记录','Change log'):t('版本历史','Version history')}</button>)}
     </div>
     <section role="tabpanel" id={tabsId+'panel'} aria-labelledby={tabsId+tab}>
-      {mode==='example'&&<p className="history-note">{t('示例数据 · 当前工作区可体验界面。真实历史服务尚未开放。','Sample data · Explore the interface in this workspace. Live history is currently closed.')}</p>}
+      {mode==='example'&&<p className="history-note">{publicationOnly?t('示例发布历史 · 以下记录用于演示，与账号操作无关。','Sample publication history · These examples are separate from your account activity.'):t('示例数据 · 当前工作区可体验界面。真实历史服务尚未开放。','Sample data · Explore the interface in this workspace. Live history is currently closed.')}</p>}
       {mode!=='unopened'&&<form className="history-filters" onSubmit={event=>{
         event.preventDefault();if(dateConflict)return;
         setApplied({...filters,...historyDateRange(dateFilter,{from:filters.from,through:filters.through}),search:filters.search.trim()});
@@ -391,10 +413,10 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
           </svg><input type="search" maxLength={80} placeholder={t('搜索历史记录','Search history')} value={filters.search}
             onChange={event=>setFilter('search',event.target.value)}/></span>
         </label>
-        <FilterMenu title={t('栏目','Section')} value={filters.section} onChange={value=>setFilter('section',value)}
-          options={[[ '',t('全部栏目','All sections')],...sections.filter(section=>publishing||section!=='publication').map(section=>[section,label(section,locale)] as const)]}/>
+        {!publicationOnly&&<FilterMenu title={t('栏目','Section')} value={filters.section} onChange={value=>setFilter('section',value)}
+          options={[[ '',t('全部栏目','All sections')],...sections.filter(section=>publishing||section!=='publication').map(section=>[section,label(section,locale)] as const)]}/>}
         {tab==='activity'&&<FilterMenu title={t('操作','Action')} value={filters.action} onChange={value=>setFilter('action',value)}
-          options={[[ '',t('全部操作','All actions')],...actions.filter(action=>publishing||!['update-publication','republish'].includes(action)).map(action=>[action,label(action,locale)] as const)]}/>}
+          options={[[ '',t('全部操作','All actions')],...(publicationOnly?publicationActions:actions.filter(action=>publishing||!['update-publication','republish'].includes(action))).map(action=>[action,label(action,locale)] as const)]}/>}
         <FilterMenu title={t('日期 (UTC)','Date (UTC)')} value={dateFilter} onChange={value=>setDateFilter(value as DateFilter)}
           options={[['all',t('全部日期','All dates')],['week',t('最近 7 天','Last 7 days')],['month',t('最近 30 天','Last 30 days')],
             ['custom',t('自定义日期','Custom range')]]}/>
@@ -410,15 +432,17 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
       {dateConflict&&<p role="alert">{t('结束日期必须晚于或等于起始日期。','Choose an end date on or after the start date.')}</p>}
       {tab==='versions'&&mode!=='unopened'&&<>
         <section className="history-version-group" aria-label={t('重要版本','Important versions')}>
-          <div className="history-version-heading"><h2>{t('重要版本','Important versions')}</h2>
-            {mode==='example'&&<button className="dashboard-action dashboard-action-secondary" onClick={event=>{
+          <div className="history-version-heading"><h2>{publicationOnly?t('已发布快照','Published snapshots'):t('重要版本','Important versions')}</h2>
+            {mode==='example'&&!publicationOnly&&<button className="dashboard-action dashboard-action-secondary" onClick={event=>{
               event.currentTarget.focus();setName('');setNote('');setModal({kind:'create'});
             }}>{t('创建示例版本','Create sample version')}</button>}
           </div>
-          <p className="history-note">{mode==='example'?
+          <p className="history-note">{publicationOnly?t('快照仅供内部查看。访客可见内容限于中英文姓名及个人简介。','Snapshots are for internal review. Visitors can see the name and introduction in Chinese and English.'):
+            mode==='example'?
             t('整站示例 · 包含示例栏目和文件。真实整站版本尚未开放。','Site samples contain sample sections and files. Live site snapshots are unavailable.'):
             publishing?t('记录已发布的不可变快照。','View immutable publication snapshots.'):
               t('整站版本尚未开放。','Site snapshots are unavailable.')}</p>
+          {publicationOnly&&!state&&!important.length&&<p className="history-status">{t('暂无已发布快照。','No published snapshots.')}</p>}
           {!!important.length&&<ol className="history-list history-important">{important.map(version=><li key={version.id}>
             <button className="history-row" ref={relatedVersion?.id===version.id?relatedButton:undefined}
               data-related={relatedVersion?.id===version.id?'':undefined}
@@ -431,7 +455,7 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
             </button>
           </li>)}</ol>}
         </section>
-        <section className="history-version-group" aria-label={t('栏目保存历史','Section save history')}>
+        {!publicationOnly&&<section className="history-version-group" aria-label={t('栏目保存历史','Section save history')}>
           <h2>{t('栏目保存历史','Section save history')}</h2>
           {!state&&!versionRows.length&&<p className="history-status">{t('暂无符合条件的保存版本。','No matching saved versions.')}</p>}
           {!!versionRows.length&&<ol className="history-list history-versions">{versionRows.map(version=><li key={version.id}>
@@ -445,11 +469,11 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
               <span className="history-row-cta">{t('查看版本','View version')}</span>
             </button>
           </li>)}</ol>}
-        </section>
+        </section>}
       </>}
       {state&&<p role="status" className="history-status">{statuses[state]}{['failed','unavailable'].includes(state)&&
         <button className="dashboard-action" onClick={()=>refresh(epoch+1)}>{t('重试','Retry')}</button>}</p>}
-      {tab==='activity'&&!state&&!items.length&&<p className="history-status">{t('暂无符合条件的修改。','No matching changes.')}</p>}
+      {tab==='activity'&&!state&&!items.length&&<p className="history-status">{publicationOnly?t('暂无符合条件的发布记录。','No matching publication activity.'):t('暂无符合条件的修改。','No matching changes.')}</p>}
       {tab==='activity'&&!!items.length&&<ol className="history-list history-timeline">
         {items.map((item,index)=>{
           if(!('action' in item))return null;
@@ -499,7 +523,7 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
               remote&&!detail?statuses.loading:t('关联修订不可用。','The related revision is unavailable.')}</p>}
         {matchingActivityDetail&&<div className="history-version-actions">
           <button className="dashboard-action dashboard-action-secondary" onClick={()=>goToVersion(matchingActivityDetail.version)}>
-            {t('前往相关版本','Go to related version')}
+            {publicationOnly?t('查看相关发布快照','View related publication snapshot'):t('前往相关版本','Go to related version')}
           </button>
         </div>}
       </>}
@@ -517,7 +541,7 @@ export function HistoryWorkspace({source,scope,publishing=false}:{source:Source;
               <button className="dashboard-action" aria-pressed={versionView==='compare'} onClick={()=>setVersionView('compare')}>
                 {t('比较版本','Compare versions')}
               </button>
-              {mode==='example'&&<button className="dashboard-action" onClick={()=>{
+              {mode==='example'&&!publicationOnly&&<button className="dashboard-action" onClick={()=>{
                 setRestoreReturn(versionView);setVersionView('restore');setRestoreNotice(false);setRestoreImpact(false);
               }}>{t('恢复示例','Restore sample')}</button>}
             </div>

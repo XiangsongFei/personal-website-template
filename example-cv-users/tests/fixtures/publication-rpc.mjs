@@ -51,7 +51,7 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
   const nativeHits=[],historyHits=[],publicHits=[],pointers=new Map(),committed=new Map(),tails=new Map();
   const controls={deny:false,corrupt:false,lose:false,hideSite:false,badStatus:false,failAfterWrite:false,
     historyDenied:false,publicationClosed:false,publicDisabled:false,publicMalformed:false,deniedSubjects:new Set(),qualificationExpiry:new Map(),
-    baseDenied:new Set(),historyDeniedSubjects:new Set()};
+    baseDenied:new Set(),historyDeniedSubjects:new Set(),historyPageSize:0};
   const qualified=uid=>!controls.deny&&!controls.deniedSubjects.has(uid)&&clock()<(controls.qualificationExpiry.get(uid)??Infinity);
   const repo={
     async transaction(siteId,run){
@@ -121,6 +121,10 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
       if(name==='get_my_site'){
         const site=controls.hideSite?null:{id:siteId,draft_revision:draft.introduction.revision};
         return Response.json({schema_version:1,site,capabilities:{read:true,edit:false,publish:false}});
+      }
+      if(name==='read_introduction'&&!fresh){
+        const {record,revision}=draft.introduction;
+        return Response.json({schema_version:1,entries:record?[record]:[],site_id:siteId,section_revision:revision,draft_revision:revision});
       }
       assert.ok(fresh);
       const args=await request.json();
@@ -211,6 +215,13 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
       }
       const items=historySource(site,view==='activity').filter(item=>
         (!args.section||args.section===item.section)&&(!args.action||args.action===item.action));
+      if(controls.historyPageSize&&args.section==='publication'){
+        const cursor='publication-fixture-next';
+        const pageSize=controls.historyPageSize;
+        if(args.cursor&&args.cursor!==cursor)return failure('22023',400);
+        return Response.json(args.cursor?{items:items.slice(pageSize),next:null}:
+          {items:items.slice(0,pageSize),next:items.length>pageSize?cursor:null});
+      }
       return Response.json({items,next:null});
     }}:{}),
     ...(publicRead?{USERS_PUBLICATION_PUBLIC_RPC:async request=>{

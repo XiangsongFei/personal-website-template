@@ -1,7 +1,7 @@
 'use client';
 
 import {useState} from 'react';
-import {PublicationDetails} from './publication-details';
+import {PublicationDetails,PublicationStatusCopy} from './publication-details';
 import {PublicationReview} from './publication-review';
 import type {OwnerPublication} from '../../lib/publication/owner-contract';
 import type {PublicationAction} from '../../lib/publication/model';
@@ -64,6 +64,7 @@ export function LivePublicationPanel({controller,dirty,onPreview}:{controller:Co
     <section className="publication-state" aria-labelledby="live-publication-heading">
       <p className="publication-section-label">{text('实际发布状态','Live publication status')}</p>
       <h2 id="live-publication-heading" role="status">{statuses[status]}</h2>
+      {read.state==='ready'&&<PublicationStatusCopy status={read.data.status}/>}
       {read.state==='ready'&&<dl className="publication-summary">
         <div><dt>{text('当前公开版本','Current public version')}</dt><dd>{active?read.data.revision:text('当前无公开版本','None')}</dd></div>
         <div><dt>{text('已保存内容','Saved content')}</dt><dd>{text('个人介绍修订 ','Introduction revision ')}{read.data.savedBasis.introduction}</dd></div>

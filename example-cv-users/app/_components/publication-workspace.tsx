@@ -2,7 +2,6 @@
 
 import {useLayoutEffect,useRef} from 'react';
 import type {ExamplePublication} from '../../lib/publication/model';
-import {DashboardIcon} from './dashboard';
 import {LivePublicationPanel} from './live-publication-panel';
 import {PublicationPanel} from './publication-panel';
 import type {usePublicationCandidate} from './use-publication-candidate';
@@ -27,7 +26,7 @@ export function PublicationWorkspace({controller,example,onExample,dirty,onPrevi
         <p>{text('检查已保存的内容，管理网站发布。','Review saved content and manage your website publication.')}</p>
       </div>
       <button type="button" className="dashboard-action dashboard-action-secondary" aria-haspopup="dialog" onClick={()=>onPreview('local')}>
-        <DashboardIcon kind="preview"/>{text('完整预览','Full preview')}
+        {text('完整预览','Full preview')}
       </button>
     </header>
     {controller?<LivePublicationPanel controller={controller} dirty={dirty} onPreview={onPreview}/>:

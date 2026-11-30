@@ -2,7 +2,7 @@
 
 import {useState} from 'react';
 import {actionFor,changeExample,exampleDraft,exampleScenario,exampleStatus,initialExample,publicationStates,type ExamplePublication,type PublicationAction} from '../../lib/publication/model';
-import {PublicationDetails} from './publication-details';
+import {PublicationDetails,PublicationStatusCopy} from './publication-details';
 import {PublicationReview} from './publication-review';
 import {useUiLocale} from './ui-locale';
 import './publication-panel.css';
@@ -43,6 +43,7 @@ export function PublicationPanel({example,onExample,dirty,onPreview}:{
     <section className="publication-state" aria-labelledby="example-publication-status">
       <p className="publication-section-label">{text('发布状态','Publication status')}</p>
       <h2 id="example-publication-status" role="status">{labels[status]}</h2>
+      <PublicationStatusCopy status={status}/>
       <dl className="publication-summary">
         <div><dt>{text('当前公开版本','Current public version')}</dt><dd>{example.active?
           text('示例发布版本 ','Example publication revision ')+example.revision:text('当前无公开版本','None')}</dd></div>

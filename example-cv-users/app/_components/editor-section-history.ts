@@ -2,12 +2,17 @@
 
 import {moduleFromHash, type EditorModule} from '../../lib/editor/draft.ts';
 
+import {withoutSettingsHash} from '../../lib/editor/website-settings-location.ts';
+
 const stateKey = 'exampleCvEditorMount';
 type MountedEditor = {id: string; scope: string; page?: string; select: (section: EditorModule) => void};
 let mounted: MountedEditor | undefined;
 
 const pageKey = (url: URL) => url.origin + url.pathname + url.search;
-const sectionAt = (url: URL) => moduleFromHash(url.hash) ?? (url.hash === '' ? 'profile' : undefined);
+const sectionAt = (url: URL) => {
+  const hash=withoutSettingsHash(url.hash);
+  return moduleFromHash(hash) ?? (hash===''?'profile':undefined);
+};
 
 export function mountEditorSections(scope: string | undefined, select: MountedEditor['select']) {
   if (!scope) return;

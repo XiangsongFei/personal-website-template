@@ -135,8 +135,8 @@ function AppearanceOptions<T extends string>({label,values,names,active,onChange
   </div></fieldset>;
 }
 
-export function PreviewAppearancePanel({appearance,onAppearance,published,text}:{
-  appearance:PreviewAppearance;onAppearance:(value:PreviewAppearance)=>void;published:boolean;text:Translate;
+export function PreviewAppearancePanel({appearance,onAppearance,published,text,showNotice=true}:{
+  appearance:PreviewAppearance;onAppearance:(value:PreviewAppearance)=>void;published:boolean;text:Translate;showNotice?:boolean;
 }){
   const {locale}=useUiLocale();
   const name=useId();
@@ -147,8 +147,8 @@ export function PreviewAppearancePanel({appearance,onAppearance,published,text}:
     ...appearance,customColors:{...appearance.customColors,[key]:value},
   });
   return <aside className="site-preview-appearance" aria-label={text('网站外观','Website appearance')}>
-    <p>{published?text('发布快照使用发布时的外观。','Published snapshots retain their published appearance.'):
-      text('外观仅用于当前预览工作区。','Appearance applies only to this preview workspace.')}</p>
+    {showNotice&&<p>{published?text('发布快照使用发布时的外观。','Published snapshots retain their published appearance.'):
+      text('外观仅用于当前预览工作区。','Appearance applies only to this preview workspace.')}</p>}
     <fieldset className="site-preview-settings" disabled={published}>
       <fieldset className="site-preview-picker">
         <legend>{text('配色','Palette')}</legend>

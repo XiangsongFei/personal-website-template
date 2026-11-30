@@ -1,7 +1,8 @@
 'use client';
 
 import {useState} from 'react';
-import {domainExamples} from '../../lib/publication/model';
+import type {PublicationState} from '../../lib/publication/model';
+import {publicationHistoryHref} from '../../lib/history/publication-location';
 import {WorkspaceLink} from './workspace-link';
 import {useUiLocale} from './ui-locale';
 
@@ -9,11 +10,11 @@ export function PublicationDetails({address,example=false}:{address?:string|null
   const {locale}=useUiLocale();
   const text=(zh:string,en:string)=>locale==='zh'?zh:en;
   const [copyResult,setCopyResult]=useState<{address:string;success:boolean}>();
-  const names={
-    platform:text('平台默认子域名','Platform subdomain'),
-    custom:text('自定义域名','Custom domain'),
-    rental:text('平台域名服务（付费）','Managed domain service (paid)'),
-  };
+  const options=[
+    [text('平台默认子域名','Platform subdomain'),text('尚未分配','Not assigned')],
+    [text('自定义域名','Custom domain'),text('尚未绑定','Not connected')],
+    [text('平台域名服务（付费）','Managed domain service (paid)'),text('后续开放','Planned')],
+  ];
   return <>
     <div className="publication-details">
       <section aria-label={text('网站地址','Website address')}>
@@ -29,26 +30,40 @@ export function PublicationDetails({address,example=false}:{address?:string|null
           text('暂无已验证的网站地址','No verified website address')}</p>}
         <details className="publication-domain-options">
           <summary>{text('地址选项','Address options')}</summary>
-          <dl>{domainExamples.map(option=><div key={option.type}><dt>{names[option.type]}</dt>
-            <dd>{example&&option.example?<>{text('示例','Example')} <code>{option.example}</code></>:
-              text('尚未开放','Unavailable')}</dd></div>)}</dl>
+          <dl>{options.map(([name,status])=><div key={name}><dt>{name}</dt><dd>{address?text('在此处不可设置','Not configurable here'):status}</dd></div>)}</dl>
         </details>
       </section>
-      <section aria-label={text('公开内容','Public content')}>
-        <h3>{text('公开内容','Public content')}</h3>
-        <p>{text('公开投影仅包含中英文姓名与简介。','The public projection includes the Chinese and English name and introduction only.')}</p>
-        <p>{text('完整网站快照供内部预览。头像、项目图片与 PDF 保持私有。',
-          'The full website snapshot is for internal preview. Avatars, project images and PDFs stay private.')}</p>
+      <section aria-label={text('访客可以看到的内容','What visitors can see')}>
+        <h3>{text('访客可以看到的内容','What visitors can see')}</h3>
+        <p>{text('当前仅支持公开中英文姓名及个人简介。','Only the name and introduction in Chinese and English can currently be published.')}</p>
+        <p>{text('完整快照仅供内部预览。其他栏目、头像、项目图片及 PDF 尚未开放给访客。',
+          'Full snapshots are for internal review. Other sections, avatars, project images and PDFs are unavailable to visitors.')}</p>
       </section>
     </div>
     <div className="publication-history">
       <div><h3>{text('发布历史','Publication history')}</h3>
-        <p>{example?text('示例操作不会写入历史记录。','Example actions do not write history.'):
+        <p>{example?text('体验固定的发布历史示例。','Explore a fixed sample of publication history.'):
           text('已确认发布的活动和版本可在历史记录中查看。','View confirmed publication activity and versions in History.')}</p>
       </div>
-      <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/history">
-        {text('查看历史发布记录','View publication history')} <span aria-hidden="true">→</span>
-      </WorkspaceLink>
+      <div className="publication-history-links">
+        <WorkspaceLink className="dashboard-action dashboard-action-secondary" href={publicationHistoryHref('activity')}>
+          {text('发布记录','Publication activity')}
+        </WorkspaceLink>
+        <WorkspaceLink className="dashboard-action dashboard-action-secondary" href={publicationHistoryHref('versions')}>
+          {text('已发布版本','Published versions')}
+        </WorkspaceLink>
+      </div>
     </div>
   </>;
+}
+
+export function PublicationStatusCopy({status}:{status:PublicationState}){
+  const {locale}=useUiLocale();
+  const descriptions={
+    unpublished:['网站内容目前仅供你自己查看。','Your website is currently visible only to you.'],
+    published:['访客看到的是当前发布版本。','Visitors see the current published version.'],
+    'pending-update':['已保存的内容有变化。访客仍看到上一次发布的版本。','Your saved content has changed. Visitors still see the last published version.'],
+    withdrawn:['网站已停止公开访问。私人草稿和历史仍然保留。','Public access has ended. Your private drafts and history are still available.'],
+  };
+  return <p className="publication-state-copy">{descriptions[status][locale==='zh'?0:1]}</p>;
 }
