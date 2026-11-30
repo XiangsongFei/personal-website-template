@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {useRouter} from 'vinext/shims/navigation';
 import {WorkspaceLink} from './workspace-link';
 import {publicationExampleActivities,publicationExampleDetails} from '../../lib/history/publication-examples';
@@ -301,6 +301,12 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
   const [name,setName]=useState(''),[note,setNote]=useState('');
   const tabsId=useId();
   const tabs={activity:useRef<HTMLButtonElement>(null),versions:useRef<HTMLButtonElement>(null)};
+  const activeTabRef=tabs[tab];
+  useLayoutEffect(()=>{
+    if(!publicationTab)return;
+    const focus=requestAnimationFrame(()=>activeTabRef.current?.focus({preventScroll:true}));
+    return ()=>cancelAnimationFrame(focus);
+  },[publicationTab,activeTabRef]);
   useEffect(()=>watchAccountSession(()=>{
     setAccountEnded(true);
     setModal(undefined);setRelatedVersion(undefined);setComparison('');
@@ -391,7 +397,7 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
         onClick={()=>switchTab(value)} onKeyDown={event=>{
           const next=event.key==='Home'?'activity':event.key==='End'?'versions':
             ['ArrowLeft','ArrowRight'].includes(event.key)?value==='activity'?'versions':'activity':null;
-          if(next){event.preventDefault();switchTab(next);tabs[next].current?.focus();}
+          if(next){event.preventDefault();switchTab(next);if(!publicationOnly)tabs[next].current?.focus();}
         }}>{value==='activity'?t('修改记录','Change log'):t('版本历史','Version history')}</button>)}
     </div>
     <section role="tabpanel" id={tabsId+'panel'} aria-labelledby={tabsId+tab}>

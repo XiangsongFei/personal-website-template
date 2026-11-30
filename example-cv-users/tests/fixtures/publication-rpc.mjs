@@ -122,6 +122,10 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
         const site=controls.hideSite?null:{id:siteId,draft_revision:draft.introduction.revision};
         return Response.json({schema_version:1,site,capabilities:{read:true,edit:false,publish:false}});
       }
+      if(name==='read_introduction'&&!fresh){
+        const {record,revision}=draft.introduction;
+        return Response.json({schema_version:1,entries:record?[record]:[],site_id:siteId,section_revision:revision,draft_revision:revision});
+      }
       assert.ok(fresh);
       const args=await request.json();
       if(args.target!==siteId)return failure('42501',403);

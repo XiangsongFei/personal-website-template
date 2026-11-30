@@ -2,6 +2,8 @@
 
 import {useEffect,useRef,useSyncExternalStore} from 'react';
 import {useRouter} from 'vinext/shims/navigation';
+import {watchAccountSession} from '../../lib/account/session-change';
+import {reloadInvalidWorkspace} from './workspace-draft';
 
 import {hasSettingsHash,settingsOriginKey,withSettingsHash} from '../../lib/editor/website-settings-location';
 const entryKey='exampleCvWebsiteSettings';
@@ -21,10 +23,16 @@ const serverSnapshot=()=>'';
 export function useWebsiteSettingsNavigation(scope:string|undefined,direct:boolean){
   const router=useRouter();
   const entry=useRef<Entry>(undefined);
+  const invalidScope=useRef<string>(undefined);
+  useEffect(()=>scope?watchAccountSession(()=>{
+    invalidScope.current=scope;
+    if(direct||hasSettingsHash(location.hash))reloadInvalidWorkspace();
+  },true):undefined,[scope,direct]);
   const href=useSyncExternalStore(subscribe,locationSnapshot,serverSnapshot);
   const hash=href?new URL(href).hash:'';
   const open=!!scope&&(direct||hasSettingsHash(hash));
   function show(){
+    if(scope&&invalidScope.current===scope){reloadInvalidWorkspace();return;}
     if(!scope||open||document.documentElement.hasAttribute('data-workspace-verifying'))return;
     const url=new URL(location.href);
     if(!workspacePaths.has(url.pathname))return;

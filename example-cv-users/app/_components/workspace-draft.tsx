@@ -25,6 +25,9 @@ type DraftEntry = {
 const noReviews: Reviews = new Map();
 const noGuideOverrides: GuideOverrides = {};
 const DraftScope = createContext<string | undefined>(undefined);
+type PreviewCapabilities={introduction?:boolean;text?:boolean;privateAssets?:boolean;fileExperience?:boolean};
+const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
+export function usePreviewCapabilities(){return useContext(PreviewCapabilitiesContext);}
 const listeners = new Set<() => void>();
 let currentScope: string | undefined;
 let entry: DraftEntry | undefined;
@@ -80,8 +83,8 @@ export function reloadInvalidWorkspace() {
   location.reload();
 }
 
-export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, children}: {
-  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; children: ReactNode;
+export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, previewCapabilities={}, children}: {
+  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; previewCapabilities?:PreviewCapabilities; children: ReactNode;
 }) {
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
@@ -119,7 +122,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
     };
   }, []);
 
-  return <DraftScope.Provider value={scope}>{children}</DraftScope.Provider>;
+  return <DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}>{children}</PreviewCapabilitiesContext.Provider></DraftScope.Provider>;
 }
 
 const modules = Object.keys(editorModules) as EditorModule[];

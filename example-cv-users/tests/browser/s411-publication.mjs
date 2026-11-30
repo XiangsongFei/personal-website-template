@@ -20,7 +20,7 @@ const temp=mkdtempSync(join(tmpdir(),'ecv-s411-ui-'));
 const production='https://admin.example-cv.com';
 const project='makwjnbubmrmopjhzror';
 let internalHttp=0;
-const fixture=candidate?await publicationFixture({onRequest(kind){
+const fixture=candidate?await publicationFixture({combined:true,assetAccess:false,onRequest(kind){
   if(!['nativeMutation','nativeLookup','nativeSave'].includes(kind))internalHttp++;
 }}):null;
 const authority=candidate?null:await realAuthority({url:'https://'+project+'.supabase.co'});
@@ -101,6 +101,13 @@ try{
   if(candidate){
     await native.navigate('/login');
     await login('user-a@example.invalid');
+    await settingsReady();
+    await activate(settings);
+    await ready('return document.querySelector("dialog .site-preview-frame")?.textContent.includes("这是第一版已保存的示例内容")');
+    await ready('return document.querySelector("dialog .site-preview-frame h1")?.textContent==="示例履历"');
+    await screenshot('candidate-zh-saved-settings');
+    await activate('.site-preview-close');
+    await ready('return location.pathname==="/dashboard"&&!location.hash&&!document.querySelector("dialog[open]")');
     const route='/dashboard/editor?preview=publication';
     const review='dialog.publication-review[open]';
     const primary=review+' .dashboard-action-primary';
@@ -215,6 +222,22 @@ try{
     await native.navigate(publicationHistory+'versions');
     await ready('return document.querySelector(".history-status")?.textContent.includes("暂无已发布快照")');
     assert.equal(await exec('return document.querySelectorAll(".history-row").length'),0);
+    await native.navigate('/dashboard/editor#profile');
+    await settingsReady();
+    await exec(`
+      const watch=new MutationObserver(()=>{
+        if(document.querySelector('dialog[open][data-preview-panel=appearance]'))window.testExposedSettings=true;
+      });
+      watch.observe(document.querySelector('body'),{attributes:true,childList:true,subtree:true});
+      void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(response=>{
+        if(!response.ok)return;
+        const channel=new BroadcastChannel('ecv-workspace-session');
+        channel.postMessage({type:'changed',source:'synthetic-other-tab'});channel.close();
+        setTimeout(()=>{window.testAccountEnded=true;},50);
+      });`);
+    await ready('return window.testAccountEnded===true');
+    await exec('document.querySelector(arguments[0]).click();return window.testExposedSettings??false',settings);
+    await ready('return location.pathname==="/login"&&!document.querySelector("dialog[open]")');
     writeFileSync(join(evidence,browserName+'-candidate-result.json'),JSON.stringify({browser:native.info,synthetic:true,
       realWrites:0,workerHttp:requests.length,internalHttp,nativeViews:fixture.nativeHits.map(({view})=>view),settingsReturns,passed:true},null,2)+'\n',{mode:0o600});
   }else{
@@ -325,8 +348,10 @@ try{
     assert.equal(await exec('return document.querySelectorAll(".history-timeline [data-history-id]").length'),4);
     assert.equal(await exec('return window.wrongHistoryRows'),0);
     await screenshot('zh-publication-activity');
-    await activate('.history-tabs button:last-child');
+    await ready('return document.activeElement===document.querySelector(".history-tabs [aria-selected=true]")');
+    await exec('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true,cancelable:true}))');
     await ready('return location.search.includes("tab=versions")&&document.querySelectorAll(".history-important .history-row").length===2');
+    await ready('return document.activeElement===document.querySelector(".history-tabs [aria-selected=true]")');
     assert.equal(await exec('return document.querySelectorAll(".history-versions,.history-version-group button:not(.history-row)").length'),0);
     await screenshot('zh-published-versions');
     await exec('history.back()');

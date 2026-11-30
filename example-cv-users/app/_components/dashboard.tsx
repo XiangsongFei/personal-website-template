@@ -3,14 +3,12 @@ import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
 import {useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
-import {SitePreviewDialog} from './site-preview-dialog';
+import {WebsiteSettingsPreview,type SettingsPreview} from './website-settings-preview';
 import {useWebsiteSettingsNavigation} from './website-settings-navigation';
-import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
-import type {AssetProjection} from './private-assets';
-import type {EditFeedback} from '../../lib/editor/bilingual-review';
+import {defaultPreviewAppearance} from '../../lib/editor/preview-appearance';
 import type {PreviewPanel} from '../../lib/context';
 
-import {emptyDraft, moduleFromHash, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
+import {moduleFromHash, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
 import {customSectionTitle} from '../../lib/editor/site-text';
 import {selectEditorSection} from './editor-section-history';
 import {siteStatusTitle, type SiteViewModel} from '../../lib/site/model';
@@ -145,7 +143,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
 export function DashboardShell({children,section:originSection='overview',editorDraft,onPreview,onEditorNavigate,fileNavigation,initialSettings=false,settingsPreview}: {
   children: ReactNode; section?: DashboardSection; fileNavigation?:boolean; onEditorNavigate?:()=>void; editorDraft?: LocalDraft; onPreview?:(panel:PreviewPanel)=>void;
   initialSettings?:boolean;
-  settingsPreview?:{appearance:PreviewAppearance;onAppearance:(value:PreviewAppearance)=>void;assets?:AssetProjection;modified:readonly EditFeedback[];showExamples:boolean};
+  settingsPreview?:SettingsPreview;
 }) {
   const {locale, setLocale} = useUiLocale();
   const scope=useWorkspaceScope();
@@ -234,11 +232,8 @@ export function DashboardShell({children,section:originSection='overview',editor
         {children}
       </main>
     </div>
-    {scope&&settings.open&&<SitePreviewDialog key={scope} panel="appearance" scope={scope} draft={draft??emptyDraft}
-      dirty={dirtyModules.length>0} guides={workspace?.guideOverrides??{}} modified={settingsPreview?.modified??[]}
-      showExamples={settingsPreview?.showExamples??true} savedEnabled={false} assets={settingsPreview?.assets}
-      appearance={settingsPreview?.appearance??appearance} onAppearance={settingsPreview?.onAppearance??setAppearance}
-      onClose={settings.close}/>}
+    {scope&&settings.open&&<WebsiteSettingsPreview key={scope} scope={scope} editorDraft={editorDraft} editorPreview={settingsPreview}
+      appearance={appearance} onAppearance={setAppearance} onClose={settings.close}/>}
   </div>;
 }
 
