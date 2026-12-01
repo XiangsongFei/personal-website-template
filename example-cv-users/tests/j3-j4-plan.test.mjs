@@ -6,6 +6,7 @@ for(const id of ['J3','J4']){
   test(id+' budgets count every downstream hop and isolate cleanup',()=>{
     const plan=acceptancePlan(id);
     const meter=createAcceptanceMeter(id);
+    assert.throws(()=>meter.take({safetyMutations:1}),/JOINT_ACCEPTANCE_COUNTER/);
     for(const phase of ['normal','reserve']){
       if(phase==='reserve')meter.freeze();
       for(const {cost} of plan[phase])
@@ -18,6 +19,8 @@ for(const id of ['J3','J4']){
     assert.throws(()=>meter.take({storage:-1}),/JOINT_ACCEPTANCE_COUNTER/);
     assert.equal(plan.caps.protectedHttp,plan.business.protectedHttp+plan.safety.protectedHttp);
     assert.equal(plan.cloudUSD,0);
+    assert.ok(plan.windows.businessMinutes<20);
+    assert.ok(plan.safety.safetyMutations>0);
   });
 }
 test('text preview includes both collection rounds and all underlying RPCs',()=>{

@@ -2,7 +2,7 @@
 // dispatch, including failed responses and internal service bindings.
 const hops = ['worker','auth','binding','rpc','storage'];
 export const counters = [...hops,'sql','workerWrites','nativeWrites','keyReads','logins','grants','permits',
-  'generations','nativeCreates','nativeReads','backups','restores'];
+  'generations','nativeCreates','nativeReads','backups','restores','safetyMutations'];
 const matrix = {
   session: {worker:1,auth:4,logins:1},
   dashboard: {worker:1,auth:3},
@@ -25,6 +25,10 @@ const matrix = {
   nativeDeny: {auth:1,rpc:1,storage:1,sql:1,nativeReads:1},
   overwriteDeny: {storage:1,sql:1,nativeCreates:1},
 };
+export function acceptanceRouteLimit(route) {
+  if(!Object.hasOwn(matrix,route))throw Error('JOINT_ACCEPTANCE_ROUTE '+route);
+  return {...matrix[route]};
+}
 function empty() { return Object.fromEntries(counters.map(key=>[key,0])); }
 function metrics(values) { return {...values,protectedHttp:hops.reduce((total,key)=>total+values[key],0)}; }
 function sum(groups) {
@@ -59,7 +63,7 @@ const text = {
     group('exact-key-reconcile','Stop new dispatch; query original UID/SID/site/key/digest/basis only.',
       {originalTextRead:12},{sql:12}),
     group('independent-close','Close text and business gates; revoke temporary permissions, Grants, generation and Sessions; check closed state and stop all processes.',
-      {closedRequest:12},{auth:12,rpc:8,sql:22}),
+      {closedRequest:12},{auth:12,rpc:8,sql:22,safetyMutations:12}),
   ],
 };
 const files = {
@@ -82,7 +86,7 @@ const files = {
     group('exact-key-reconcile','Freeze writes, reconcile upload and reference using distinct original keys; independent object/version/receipt readback.',
       {fileOriginalRead:12,fileCatalog:6,nativeDeny:6,originalTextRead:4},{sql:14}),
     group('independent-close','Close both targets and all grants, permits, leases, Sessions, roles, sockets, listeners and object store connections.',
-      {closedRequest:16},{auth:16,rpc:12,sql:28,storage:8}),
+      {closedRequest:16},{auth:16,rpc:12,sql:28,storage:8,safetyMutations:20}),
   ],
 };
 export function acceptancePlan(profile) {
@@ -91,8 +95,8 @@ export function acceptancePlan(profile) {
   const business=sum(normal), safety=sum(reserve);
   const caps=metrics(Object.fromEntries(counters.map(key=>[key,business[key]+safety[key]])));
   return {normal,reserve,business,safety,caps,windows:profile==='J3'?
-    {setupMinutes:15,businessMinutes:30,independentCloseMinutes:15}:
-    {setupMinutes:15,businessMinutes:30,sourceCloseMinutes:15,restoreMinutes:20,restoreCloseMinutes:15},
+    {setupMinutes:15,businessMinutes:18,independentCloseMinutes:15}:
+    {setupMinutes:15,businessMinutes:18,sourceCloseMinutes:15,restoreMinutes:18,restoreCloseMinutes:15},
   productionWrites:0,externalCalls:0,cloudUSD:0,automaticRetries:0,oneShot:true};
 }
 
