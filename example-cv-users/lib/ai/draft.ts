@@ -1,6 +1,6 @@
 import {assetId} from '../assets/contract.ts';
 import type {LocalDraft} from '../editor/draft.ts';
-import {educationCategory,educationTitle,editTranslation,skillCategory,type DraftTranslations} from '../editor/records.ts';
+import {educationCategory,editTranslation,skillCategory,type DraftTranslations} from '../editor/records.ts';
 import {translationField,type TranslationSection} from './translation-fields.ts';
 import type {AiLanguage,AiTarget} from './contract.ts';
 
@@ -57,7 +57,6 @@ export function aiField(draft:LocalDraft,location:DraftLocation):AiDraftSnapshot
       if(!row)return;
       const category=educationCategory(row);
       if((field==='courseTitle'||field==='courseDescription')&&category!=='summerSchool'||field==='customCategoryLabel'&&category!=='custom')return;
-      if(field==='title')return {zh:educationTitle(row,'zh'),en:educationTitle(row,'en')};
       entries=row.translations;
       break;
     }

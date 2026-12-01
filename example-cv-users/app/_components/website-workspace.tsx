@@ -51,7 +51,7 @@ export function WebsiteWorkspace({model,publicationScope}: {model: SiteViewModel
       <div role={['denied','revoked','unavailable'].includes(model.state) ? 'alert' : 'status'}>
         {model.state === 'loading' && <p>{text('正在确认你的网站信息，请稍候。', 'Checking your website information. Please wait.')}</p>}
         {model.state === 'empty' && <p>{text('当前账户还没有网站。你可以查看建站引导，真实创建尚未开放。', 'This account has no website yet. Explore the setup guide; real creation is not available.')}</p>}
-        {model.state === 'unavailable' && <p>{text('目前无法确认当前账户是否已有网站。', 'We cannot confirm whether this account already has a website.')}</p>}
+        {model.state === 'unavailable' && <p>{text('目前无法确认你是否已有网站。', 'We cannot confirm whether this account already has a website.')}</p>}
         {model.state === 'denied' && <p>{text('当前账户未获站点读取授权。', 'This account is not authorized to read website information.')}</p>}
         {model.state === 'revoked' && <p>{text('站点业务资格已撤销。站点读取与创建保持关闭；账户与安全仍可使用。', 'Website eligibility has been revoked. Website reads and creation remain closed; account security is still available.')}</p>}
       </div>

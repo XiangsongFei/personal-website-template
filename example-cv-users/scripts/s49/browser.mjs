@@ -48,6 +48,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         info:browser.version(),
         escape:()=>page.keyboard.press('Escape'),
         tab:()=>page.keyboard.press('Tab'),
+        shiftTab:()=>page.keyboard.press('Shift+Tab'),
         arrowDown:()=>page.keyboard.press('ArrowDown'),
         scrollKey:()=>page.keyboard.press('PageDown'),
         pointerClick:selector=>page.locator(selector).click(),
@@ -187,14 +188,31 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         tab:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE004'},{type:'keyUp',value:'\uE004'},
         ]}]}),
+        shiftTab:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
+          {type:'keyDown',value:'\uE008'},{type:'keyDown',value:'\uE004'},
+          {type:'keyUp',value:'\uE004'},{type:'keyUp',value:'\uE008'},
+        ]}]}),
         scrollKey:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE00F'},{type:'keyUp',value:'\uE00F'},
         ]}]}),
         pointerClick:async selector=>wire(session+'/element/'+await element(selector)+'/click','POST',{}),
         hover:async selector=>{
-          const target=await element(selector);
+          const point=await native.execute(`
+            const target=document.querySelector(arguments[0]);
+            if(!target)return null;
+            const center=()=>{
+              const box=target.getBoundingClientRect();
+              const x=Math.round((Math.max(0,box.left)+Math.min(innerWidth,box.right))/2);
+              const y=Math.round((Math.max(0,box.top)+Math.min(innerHeight,box.bottom))/2);
+              return target.contains(document.elementFromPoint(x,y))?[x,y]:null;
+            };
+            const visible=center();
+            if(visible)return visible;
+            target.scrollIntoView({block:'center',inline:'nearest'});
+            return center();`,[selector]);
+          assert.ok(point,'Safari hover target is not visible: '+selector);
           await wire(session+'/actions','POST',{actions:[{type:'pointer',id:'viewport-mouse',parameters:{pointerType:'mouse'},actions:[
-            {type:'pointerMove',duration:100,origin:{'element-6066-11e4-a52e-4f735466cecf':target},x:0,y:0},
+            {type:'pointerMove',duration:100,origin:'viewport',x:point[0],y:point[1]},
           ]}]});
         },
         clickAt:(x,y)=>wire(session+'/actions','POST',{actions:[{type:'pointer',id:'viewport-mouse',parameters:{pointerType:'mouse'},actions:[

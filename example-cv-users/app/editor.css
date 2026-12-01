@@ -118,7 +118,7 @@
 .profile-group + .profile-group { margin-top: var(--editor-group-gap); }
 .profile-group > legend { color: var(--dashboard-brand-dark); }
 .editor-field { display: grid; align-content: start; gap: 2px; min-width: 0; }
-.editor-field-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
+.editor-field-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; line-height: 1.4; }
 .editor-field-label > label { margin: 0; font-size: var(--dashboard-font-field); font-weight: 500; }
 .field-review {
   align-self: start;
@@ -225,10 +225,10 @@
   flex: none;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 4px 8px;
+  gap: 4px 12px;
   background: var(--dashboard-bg);
   border-top: 1px solid var(--dashboard-line);
-  padding: 6px 3px 0;
+  padding: 8px 3px 0;
 }
 .editor-change-summary { display:flex; align-items:center; flex-wrap:wrap; gap: 4px 10px; min-width:0; }
 .editor-change-details { position:relative; font-size: var(--dashboard-font-small); color:var(--dashboard-brand-dark); }
@@ -239,7 +239,7 @@
   background:var(--dashboard-bg); border:1px solid var(--dashboard-line); border-radius:4px;
   overflow-wrap:anywhere;
 }
-.editor-action-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.editor-action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-inline-start: auto; }
 .editor-actions p { margin: 0; color: var(--dashboard-muted); font-size: var(--dashboard-font-caption); }
 .editor-actions p[data-dirty=true] { color: var(--dashboard-brand-dark); font-weight: 600; }
 

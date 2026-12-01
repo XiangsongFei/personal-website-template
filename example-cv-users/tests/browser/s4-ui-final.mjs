@@ -62,6 +62,18 @@ async function buttonText(selector,label){
     return true;`,selector,label);
   await browser.native.pointerClick('[data-ui-final-target]');
 }
+async function visibleClick(selector){
+  const hitTest=`const element=document.querySelector(arguments[0]);
+    if(!element)return false;
+    element.scrollIntoView({block:'nearest',inline:'nearest'});
+    const r=element.getBoundingClientRect();
+    const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2);
+    return element.contains(document.elementFromPoint(x,y))?[x,y]:false;`;
+  await browser.ready(hitTest,selector);
+  const point=await browser.exec(hitTest,selector);
+  assert.ok(point,selector);
+  await browser.native.clickAt(...point);
+}
 async function editorSection(section,selector='.editor-pane'){
   await navigate('/dashboard/editor#'+section,selector);
   await browser.ready(`return [...document.querySelectorAll(arguments[0])].some(
@@ -92,6 +104,11 @@ async function editLayout(){
     if(choice==='custom')assert.equal(await browser.exec('return document.querySelectorAll("[data-edit-field=customCategoryLabel]").length;'),2);
   }
   await input(category,'undergraduate');
+  const schoolMenu='.editor-pane [data-field="title"].editor-matrix-row .editor-ai-menu';
+  await browser.exec('document.querySelector(arguments[0]).focus();',school+'[data-edit-locale=zh]');
+  await visibleClick(schoolMenu+' summary');
+  assert.deepEqual(await browser.exec(`return [...document.querySelectorAll(arguments[0]+' button')].map(button=>button.disabled);`,schoolMenu),[true,true]);
+  await browser.native.escape();
   await input(school+'[data-edit-locale=zh]','合成测试国际设计与工程学院');
   await browser.ready('return !!document.querySelector(".editor-pane .field-review summary");');
   await browser.native.pointerClick('.editor-pane .field-review summary');
@@ -111,6 +128,7 @@ async function editLayout(){
   assert.ok(Math.abs(rectangles.title[0][0]+rectangles.title[0][2]-rectangles.period[1][0]-rectangles.period[1][2])<1);
   await shot('education-fields');
   await add();
+  await browser.ready('return document.querySelectorAll(".record-list>li").length===2;');
   const ids=await browser.exec('return [...document.querySelectorAll(".record-list>li")].map(e=>e.dataset.entryId);');
   const target='.record-list>li:first-child .record-delete';
   await browser.native.pointerClick(target);
@@ -118,6 +136,10 @@ async function editLayout(){
   const center=await browser.exec(`const d=document.querySelector('dialog.editor-record-delete-dialog');
     const r=d.getBoundingClientRect();return {x:r.x+r.width/2-innerWidth/2,y:r.y+r.height/2-innerHeight/2,focus:document.activeElement.textContent};`);
   assert.ok(Math.abs(center.x)<2&&Math.abs(center.y)<2&&center.focus==='Cancel',JSON.stringify(center));
+  await browser.native.tab();
+  assert.equal(await browser.exec('return document.activeElement.closest("dialog")?.open;'),true);
+  await browser.native.shiftTab();
+  await browser.ready('return document.activeElement.matches(".editor-record-delete-dialog [data-dialog-focus]");');
   await shot('centered-deletion');
   await browser.native.escape();
   await browser.ready('return document.activeElement===document.querySelector(arguments[0]);',target);
@@ -125,7 +147,13 @@ async function editLayout(){
   await browser.native.pointerClick(target);
   await browser.ready('return !!document.querySelector("dialog.editor-record-delete-dialog[open]");');
   await browser.native.pointerClick('.editor-record-delete-dialog .media-delete-confirm');
-  await browser.ready('return document.activeElement.matches(".record-title")&&document.activeElement.closest("[data-entry-id]").dataset.entryId===arguments[0];',ids[1]);
+  try{
+    await browser.ready('return document.activeElement.matches(".record-title")&&document.activeElement.closest("[data-entry-id]").dataset.entryId===arguments[0];',ids[1]);
+  }catch(error){
+    const state=await browser.exec(`return {focus:document.activeElement.className,dialog:!!document.querySelector('dialog[open]'),
+      rows:[...document.querySelectorAll('.record-list>li')].map(e=>e.dataset.entryId)};`);
+    throw Error('Deletion focus did not reach the adjacent row: '+JSON.stringify(state),{cause:error});
+  }
   assert.deepEqual(await browser.exec('return [...document.querySelectorAll(".record-list>li")].map(e=>e.dataset.entryId);'),ids.slice(1));
   assert.equal(authority.editor.writes,0);
   await browser.native.pointerClick('.editor-action-buttons button:first-child');
@@ -187,6 +215,45 @@ async function editLayout(){
   assert.equal(await browser.exec('return document.documentElement.scrollWidth<=innerWidth;'),true);
   await shot('links-390');
   assert.deepEqual(transitions,['projects','links']);
+  await checkSharedUrlClear();
+}
+async function checkSharedUrlClear(){
+  await browser.native.viewport({width:1440,height:900});
+  await visibleClick('.dashboard-sidebar nav a[href="/account"]');
+  await browser.ready('return !!document.querySelector(".account-security");');
+  await buttonText('.account-security button','Sign out');
+  await browser.ready('return location.pathname==="/login";');
+  await login('b');
+  let expectedWrites=4;
+  const preview='.editor-preview .public-preview';
+  async function previewLanguage(language){
+    if(await browser.exec('return document.querySelector(arguments[0])?.lang;',preview)!==language)
+      await visibleClick(preview+' .public-nav-language');
+    await browser.ready('return document.querySelector(arguments[0])?.lang===arguments[1];',preview,language);
+  }
+  for(const [section,control,destination] of [
+    ['projects','.record-list .record-title','[data-preview-project-url]'],
+    ['links','[data-edit-field="shared:linkedInHref"]','[data-preview-public-link=linkedin-action]'],
+  ]){
+    await editorSection(section,control);
+    if(section==='projects')await visibleClick(control);
+    const target=preview+' '+destination;
+    await previewLanguage('en');
+    await browser.ready('return !!document.querySelector(arguments[0]);',target);
+    await buttonText('.editor-shared-url-conflict > button','Clear both URLs');
+    assert.equal(authority.editor.writes,expectedWrites);
+    for(const language of ['en','zh-CN']){
+      await previewLanguage(language);
+      await browser.ready('return !document.querySelector(arguments[0]);',target);
+    }
+    await visibleClick('.editor-save');
+    await saved(++expectedWrites);
+    for(const language of ['zh-CN','en']){
+      await previewLanguage(language);
+      await browser.ready('return !document.querySelector(arguments[0]);',target);
+    }
+    await shot(section+'-cleared-url');
+  }
 }
 async function checkTools(){
   await uiLanguage('en');
@@ -328,6 +395,8 @@ async function checkPreview(){
   await shot('split-education');
   await navigate('/dashboard/editor?preview=1',previewPane);
   const dialog='.site-preview-dialog[open]';
+  assert.deepEqual(await browser.exec(`return [arguments[0],'.site-preview-frame'].map(
+    selector=>getComputedStyle(document.querySelector(selector)).boxShadow);`,dialog),['none','none']);
   const choose=(label,value)=>input(dialog+' select[aria-label="'+label+'"]',value);
   const records=[];
   const scenarios=[
@@ -448,6 +517,7 @@ async function checkFinalWorkspace(){
     await uiLanguage(language);
     for(const [key,path,selector] of screensByRoute){
       await navigate(path,selector);
+      await browser.ready('return document.querySelector(".ui-locale-switch button[aria-pressed=true]")?.textContent===arguments[0];',language==='zh'?'中文':'English');
       const page=await browser.exec(`const content=document.querySelector(arguments[0]);
         return {key:arguments[1],viewport:innerWidth,pageWidth:document.documentElement.scrollWidth,
           heading:content.querySelector('h1,h2')?.textContent??content.getAttribute('aria-label')??content.textContent.trim().slice(0,60)};`,selector,key);
@@ -476,14 +546,12 @@ async function checkFinalWorkspace(){
   await browser.ready('return location.hash==="#profile"&&document.querySelector(arguments[0])?.value===arguments[1];',name,'仅用于验收的甲账号草稿');
   await browser.exec('history.forward();');
   await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-overview-intro");');
-  await browser.native.pointerClick('.dashboard-sidebar a[href="/dashboard/editor?preview=appearance"]');
+  await visibleClick('.dashboard-sidebar a[href="/dashboard/editor?preview=appearance"]');
   await browser.ready('return !!document.querySelector(".site-preview-dialog[open]");');
   await browser.native.pointerClick('.site-preview-picker:has(.site-preview-type-sample) label:has(input[value=custom]) > span');
   await browser.native.escape();
   await browser.ready('return !document.querySelector(".site-preview-dialog[open]");');
-  const account='.dashboard-sidebar nav a[href="/account"]';
-  await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"nearest"});',account);
-  await browser.native.pointerClick(account);
+  await visibleClick('.dashboard-sidebar nav a[href="/account"]');
   await browser.ready('return !!document.querySelector(".account-security");');
   await buttonText('.account-security button','退出登录');
   await browser.ready('return location.pathname==="/login";');
@@ -507,10 +575,11 @@ try {
   local=await openS49UsersWorker({root,auth:{publishableKey:TEST_KEY},budget:{http(){}},
     recordHttp(){},recordDispatched(){},makeRuntime({bindings}){
       const origin=isolated?bindings.USERS_APP_ORIGIN:referenceOrigin;
-      const textSeed=isolated?sites=>[...sites.values()].flatMap(({id,record})=>[
+      const textSeed=isolated?sites=>[...sites.values()].flatMap(({id,record},index)=>[
         {siteId:id,section:'projects',revision:1,content:{entries:[{id:record,position:0,translations:{
-          zh:{title:'合成项目',href:firstUrl},en:{title:'Synthetic project',href:secondUrl}},methods:{zh:[],en:[]}}]}},
-        {siteId:id,section:'links',revision:1,content:{...emptyLinks,translations:{zh:{linkedInHref:firstUrl},en:{linkedInHref:secondUrl}}}},
+          zh:{title:'合成项目',href:firstUrl},en:{title:'Synthetic project',...(index===0?{href:secondUrl}:{})}},methods:{zh:[],en:[]}}]}},
+        {siteId:id,section:'links',revision:1,content:{...emptyLinks,translations:{zh:{linkedInHref:firstUrl},
+          ...(index===0?{en:{linkedInHref:secondUrl}}:{})}}},
       ]):undefined;
       const fixture=aiFixture({origin,production:!isolated,withEditor:true,textSeed});
       return {ready:fixture.then(f=>{authority=f;return f.mf.ready;}),dispose:async()=>{await (await fixture).mf.dispose();},

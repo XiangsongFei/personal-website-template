@@ -68,6 +68,7 @@ html[data-workspace-verifying] .dashboard { visibility: hidden; }
 .dashboard-mobile-brand,.dashboard-mobile-navigation{display:none}
 .dashboard-main{max-width:1120px;margin:0 auto;padding:var(--dashboard-space-5);outline-offset:-4px}
 .dashboard h1{margin:0;color:var(--dashboard-text);font-size:var(--dashboard-font-title);font-weight:600;line-height:1.28;letter-spacing:-.018em}
+.dashboard-main :is(.dashboard-overview-intro,.website-workspace,.history-workspace,.s412-ai,.publication-workspace) h1{font-size:24px}
 .dashboard h2{margin:0;color:var(--dashboard-text);font-size:var(--dashboard-font-section);font-weight:600;line-height:1.4}
 .dashboard h3{margin:0;color:var(--dashboard-text);font-size:var(--dashboard-font-body);font-weight:500;line-height:1.45}
 .dashboard-intro>p{margin:var(--dashboard-space-2) 0 0;color:var(--dashboard-muted);font-size:var(--dashboard-font-body-large)}

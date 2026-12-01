@@ -1,4 +1,5 @@
 // Playwright CLI run-code scenario for the isolated TLS fixture.
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright evaluates this standalone scenario.
 async page => {
   const base = new URL(page.url()).origin;
   if (!/^https:\/\/localhost:\d+$/.test(base)) throw Error('An isolated localhost TLS fixture is required');

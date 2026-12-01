@@ -70,6 +70,7 @@ export function moduleFromHash(hash: string): EditorModule | undefined {
 
 export function validIntroduction(value: string) {
   // Match the candidate's UTF-16 limit and exclude invalid scalar text.
+  // eslint-disable-next-line no-control-regex -- An actual NUL is invalid in the introduction.
   return value.length <= INTRODUCTION_LIMIT && !/[\u0000\uD800-\uDFFF]/u.test(value);
 }
 
