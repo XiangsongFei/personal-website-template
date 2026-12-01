@@ -43,12 +43,12 @@ async function executionModules(pins) {
   const loaded = new Set();
   const hooks = registerHooks({
     load(url, context, nextLoad) {
-      const module = nextLoad(url, context);
+      const loadedModule = nextLoad(url, context);
       if (Object.hasOwn(pins, url)) {
-        assert.ok(module.source && sha256(Buffer.from(module.source)) === pins[url], 'J1_A_MODULE_DIGEST');
+        assert.ok(loadedModule.source && sha256(Buffer.from(loadedModule.source)) === pins[url], 'J1_A_MODULE_DIGEST');
         loaded.add(url);
       }
-      return module;
+      return loadedModule;
     },
   });
   try {

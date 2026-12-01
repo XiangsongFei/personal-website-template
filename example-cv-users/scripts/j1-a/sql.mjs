@@ -45,7 +45,8 @@ function definition(source, name) {
   return match[0];
 }
 
-export function localBridge(entries) {
+export function localBridge(entries, scope = 'j1-a') {
+  assert.ok(['j1-a', 'j1-b', 'j2-a'].includes(scope), 'J1_A_BRIDGE_SCOPE');
   const oldProject = 'ecv-s33a-20261109-7dd22a81';
   const oldIssuer = 'http://127.0.0.1:56321/auth/v1';
   const identity = definition(entries[6].sql, 'auth_source_identity');
@@ -54,7 +55,7 @@ export function localBridge(entries) {
 SET LOCAL search_path=pg_catalog;
 DO $guard$
 BEGIN
- IF current_setting('j1a.run') !~ '^j1-a-[0-9a-f]{16}$' OR inet_server_addr() IS NOT NULL
+ IF current_setting('j1a.run') !~ '^${scope}-[0-9a-f]{16}$' OR inet_server_addr() IS NOT NULL
  OR NOT EXISTS (SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready
    AND project_ref=${literal(oldProject)} AND auth_issuer=${literal(oldIssuer)})
  OR EXISTS (SELECT FROM site_data.sites) OR EXISTS (SELECT FROM site_private.proof_generations)
