@@ -8,6 +8,7 @@ import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from '../../scripts/s49/native-services.mjs';
 import {aiFixture} from '../fixtures/ai-assistant.mjs';
 import {inlineExample} from '../../lib/ai/mock.ts';
+import fieldInventory from './j3-editor-fields.json' with {type:'json'};
 import {TEST_KEY,TEST_PASSWORD} from '../auth-fixture.mjs';
 
 const [kind,evidencePath,artifact,profile='closed',expectation='working']=process.argv.slice(2);
@@ -81,14 +82,15 @@ try{
     ['projects','title'],['skills','items'],['awards','name'],['contact','availability'],
     ['links','shared:github'],['site-text','portfolioLabel'],
   ];
-  async function exerciseRenderedFields(section){
+  async function exerciseRenderedFields(section,inventoryKey=section){
     const controls=await browser.exec(`return [...document.querySelectorAll('.editor-pane :is(input,textarea)[data-edit-field]')]
       .filter(e=>e.getClientRects().length&&!e.matches(':disabled')&&!e.readOnly&&e.type!=='file')
       .map((e,index)=>{
         e.dataset.j3Coverage=String(index);
         return {field:e.dataset.editField,locale:e.dataset.editLocale,index};
       });`);
-    assert.ok(controls.length>0,section);
+    const inventory=controls.map(({field,locale})=>locale+':'+(field.startsWith('method:')?'method':field)).sort();
+    assert.deepEqual(inventory,fieldInventory[inventoryKey],inventoryKey);
     for(const checklist of controls){
       const selector='[data-j3-coverage="'+checklist.index+'"]';
       await click(selector);
@@ -117,14 +119,11 @@ try{
       if(section==='education'){
         await click('.editor-pane .editor-record-choice button');
         await click('.editor-pane [data-record-option=summerSchool]');
-        checkpoint.summerSchool=await exerciseRenderedFields(section);
+        checkpoint.summerSchool=await exerciseRenderedFields(section,'education:summerSchool');
         await click('.editor-pane .editor-record-choice button');
         await click('.editor-pane [data-record-option=custom]');
       }
       checkpoint.coverage=await exerciseRenderedFields(section);
-      if(section==='contact') assert.ok(checkpoint.coverage.some(({field})=>field==='detail'));
-      if(section==='projects') assert.ok(checkpoint.coverage.some(({field})=>field.startsWith('method:')));
-      if(section==='education') assert.ok(checkpoint.coverage.some(({field})=>field==='customCategoryLabel'));
       continue;
     }
     await browser.ready('const e=document.querySelector(arguments[0]);return e?.getClientRects().length>0&&!e.matches(":disabled");',active);

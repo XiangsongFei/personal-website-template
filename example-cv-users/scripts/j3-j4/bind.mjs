@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync,realpathSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync,readdirSync,realpathSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {basename,dirname,join} from 'node:path';
 import {app,checkedFile,freeGiB,inspect,privateRoot,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {issuer,project} from '../j1-a/sql.mjs';
 import {closedTransport} from './closed-transport.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
 import {recoveryTools} from '../j2/native-recovery.mjs';
 import {stockStorageInputs} from '../j2/stock-storage.mjs';
-import {candidatePins,privateJson} from '../shared/joint-local-candidate.mjs';
+import {privateJson} from '../shared/joint-local-candidate.mjs';
 import {acceptancePlan} from './plan.mjs';
 
 const [mode,profile,run,playwright,workerDirectory]=process.argv.slice(2);
@@ -39,14 +40,29 @@ assert.ok(freeGiB(app)>=startup&&freeGiB('/private/tmp')>=startup,'JOINT_ACCEPTA
 const targets=files?{source:target('source'),restore:target('restore'),
   backup:{root:'/private/tmp/ecv-'+run+'-backup',objects:'/private/tmp/ecv-'+run+'-backup/objects'}}:{source:target('source') };
 if(files)assert.equal(existsSync(targets.backup.root),false,'JOINT_ACCEPTANCE_BACKUP_EXISTS');
-const browser = {playwright:{path:realpathSync(playwright),sha256:sha256(checkedFile(realpathSync(playwright)))},
+const playwrightEntry=realpathSync(playwright);
+const requirePlaywright=createRequire(playwrightEntry);
+const browserPackagePins=Object.fromEntries(['playwright','playwright-core'].map(name=>{
+  const packageJson=realpathSync(requirePlaywright.resolve(name+'/package.json'));
+  const directory=dirname(packageJson);
+  const info=JSON.parse(checkedFile(packageJson));
+  assert.equal(info.name,name,'JOINT_PLAYWRIGHT_PACKAGE');
+  assert.ok(name!=='playwright'||dirname(playwrightEntry)===directory&&basename(playwrightEntry)==='index.mjs',
+    'JOINT_PLAYWRIGHT_ENTRY');
+  const files=Object.fromEntries(readdirSync(directory,{recursive:true,withFileTypes:true})
+    .filter(entry=>!entry.isDirectory()).map(entry=>join(entry.parentPath,entry.name).slice(directory.length+1))
+    .sort().map(path=>[path,sha256(checkedFile(join(directory,path)))]));
+  return [name,{directory,version:info.version,count:Object.keys(files).length,sha256:sha256(JSON.stringify(files))}];
+}));
+const browser = {playwright:{path:playwrightEntry,packages:browserPackagePins},
   chrome:{path:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',version:execFileSync(
     '/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString','/Applications/Google Chrome.app/Contents/Info.plist'],
     {encoding:'utf8',env:safeEnv,timeout:5000}).trim()},
   safari:{path:'/usr/bin/safaridriver',version:execFileSync('/usr/bin/safaridriver',['--version'],
     {encoding:'utf8',env:safeEnv,timeout:5000}).trim()}};
-const scriptPins=candidatePins(['scripts/j4','scripts/j3-j4','scripts/j1-a','scripts/j1-b','scripts/j2','scripts/s47','scripts/s48','scripts/s49',
-  'tests/browser/j3-editor-keys.mjs']);
+const appPaths=execFileSync('/usr/bin/git',['ls-files','-z','--','.'],{cwd:app,env:safeEnv,timeout:5000})
+  .toString().split('\0').filter(Boolean);
+const sourcePins=Object.fromEntries(appPaths.map(path=>[path,sha256(checkedFile(join(app,path)))]));
 const futureAuthority={
   authIssuer:issuer,project,
   identities:['alice','bob',...(files?['delegated-storage-worker']:[])].map(name=>({name,email:run+'-'+name+'@example.invalid'})),
@@ -63,7 +79,7 @@ const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BY
   ...(files?{storage:{...stockStorageInputs(config.storageSource).binding,environment:{TENANT_ID:run,GLOBAL_S3_BUCKET:run,
       TUS_USE_FILE_VERSION_SEPARATOR:'false',STORAGE_BACKEND:'file'}},backupTools:recoveryTools(native.binding.tools.psql)}:
     {storage:{version:'1.98.0',disposition:'BASELINE_ONLY_NO_STORAGE_PROCESS'}}),
-  scriptPins,targets,authority:futureAuthority,scenario,disk:{startupGiB:startup,operatingGiB:6},
+  sourcePins,targets,authority:futureAuthority,scenario,disk:{startupGiB:startup,operatingGiB:6},
   approval:{fields:['authorization','scope','bindingSHA','run','expiresAt'],authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
   readiness:'INSPECT_ONLY_PENDING_EXECUTION_PREFLIGHT'};
 const result={binding,bindingSHA:sha256(JSON.stringify(binding)),realRun:'NOT_RUN'};
