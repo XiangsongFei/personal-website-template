@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { limits as grantLimits, runProgram } from '../scripts/j1-b/program.mjs';
-import { applyInstallPlan, loadInstallPlan } from '../scripts/j2/install-plan.mjs';
-import { legacySeedSql, legacySites, verifyLegacyUpgrade } from '../scripts/j2/legacy.mjs';
+import { applyInstallPlan, loadInstallPlan, resolveRename } from '../scripts/j2/install-plan.mjs';
+import { legacyFileEvidence, legacyFileSql, legacySeedSql, legacySites, verifyLegacyFiles, verifyLegacyUpgrade } from '../scripts/j2/legacy.mjs';
+import { backupShape, stageVerifiedBackup } from '../scripts/j2/native-recovery.mjs';
 import { recoveryFixture, verifyRecovery } from '../scripts/j2/recovery.mjs';
 
 function syntheticGrantDriver(fault) {
@@ -115,7 +118,7 @@ test('J1-B keeps the isolated stopped target if cleanup cannot be independently 
   assert.equal(fixture.events.at(-1), 'retain');
 });
 
-function installFixture(fault) {
+function installFixture(fault, legacy = false) {
   const events = [];
   let database = 'postgres';
   const report = id => { events.push(id); };
@@ -124,7 +127,7 @@ function installFixture(fault) {
     pin(db) {
       assert.equal(db, database);
       return { database, identity: fault === 'rename-pin' && database === 'ecv_s411_local' ? 'a'.repeat(64) : 'b'.repeat(64),
-        run: 'j2-a-0123456789abcdef', local: true };
+        run: (legacy ? 'j2-b-' : 'j2-a-') + '0123456789abcdef', local: true };
     },
     bootstrapAuth: () => report('native-auth'),
     checkpoint: id => report('checkpoint ' + id),
@@ -133,6 +136,9 @@ function installFixture(fault) {
     grantFoundationUsage: () => report('foundation-usage'),
     grantRuntimeObservation: () => report('runtime-observer'),
     closeFoundationTransport: () => report('close-foundation'),
+    seedLegacySites: () => report('seed legacy sites'),
+    seedLegacyFileReferences: () => report('seed legacy file references'),
+    verifyLegacyEvidence: () => report('verify legacy before/after'),
     activeClients: () => fault === 'connected' ? 1 : 0,
     rename(from, to) { report(from + ' -> ' + to); database = to; },
     install(entry) {
@@ -173,6 +179,21 @@ test('J2 stops on a connection, a renamed identity mismatch or lost SQL acknowle
   assert.equal(failure.events.at(-1), 'install S3.6 Outbox 02');
 });
 
+test('J2-B seeds the original revision-zero fixture and the earliest file-reference schema in distinct stages', { skip: !text || !outbox }, async () => {
+  const plan = loadInstallPlan({ text, outbox });
+  const io = installFixture(undefined, true);
+  await assert.rejects(applyInstallPlan(plan, io), /J2_RUN_PROFILE/);
+  const result = await applyInstallPlan(plan, io, { legacy: true });
+  assert.ok(io.events.indexOf('seed legacy sites') < io.events.indexOf('install S3.6 Text 01'));
+  assert.ok(io.events.indexOf('install s49/01-private-assets-closed.sql') < io.events.indexOf('seed legacy file references'));
+  assert.ok(io.events.indexOf('seed legacy file references') < io.events.indexOf('install s49/02-native-binding-review.sql'));
+  assert.deepEqual(result.completed.slice(-2), ['legacy-preservation', 'closed-catalog']);
+  assert.match(legacyFileSql('j2-b-0123456789abcdef'), /s49_file_revisions/);
+  const crossTenant = structuredClone(legacyFileEvidence);
+  crossTenant[0].owner = crossTenant[1].owner;
+  assert.throws(() => verifyLegacyFiles(legacyFileEvidence, crossTenant), /J2_LEGACY_FILE_CHANGED/);
+});
+
 test('legacy upgrade comparison fails on owner mirror, historical bytes or bilingual record drift', () => {
   const rows = legacySites.map(site => ({ site: site.site, owner: site.uid, ownerMirror: site.uid, siteRevision: 0,
     oldRevision: 0, stableRecord: site.record, zh: site.zh, en: site.en, defaultLocale: site.locale, request: site.key,
@@ -202,4 +223,28 @@ test('closed recovery checks the basis, tenant-qualified references, exact objec
   const replay = recoveryFixture('joint');
   replay.catalog.outbox[0].automaticRedispatch = true;
   assert.throws(() => verifyRecovery(replay, replay), /J2_RECOVERY_OUTBOX_REPLAY/);
+});
+
+test('foundation backup staging rejects changed bytes and refuses an existing restore input', () => {
+  const root = mkdtempSync('/private/tmp/ecv-j2-backup-unit-');
+  try {
+    const archive = join(root, 'archive');
+    const restore = join(root, 'restore');
+    writeFileSync(archive, 'PGDMP verified fixture');
+    const expected = backupShape(archive);
+    stageVerifiedBackup(archive, expected, restore);
+    assert.equal(readFileSync(restore, 'utf8'), 'PGDMP verified fixture');
+    assert.throws(() => stageVerifiedBackup(archive, expected, restore), /EEXIST/);
+    writeFileSync(archive, 'PGDMP modified fixture');
+    assert.throws(() => stageVerifiedBackup(archive, expected, join(root, 'other')), /J2_RECOVERY_BACKUP_CHANGED/);
+  } finally { rmSync(root, { recursive: true }); }
+});
+
+test('a lost rename acknowledgement is settled only by a unique matching database identity', () => {
+  const rename = { from: 'postgres', to: 'ecv_s49_r02', identity: 'f'.repeat(64) };
+  assert.equal(resolveRename(rename, [{ database: rename.from, identity: rename.identity }]), rename.from);
+  assert.equal(resolveRename(rename, [{ database: rename.to, identity: rename.identity }]), rename.to);
+  assert.throws(() => resolveRename(rename, [{ database: rename.to, identity: 'b'.repeat(64) }]), /J2_RENAME_UNRESOLVED/);
+  assert.throws(() => resolveRename(rename, [{ database: rename.from, identity: rename.identity },
+    { database: rename.to, identity: rename.identity }]), /J2_RENAME_UNRESOLVED/);
 });

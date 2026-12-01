@@ -28,7 +28,8 @@ export async function portClosed(port) {
 }
 
 export function dbTarget(run, tools, meter) {
-  assert.match(run, /^(j1-a|j1-b|j2-a)-[0-9a-f]{16}$/);
+  assert.match(run, /^(j1-a|j1-b|j2-a|j2-b)-[0-9a-f]{16}$/);
+  const jointMigration = /^j2-[ab]-/.test(run);
   const prefix = '/private/tmp/ecv-' + run.slice(0, 4).replace('-', '') + '-';
   const root = mkdtempSync(prefix);
   assert.equal(lstatSync(root).mode & 0o777, 0o700);
@@ -47,10 +48,10 @@ export function dbTarget(run, tools, meter) {
   }
   function queryDatabase(database, text, role = 'supabase_admin', settings = {}) {
     assert.ok(mayBeStarted, 'J1_A_DB_NOT_STARTED');
-    assert.ok(database === 'postgres' || (run.startsWith('j2-a-') &&
+    assert.ok(database === 'postgres' || (jointMigration &&
       ['template1','ecv_s49_r02','ecv_s411_local'].includes(database)), 'J1_A_DB_SCOPE');
     const options = Object.entries(settings);
-    assert.ok(options.length === 0 || (run.startsWith('j2-a-') && options.every(([key, value]) =>
+    assert.ok(options.length === 0 || (jointMigration && options.every(([key, value]) =>
       /^ecv\.[a-z0-9_]+_target$/.test(key) && /^[a-z0-9-]+-local-candidate$/.test(value))), 'J1_A_DB_SETTINGS');
     return execute('psql', ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-w',
       '-h', root, '-p', String(port), '-d', database, '-U', role], {
@@ -66,8 +67,14 @@ export function dbTarget(run, tools, meter) {
   return {
     root, data, restSocket, query, queryDatabase, observe, execute,
     dsn(role, database = 'postgres') {
-      assert.ok(database === 'postgres' || (run.startsWith('j2-a-') && database === 'ecv_s49_r02'), 'J1_A_DB_SCOPE');
+      assert.ok(database === 'postgres' || (jointMigration && database === 'ecv_s49_r02'), 'J1_A_DB_SCOPE');
       return `postgresql://${role}@localhost:${port}/${database}?host=${encodeURIComponent(root)}&sslmode=disable`;
+    },
+    recoveryCommand(tool, database, extra) {
+      assert.ok(mayBeStarted && jointMigration && database === 'ecv_s49_r02' &&
+        ['pg_dump', 'pg_restore'].includes(tool) && Object.hasOwn(tools, tool), 'J2_RECOVERY_SCOPE');
+      return execute(tool, ['--no-password', '--host=' + root, '--port=' + port, '--username=supabase_admin',
+        '--dbname=' + database, ...extra], { timeout: 45_000 });
     },
     start() {
       execute('initdb', ['-D', data, '-U', 'supabase_admin', '--auth-local=trust', '--auth-host=reject',

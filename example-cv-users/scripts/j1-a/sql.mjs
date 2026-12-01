@@ -46,7 +46,7 @@ function definition(source, name) {
 }
 
 export function localBridge(entries, scope = 'j1-a') {
-  assert.ok(['j1-a', 'j1-b', 'j2-a'].includes(scope), 'J1_A_BRIDGE_SCOPE');
+  assert.ok(['j1-a', 'j1-b', 'j2-a', 'j2-b'].includes(scope), 'J1_A_BRIDGE_SCOPE');
   const oldProject = 'ecv-s33a-20261109-7dd22a81';
   const oldIssuer = 'http://127.0.0.1:56321/auth/v1';
   const identity = definition(entries[6].sql, 'auth_source_identity');

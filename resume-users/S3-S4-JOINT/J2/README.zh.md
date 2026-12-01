@@ -1,6 +1,6 @@
 # J2 统一 SQL、前向升级与恢复准备
 
-Version 38 保持正式基线。J2-A 已形成单次本机闭态安装入口，运行仍为 `NOT_RUN`。J2-B 的旧数据 SQL 和前后比较已准备，J2-C 的基础与联合合成夹具已准备。B 的文件引用升级及 C 的原生隔离恢复入口仍待补齐。Hosted Gate 2 保持 `HOSTED_GATE_2_NO_GO`，正式下载保持 `FORMAL_DOWNLOAD_BLOCKED`。J3-BUG-001 保持 P1 / BLOCKED。
+Version 38 保持正式基线。J2-A 闭态安装、J2-B 合成旧数据前向升级及 J2-C1 基础隔离恢复均有运行候选，真实执行仍为 `NOT_RUN`。J2-C2 有联合数据合成夹具，真实业务恢复随对应模块准入。Hosted Gate 2 保持 `HOSTED_GATE_2_NO_GO`，正式下载保持 `FORMAL_DOWNLOAD_BLOCKED`。J3-BUG-001 保持 P1 / BLOCKED。
 
 ## A 的安装顺序
 
@@ -44,15 +44,15 @@ Version 38 保持正式基线。J2-A 已形成单次本机闭态安装入口，�
 
 ## B 的前向升级
 
-`scripts/j2/legacy.mjs` 在专用合成旧数据目标上以闭态装载两套原 S3 revision 0 fixture。它固定站点、Owner mirror、双语记录 ID、原操作和摘要，并使用 PostgreSQL 原有的 `jsonb::text` 字节和 SHA-256 算法。在 M7 闭态下插入夹具，后续按新安装顺序观察同一数据，保存迁移前后只读快照并比对。旧 M1–M7 或其日志保持冻结。B 的未来验收还要建立有明确历史来源格式的文件引用夹具，验证原始引用与新解析方式，并对失败批次独立读回。B 当前状态为合成合同已验证、原生前向批次 `NOT_RUN`。
+`scripts/j2/legacy.mjs` 在专用合成旧数据目标上以闭态装载两套原 S3 revision 0 fixture。它固定站点、Owner mirror、双语记录 ID、原操作和摘要，并使用 PostgreSQL 原有的 `jsonb::text` 字节和 SHA-256 算法。在 M7 闭态下插入两站，S4.9 01 后以原初文件 schema 装载同 asset ID、不同站点的两组版本限定文件引用及审计。继续安装后保存两次独立读回结果，比对原内容、摘要、历史和租户范围。该文件夹具为 SQL 引用兼容性，实际 Storage 文件字节由 C2 覆盖。旧 M1–M7 和其日志保持冻结。B 当前状态为已准备原生候选、离线合同通过、真实前向批次 `NOT_RUN`。
 
 失败时保留旧靶只读快照和精确摘要，停止推进并保留未确认回执。恢复从批准的旧资料或导出的备份建立新的专用靶。历史候选跨阶段拥有不同的安装入口，正式的增量迁移应由 B 的实测兼容性决定。
 
 ## C 的隔离恢复
 
-`scripts/j2/recovery.mjs` 提供 foundation 和 joint 两种合成数据。基础闭环检查两租户、Owner、revision 0、中英文记录和历史数据。联合夹具另检查文件和版本字节、同租户引用、发布基座、Outbox 未决状态、已撤销分享及 AI 账本。需要从授权的私有备份目标同时恢复数据库和文件，逐件核验字节摘要、版本、租户以及关系一致性。数据库候选采用相同主版本的 `pg_dump`/ `pg_restore`，保留角色权限与 RLS，恢复到独立的新靶，所有运行门维持关闭。清理观察完成前暂停任何消费者，Outbox 与 AI 的未知状态保留用于原操作对账，分享不恢复可用凭据。
+`scripts/j2/native-recovery.mjs` 先以 B 合成数据建立源靶，使用固定的 PostgreSQL 17.12 `pg_dump` 生成私有 custom-format 备份。独立关停源靶后，另建 A 空靶并检查其系统和数据库 OID 指纹不同；将校验后副本交给同版本 `pg_restore`，在同一事务内恢复并核对两站 revision 0、双语、Owner、历史文件引用、角色和闭态，保留终态及备份供核验。C1 同时限制备份 64 MiB，两个靶各独立使用安装、观测和退场预留，备份与恢复各一次。真实运行仍为 `NOT_RUN`。
 
-当前已有纯合成夹具及校验器，真实 PostgreSQL 备份恢复入口与对象目录一致点仍待形成。C 基础恢复可以先单独批准，真实发布、分享和 AI 恢复在 J3–J7 各自达到真实业务准入后验证。C 当前状态为合成合同已验证、原生备份恢复 `NOT_RUN`。
+`scripts/j2/recovery.mjs` 提供 foundation 和 joint 两种合成数据。C2 另检查文件和版本字节、同租户引用、发布基座、Outbox 未决状态、已撤销分享及 AI 账本。后续须在批准的统一一致点同时恢复数据库和文件，逐件核验字节摘要、版本、租户和关系。恢复观察期间暂停消费者，Outbox 与 AI 的 UNKNOWN 原样留待原操作对账，分享不恢复可用凭据。C2 合成合同已通过，真实文件、发布、分享和 AI 恢复在 J3–J7 各自达到业务准入后分项验证。
 
 ## 首批 J2-A 独立审批
 
@@ -61,3 +61,5 @@ Version 38 保持正式基线。J2-A 已形成单次本机闭态安装入口，�
 - 一套 PG17.12 靶、3 次同库改名，按 29 条 SQL 安装，正常维护 SQL 16，正常观察 SQL 56，Stock Storage 只读健康 HTTP 60。Auth 账号、业务 RPC、文件对象写入、发布、AI 调用和云费用限额均为零。
 - 主窗口 15 分钟，闭合观察窗口 10 分钟。独立预留维护 SQL 4 和只读 SQL 4。每个完成的 SQL 单独落私有 checkpoint；无安装回执标为 UNKNOWN，保存最后确认项和未决项。自动重派零。
 - 收口时停止 Stock Storage、撤销临时登录、独立验证本机连接和监听终态。成功且独立验证通过时才清理本次靶。发生 STOP、UNKNOWN 或退场缺口时保留靶与回执。所有历史归档保持原样。
+
+后续批次分别在私有配置中选择 `profile: "legacy"` 或 `profile: "recovery"` 后生成绑定。B 使用 `J2-B-LEGACY-FORWARD-CLOSED` / `APPROVED_TO_START_ONE_LOCAL_REAL_J2_B`；C1 使用 `J2-C1-FOUNDATION-RECOVERY-CLOSED` / `APPROVED_TO_START_ONE_LOCAL_REAL_J2_C1`。两批仍需各自批准。

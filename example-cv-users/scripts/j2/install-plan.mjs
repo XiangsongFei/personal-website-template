@@ -77,12 +77,12 @@ export function loadInstallPlan({ text = join(privateRoot, '01-text-publication.
 
 // The driver owns an isolated cluster and meters its operations. This function
 // deliberately has no CLI or ambient database connection.
-export async function applyInstallPlan(plan, driver) {
+export async function applyInstallPlan(plan, driver, { legacy = false } = {}) {
   let database = 'postgres';
   const initial = await driver.pin(database);
   assert.equal(initial.database, database);
   assert.match(initial.identity, /^[a-f0-9]{64}$/);
-  assert.match(initial.run, /^j2-a-[0-9a-f]{16}$/);
+  assert.match(initial.run, legacy ? /^j2-b-[0-9a-f]{16}$/ : /^j2-a-[0-9a-f]{16}$/, 'J2_RUN_PROFILE');
   assert.equal(initial.local, true);
   const completed = new Set();
   async function expectPin() {
@@ -105,6 +105,10 @@ export async function applyInstallPlan(plan, driver) {
     if (entry.requires.includes('local-auth-bridge')) {
       await driver.installLocalAuthBridge(plan.entries.slice(0, 7));
       await checkpoint('local-auth-bridge');
+      if (legacy) {
+        await driver.seedLegacySites();
+        await checkpoint('legacy-sites-before-upgrade');
+      }
     }
     if (entry.requires.includes('stock-storage-schema')) {
       await driver.installStockStorage();
@@ -118,9 +122,24 @@ export async function applyInstallPlan(plan, driver) {
     if (entry.id.startsWith('20261109104800_')) await driver.grantRuntimeObservation();
     if (entry.id === '03-introduction-receipt.sql') await driver.closeFoundationTransport();
     await checkpoint(entry.id);
+    if (legacy && entry.id.startsWith('s49/01-')) {
+      await driver.seedLegacyFileReferences();
+      await checkpoint('legacy-file-references-before-upgrade');
+    }
   }
   await expectPin();
   await driver.observeClosed(database);
+  if (legacy) {
+    await driver.verifyLegacyEvidence();
+    await checkpoint('legacy-preservation');
+  }
   await checkpoint('closed-catalog');
   return { database, completed: [...completed] };
+}
+
+export function resolveRename({ from, to, identity }, observed) {
+  assert.ok(Array.isArray(observed) && observed.length === 1, 'J2_RENAME_UNRESOLVED');
+  const [row] = observed;
+  assert.ok((row.database === from || row.database === to) && row.identity === identity, 'J2_RENAME_UNRESOLVED');
+  return row.database;
 }

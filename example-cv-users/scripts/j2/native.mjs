@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { freeGiB } from '../j1-a/inputs.mjs';
 import { authAcl, authLogin, bootstrap, closeTransport, issuer, literal, localBridge } from '../j1-a/sql.mjs';
 import { assertListenerOwner, child, dbTarget, freePort, portClosed, stopChild } from '../j1-a/target.mjs';
+import { legacyFileObserveSql, legacyFileSql, legacyObserveSql, legacySeedSql, verifyLegacyFiles, verifyLegacyUpgrade } from './legacy.mjs';
+import { resolveRename } from './install-plan.mjs';
 import { stageStockStorage } from './stock-storage.mjs';
 
 const storageLogin = 'supabase_storage_admin';
@@ -17,7 +20,7 @@ export const limits = Object.freeze({
   seconds: Object.freeze({ normal: 900, close: 600 }),
 });
 
-const closedCatalog = `SELECT json_build_object(
+const closedCatalog = legacy => `SELECT json_build_object(
  'business',EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready),
  'textOutbox',EXISTS(SELECT FROM site_private.text_publication_runtime WHERE singleton AND NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled)
    AND EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND NOT enabled),
@@ -50,8 +53,8 @@ const closedCatalog = `SELECT json_build_object(
    AND NOT has_table_privilege('authenticated','storage.objects','UPDATE,DELETE')
    AND (SELECT count(*) FROM pg_policy WHERE polrelid='storage.objects'::regclass)>=7
    AND (SELECT count(*) FROM pg_class WHERE oid IN ('storage.buckets'::regclass,'storage.objects'::regclass) AND relrowsecurity)=2,
- 'empty',NOT EXISTS(SELECT FROM auth.users) AND NOT EXISTS(SELECT FROM auth.sessions)
-   AND NOT EXISTS(SELECT FROM site_data.sites) AND NOT EXISTS(SELECT FROM site_private.proof_generations)
+ 'dataScope',(SELECT count(*) FROM auth.users)=${legacy ? 2 : 0} AND NOT EXISTS(SELECT FROM auth.sessions)
+   AND (SELECT count(*) FROM site_data.sites)=${legacy ? 2 : 0} AND NOT EXISTS(SELECT FROM site_private.proof_generations)
    AND NOT EXISTS(SELECT FROM site_private.business_session_grants)
    AND NOT EXISTS(SELECT FROM site_private.s49_native_runs) AND NOT EXISTS(SELECT FROM s49_bootstrap.scopes)
    AND NOT EXISTS(SELECT FROM site_private.publication_outbox)
@@ -59,8 +62,9 @@ const closedCatalog = `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants)
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
-export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clock = () => performance.now() }) {
-  let phase = 'normal', phaseStart = clock(), database = 'postgres', storage, port, pinned, stage;
+export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, clock = () => performance.now() }) {
+  let phase = 'normal', phaseStart = clock(), database = 'postgres', storage, port, pinned, stage, pendingRename;
+  let legacySitesBefore, legacyFilesBefore;
   const applied = [];
   const counts = { normal: {}, close: {} };
   const charge = kind => {
@@ -70,7 +74,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clo
     assert.ok(used < limits[phase][kind], 'J2_BUDGET_STOP');
     counts[phase][kind] = used + 1;
   };
-  const target = dbTarget(run, inputs.binding.tools, { sql: () => charge('observeSql') });
+  const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
   function query(db, sql, { role, kind = 'maintenanceSql', settings } = {}) {
     charge(kind);
     return target.queryDatabase(db, sql, role, settings);
@@ -98,6 +102,18 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clo
       END LOOP;
       END $close$;`);
   }
+  function observePendingRename() {
+    const candidate = pendingRename;
+    const observed = observe('template1', `SELECT coalesce(json_agg(json_build_object('database',d.datname,'identity',
+      encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||d.oid::text,'UTF8')),'hex'))),'[]'::json)
+      FROM pg_database d WHERE d.datname IN (${literal(candidate.from)},${literal(candidate.to)})
+      AND current_setting('j1a.run')=${literal(run)}
+      AND current_setting('unix_socket_directories')=${literal(target.root)}
+      AND inet_server_addr() IS NULL AND current_setting('listen_addresses')='';`);
+    database = resolveRename(candidate, observed);
+    save({ database, renameInFlight: null, renameObservation: { ...candidate, observed: database } });
+    pendingRename = undefined;
+  }
   return {
     start() {
       save({ targetRoot: target.root });
@@ -122,7 +138,27 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clo
     },
     grantFoundationUsage() { query(database, 'GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;'); },
     grantRuntimeObservation() { query(database, 'GRANT SELECT ON site_private.business_runtime TO postgres;'); },
-    installLocalAuthBridge(entries) { query(database, localBridge(entries, 'j2-a')); },
+    installLocalAuthBridge(entries) { query(database, localBridge(entries, legacy ? 'j2-b' : 'j2-a')); },
+    seedLegacySites() {
+      assert.ok(legacy && database === 'postgres');
+      query(database, legacySeedSql(run));
+      legacySitesBefore = observe(database, legacyObserveSql);
+      save({ legacySitesBefore });
+    },
+    seedLegacyFileReferences() {
+      assert.ok(legacy && database === 'ecv_s49_r02');
+      query(database, legacyFileSql(run));
+      legacyFilesBefore = observe(database, legacyFileObserveSql);
+      save({ legacyFilesBefore });
+    },
+    verifyLegacyEvidence() {
+      assert.ok(legacy && database === 'ecv_s49_r02');
+      const legacySitesAfter = observe(database, legacyObserveSql);
+      const legacyFilesAfter = observe(database, legacyFileObserveSql);
+      verifyLegacyUpgrade(legacySitesBefore, legacySitesAfter);
+      verifyLegacyFiles(legacyFilesBefore, legacyFilesAfter);
+      save({ legacySitesAfter, legacyFilesAfter });
+    },
     closeFoundationTransport() { query(database, closeTransport); },
     activeClients(db) {
       return observe(db, `SELECT to_json(count(*)) FROM pg_stat_activity
@@ -130,7 +166,11 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clo
     },
     rename(from, to, identity) {
       assert.ok(from === database && identity.identity === pinned && databases.includes(to) && to !== from, 'J2_RENAME_SCOPE');
-      query('template1', `DO $guard$ BEGIN IF current_setting('j1a.run') IS DISTINCT FROM ${literal(run)}
+      charge('maintenanceSql');
+      pendingRename = { from, to, identity: pinned };
+      save({ renameInFlight: pendingRename });
+      try {
+        target.queryDatabase('template1', `DO $guard$ BEGIN IF current_setting('j1a.run') IS DISTINCT FROM ${literal(run)}
         OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>'' OR
         current_setting('unix_socket_directories') IS DISTINCT FROM ${literal(target.root)} OR
         (SELECT encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||d.oid::text,'UTF8')),'hex')
@@ -138,7 +178,11 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clo
         OR EXISTS(SELECT FROM pg_stat_activity WHERE datname=${literal(from)} AND backend_type='client backend')
         THEN RAISE EXCEPTION 'J2_RENAME_TARGET'; END IF; END $guard$;
         ALTER DATABASE ${from} RENAME TO ${to};`);
-      database = to;
+        database = to;
+        pin(database);
+        save({ database, renameInFlight: null });
+        pendingRename = undefined;
+      } catch { throw Error('J2_RENAME_UNKNOWN'); }
     },
     async installStockStorage() {
       assert.equal(database, 'ecv_s49_r02');
@@ -191,9 +235,49 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clo
     observeClosed(db) {
       assert.equal(db, database);
       closeFixtureLogins();
-      const catalog = observe(db, closedCatalog);
+      const catalog = observe(db, closedCatalog(legacy));
       assert.ok(Object.keys(catalog).length >= 14 && Object.values(catalog).every(Boolean), 'J2_CLOSED_CATALOG');
       save({ closedCatalog: catalog });
+    },
+    recoveryPin() {
+      assert.ok(recoveryTools && database === 'ecv_s49_r02', 'J2_RECOVERY_SCOPE');
+      return pin(database);
+    },
+    captureRecovery() {
+      assert.ok(recoveryTools && legacy && legacySitesBefore && legacyFilesBefore, 'J2_RECOVERY_SOURCE');
+      const sites = observe(database, legacyObserveSql);
+      const fileRefs = observe(database, legacyFileObserveSql);
+      verifyLegacyUpgrade(legacySitesBefore, sites);
+      verifyLegacyFiles(legacyFilesBefore, fileRefs);
+      return { sites, fileRefs };
+    },
+    dumpFoundation() {
+      assert.ok(recoveryTools && legacy && database === 'ecv_s49_r02', 'J2_RECOVERY_SOURCE');
+      const backup = join(target.root, 'foundation.dump');
+      charge('maintenanceSql');
+      writeFileSync(backup, '', { flag: 'wx', mode: 0o600 });
+      target.recoveryCommand('pg_dump', database, ['--format=custom', '--file=' + backup]);
+      return backup;
+    },
+    restoreFoundation(stageBackup) {
+      assert.ok(recoveryTools && !legacy && database === 'ecv_s49_r02', 'J2_RECOVERY_DESTINATION');
+      const copy = join(target.root, 'restore.dump');
+      charge('maintenanceSql');
+      stageBackup(copy);
+      save({ restoreInFlight: true });
+      try {
+        target.recoveryCommand('pg_restore', database,
+          ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', copy]);
+      } catch { throw Error('J2_RESTORE_UNKNOWN'); }
+      save({ restoreInFlight: false });
+    },
+    verifyRecovery({ sites, fileRefs }) {
+      assert.ok(recoveryTools && !legacy, 'J2_RECOVERY_DESTINATION');
+      const catalog = observe(database, closedCatalog(true));
+      assert.ok(Object.values(catalog).every(Boolean), 'J2_RECOVERY_CLOSED_CATALOG');
+      verifyLegacyUpgrade(sites, observe(database, legacyObserveSql));
+      verifyLegacyFiles(fileRefs, observe(database, legacyFileObserveSql));
+      save({ restoredCatalog: catalog, sourceRowsMatched: true });
     },
     async close(succeeded) {
       phase = 'close'; phaseStart = clock();
@@ -201,14 +285,17 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, clo
       const attempt = async (id, action) => { try { await action(); } catch { failures.push(id); } };
       await attempt('stop-storage', () => stopChild(storage));
       if (pinned) {
-        await attempt('revoke-fixture-logins', closeFixtureLogins);
-        await attempt('independent-closed-observation', () => {
-          pin(database);
-          const closed = observe(database, `SELECT to_json(
-            NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN (${fixtureLogins.map(literal).join(',')}) AND rolcanlogin)
-            AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`);
-          assert.equal(closed, true);
-        });
+        if (pendingRename) await attempt('recover-database-alias', observePendingRename);
+        if (!pendingRename) {
+          await attempt('revoke-fixture-logins', closeFixtureLogins);
+          await attempt('independent-closed-observation', () => {
+            pin(database);
+            const closed = observe(database, `SELECT to_json(
+              NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN (${fixtureLogins.map(literal).join(',')}) AND rolcanlogin)
+              AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`);
+            assert.equal(closed, true);
+          });
+        }
       }
       await attempt('stop-postgres', target.stop);
       await attempt('listener', async () => { assert.ok(port === undefined || await portClosed(port)); });

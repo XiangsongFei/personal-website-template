@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sha256 } from '../j1-a/inputs.mjs';
 import { literal } from '../j1-a/sql.mjs';
 
 export const legacySites = Object.freeze([
@@ -85,4 +86,63 @@ export function verifyLegacyUpgrade(before, after) {
     assert.deepEqual(content.entries, [{ id: expected.record, position: 0, translations: { zh: expected.zh, en: expected.en } }]);
   }
   assert.deepEqual(after, before, 'J2_LEGACY_DATA_CHANGED');
+}
+
+const fixtureAsset = '30000000-0000-4000-8000-000000000031';
+const fileVersion = '30000000-0000-4000-8000-000000000032';
+const nativeVersion = '30000000-0000-4000-8000-000000000033';
+const fakeGrant = '30000000-0000-4000-8000-000000000034';
+const uploadKey = '30000000-0000-4000-8000-000000000035';
+const referenceKey = '30000000-0000-4000-8000-000000000036';
+
+export const legacyFileEvidence = Object.freeze(legacySites.map((site, index) => Object.freeze({
+  site: site.site, owner: site.uid, asset: fixtureAsset, version: fileVersion, nativeVersion,
+  uploadKey, referenceKey, kind: index === 0 ? 'pdf-zh' : 'pdf-en',
+  digest: sha256('isolated J2-B metadata fixture ' + site.site),
+})));
+
+// Old S3 introduction did not contain Storage paths. The file compatibility
+// fixture uses the earliest S4.9 schema before any later file migrations.
+export function legacyFileSql(run) {
+  assert.match(run, /^j2-b-[a-f0-9]{16}$/);
+  const sql = legacyFileEvidence.map((asset, index) => {
+    const [site, uid, sid, kind, digest] = [asset.site, asset.owner, legacySites[index].sid, asset.kind, asset.digest].map(literal);
+    const [id, version, native, grant, upload, reference] = [fixtureAsset, fileVersion, nativeVersion, fakeGrant, uploadKey, referenceKey].map(literal);
+    return `
+INSERT INTO site_private.s49_files(site_id,asset_id,object_version,kind,display_name,byte_size,sha256)
+  VALUES(${site},${id},${version},${kind},'synthetic.pdf',29,${digest});
+INSERT INTO site_private.s49_file_operations(site_id,request_id,actor_uid,actor_sid,grant_id,kind,asset_id,fingerprint)
+  VALUES(${site},${upload},${uid},${sid},${grant},'upload',${id},${digest}),
+        (${site},${reference},${uid},${sid},${grant},'reference',NULL,${digest});
+INSERT INTO site_private.s49_ready_files(site_id,asset_id,object_version,native_version,verifier_sha256,upload_request_id)
+  VALUES(${site},${id},${version},${native},${digest},${upload});
+INSERT INTO site_private.s49_file_revisions(site_id,revision,request_id,slot,asset_id)
+  VALUES(${site},1,${reference},${kind},${id});
+INSERT INTO site_private.s49_file_audit(site_id,request_id,revision) VALUES(${site},${reference},1);`;
+  }).join('\n');
+  return `BEGIN; SET LOCAL search_path=pg_catalog;
+DO $guard$ BEGIN IF session_user<>'supabase_admin' OR current_setting('j1a.run',true) IS DISTINCT FROM ${literal(run)}
+  OR current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+  OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE NOT enabled)
+  OR to_regclass('site_private.s49_native_runs') IS NOT NULL
+  OR EXISTS(SELECT FROM site_private.s49_files)
+  THEN RAISE EXCEPTION 'J2_LEGACY_FILE_TARGET'; END IF; END $guard$;
+${sql}
+COMMIT;`;
+}
+
+export const legacyFileObserveSql = `
+SELECT coalesce(jsonb_agg(jsonb_build_object('site',f.site_id,'owner',s.owner_auth_user_id,'asset',f.asset_id,
+  'version',f.object_version,'nativeVersion',rf.native_version,'uploadKey',rf.upload_request_id,
+  'referenceKey',r.request_id,'kind',r.slot,'digest',f.sha256) ORDER BY f.site_id),'[]'::jsonb)
+FROM site_private.s49_files f
+JOIN site_data.sites s ON s.id=f.site_id
+JOIN site_private.s49_ready_files rf USING(site_id,asset_id,object_version)
+JOIN site_private.s49_file_revisions r USING(site_id,asset_id)
+JOIN site_private.s49_file_audit a ON a.site_id=r.site_id AND a.request_id=r.request_id AND a.revision=r.revision
+WHERE r.revision=1 AND rf.verifier_sha256=f.sha256 AND r.slot=f.kind;`;
+
+export function verifyLegacyFiles(before, after) {
+  assert.deepEqual(before, legacyFileEvidence, 'J2_LEGACY_FILE_FIXTURE');
+  assert.deepEqual(after, before, 'J2_LEGACY_FILE_CHANGED');
 }
