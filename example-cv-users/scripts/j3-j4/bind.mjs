@@ -75,6 +75,8 @@ const futureAuthority={
       database:'scripts/s49/local-database.node.mjs',databaseSHA256:sourcePins['scripts/s49/local-database.node.mjs'],
       journal:'scripts/s49/write-journal.mjs',journalSHA256:sourcePins['scripts/s49/write-journal.mjs'],
       nativeRehearsal:'tests/j4-source-qualification.test.mjs',nativeRehearsalSHA256:sourcePins['tests/j4-source-qualification.test.mjs'],
+      fixture:'tests/fixtures/j4-source-files.mjs',fixtureSHA256:sourcePins['tests/fixtures/j4-source-files.mjs'],
+      closedArchive:'scripts/j4/source-archive.mjs',closedArchiveSHA256:sourcePins['scripts/j4/source-archive.mjs'],
       stockLogin:'supabase_storage_admin',nativeWindowSeconds:1080,minimumRemainingSessionAndGrantSeconds:1140,
       closure:['freeze dispatch','drain file requests and database clients','retire file window','stop Stock Storage','stop identity services','observe closure'],
       originals:'Separate upload and reference; native version and content hash kept apart from the Seal proof; reserve admits original receipt reads.'},

@@ -52,3 +52,16 @@ test('file recovery may dispatch once per archive operation and uses a separate 
   assert.equal(plan.safety.nativeCreates,0);
   assert.equal(plan.safety.nativeWrites,0);
 });
+
+
+test('closed source can admit its single backup without reopening writes or spending the reserve',()=>{
+  const text=createAcceptanceMeter('J3'),files=createAcceptanceMeter('J4');
+  assert.throws(files.takeClosedBackup,/JOINT_ACCEPTANCE_BACKUP_PHASE/);
+  files.freeze();
+  text.freeze();
+  assert.throws(text.takeClosedBackup,/JOINT_ACCEPTANCE_BACKUP_PHASE/);
+  files.takeClosedBackup();
+  assert.throws(files.takeClosedBackup,/JOINT_ACCEPTANCE_COUNTER backups/);
+  assert.throws(()=>files.take({workerWrites:1}),/JOINT_ACCEPTANCE_COUNTER workerWrites/);
+  assert.deepEqual([files.snapshot().phase,files.snapshot().normal.backups,files.snapshot().reserve.backups],['reserve',1,0]);
+});

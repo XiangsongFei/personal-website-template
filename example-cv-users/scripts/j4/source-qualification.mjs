@@ -164,7 +164,7 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
     return target.queryDatabase(database,input,role).trim();
   }
   const receipt={};
-  let auth,accounts,jwks,bridge,originals,opened=false,attempted=false,closing=false;
+  let auth,accounts,jwks,bridge,originals,opened=false,attempted=false,closing=false,issued=false;
   const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const common={kid:run+'-source',alg:'ES256',use:'sig'};
   const pub={...keys.publicKey.export({format:'jwk'}),...common};
@@ -200,7 +200,12 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
       const service=await services.start();
       jwks=service.jwks;
       auth=createS49AuthWire({origin:service.authOrigin,adminToken,j4Run:run,assertListener:service.assertAuthListener,
-        budget:{http(_layer,_label,...categories){charge({auth:1,...(categories.includes('passwordLogins')?{logins:1}:{})});}}});
+        budget:{http(_layer,label,...categories){
+          if(issued){
+            assert.ok(['user','jwks','logout'].includes(label),'J4_SOURCE_AUTH_AFTER_ISSUANCE');
+            take({auth:1});
+          }else charge({auth:1,...(categories.includes('passwordLogins')?{logins:1}:{})});
+        }}});
       accounts=await auth.createAccounts();
       return {auth,accounts,publicKey:jwks.keys[0]};
     },
@@ -251,6 +256,7 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
         sql(statements.closeBootstrap,{mutation:true});
         assert.equal((await rpc('create_site',ownerTokens[0],probe,false)).status,403,'J4_SOURCE_RETIRED_SITE_RPC');
         await persist({observed,services:receipt});
+        issued=true;
         return {...qualified,ownerTokens,workerToken,socketPath,observation:observed};
       }catch(error){
         reserve();

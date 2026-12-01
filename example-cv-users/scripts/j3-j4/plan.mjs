@@ -122,19 +122,26 @@ export function createAcceptanceMeter(profile) {
   const plan=acceptancePlan(profile);
   let phase='normal';
   const used={normal:empty(),reserve:empty()};
+  function charge(selected,vector){
+    const limit=selected==='normal'?plan.business:plan.safety;
+    const next={...used[selected]};
+    for(const [key,size] of Object.entries(vector)){
+      if(!Object.hasOwn(next,key)||!Number.isSafeInteger(size)||size<1||next[key]+size>limit[key])
+        throw Error('JOINT_ACCEPTANCE_COUNTER '+key);
+      next[key]+=size;
+    }
+    if(metrics(next).protectedHttp>limit.protectedHttp)throw Error('JOINT_ACCEPTANCE_HTTP');
+    used[selected]=next;
+  }
   return {
-    take(vector) {
-      const limit=phase==='normal'?plan.business:plan.safety;
-      const next={...used[phase]};
-      for(const [key,size] of Object.entries(vector)){
-        if(!Object.hasOwn(next,key)||!Number.isSafeInteger(size)||size<1||next[key]+size>limit[key])
-          throw Error('JOINT_ACCEPTANCE_COUNTER '+key);
-        next[key]+=size;
-      }
-      if(metrics(next).protectedHttp>limit.protectedHttp)throw Error('JOINT_ACCEPTANCE_HTTP');
-      used[phase]=next;
-    },
+    take(vector){charge(phase,vector);},
     freeze() { phase='reserve'; },
+    takeClosedBackup(){
+      if(profile!=='J4'||phase!=='reserve')throw Error('JOINT_ACCEPTANCE_BACKUP_PHASE');
+      // Count the closed-source dump against its one recovery allowance.
+      // All HTTP and SQL checks stay in reserve and writes remain frozen.
+      charge('normal',{backups:1});
+    },
     snapshot() { return {phase,normal:metrics(used.normal),reserve:metrics(used.reserve)}; },
   };
 }
