@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { freeGiB, sha256 } from './inputs.mjs';
 import { authAcl, authLogin, apiLogin, bootstrap, catalog, closeTransport, issuer, localBridge,
   openReadTransport, project, readFunctions } from './sql.mjs';
-import { authCatalog, child, dbTarget, freePort, listedUsers, portClosed, stopChild, unixRpc, waitForRest } from './target.mjs';
+import { assertListenerOwner, assertSocketIdentity, authCatalog, child, dbTarget, freePort, listedUsers, portClosed, stopChild, unixRpc, waitForRest } from './target.mjs';
 
 const authOrigin = new URL(issuer).origin;
 const privateOrigin = 'https://users.draft.example.invalid';
@@ -45,7 +45,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
   const kid = 'j1-a-' + randomBytes(8).toString('hex');
   const jwk = { ...pair.privateKey.export({ format: 'jwk' }), kid, alg: 'ES256', use: 'sig', key_ops: ['sign'] };
   const target = dbTarget(run, inputs.binding.tools, meter);
-  let pinned = false, migrated = false, installed = false, auth, rest, worker, authPort, workerPort, origin, authBase, active, last;
+  let pinned = false, migrated = false, installed = false, auth, rest, restIdentity, worker, authPort, workerPort, origin, authBase, active, last;
   function admin() {
     const header = encode({ alg: 'ES256', kid, typ: 'JWT' });
     const claims = encode({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 60 });
@@ -53,6 +53,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
     return input + '.' + sign('sha256', Buffer.from(input), { key: pair.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
   }
   async function goTrue(hop, kind, path, method = 'GET', token, body) {
+    if (kind !== 'readiness') assertListenerOwner(auth, authPort);
     hop(kind);
     return fetch(authBase + path, { method, redirect: 'error', signal: AbortSignal.timeout(3800),
       headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -123,6 +124,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       token === 'Bearer ' + context.person.token, 'J1_A_PRIVATE_PROXY_SCOPE');
     assert.deepEqual(await request.json(), {});
     assert.equal(active, context, 'J1_A_PRIVATE_FLOW_CHANGED');
+    assertSocketIdentity(target.restSocket, restIdentity);
     context.hop('binding');
     context.hop('rpc');
     const r = await unixRpc(target.restSocket, 'get_my_site', {}, context.person.token);
@@ -197,7 +199,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
         PGRST_SERVER_UNIX_SOCKET: target.restSocket, PGRST_SERVER_UNIX_SOCKET_MODE: '600',
         PGRST_SERVER_HOST: '127.0.0.1', PGRST_LOG_LEVEL: 'crit',
       }, 'rest');
-      await waitForRest(rest, target.restSocket);
+      restIdentity = await waitForRest(rest, target.restSocket);
       origin = 'http://127.0.0.1:8795';
       worker = makeWorker({
         host: '127.0.0.1', port: 0,
@@ -252,6 +254,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       noStop();
       assert.ok(Object.hasOwn(readFunctions, name) && (profile === undefined || profile === 'public'), 'J1_A_NATIVE_SCOPE');
       return meter.step(id, hop => {
+        assertSocketIdentity(target.restSocket, restIdentity);
         hop('rpc');
         return unixRpc(target.restSocket, name, args, person?.token, profile);
       });
@@ -260,7 +263,10 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
     revokeTransport() { if (pinned) target.query(closeTransport); },
     async stopRest() {
       await stopChild(rest);
-      if (existsSync(target.restSocket)) unlinkSync(target.restSocket);
+      if (existsSync(target.restSocket)) {
+        assertSocketIdentity(target.restSocket, restIdentity);
+        unlinkSync(target.restSocket);
+      }
     },
     async logout(person) {
       const result = await workerStep('logout-' + person.label, '/api/account/logout', { method: 'POST', person, body: {} });

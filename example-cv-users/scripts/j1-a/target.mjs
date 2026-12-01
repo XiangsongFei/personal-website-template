@@ -108,14 +108,28 @@ export async function stopChild(proc) {
   } finally { clearTimeout(force); }
 }
 
+export function assertListenerOwner(proc, port) {
+  assert.ok(proc && proc.exitCode === null && proc.signalCode === null, 'J1_A_AUTH_EXITED');
+  let owners;
+  try {
+    owners = execFileSync('/usr/sbin/lsof', [
+      '-nP', '-t', '-a', '-p', String(proc.pid), '-iTCP@127.0.0.1:' + port, '-sTCP:LISTEN',
+    ], { env: safeEnv, encoding: 'utf8', timeout: 2000 }).trim().split(/\s+/);
+  } catch { throw Error('J1_A_AUTH_LISTENER_OWNER'); }
+  assert.deepEqual(owners, [String(proc.pid)], 'J1_A_AUTH_LISTENER_OWNER');
+}
+
+export function assertSocketIdentity(path, identity) {
+  const info = lstatSync(path);
+  assert.ok(info.isSocket() && info.uid === process.getuid() && (info.mode & 0o777) === 0o600 &&
+    (!identity || (info.ino === identity.ino && info.dev === identity.dev)), 'J1_A_REST_SOCKET');
+  return { ino: info.ino, dev: info.dev };
+}
+
 export async function waitForRest(proc, path) {
   for (let attempt = 0; attempt < 60; attempt++) {
     assert.equal(proc.exitCode, null, 'J1_A_REST_EXITED');
-    if (existsSync(path)) {
-      const info = lstatSync(path);
-      assert.ok(info.isSocket() && info.uid === process.getuid() && (info.mode & 0o777) === 0o600, 'J1_A_REST_SOCKET');
-      return;
-    }
+    if (existsSync(path)) return assertSocketIdentity(path);
     await wait(100);
   }
   throw Error('J1_A_REST_NOT_READY');
