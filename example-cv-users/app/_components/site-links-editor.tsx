@@ -1,15 +1,14 @@
 'use client';
 
 import {useId, useState} from 'react';
-import {editorLocales} from '../../lib/editor/bilingual-review';
-import type {ContentLocale} from '../../lib/editor/draft';
-import {editTranslation, safeHttpUrl} from '../../lib/editor/records';
-import {safePublicEmail, type LinksDraft, type PublicLinkText} from '../../lib/editor/site-links';
+import {editBothTranslations, editTranslation, safeHttpUrl} from '../../lib/editor/records';
+import {safePublicEmail, type LinksDraft} from '../../lib/editor/site-links';
 import {DashboardIcon, UnsavedDot} from './dashboard';
 import {useHiddenFieldFeedback} from './field-feedback';
 import {PreviewIcon} from './preview-icons';
 import {PairedField} from './paired-field';
 import {RecordField} from './repeatable-editor';
+import {SharedUrlField} from './shared-url-field';
 import {useUiLocale} from './ui-locale';
 
 const displayFields = [
@@ -36,18 +35,6 @@ export function SiteLinksEditor({draft, onChange}: {
     onChange({...draft, shared: {...shared, [key]: value}});
   const sharedField = (field: keyof LinksDraft['shared'], label: string) =>
     <RecordField identity={{field}} label={label} value={shared[field]} onChange={value => sharedChange(field, value)}/>;
-
-  function localizedField(language: ContentLocale, field: keyof PublicLinkText) {
-    const value = draft.translations[language]?.[field] ?? '';
-    const address = field === 'linkedInHref';
-    const label = address
-      ? (language === 'zh' ? text('中文网址', 'Chinese URL') : text('英文网址', 'English URL'))
-      : (language === 'zh' ? text('中文联系标签', 'Chinese contact label') : text('英文联系标签', 'English contact label'));
-    return <RecordField key={language} identity={{field}} language={language} label={label}
-      lang={language === 'zh' ? 'zh-CN' : 'en'} type={address ? 'url' : 'text'} maxLength={address ? 2048 : undefined}
-      value={value} error={address ? urlError(value) : undefined} reviewBelow
-      onChange={next => onChange({...draft, translations: editTranslation(draft.translations, language, {[field]: next})})}/>;
-  }
 
   return <div className="editor-public-links">
     <section className="editor-link-platform" aria-labelledby="editor-links-email">
@@ -87,9 +74,9 @@ export function SiteLinksEditor({draft, onChange}: {
           {settings.pending && <span className="link-review-marker">{text('待双语检查', 'Translation review needed')}</span>}
         </button>
       </div>
-      <div className="editor-link-grid editor-link-addresses">
-        {editorLocales.map(language => localizedField(language, 'linkedInHref'))}
-      </div>
+      <SharedUrlField identity={{field:'linkedInHref'}} label={text('主页网址','Profile URL')}
+        zh={draft.translations.zh?.linkedInHref} en={draft.translations.en?.linkedInHref}
+        onChange={linkedInHref=>onChange({...draft,translations:editBothTranslations(draft.translations,{linkedInHref})})}/>
       <div id={settingsId} className="editor-link-grid editor-link-settings" hidden={!settingsOpen}>
         {sharedField('linkedInDisplayName', text('显示名称', 'Display name'))}
         {sharedField('linkedInLabel', text('按钮文字', 'Button label'))}

@@ -1,4 +1,4 @@
-import {educationTitle, skillCategory, type EducationDraft, type ExperienceDraft, type ProjectDraft, type SkillDraft, type AwardDraft} from './records.ts';
+import {skillCategory, type EducationDraft, type ExperienceDraft, type ProjectDraft, type SkillDraft, type AwardDraft} from './records.ts';
 import {emptyContact, type ContactDraft} from './contact.ts';
 import {emptyLinks, type LinksDraft} from './site-links.ts';
 import {emptySiteText, sectionTitleField, type SiteTextDraft} from './site-text.ts';
@@ -70,6 +70,7 @@ export function moduleFromHash(hash: string): EditorModule | undefined {
 
 export function validIntroduction(value: string) {
   // Match the candidate's UTF-16 limit and exclude invalid scalar text.
+  // eslint-disable-next-line no-control-regex -- An actual NUL is invalid in the introduction.
   return value.length <= INTRODUCTION_LIMIT && !/[\u0000\uD800-\uDFFF]/u.test(value);
 }
 
@@ -79,10 +80,7 @@ export function moduleIsDirty<K extends EditorModule>(draft: LocalDraft, module:
     (draft['site-text'].translations[locale]?.[heading] ?? '') !== (baseline['site-text'].translations[locale]?.[heading] ?? ''))) return true;
   if (draft[module] === baseline[module]) return false;
   const snapshot = (value: LocalDraft) => {
-    const data = module === 'education' ? value.education.map(row => ({...row, translations: {
-      zh: {...row.translations.zh, title: educationTitle(row, 'zh')},
-      en: {...row.translations.en, title: educationTitle(row, 'en')},
-    }})) : module === 'skills' ? value.skills.map(row => ({...row, category: skillCategory(row)})) : value[module];
+    const data = module === 'skills' ? value.skills.map(row => ({...row, category: skillCategory(row)})) : value[module];
     return JSON.stringify(data, (key, node) => {
       // An untouched optional text field and a cleared one display the same value.
       if (key !== 'translations' && key !== 'navigation') {

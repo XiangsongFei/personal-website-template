@@ -1,11 +1,10 @@
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
-import {useAiMode,useShareNavigation,useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
+import {useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import {WebsiteSettingsPreview,type SettingsPreview} from './website-settings-preview';
 import {useWebsiteSettingsNavigation} from './website-settings-navigation';
-import {defaultPreviewAppearance} from '../../lib/editor/preview-appearance';
 import type {PreviewPanel} from '../../lib/context';
 
 import {moduleFromHash, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
@@ -153,7 +152,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   const scope=useWorkspaceScope();
   const workspace = useWorkspaceSnapshot();
   const settings=useWebsiteSettingsNavigation(scope,initialSettings);
-  const [appearance,setAppearance]=useState(defaultPreviewAppearance);
+  const [appearance,setAppearance]=useWorkspaceAppearance();
   const section=settings.open?'site-settings':originSection;
 
   const draft = editorDraft ?? workspace?.draft;
@@ -225,8 +224,8 @@ export function DashboardShell({children,section:originSection='overview',editor
             </button>
           </div>}
           <div className="ui-locale-switch" role="group" aria-label={text('界面语言', 'Interface language')}>
-            <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button><span aria-hidden="true">/</span>
-            <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'en'} onClick={() => setLocale('en')}>English</button>
+            <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}><span lang="zh">中文</span></button><span aria-hidden="true">/</span>
+            <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'en'} onClick={() => setLocale('en')}><span lang="en">English</span></button>
           </div>
           <WorkspaceLink className="dashboard-account-link dashboard-action dashboard-action-icon" href="/account" aria-label={text('账户与安全', 'Account & security')}><DashboardIcon kind="account"/><span>{text('账户', 'Account')}</span></WorkspaceLink>
         </div>
@@ -243,25 +242,46 @@ export function DashboardShell({children,section:originSection='overview',editor
 
 export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNavigation?:boolean}) {
   const {locale} = useUiLocale();
+  const workspace = useWorkspaceSnapshot();
+  const shares = useShareNavigation();
+  const ai = useAiMode();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
+  const tools = [
+    {icon:'projects', label:text('文件管理', 'File management'), href:fileNavigation ? '/dashboard/files' : undefined},
+    {icon:'contact', label:text('简历分享', 'Résumé sharing'), href:shares ? '/dashboard/shares' : undefined},
+    {icon:'introduction', label:text('历史记录', 'History'), href:'/dashboard/history'},
+    {icon:'ai', label:text('AI 助手', 'AI assistant'), href:ai !== 'closed' ? '/dashboard/ai' : undefined},
+    {icon:'preview', label:text('完整预览', 'Full preview'), href:'/dashboard/editor?preview=1'},
+    {icon:'website', label:text('预览与发布', 'Preview & publish'), href:'/dashboard/editor?preview=publication'},
+  ];
   return <DashboardShell fileNavigation={fileNavigation}>
-    <section className="dashboard-intro" id="overview">
-      <h1>{text('我的工作台', 'My workspace')}</h1>
-      <p>{text('编辑简历，管理你的个人网站与账户。', 'Edit your resume and manage your personal website and account.')}</p>
+    <section className="dashboard-intro dashboard-overview-intro" id="overview">
+      <div><h1>{text('我的工作台', 'My workspace')}</h1>
+        <p>{text('编辑简历，管理你的个人网站与账户。', 'Edit your resume and manage your personal website and account.')}</p></div>
+      <WorkspaceLink className="dashboard-action dashboard-action-primary" href="/dashboard/editor#profile">{text('继续编辑', 'Continue editing')}<DashboardIcon kind="arrow"/></WorkspaceLink>
     </section>
-    <section className="dashboard-website" aria-labelledby="dashboard-website-title">
-      <div className="dashboard-overview-label">
-        <DashboardIcon kind="website"/>
-        <div><h2 id="dashboard-website-title">{text('我的个人网站', 'My personal website')}</h2>
-          <p>{siteStatusTitle(site, locale)}</p></div>
-      </div>
-      <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{text('查看网站状态', 'View website status')}<DashboardIcon kind="arrow"/></WorkspaceLink>
-    </section>
+    <div className="dashboard-overview-status">
+      <section aria-labelledby="dashboard-website-title">
+        <div className="dashboard-overview-label"><DashboardIcon kind="website"/><div>
+          <h2 id="dashboard-website-title">{text('我的网站', 'My website')}</h2>
+          <p>{siteStatusTitle(site, locale)}</p>
+          <p>{site.state === 'ready' ? text('在网站页核对公开地址。', 'Check the public address on your website page.') :
+            text('暂无可核对的公开地址。', 'No verified public address is available here.')}</p>
+        </div></div>
+        <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{text('查看网站状态', 'View website status')}<DashboardIcon kind="arrow"/></WorkspaceLink>
+      </section>
+      <section aria-labelledby="dashboard-resume-title">
+        <div className="dashboard-overview-label"><DashboardIcon kind="resume"/><div>
+          <h2 id="dashboard-resume-title">{text('简历编辑', 'Resume editing')}</h2>
+          <p>{workspace?.dirtyModules.length ? <><span className="dashboard-dirty-dot" aria-hidden="true"/> {text('有未保存的修改', 'Unsaved changes')}</> :
+            text('可以编辑中英文内容并查看实时预览。', 'Edit Chinese and English content with a live preview.')}</p>
+        </div></div>
+      </section>
+    </div>
     <section className="dashboard-content" aria-labelledby="dashboard-content-title" aria-describedby="dashboard-availability">
       <div className="dashboard-section-heading">
         <div><h2 id="dashboard-content-title">{text('个人简历', 'Your resume')}</h2>
-          <p id="dashboard-availability">{text('编辑时可实时预览。在线保存与发布尚未开放。', 'Preview updates as you edit. Online saving and publishing are unavailable.')}</p></div>
-        <WorkspaceLink className="dashboard-action dashboard-action-primary" href="/dashboard/editor#profile">{text('编辑简历', 'Edit resume')}<DashboardIcon kind="arrow"/></WorkspaceLink>
+          <p id="dashboard-availability">{text('选择一个栏目继续编辑。', 'Choose a section to edit.')}</p></div>
       </div>
       <ul className="dashboard-shortcuts">{shortcuts.map(([module, zhDescription, enDescription]) => {
         const item = resumeNavigation.find(item => item.id === module);
@@ -269,6 +289,12 @@ export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNaviga
           <DashboardIcon kind={module}/><div><h3>{item?.[locale]}</h3><p>{text(zhDescription, enDescription)}</p></div>
         </WorkspaceLink></li>;
       })}</ul>
+    </section>
+    <section className="dashboard-content" aria-labelledby="dashboard-tools-title">
+      <div className="dashboard-section-heading"><h2 id="dashboard-tools-title">{text('常用工具', 'Tools')}</h2></div>
+      <ul className="dashboard-shortcuts dashboard-tool-shortcuts">{tools.map(tool => tool.href &&
+        <li key={tool.href}><WorkspaceLink href={tool.href}><DashboardIcon kind={tool.icon}/><span>{tool.label}</span></WorkspaceLink></li>
+      )}</ul>
     </section>
     <section className="dashboard-account" aria-labelledby="dashboard-account-title">
       <div className="dashboard-overview-label"><DashboardIcon kind="account"/><div>

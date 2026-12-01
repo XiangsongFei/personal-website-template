@@ -315,7 +315,10 @@ async function compactEditorActions(){
   const shortcut='.editor-pane [data-field="name"] .editor-ai-menu summary';
   const opacity='return getComputedStyle(document.querySelector(arguments[0])).opacity;';
   const bounds='const {x,y,width,height}=document.querySelector(arguments[0]).getBoundingClientRect();return {x,y,width,height};';
-  await browser.ready('return !!document.querySelector(arguments[0]);',shortcut);
+  await browser.ready(`const control=document.querySelector(arguments[0]);
+    return control?.getClientRects().length&&getComputedStyle(control).visibility==='visible'&&
+      !document.querySelector('dialog[open]');`,shortcut);
+  await browser.exec('window.scrollTo(0,0);');
   await browser.native.hover('.dashboard-header');
   await browser.exec('document.activeElement.blur();');
   const original=await browser.exec(bounds,fieldSelector);
@@ -700,6 +703,7 @@ try{
     await button('Review suggestion',dialog);await result('I used Figma');
     await button('Apply to unsaved draft',dialog);await includes(dialog+' [role="alert"]','changed');
     await button('Close',dialog);
+    await browser.ready('return !document.querySelector(arguments[0]);',dialog);
     assert.equal(await browser.exec('return document.querySelectorAll(arguments[0])[1].value;',intro),'Later synthetic draft');
     mark('editor comparison, focus, cancellation, unsaved adoption, live preview and stale field protection');
     if(kind==='chrome'||kind==='safari')await compactEditorActions();

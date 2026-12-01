@@ -318,6 +318,23 @@ test('all localized AI fields bind to the exact saved record group and adopt eit
   }
 });
 
+test('school translation uses only school names entered in the draft',()=>{
+  const clientId='local-'+randomUUID();
+  const location={section:'education',item:clientId,field:'title'};
+  const emptySchool={...newEducation(clientId,0),category:'undergraduate'};
+  const draft={...emptyDraft,education:[emptySchool]};
+  assert.deepEqual(aiField(draft,location),{zh:'',en:''});
+
+  const school={...emptySchool,translations:{zh:{title:'北原学院'}}};
+  const edited={...draft,education:[school]};
+  const before=aiField(edited,location);
+  assert.deepEqual(before,{zh:'北原学院',en:''});
+  assert.equal(adoptAiDraft(edited,location,{...before,en:'Undergraduate Education'},'en','Northfield Institute'),undefined);
+  const adopted=adoptAiDraft(edited,location,before,'en','Northfield Institute');
+  assert.deepEqual(adopted.education[0].translations,{zh:{title:'北原学院'},en:{title:'Northfield Institute'}});
+  assert.equal(adopted.education[0].category,'undergraduate');
+});
+
 test('closed SQL candidate matches the Worker whitelist without changing role privileges',()=>{
   const sql=readFileSync(new URL('../supabase/candidates/s412/01-closed-ai-admission.sql',import.meta.url),'utf8');
   const block=sql.split('OR NOT coalesce(CASE section_name')[1].split('END,false)')[0];

@@ -118,17 +118,17 @@
 .profile-group + .profile-group { margin-top: var(--editor-group-gap); }
 .profile-group > legend { color: var(--dashboard-brand-dark); }
 .editor-field { display: grid; align-content: start; gap: 2px; min-width: 0; }
-.editor-field-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
+.editor-field-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; line-height: 1.4; }
 .editor-field-label > label { margin: 0; font-size: var(--dashboard-font-field); font-weight: 500; }
 .field-review {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 6px;
-  min-block-size: 22px;
+  align-self: start;
+  width: fit-content;
+  max-width: 100%;
   color: var(--dashboard-review);
   font-size: var(--dashboard-font-small);
 }
+.field-review > summary { cursor: pointer; padding: 2px 0; }
+.field-review > summary:hover { text-decoration: underline; text-underline-offset: 2px; }
 .resume-editor .field-review .dashboard-action {
   --action-height: 24px;
   --action-padding: 4px;
@@ -225,10 +225,10 @@
   flex: none;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 4px 8px;
+  gap: 4px 12px;
   background: var(--dashboard-bg);
   border-top: 1px solid var(--dashboard-line);
-  padding: 6px 3px 0;
+  padding: 8px 3px 0;
 }
 .editor-change-summary { display:flex; align-items:center; flex-wrap:wrap; gap: 4px 10px; min-width:0; }
 .editor-change-details { position:relative; font-size: var(--dashboard-font-small); color:var(--dashboard-brand-dark); }
@@ -239,7 +239,7 @@
   background:var(--dashboard-bg); border:1px solid var(--dashboard-line); border-radius:4px;
   overflow-wrap:anywhere;
 }
-.editor-action-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.editor-action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-inline-start: auto; }
 .editor-actions p { margin: 0; color: var(--dashboard-muted); font-size: var(--dashboard-font-caption); }
 .editor-actions p[data-dirty=true] { color: var(--dashboard-brand-dark); font-weight: 600; }
 
@@ -255,17 +255,10 @@
 .record-fields > .editor-pair { margin-block-start: var(--editor-field-gap); }
 .record-description { margin-top: var(--editor-field-gap); }
 
-.record-confirm {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 2px 8px;
+.editor-record-delete-dialog .editor-delete-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.record-confirm-copy { min-width: 0; flex: 1 1 180px; font-size: 13px; }
-.record-confirm strong { display: block; overflow-wrap: anywhere; }
-.record-confirm .record-confirm-copy p { margin-top: 2px; font-size: 12px; }
 .record-confirm-actions { margin-inline-start: auto; flex-wrap: nowrap; }
 
 .project-method-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 4px var(--editor-column-gap); }
@@ -333,6 +326,10 @@
   grid-template-rows: auto auto auto;
   row-gap: 0;
 }
+.editor-matrix-row[data-matrix-stacked] .editor-pair-values {
+  grid-template-rows: none;
+  row-gap: 8px;
+}
 .editor-matrix-row [data-matrix-control] {
   grid-row: 1 / span 3;
   grid-template-rows: subgrid;
@@ -349,7 +346,7 @@
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.editor-matrix-row .editor-field-label {
+.editor-matrix-row:not([data-matrix-stacked]) .editor-field-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -358,7 +355,19 @@
   white-space: nowrap;
 }
 .editor-matrix-row .field-review { justify-self: start; margin: 0; }
-.editor-matrix-row .field-review > span { overflow-wrap: anywhere; }
+.editor-matrix-row .field-review { overflow-wrap: anywhere; }
+.editor-shared-url-matrix .editor-shared-url-control { grid-column: 2 / -1; min-width: 0; }
+.editor-shared-url-conflict { margin-top: 8px; }
+.editor-shared-url-conflict dl { margin: 5px 0; }
+.editor-shared-url-conflict dl > div {
+  display: grid;
+  grid-template-columns: minmax(3.5rem,auto) minmax(0,1fr);
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: var(--dashboard-font-small);
+}
+.editor-shared-url-conflict dd { margin: 0; overflow-wrap: anywhere; }
+.editor-shared-url-conflict dd .dashboard-action { display: flex; width: fit-content; }
 .project-methods[data-field-modified] h3 { text-decoration: underline 1px var(--dashboard-brand); text-underline-offset: 5px; }
 
 .editor-public-links { width: 100%; max-inline-size: 488px; }
@@ -393,7 +402,6 @@
   grid-column: auto;
   max-inline-size: none;
 }
-.editor-link-addresses > .editor-field { grid-column: 1 / -1; }
 .editor-link-settings { margin-block-start: 16px; }
 .editor-link-privacy { margin-block-start: 8px; }
 .resume-editor .link-display-toggle {
@@ -420,13 +428,14 @@
 @container editor-form (max-width: 395px) {
   .editor-field-matrix { --editor-matrix-columns: repeat(2, minmax(0, 1fr)); }
   .editor-matrix-headings span:first-child, .editor-matrix-row .editor-pair-values { grid-column: auto; }
-  .editor-matrix-row .editor-matrix-label, .editor-matrix-row .editor-pair-values { grid-column: 1 / -1; }
+  .editor-matrix-row .editor-matrix-label, .editor-matrix-row .editor-pair-values,
+  .editor-shared-url-matrix .editor-shared-url-control { grid-column: 1 / -1; }
   .editor-matrix-label { padding-block-start: 3px; }
   .editor-field[data-shared-row] { grid-template-columns: minmax(86px, .75fr) minmax(0, 1fr); }
 }
 @container editor-form (max-width: 290px) {
   .editor-matrix-headings { display: none; }
-  .editor-matrix-row .editor-field-label {
+  .editor-matrix-row:not(.editor-shared-url-matrix) .editor-field-label {
     position: static;
     width: auto;
     height: auto;
@@ -445,6 +454,7 @@
   .resume-editor :is(.editor-switch, .record-actions, .record-confirm-actions) button,
   .resume-editor .link-display-toggle,
   .resume-editor :is(.record-add, .record-title, input, select, .field-review .dashboard-action) { min-height: 44px; }
+  .field-review > summary { min-block-size: 44px; align-content: center; }
 }
 
 .resume-editor [data-translation-ghost]::placeholder { color:#65756c; opacity:1; }

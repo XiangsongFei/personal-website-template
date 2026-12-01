@@ -35,7 +35,12 @@
 .publication-scenarios > div:first-child { justify-content: space-between; }
 .publication-workspace .publication-example, .publication-review .publication-example { color: #285842; font-weight: 600; }
 .publication-workspace .publication-scenario { border-radius: 4px; border: 1px solid transparent; }
-.publication-workspace .publication-scenario[aria-pressed=true] { border-color: #a8bfb0; background: #f1f6f2; color: #244f3a; }
+.dashboard .publication-workspace .publication-scenario[aria-pressed=true] {
+  --action-background: #eaf1ec;
+  --action-hover: #eaf1ec;
+  --action-active: #eaf1ec;
+  --action-color: #315841;
+}
 .publication-state { border-block: 1px solid var(--publication-line); padding-block: .95rem; }
 .publication-state .publication-section-label { color: var(--publication-accent); font-size: .9rem; font-weight: 600; margin-block-start: 0; }
 .publication-state h2 { font-size: clamp(1.35rem, 2.5vw, 1.75rem); }
@@ -101,11 +106,8 @@
 .publication-scenarios > [role=group] {
   display: inline-grid;
   grid-template-columns: repeat(4, max-content);
-  gap: 0;
+  gap: 4px;
   max-inline-size: 100%;
-  padding: 2px;
-  border: 1px solid var(--publication-line);
-  border-radius: 5px;
 }
 .publication-workspace .publication-scenario { --action-height: 36px; min-block-size: 36px; padding-inline: 12px; }
 .publication-state .publication-state-copy { margin: .3rem 0 .7rem; }

@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {contrastRatio,customPreviewTheme,defaultPreviewAppearance,previewHex} from '../lib/editor/preview-appearance.ts';
+import {contrastRatio,customPreviewTheme,defaultPreviewAppearance,previewFontStacks,previewHex} from '../lib/editor/preview-appearance.ts';
+
+test('custom fonts choose independent, local stacks for each content language and headings',()=>{
+  const fonts={zh:'kai',en:'times',heading:'serif'};
+  assert.match(previewFontStacks(fonts,'zh').body,/Kaiti SC/);
+  assert.match(previewFontStacks(fonts,'en').body,/Times New Roman/);
+  assert.match(previewFontStacks(fonts,'zh').heading,/Songti SC/);
+  assert.match(previewFontStacks(fonts,'en').heading,/Georgia/);
+  assert.deepEqual(defaultPreviewAppearance.customFonts,{zh:'system',en:'system',heading:'sans'});
+  for(const locale of ['zh','en']){
+    const stack=previewFontStacks(defaultPreviewAppearance.customFonts,locale);
+    assert.match(stack.body,/^system-ui/);
+    assert.match(stack.heading,/^system-ui/);
+  }
+});
 import {fitPreviewScale,previewDimension,viewportPresets} from '../lib/editor/preview-viewport.ts';
 
 test('custom preview dimensions accept only whole pixels and clamp safely',()=>{

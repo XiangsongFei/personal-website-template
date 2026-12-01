@@ -28,9 +28,9 @@ export function EducationEditor({rows, contentLocale, onChange}: {
       function change(language: ContentLocale, field: keyof EducationText, value: string) {
         update({...row, translations: editTranslation(row.translations, language, {[field]: value})});
       }
-      const field = (key: keyof EducationText, label: string, multiline = false) => <PairedField identity={{item: row.clientId, field: key}} label={label}
-        value={language => key === 'title' ? educationTitle(row, language) : row.translations[language]?.[key] ?? ''}
-        multiline={multiline} onChange={(language, value) => change(language, key, value)}/>;
+      const field = (key: keyof EducationText, label: string, layout?: 'stacked' | 'multiline') => <PairedField identity={{item: row.clientId, field: key}} label={label}
+        value={language => row.translations[language]?.[key] ?? ''}
+        stacked={layout==='stacked'} multiline={layout==='multiline'} onChange={(language, value) => change(language, key, value)}/>;
 
       return <>
         <div className="editor-fields record-field-grid">
@@ -43,14 +43,14 @@ export function EducationEditor({rows, contentLocale, onChange}: {
             </RecordSelect>
           <FieldMatrix>
             {category === 'custom' && field('customCategoryLabel', text('自定义类别名称', 'Custom category name'))}
-            {field('title', text('标题', 'Title'))}
-            {field('program', text('学校、专业或项目', 'School, program or major'))}
+            {field('title', text('学校 / 机构', 'School / Institution'), 'stacked')}
+            {field('program', text('专业 / 项目', 'Major / Program'), 'stacked')}
             {field('period', text('时间范围', 'Period'))}
             {field('grade', text('成绩或 GPA', 'Grade or GPA'))}
-            {category === 'summerSchool' && field('courseTitle', text('课程名称', 'Course title'))}
+            {category === 'summerSchool' && field('courseTitle', text('课程名称', 'Course title'), 'stacked')}
           </FieldMatrix>
         </div>
-        {category === 'summerSchool' && field('courseDescription', text('课程描述', 'Course description'), true)}
+        {category === 'summerSchool' && field('courseDescription', text('课程描述', 'Course description'), 'multiline')}
       </>;
     }}/>
 }

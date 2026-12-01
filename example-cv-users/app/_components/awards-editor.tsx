@@ -18,7 +18,7 @@ export function AwardsEditor({rows, contentLocale, onChange}: {
     fields={(row, update) => {
       return <div className="award-fields">
         <FieldMatrix>
-          <PairedField identity={{item: row.clientId, field: 'name'}} label={text('奖项名称', 'Award name')} value={language => row.translations[language]?.name ?? ''} maxLength={20_000}
+          <PairedField identity={{item: row.clientId, field: 'name'}} label={text('奖项名称', 'Award name')} value={language => row.translations[language]?.name ?? ''} maxLength={20_000} stacked
           onChange={(language, name) => update({...row, translations: editTranslation(row.translations, language, {name})})}/>
         <PairedField identity={{item: row.clientId, field: 'year'}} compact label={text('年份', 'Year')} value={language => row.translations[language]?.year ?? ''}
           onChange={(language, year) => update({...row, translations: editTranslation(row.translations, language, {year})})}/>

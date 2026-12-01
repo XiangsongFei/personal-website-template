@@ -2,7 +2,8 @@
 
 import {useId,useLayoutEffect,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import {
-  customPreviewTheme, defaultPreviewAppearance, optionalPreviewSections, presetPreviewColors, previewFonts, previewHex,
+  customPreviewTheme, defaultPreviewAppearance, optionalPreviewSections, presetPreviewColors,
+  previewChineseFonts,previewEnglishFonts,previewFonts,previewHeadingFonts,previewHex,
   previewLayouts, previewPalettes,type PreviewAppearance,
 } from '../../lib/editor/preview-appearance';
 import {
@@ -18,7 +19,10 @@ export function PreviewChoice<T extends string>({label,value,values,names,onChan
   label:string;value:T;values:readonly T[];names:Record<T,string>;onChange:(value:T)=>void;
 }){
   return <label className="site-preview-choice"><span>{label}</span>
-    <select className="site-preview-control" aria-label={label} value={value} onChange={event=>onChange(event.target.value as T)}>
+    <select className="site-preview-control" aria-label={label} value={value} onChange={event=>{
+      const next=event.target.value as T;
+      if(values.includes(next))onChange(next);
+    }}>
       {values.map(option=><option key={option} value={option}>{names[option]}</option>)}
     </select>
   </label>;
@@ -129,7 +133,7 @@ function AppearanceOptions<T extends string>({label,values,names,active,onChange
 }){
   const name=useId();
   return <fieldset className="site-preview-picker"><legend>{label}</legend><div className="site-preview-segments">
-    {values.map(value=><label key={value}><input type="radio" name={name} checked={value===active} onChange={()=>onChange(value)}/>
+    {values.map(value=><label key={value}><input type="radio" name={name} value={value} checked={value===active} onChange={()=>onChange(value)}/>
       <span>{sample?.(value)}<span>{names[value]}</span></span>
     </label>)}
   </div></fieldset>;
@@ -156,7 +160,7 @@ export function PreviewAppearancePanel({appearance,onAppearance,published,text,s
           {previewPalettes.map(value=>{
             const colors=value==='custom'?theme:presetPreviewColors[value];
             return <label className="site-preview-palette" key={value}>
-              <input type="radio" name={name} checked={appearance.palette===value} onChange={()=>onAppearance({...appearance,palette:value})}/>
+              <input type="radio" name={name} value={value} checked={appearance.palette===value} onChange={()=>onAppearance({...appearance,palette:value})}/>
               <span><span className="site-preview-swatch" aria-hidden="true"
                 style={{'--swatch-background':colors.background,'--swatch-accent':colors.accent} as CSSProperties}/>{names[value]}</span>
             </label>;
@@ -171,15 +175,30 @@ export function PreviewAppearancePanel({appearance,onAppearance,published,text,s
         </div>}
       </fieldset>
       <AppearanceOptions label={text('字体','Font')} values={previewFonts} active={appearance.font}
-        names={{default:text('无衬线','Sans'),reading:text('阅读衬线','Serif')}}
+        names={{default:text('无衬线','Sans'),reading:text('阅读衬线','Serif'),custom:text('自定义','Custom')}}
         sample={value=><span className="site-preview-type-sample" data-font={value} aria-hidden="true">Aa</span>}
         onChange={font=>onAppearance({...appearance,font})}/>
+      {appearance.font==='custom'&&<div className="site-preview-custom-fonts">
+        <PreviewChoice label={text('中文正文','Chinese text')} value={appearance.customFonts.zh} values={previewChineseFonts}
+          names={{system:text('系统无衬线','System sans-serif'),song:text('系统宋体','Song'),kai:text('系统楷体','Kai')}}
+          onChange={zh=>onAppearance({...appearance,customFonts:{...appearance.customFonts,zh}})}/>
+        <PreviewChoice label={text('英文正文','English text')} value={appearance.customFonts.en} values={previewEnglishFonts}
+          names={{system:text('系统字体','System font'),arial:'Arial',georgia:'Georgia',times:'Times New Roman'}}
+          onChange={en=>onAppearance({...appearance,customFonts:{...appearance.customFonts,en}})}/>
+        <PreviewChoice label={text('姓名与标题','Name and headings')} value={appearance.customFonts.heading} values={previewHeadingFonts}
+          names={{sans:text('无衬线','Sans-serif'),serif:text('衬线','Serif')}}
+          onChange={heading=>onAppearance({...appearance,customFonts:{...appearance.customFonts,heading}})}/>
+        <button type="button" className="site-preview-control site-preview-restore"
+          onClick={()=>onAppearance({...appearance,font:'default',customFonts:defaultPreviewAppearance.customFonts})}>
+          {text('恢复默认字体','Restore default fonts')}
+        </button>
+      </div>}
       <AppearanceOptions label={text('排版','Layout')} values={previewLayouts} active={appearance.layout}
         names={{default:text('标准','Standard'),compact:text('紧凑','Compact')}}
         onChange={layout=>onAppearance({...appearance,layout})}/>
       <fieldset className="site-preview-picker"><legend>{text('显示栏目','Visible sections')}</legend>
         <div className="site-preview-visibility">
-          {optionalPreviewSections.map(section=><label key={section}><input type="checkbox" checked={!appearance.hidden.includes(section)}
+          {optionalPreviewSections.map(section=><label key={section}><input type="checkbox" value={section} checked={!appearance.hidden.includes(section)}
             onChange={event=>onAppearance({...appearance,hidden:event.target.checked?appearance.hidden.filter(item=>item!==section):[...appearance.hidden,section]})}/>
             {previewSections[section][locale==='zh'?0:1]}</label>)}
         </div>

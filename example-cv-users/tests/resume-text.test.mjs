@@ -5,9 +5,50 @@ import {applyTextContent, emptyTextContent, textCommand, textCommandDigest, text
 import {readPendingText, recordPendingText, removePendingText, removePendingScope} from '../lib/editor/pending-text.ts';
 import {newFocus, newStatus} from '../lib/editor/contact.ts';
 import {fillingGuide} from '../lib/editor/filling-guide.ts';
+import {editBothTranslations, newEducation, changeEducationCategory, newProject, sharedUrlState} from '../lib/editor/records.ts';
 
 const uuid=()=>crypto.randomUUID();
 const scope='a'.repeat(64);
+test('shared project and LinkedIn URLs preserve legacy pairs until an explicit edit',()=>{
+  const addressA='https://example.invalid/a';
+  const addressB='https://example.invalid/b';
+  const shared='https://example.invalid/shared';
+  for(const [zh,en] of [['',''],[addressA,addressA],[addressA,''],['',addressB],[addressA,addressB]]){
+    assert.deepEqual(sharedUrlState(zh,en),{value:zh===en?zh:'',differs:zh!==en,zh,en});
+    for(const [section,key] of [['projects','href'],['links','linkedInHref']]){
+      const translations={zh:{[key]:zh},en:{[key]:en}};
+      const project=newProject('local-'+uuid(),0);
+      const draftWith=values=>section==='projects'
+        ? {...emptyDraft,projects:[{...project,translations:{...values,en:{...values.en,title:'Unrelated edit'}}}]}
+        : {...emptyDraft,links:{...emptyDraft.links,shared:{...emptyDraft.links.shared,githubLabel:'Unrelated edit'},translations:values}};
+      const persisted=value=>{
+        const content=textContent(section,draftWith(value));
+        const loaded=applyTextContent(emptyDraft,section,content);
+        return section==='projects'?loaded.projects[0].translations:loaded.links.translations;
+      };
+      const old=persisted(translations);
+      assert.deepEqual([old.zh[key],old.en[key]],[zh,en]);
+      for(const next of [shared,'']){
+        const explicit=persisted(editBothTranslations(translations,{[key]:next}));
+        assert.deepEqual([explicit.zh[key],explicit.en[key]],[next,next]);
+      }
+      assert.throws(()=>persisted(editBothTranslations(translations,{[key]:'https://user:password@example.invalid/'})));
+      assert.deepEqual([translations.zh[key],translations.en[key]],[zh,en]);
+    }
+  }
+});
+
+test('an education category does not serialize its caption as the school name',()=>{
+  for(const category of ['undergraduate','graduate','doctoral','summerSchool','custom']){
+    const row=changeEducationCategory(newEducation('local-'+uuid(),0),category);
+    const draft={...emptyDraft,education:[row]};
+    assert.deepEqual(textContent('education',draft).entries[0].translations,{});
+    const named={...row,translations:{zh:{title:'测试学校'},en:{title:'Example school'}}};
+    const content=textContent('education',{...draft,education:[named]});
+    assert.deepEqual(applyTextContent(emptyDraft,'education',content).education[0].translations,named.translations);
+  }
+});
+
 test('profile and website shared and bilingual fields round-trip with explicit empty values',async()=>{
   const draft=structuredClone(emptyDraft);
   draft.profile.shared.footerName='Shared';

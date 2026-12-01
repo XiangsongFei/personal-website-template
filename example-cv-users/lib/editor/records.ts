@@ -25,6 +25,10 @@ export function editTranslation<T>(
   return {...translations, [locale]: {...translations[locale], ...changes}};
 }
 
+export function editBothTranslations<T>(translations: DraftTranslations<T>, changes: Partial<T>): DraftTranslations<T> {
+  return editTranslation(editTranslation(translations, 'zh', changes), 'en', changes);
+}
+
 export const educationCategories = ['undergraduate', 'graduate', 'doctoral', 'summerSchool', 'custom'] as const;
 export type EducationCategory = typeof educationCategories[number];
 
@@ -143,6 +147,11 @@ export function safeHttpUrl(value: string | undefined): string | undefined {
 }
 
 export {safeHttpUrl as safeProjectUrl};
+
+export function sharedUrlState(zh = '', en = '') {
+  const differs = zh !== en;
+  return {value: differs ? '' : zh, differs, zh, en};
+}
 
 export function projectDisplay(project: ProjectDraft, locale: ContentLocale) {
   const values = project.translations[locale];

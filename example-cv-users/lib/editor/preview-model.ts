@@ -8,6 +8,11 @@ type RepeatableModule = 'education' | 'experience' | 'projects' | 'skills' | 'aw
 type Collection = RepeatableModule | 'focus' | 'status';
 export type GuideOverrides = Partial<Record<EditorModule, ReadonlySet<string>>>;
 
+function sharedUrlField(module: EditorModule) {
+  if (module === 'projects') return 'href';
+  if (module === 'links') return 'linkedInHref';
+}
+
 const fieldKey = (field: string, language: Language, item?: string) => language + ':' + bilingualFieldKey({field, item});
 export const guideFieldCleared = (overrides: GuideOverrides, module: EditorModule, field: string, language: Language, item?: string) =>
   overrides[module]?.has(fieldKey(language === 'shared' ? 'shared:' + field : field, language, item));
@@ -41,11 +46,17 @@ export function updateGuideOverrides(overrides: GuideOverrides, before: LocalDra
   // Blank text can show its writing hint again. An explicitly cleared
   // destination must stay inactive, even with examples enabled.
   if (module === 'links' || module === 'projects') {
+    const sharedUrl = sharedUrlField(module);
     const updatedFields = collectEditorFields(after, module);
     for (const [key, field] of collectEditorFields(before, module)) {
-      if (!(module === 'links' ? ['shared:email', 'shared:github', 'linkedInHref'].includes(field.field) : field.field === 'href')) continue;
+      if (field.field !== sharedUrl && !(module === 'links' && ['shared:email', 'shared:github'].includes(field.field))) continue;
       const updated = updatedFields.get(key);
       if (field.item && !updated) continue;
+      if (field.field === sharedUrl && editorLocales.some(language => field.values[language]?.trim()) &&
+          editorLocales.every(language => !updated?.values[language]?.trim())) {
+        for (const language of editorLocales) next.add(fieldKey(field.field, language, field.item));
+        continue;
+      }
       for (const language of [...editorLocales, 'shared'] as const) {
         if (field.values[language]?.trim() && !updated?.values[language]?.trim()) {
           next.add(fieldKey(field.field, language, field.item));
@@ -63,14 +74,14 @@ export function buildPreview(draft: LocalDraft, overrides: GuideOverrides, showE
     group.add(key);
     examples.set(module, group);
   };
-  const useExample = (module: EditorModule, key: string) => showExamples && !overrides[module]?.has(key);
+  const showExample = (module: EditorModule, key: string) => showExamples && !overrides[module]?.has(key);
   function fill<T extends Record<string, string | null | undefined>>(values: T, example: Partial<T>, module: EditorModule, language: Language, prefix = '', item?: string): T {
     if (!showExamples) return values;
     const merged = {...values};
     for (const field in example) {
       const value = example[field];
       const key = fieldKey(prefix + field, language, item);
-      if (!values[field]?.trim() && value?.trim() && useExample(module, key)) {
+      if (!values[field]?.trim() && value?.trim() && showExample(module, key)) {
         merged[field] = value;
         mark(module, key);
       }
@@ -78,7 +89,13 @@ export function buildPreview(draft: LocalDraft, overrides: GuideOverrides, showE
     return merged;
   }
   function translated<T extends Record<string, string | null | undefined>>(values: Partial<Record<ContentLocale, T>>, example: Partial<Record<ContentLocale, T>>, module: EditorModule, prefix = '', item?: string) {
-    const merge = (locale: ContentLocale) => fill(values[locale] ?? {} as T, example[locale] ?? {}, module, locale, prefix, item);
+    const sharedUrl = sharedUrlField(module);
+    const explicitlyCleared = sharedUrl && editorLocales.every(locale => values[locale]?.[sharedUrl] === '');
+    const merge = (locale: ContentLocale) => {
+      const hints = example[locale] ?? {};
+      return fill(values[locale] ?? {} as T, explicitlyCleared ? {...hints, [sharedUrl]: undefined} : hints,
+        module, locale, prefix, item);
+    };
     return {zh: merge('zh'), en: merge('en')};
   }
   function rows<T extends {clientId: string; translations: DraftTranslations<Record<string, string | null>>}>(values: readonly T[], example: readonly T[], module: EditorModule, group: Collection) {
@@ -88,14 +105,14 @@ export function buildPreview(draft: LocalDraft, overrides: GuideOverrides, showE
       const hints = guideRecord(module, draft, item) ?? {};
       return {...row, translations: translated(row.translations, hints, module, '', item)};
     });
-    if (!example.length || !useExample(module, key)) return values;
+    if (!example.length || !showExample(module, key)) return values;
     mark(module, key);
     return example;
   }
   const education = draft.education.map(row => ({
     ...row,
     translations: {
-      // Preset titles are real editor values, even when derived from the category.
+      // Keep the category caption on the preview without inserting it into the draft.
       zh: {...row.translations.zh, title: educationTitle(row, 'zh')},
       en: {...row.translations.en, title: educationTitle(row, 'en')},
     },

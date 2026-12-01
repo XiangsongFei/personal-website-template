@@ -26,14 +26,13 @@ import {FullSitePreview} from './full-site-preview';
 import {useUiLocale} from './ui-locale';
 import {FieldFeedbackContext} from './field-feedback';
 import {isTextSection} from '../../lib/editor/resume-text';
-import {reloadInvalidWorkspace,useWorkspaceDraft} from './workspace-draft';
+import {reloadInvalidWorkspace,useWorkspaceAppearance,useWorkspaceDraft} from './workspace-draft';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {SitePreviewDialog,type PreviewSource} from './site-preview-dialog';
 import type {PreviewPanel} from '../../lib/context';
 import {PublicationWorkspace} from './publication-workspace';
 import {usePublicationCandidate} from './use-publication-candidate';
 import {exampleDraft,examplePreview,initialExample,type ExamplePublication} from '../../lib/publication/model';
-import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {DraftDeletionScope} from './confirm-draft-deletion';
 import {mountEditorSections, selectEditorSection} from './editor-section-history';
 import {resumePreviewSource} from '../../lib/editor/resume-preview-source';
@@ -114,7 +113,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [publicationPreview,setPublicationPreview]=useState<PreviewSource>();
   const [scopedExample,setScopedExample]=useState<{scope:string;value:ExamplePublication}>();
   const previewSessionChanged=useRef(false);
-  const [appearance,setAppearance]=useState<PreviewAppearance>(defaultPreviewAppearance);
+  const [appearance,setAppearance]=useWorkspaceAppearance();
   const [choice, setMode] = useState<Exclude<WorkspaceMode, 'split'>>('edit');
   const [wide, setWide] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
@@ -359,7 +358,7 @@ function ProfileFields({profile, onChange}: {profile: LocalDraft['profile']; onC
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const localized = (key: keyof typeof profileLocalized) => {
     const [zh, en, limit] = profileLocalized[key];
-    return <PairedField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={language => profile.translations[language][key]}
+    return <PairedField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={language => profile.translations[language][key]} stacked={key==='avatarLabel'}
       onChange={(language, value) => onChange({...profile, translations: {
         ...profile.translations, [language]: {...profile.translations[language], [key]: value},
       }})}/>;

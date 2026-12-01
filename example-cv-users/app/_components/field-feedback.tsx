@@ -14,14 +14,16 @@ type FeedbackContext = {
 };
 export const FieldFeedbackContext = createContext<FeedbackContext | null>(null);
 
-export function useFieldFeedback(field: FieldKey | undefined, language: ContentLocale | 'shared') {
+export function useFieldFeedback(field: FieldKey | undefined, language: ContentLocale | 'shared', sharedTranslations=false) {
   const state = useContext(FieldFeedbackContext);
   const {locale} = useUiLocale();
   const id = useId();
   if (!state || !field) return {modified: false};
 
   const review = state.reviews.get(bilingualFieldKey(field));
-  const modified = fieldModified(state.current, state.baseline, field, language);
+  const modified = sharedTranslations
+    ? fieldModified(state.current, state.baseline, field, 'zh') || fieldModified(state.current, state.baseline, field, 'en')
+    : fieldModified(state.current, state.baseline, field, language);
   const pending = language !== 'shared' && review?.pending && review.source !== language;
   const reminder = language === 'zh' ? (locale === 'zh' ? '请检查中文' : 'Review Chinese')
     : (locale === 'zh' ? '请检查英文' : 'Review English');
@@ -45,8 +47,8 @@ export function useHiddenFieldFeedback(fields: readonly {field: string; language
 export function ReviewField({id, onConfirm, children}: {id: string; onConfirm: () => void; children: ReactNode}) {
   const {locale} = useUiLocale();
   const noChange = locale === 'zh' ? '无需修改' : 'No changes needed';
-  return <div className="field-review">
-    <span id={id} role="status">{children}</span>
+  return <details className="field-review">
+    <summary><span id={id} role="status">{children}</span></summary>
     <button type="button" className="dashboard-action dashboard-action-text" aria-describedby={id}
       onClick={event => {
         // If this action disappears, return focus to the related field/group.
@@ -54,5 +56,5 @@ export function ReviewField({id, onConfirm, children}: {id: string; onConfirm: (
         owner?.querySelector<HTMLElement>('input, textarea, .record-add')?.focus();
         onConfirm();
       }}>{noChange}</button>
-  </div>;
+  </details>;
 }

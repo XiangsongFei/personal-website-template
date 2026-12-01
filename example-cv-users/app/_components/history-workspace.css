@@ -35,7 +35,20 @@
   background: #fff; color: var(--dashboard-text); font: inherit; line-height: normal;
 }
 .history-workspace .history-filters .history-search input[type=search] { padding-inline-start: 33px; }
-.history-filters .history-date { flex: 0 1 142px; }
+.history-date-range {
+  flex: 0 1 302px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+  position: relative; column-gap: 22px; min-inline-size: 0; margin: 0; padding: 0; border: 0;
+}
+.history-date-range > span {
+  position: absolute; inset-inline-start: 50%; inset-block-end: calc(var(--history-control) / 2);
+  transform: translate(-50%,50%); color: var(--history-muted);
+}
+.history-workspace .history-date input[type=date] { min-inline-size: 0; line-height: 1.25; }
+.history-date input::-webkit-date-and-time-value { margin: 0; text-align: start; min-height: 1.25em; }
+.history-date input::-webkit-datetime-edit { display: inline-flex; align-items: center; }
+@media(max-width:620px) {
+  .history-date-range { flex-basis: 100%; max-width: 360px; }
+}
 .history-workspace .media-menu-trigger {
   cursor: pointer;
   display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; text-align: start;

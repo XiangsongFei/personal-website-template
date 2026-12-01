@@ -5,8 +5,9 @@ import {modifiedEditorFields} from '../lib/editor/bilingual-review.ts';
 import {customSectionTitle, sectionTitleFields} from '../lib/editor/site-text.ts';
 import {fillingGuide, guidePlaceholder} from '../lib/editor/filling-guide.ts';
 import {buildPreview, guideFieldCleared, updateGuideOverrides} from '../lib/editor/preview-model.ts';
-import {changeEducationCategory, newEducation, newExperience, newProject, newSkill, newAward} from '../lib/editor/records.ts';
+import {changeEducationCategory, editBothTranslations, newEducation, newExperience, newProject, newSkill, newAward} from '../lib/editor/records.ts';
 import {newFocus, newStatus} from '../lib/editor/contact.ts';
+import {applyTextContent, textContent} from '../lib/editor/resume-text.ts';
 
 test('the filling guide provides bilingual guidance without populating the real draft', () => {
   const fields = [
@@ -141,6 +142,32 @@ test('clearing a row restores ordinary text and methods without restoring its UR
   assert.ok(preview.content.projects[0].translations.zh.title);
 });
 
+test('clearing one-sided shared URLs suppresses both examples before and after save', () => {
+  const id = 'local-' + crypto.randomUUID();
+  for (const section of ['projects', 'links']) {
+    const key = section === 'projects' ? 'href' : 'linkedInHref';
+    const item = section === 'projects' ? id : undefined;
+    const draft = translations => section === 'projects'
+      ? {...emptyDraft, projects: [{...newProject(id, 0), translations}]}
+      : {...emptyDraft, links: {...emptyDraft.links, translations}};
+    for (const oldLanguage of ['zh', 'en']) {
+      const blankLanguage = oldLanguage === 'zh' ? 'en' : 'zh';
+      const translations = {[oldLanguage]: {[key]: 'https://example.invalid/old'}};
+      const before = draft(translations);
+      assert.equal(buildPreview(before, {}, true).exampleField(section, key, blankLanguage, item), true);
+      const after = draft(editBothTranslations(translations, {[key]: ''}));
+      const overrides = updateGuideOverrides({}, before, after, section, false);
+      const saved = applyTextContent(emptyDraft, section, textContent(section, after));
+      for (const language of ['zh', 'en']) {
+        assert.equal(guideFieldCleared(overrides, section, key, language, item), true);
+        assert.equal(buildPreview(after, overrides, true).exampleField(section, key, language, item), undefined);
+        assert.equal(buildPreview(saved, {}, true).exampleField(section, key, language, item), undefined);
+      }
+      assert.equal(updateGuideOverrides(overrides, after, before, section, true)[section], undefined);
+    }
+  }
+});
+
 test('shared section headings make their section dirty and undo only restores its own heading and records', () => {
   const titles = Object.fromEntries(Object.values(sectionTitleFields).map(key => [key, '新的标题']));
   const baseline = {...emptyDraft, 'site-text': {navigation: {}, translations: {en: {educationLabel: 'Education baseline'}}}};
@@ -148,7 +175,7 @@ test('shared section headings make their section dirty and undo only restores it
     navigation: {en: {projects: 'My navigation'}},
     translations: {zh: {...titles, updatedAtLabel: '我的更新时间'}, en: {educationLabel: 'Another heading'}},
   }};
-  for (const module of Object.keys(sectionTitleFields)) assert.equal(moduleIsDirty(draft, module, baseline), true, module);
+  for (const section of Object.keys(sectionTitleFields)) assert.equal(moduleIsDirty(draft, section, baseline), true, section);
   const marks = modifiedEditorFields(draft, baseline, ['education', 'site-text']);
   assert.deepEqual(marks.filter(mark => mark.field === 'educationLabel').map(mark => [mark.module, mark.locale]),
     [['site-text', 'zh'], ['site-text', 'en']]);

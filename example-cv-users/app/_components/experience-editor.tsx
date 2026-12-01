@@ -20,7 +20,7 @@ export function ExperienceEditor({rows, contentLocale, onChange}: {
     emptyLabel={text('暂无工作记录。', 'No experience entries yet.')}
     fields={(row, update) => {
       const field = (key: keyof ExperienceText, label: string, multiline = false) => <PairedField identity={{item: row.clientId, field: key}} label={label}
-        value={language => row.translations[language]?.[key] ?? ''} multiline={multiline} long={multiline}
+        value={language => row.translations[language]?.[key] ?? ''} multiline={multiline} long={multiline} stacked={key==='organization'||key==='title'}
         onChange={(language, value) => update({...row, translations: editTranslation(row.translations, language, {[key]: value})})}/>;
       return <>
         <FieldMatrix>
