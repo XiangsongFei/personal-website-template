@@ -26,6 +26,14 @@ async function shot(name){
   await browser.exec('return document.fonts.ready.then(()=>true);');
   await browser.screenshot(name);
   screens.push(name);
+  if(stage==='hotfix-tools'&&name.startsWith('history-dates-')){
+    const geometry=await browser.exec(`return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],
+      fields:[...document.querySelectorAll('.history-date input')].map(input=>{
+        const {x,y,width,height}=input.getBoundingClientRect();
+        return {x,y,width,height,focused:document.activeElement===input,filled:!!input.value};
+      })};`);
+    writeFileSync(join(evidence,kind+'-'+name+'-bounds.json'),JSON.stringify(geometry,null,2)+'\n',{mode:0o600});
+  }
 }
 async function navigate(path,selector){
   await browser.native.navigate(path);
@@ -63,7 +71,9 @@ async function category(label) {
 }
 async function uiLanguage(language){
   const selector='.ui-locale-switch button:nth-of-type('+(language==='zh'?1:2)+')';
-  await browser.native.pointerClick(selector);
+  if(stage.startsWith('hotfix-'))await browser.ready('return !!document.querySelector(".dashboard[data-settings-ready]");');
+  if(!await browser.exec('return document.querySelector(arguments[0])?.getAttribute("aria-pressed")==="true";',selector))
+    await visibleClick(selector);
   await browser.ready('return document.querySelector(arguments[0])?.getAttribute("aria-pressed")==="true";',selector);
 }
 async function buttonText(selector,label){
@@ -317,8 +327,10 @@ async function hotfixEditor(){
   const currentLegacy=()=>browser.exec(`return [...document.querySelectorAll('.method-row[data-method-locale]')].map(e=>[e.dataset.methodId,e.dataset.methodLocale]);`);
   const legacy=legacyIds.map((id,index)=>['local-'+id,index===2?'en':'zh']);
   assert.deepEqual(await currentLegacy(),legacy);
-  await visibleClick(project+' .record-add');
-  await visibleClick(project+' .record-add');
+  for(const count of [1,2]){
+    await visibleClick(project+' .record-add');
+    await browser.ready('return document.querySelectorAll(".method-pair").length===arguments[0]&&document.activeElement.matches(".method-pair textarea");',count);
+  }
   const field=(index,lang)=>`.method-pair:nth-child(${index}) [data-edit-locale=${lang}]`;
   for(const [i,zh,en] of [[1,'定向核对','Targeted verification'],[2,'样本测量','Sample measurement']]){
     await input(field(i,'zh'),zh);await input(field(i,'en'),en);
@@ -455,8 +467,9 @@ async function hotfixPreviewAndShares(){
   await shot('split-field-focus');
   await visibleClick('.dashboard-header .dashboard-preview-button');
   await browser.ready('return !!document.querySelector(arguments[0]);',previewPane);
-  measurements.push({path:'full-opening',section:'projects',...await previewCondition(previewPane,'projects')});
-  for(const language of ['zh-CN','en']){
+  measurements.push({path:'full-opening',section:'profile',...await previewCondition(previewPane,'profile')});
+  const initialLanguage=await browser.exec('return document.querySelector(arguments[0]).lang;',previewPane);
+  for(const language of [initialLanguage,initialLanguage==='en'?'zh-CN':'en']){
     await browser.ready('return document.querySelector(arguments[0])?.lang===arguments[1];',previewPane,language);
     for(const section of ['experience','projects','skills','awards','contact']){
       await previewClick(previewPane,section);

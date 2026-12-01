@@ -111,7 +111,7 @@ async function scenario(name,engine,launch={}){
       await textInput(current,field).fill(zh);
       await textInput(current,field,'en').fill(en);
       if(section==='projects')await textInput(current,'shared:href','shared').fill('javascript:noop()');
-      if(section==='awards')await textInput(current,'year').fill('2026');
+      if(section==='awards')await textInput(current,'shared:year','shared').fill('2026');
     }
     const entry=page.locator('.dashboard-header-actions').getByRole('button',{name:labels.preview,exact:true});
     assert.equal(await page.getByRole('button',{name:labels.preview,exact:true}).count(),1);

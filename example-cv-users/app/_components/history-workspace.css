@@ -43,7 +43,7 @@
   position: absolute; inset-inline-start: 50%; inset-block-end: calc(var(--history-control) / 2);
   transform: translate(-50%,50%); color: var(--history-muted);
 }
-.history-workspace .history-date input[type=date] { display: block; min-inline-size: 0; line-height: normal; }
+.history-workspace .history-date input[type=date] { display: flex; align-items: center; min-inline-size: 0; line-height: normal; }
 .history-date input::-webkit-date-and-time-value {
   display: flex; align-items: center; block-size: 100%; min-block-size: 0; margin: 0; text-align: start;
 }
