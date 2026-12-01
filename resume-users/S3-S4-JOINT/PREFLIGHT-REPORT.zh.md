@@ -1,17 +1,17 @@
 # S3 + S4 联合验收准备
 
-正式基线为 Version 38。本地准备、离线验证与独立审查和各真实运行的审批分开记录。J2-A 已完成首次真实闭态安装。J1-B、J2-B、J2-C 均无新增真实验收结果。Hosted Gate 2 仍为 `HOSTED_GATE_2_NO_GO`，正式下载仍为 `FORMAL_DOWNLOAD_BLOCKED`。
+正式基线为 Version 38。本地准备、离线验证与独立审查和各真实运行的审批分开记录。J2-A 已完成首次真实闭态安装，J1-B 已完成首次真实身份、建站与基础资格验收。J2-B 和 J2-C 仍待真实验收。Hosted Gate 2 仍为 `HOSTED_GATE_2_NO_GO`，正式下载仍为 `FORMAL_DOWNLOAD_BLOCKED`。
 
 | 批次 | 已准备的候选和证据 | 实际状态 |
 | --- | --- | --- |
 | J1-A | 原运行 `j1-a-411b44ca619df16a`、源码 `dc69f78`、报告 `fa26783`，九项闭态探针及独立退场，HTTP 33/90、US$0 | `J1_A_CLOSED_NATIVE_ACCEPTANCE_PASS`，本轮未重跑 |
-| J1-B | 独立绑定、15 项矩阵、两账号四 Session、Registered Proof、实际站点与 Grant RPC、原键对账与退场程序 | 原生业务待单独批准，`NOT_RUN` |
+| J1-B | 独立绑定、15 项矩阵、两账号四 Session、Registered Proof、实际站点与 Grant RPC、原键对账与退场程序 | `J1_B_IDENTITY_SITE_GRANT_NATIVE_ACCEPTANCE_PASS`。[15 项结果与独立退场](J1/J1-B-REAL-ACCEPTANCE.zh.md) |
 | J2-A | 29 份不可变 SQL、三次同库改名、Stock Storage、14 项闭态目录检查、独立退场 | `J2_A_JOINT_CLOSED_NATIVE_ACCEPTANCE_PASS`。 [运行与逐项回执](J2/REAL-ACCEPTANCE.zh.md) |
 | J2-B | 两站原 S3 revision 0、Owner mirror、前置 S4.9 文件和历史引用、原始摘要前后比较 | 合成流程离线，真实前向运行 `NOT_RUN` |
 | J2-C1 | 固定工具及两套靶的基础恢复候选，预置备份摘要、恢复权限和终态观察 | 离线备份校验，原生隔离恢复 `NOT_RUN` |
 | J2-C2 | 文本、文件、历史、发布、Outbox、分享和 AI 账本的合成一致性夹具；真实目录一致点和业务覆盖随 J3–J7 | 联合合成合同离线验证，真实恢复 `NOT_RUN` |
 
-J1-A 的原批准源码、摘要和历史回执保持绑定。复审发现的执行源码与 Worker 工件时间差、Miniflare 间接依赖、超时后仍在运行的请求以及入口状态冲突均已逐项修改，针对 A 的独立复审在提交 `13868ad` 返回无可执行项。联合新增候选继续使用独立审查对应的运行源码。S3.3、S3.4 的已接受证据通过 J1-B 索引复用，原 STOP、UNKNOWN、BLOCKED 和历史 NOT VERIFIED 仍保留。[J1-A 原回执与结论](J1/REAL-ACCEPTANCE.zh.md) · [J1-B 矩阵和批准范围](J1/J1-B-PREFLIGHT.zh.md) · [J2 SQL 与恢复计划](J2/README.zh.md)
+J1-A 的原批准源码、摘要和历史回执保持绑定。复审发现的执行源码与 Worker 工件时间差、Miniflare 间接依赖、超时后仍在运行的请求以及入口状态冲突均已逐项修改，针对 A 的独立复审在提交 `13868ad` 返回无可执行项。联合新增候选继续使用独立审查对应的运行源码。S3.3、S3.4 的已接受证据通过 J1-B 索引复用，原 STOP、UNKNOWN、BLOCKED 和历史 NOT VERIFIED 仍保留。[J1-A 原回执与结论](J1/REAL-ACCEPTANCE.zh.md) · [J1-B 矩阵和批准范围](J1/J1-B-PREFLIGHT.zh.md) · [J2 SQL 与恢复计划](J2/README.zh.md) · [J2-B 和 J2-C1 下一轮审批候选](J2/NEXT-APPROVAL.zh.md)
 
 ## J3 核心文本编辑阻断
 
