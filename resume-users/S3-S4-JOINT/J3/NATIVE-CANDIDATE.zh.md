@@ -1,6 +1,6 @@
 # J3 十模块显式文本保存与私人预览候选
 
-盘点入口为 `example-cv-users/scripts/j3-j4/bind.mjs --inspect J3 <run-id> <playwright-module> <worker-directory>`。候选绑定源码 HEAD、Worker 全工件、运行依赖、基础 SQL 及派生基础、工具版本、合成身份、专用目录／端口和预算。正式执行为 `NOT_RUN`。
+盘点入口为 `example-cv-users/scripts/j3-j4/bind.mjs --inspect J3 <run-id> <playwright-module>`。候选绑定源码 HEAD、Worker 全工件、运行依赖、基础 SQL 及派生基础、工具版本、合成身份、专用目录／端口和预算。Worker 工件由入口从干净 HEAD 的 Git 快照在本机新建并逐文件校验。正式执行为 `NOT_RUN`。
 
 ## 继承与新增真实验证
 

@@ -1,6 +1,6 @@
 # J4 私有文件、原生 Storage 与隔离字节恢复候选
 
-盘点入口为 `example-cv-users/scripts/j3-j4/bind.mjs --inspect J4 <run-id> <playwright-module> <worker-directory>`。J4 使用独立运行 ID、源码、Worker、工具版本、SQL、专用目录、socket、端口、合成身份及预算。正式 Storage 和 Hosted 运行均为 `NOT_RUN`。
+盘点入口为 `example-cv-users/scripts/j3-j4/bind.mjs --inspect J4 <run-id> <playwright-module>`。J4 使用独立运行 ID、源码、Worker、工具版本、SQL、专用目录、socket、端口、合成身份及预算。Worker 工件由入口从干净 HEAD 的 Git 快照在本机新建并逐文件校验。正式 Storage 和 Hosted 运行均为 `NOT_RUN`。
 
 ## 实际文件合同
 

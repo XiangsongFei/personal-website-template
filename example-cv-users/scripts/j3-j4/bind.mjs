@@ -5,6 +5,7 @@ import {createRequire} from 'node:module';
 import {basename,dirname,join} from 'node:path';
 import {app,checkedFile,freeGiB,inspect,privateRoot,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {issuer,project} from '../j1-a/sql.mjs';
+import {buildFromCommit} from './artifact.mjs';
 import {closedTransport} from './closed-transport.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
 import {recoveryTools} from '../j2/native-recovery.mjs';
@@ -12,15 +13,14 @@ import {stockStorageInputs} from '../j2/stock-storage.mjs';
 import {privateJson} from '../shared/joint-local-candidate.mjs';
 import {acceptancePlan} from './plan.mjs';
 
-const [mode,profile,run,playwright,workerDirectory]=process.argv.slice(2);
-assert.ok(mode==='--inspect'&&process.argv.length===7&&['J3','J4'].includes(profile),'JOINT_ACCEPTANCE_INSPECT_ONLY');
+const [mode,profile,run,playwright]=process.argv.slice(2);
+assert.ok(mode==='--inspect'&&process.argv.length===6&&['J3','J4'].includes(profile),'JOINT_ACCEPTANCE_INSPECT_ONLY');
 const files=profile==='J4';
 assert.match(run,new RegExp('^'+profile.toLowerCase()+'-[a-f0-9]{16}$'),'JOINT_ACCEPTANCE_RUN');
 const directory=join(app,'.runtime/s3-s4-joint/J2');
 const config=privateJson(join(directory,'inputs-recovery.json'),directory);
 assert.equal(config.text,join(privateRoot,'01-text-publication.sql'));
 assert.equal(config.outbox,join(directory,'02-text-outbox.sql'));
-const native=inspect(config,{workerDirectory});
 const plan=loadInstallPlan(config);
 assert.equal(plan.sha256,'232e19b07b54138eda7547cbbbe6323e6586f80a6309a99c3237dc623aa932b5');
 const sql=files?plan.manifest.entries:plan.manifest.entries.slice(0,12);
@@ -63,6 +63,9 @@ const browser = {playwright:{path:playwrightEntry,packages:browserPackagePins},
 const appPaths=execFileSync('/usr/bin/git',['ls-files','-z','--','.'],{cwd:app,env:safeEnv,timeout:5000})
   .toString().split('\0').filter(Boolean);
 const sourcePins=Object.fromEntries(appPaths.map(path=>[path,sha256(checkedFile(join(app,path)))]));
+const built=buildFromCommit(run);
+const native=inspect(config,{workerDirectory:built.directory});
+assert.equal(native.binding.head,built.sourceHead,'JOINT_WORKER_SOURCE_CHANGED');
 const futureAuthority={
   authIssuer:issuer,project,
   identities:['alice','bob',...(files?['delegated-storage-worker']:[])].map(name=>({name,email:run+'-'+name+'@example.invalid'})),
@@ -72,7 +75,7 @@ const futureAuthority={
   permissionChanges:'Bind actual activation SQL after independent review before execution, outside this inspect-only candidate.',
 };
 const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BYTE-RESTORE':'J3-OWNER-TEXT-AND-PRIVATE-PREVIEW',
-  sourceHead:native.binding.head,main:native.binding.baseline,worker:{...native.binding.worker,directory:workerDirectory},workerFiles:native.workerFiles,
+  sourceHead:native.binding.head,main:native.binding.baseline,worker:{...native.binding.worker,...built},workerFiles:native.workerFiles,
   workerRuntime:native.binding.workerRuntime,lockfile:native.binding.lockfile,tools:native.binding.tools,browser,
   sql:{installationPlan:plan.sha256,entries:sql,executionOrder:sql.map(entry=>entry.id),m7:plan.manifest.originalM7,
     selectedSql:sha256(JSON.stringify(sql)),transportPatch:closedTransport(native.sql.entries,run,targets.source.unixSocketDirectory)},
