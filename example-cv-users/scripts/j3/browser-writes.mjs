@@ -67,11 +67,12 @@ export function createJ3BrowserWrites({origin,actor,baseline,dualTab,charge,free
   const snapshot={...baseline,revision:baseline.revision+1,content};
   const arrived=deferred(),release=deferred();
   const entries=[];
-  let busy=false,accepting=true,failure;
+  let active,accepting=true,failure;
   const result={accepted,newer,stale,snapshot};
 
   async function stopUnknown(entry){
     accepting=false;
+    if(failure)throw failure;
     failure=Object.assign(Error('J3_BROWSER_SAVE_UNCONFIRMED'),{status:'UNKNOWN'});
     freeze();
     record({...entry.identity,outcome:'UNKNOWN'});
@@ -88,8 +89,9 @@ export function createJ3BrowserWrites({origin,actor,baseline,dualTab,charge,free
   }
 
   async function dispatch({url,headers,body},forward){
-    assert.ok(accepting&&!busy&&entries.length<expected.length,'J3_BROWSER_SAVE_ADMISSION');
-    busy=true;
+    assert.ok(accepting&&!active&&entries.length<expected.length,'J3_BROWSER_SAVE_ADMISSION');
+    const dispatchState={settled:deferred()};
+    active=dispatchState;
     try{
       assert.ok(url.origin===origin&&url.pathname===resumeTextPath+'/save'&&!url.search&&
         headers.get('origin')===origin&&headers.get('content-type')==='application/json'&&
@@ -108,14 +110,17 @@ export function createJ3BrowserWrites({origin,actor,baseline,dualTab,charge,free
       const key={siteId:actor.site,section,requestId:command.requestId,expectedRevision:command.expectedRevision,
         digest:await textCommandDigest(command)};
       const entry={key,identity:{...key,uid:actor.uid,sid:actor.sid},snapshot:{...snapshot,content:planned}};
+      assert.ok(accepting,'J3_BROWSER_SAVE_CLOSED_BEFORE_DISPATCH');
       charge({workerWrites:1});
       record({...entry.identity,outcome:'pending'});
       entries.push(entry);
+      dispatchState.entry=entry;
       let response,value;
       try{
         response=await forward(bytes);
         value=await response.clone().json();
       }catch{return await stopUnknown(entry);}
+      if(failure)throw failure;
       const confirmed=response.status===200&&receiptMatches(value,key,entry.snapshot);
       const rejected=response.status===409&&value?.code==='REQUEST_CONFLICT';
       if(!confirmed&&!rejected)return await stopUnknown(entry);
@@ -135,15 +140,28 @@ export function createJ3BrowserWrites({origin,actor,baseline,dualTab,charge,free
       }
       return response;
     }finally{
-      busy=false;
+      active=undefined;
+      dispatchState.settled.resolve();
     }
   }
 
-  return {...result,dispatch,failure:()=>failure,
+  async function stop(){
+    accepting=false;
+    release.resolve();
+    const outstanding=active;
+    if(!outstanding)return;
+    try{await bounded(outstanding.settled.promise);}
+    catch{
+      if(outstanding.entry&&!outstanding.entry.outcome)return await stopUnknown(outstanding.entry);
+      throw Error('J3_BROWSER_SAVE_DRAIN');
+    }
+  }
+
+  return {...result,dispatch,stop,failure:()=>failure,
     async waitForFirst(){assert.equal(await bounded(arrived.promise),true,'J3_BROWSER_SAVE_FIRST_RESPONSE');},
     releaseFirst:()=>release.resolve(),
     async verify(){
-      assert.ok(!busy&&!failure&&entries.length===expected.length&&entries.every((entry,i)=>entry.outcome===expected[i].outcome),
+      assert.ok(!active&&!failure&&entries.length===expected.length&&entries.every((entry,i)=>entry.outcome===expected[i].outcome),
         'J3_BROWSER_SAVE_ATTEMPTS');
       accepting=false;
       const first=entries[0];

@@ -68,3 +68,21 @@ test('J3 browser lost reply freezes before exact key reconciliation and forbids 
   await assert.rejects(writes.dispatch(request({requestId:randomUUID()}),()=>assert.fail('dispatch after freeze')),
     /J3_BROWSER_SAVE_ADMISSION/);
 });
+
+test('J3 browser shutdown releases the held response and waits for a dispatched save to settle',async()=>{
+  let resolve;
+  const presented=new Promise(set=>{resolve=set;});
+  const steps=[];
+  const {writes,command,request}=setup({record(entry){steps.push(entry.outcome);}});
+  const receipt={state:'saved',requestId:command.requestId,digest:await textCommandDigest(command),snapshot:writes.snapshot};
+  const inFlight=writes.dispatch(request(),async()=>{
+    resolve();
+    return Response.json(receipt);
+  });
+  await presented;
+  assert.deepEqual(steps,['pending']);
+  await writes.stop();
+  assert.deepEqual(steps,['pending','confirmed']);
+  assert.deepEqual(await (await inFlight).json(),receipt);
+  await assert.rejects(writes.dispatch(request(),()=>assert.fail('dispatch after stop')),/J3_BROWSER_SAVE_ADMISSION/);
+});

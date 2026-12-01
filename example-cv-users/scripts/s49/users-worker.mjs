@@ -153,6 +153,12 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
         registeredResponse=true;
       }
       if(sendBody){
+        if(dispatch&&!responseAudit&&(out.closed||out.destroyed)){
+          await response.body.cancel().catch(()=>{});
+          recordHttp({layer:'worker',route:'local_failure',status:response.status,
+            stage:'response',code:'CLIENT_CLOSED_BEFORE_PIPE',clientClosed:true});
+          return;
+        }
         streamingResponse=true;
         const source=Readable.fromWeb(response.body);
         source.once('error',()=>{upstreamFailed=!out.destroyed;});

@@ -367,8 +367,10 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
           assert.equal(frame.fault,undefined,'J3_NATIVE_BROWSER_DISPATCH');
           mark({browser:{kind,...result,requests:frame.requests,clientClosed:frame.clientClosed,counts:frame.counts,routes:frame.routes}});
         }catch(error){
-          mark({browser:{kind,passed:false,requests:frame.requests,clientClosed:frame.clientClosed,counts:frame.counts,routes:frame.routes,error:error?.name??'Error'}});
-          throw writes.failure()??error;
+          const drainError=await writes.stop().then(()=>undefined,cause=>cause);
+          const failure=writes.failure()??drainError??error;
+          mark({browser:{kind,passed:false,requests:frame.requests,clientClosed:frame.clientClosed,counts:frame.counts,routes:frame.routes,error:failure?.name??'Error'}});
+          throw failure;
         }finally{browserFrame=undefined;}
       }
       members.splice(0,members.length,...replacements);
