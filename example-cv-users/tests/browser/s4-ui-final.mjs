@@ -42,12 +42,20 @@ async function navigate(path,selector){
     getComputedStyle(e).visibility==='visible'&&document.readyState==='complete';`,selector);
 }
 async function login(account='a'){
-  await navigate('/login','input[name=email]');
+  if(!await browser.exec('return location.pathname==="/login"&&!!document.querySelector("input[name=email]");')){
+    await navigate('/login','input[name=email]');
+  }
+  await browser.ready('return !!document.querySelector(".account-form button[type=submit]")&&!document.querySelector(".dashboard");');
   if(kind==='safari'&&stage.startsWith('hotfix')){
     await browser.exec(`void fetch('/api/account/login',{method:'POST',headers:{'content-type':'application/json'},
       body:JSON.stringify({email:arguments[0],password:arguments[1]})}).then(response=>{
+        document.documentElement.dataset.fixtureLogin=String(response.status);
         if(response.ok)location.assign('/dashboard');
-      });`,'user-'+account+'@example.invalid',TEST_PASSWORD);
+      },()=>{document.documentElement.dataset.fixtureLogin='failed';});`,'user-'+account+'@example.invalid',TEST_PASSWORD);
+    await browser.ready('return location.pathname==="/dashboard"||!!document.documentElement.dataset.fixtureLogin;');
+    if(await browser.exec('return location.pathname!=="/dashboard";')){
+      assert.equal(await browser.exec('return document.documentElement.dataset.fixtureLogin;'),'200');
+    }
     await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-main h1")?.getClientRects().length;');
     return;
   }
