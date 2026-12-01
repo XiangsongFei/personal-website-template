@@ -10,6 +10,7 @@ import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChan
 import {cancelModule, editorModules, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
 import {guideFieldCleared, updateGuideOverrides, type GuideOverrides} from '../../lib/editor/preview-model';
 import {guidePlaceholder} from '../../lib/editor/filling-guide';
+import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {introductionPath, introductionText, mergeSavedIntroduction, parseIntroduction, parseSaveReceipt,
   prepareIntroduction, workspaceScopeHeader, type Introduction, type SaveAttempt} from '../../lib/editor/introduction-dto';
 
@@ -37,6 +38,7 @@ export function usePreviewCapabilities(){return useContext(PreviewCapabilitiesCo
 const listeners = new Set<() => void>();
 let currentScope: string | undefined;
 let entry: DraftEntry | undefined;
+let previewAppearance = defaultPreviewAppearance;
 type IntroductionState = {scope: string} & (
   {state: 'loading' | 'no-site' | 'read-error' | 'session-expiring' | 'unavailable' | 'denied' | 'unsupported'} |
   {state: 'ready'; baseline: Introduction;
@@ -61,10 +63,11 @@ function warnBeforeLeaving(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 export function clearWorkspaceDraft() {
-  if (!entry && !introduction && !textDrafts.size) return;
+  if (!entry && !introduction && !textDrafts.size && previewAppearance===defaultPreviewAppearance) return;
   draftEditSequence++;
   entry = undefined;
   introduction = undefined;
+  previewAppearance = defaultPreviewAppearance;
   textDrafts = new Map();
   operationSequence++;
   window.removeEventListener('beforeunload', warnBeforeLeaving);
@@ -464,6 +467,18 @@ export function useWorkspaceScope(){return useContext(DraftScope);}
 export function useWorkspaceSnapshot() {
   const scope=useWorkspaceScope();
   return useSyncExternalStore(subscribe,()=>readWorkspaceSnapshot(scope),()=>undefined);
+}
+
+export function useWorkspaceAppearance() {
+  const scope=useWorkspaceScope();
+  const appearance=useSyncExternalStore(subscribe,
+    ()=>scope&&scope===currentScope?previewAppearance:defaultPreviewAppearance,()=>defaultPreviewAppearance);
+  const setAppearance=(next:PreviewAppearance)=>{
+    if(!scope||scope!==currentScope||next===previewAppearance)return;
+    previewAppearance=next;
+    notify();
+  };
+  return [appearance,setAppearance] as const;
 }
 
 function acknowledgeWorkspaceReview(scope: string | undefined, owner: EditorModule, field: FieldKey) {

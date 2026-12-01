@@ -12,7 +12,7 @@ import {emptyLinks} from '../../lib/editor/site-links.ts';
 
 const kind=process.argv[2],evidence=resolve(process.argv[3]),stage=process.argv[4]??'baseline';
 assert.ok(['chrome','safari'].includes(kind));
-assert.ok(['baseline','overview','editor','tools'].includes(stage));
+assert.ok(['baseline','overview','editor','tools','preview','regression'].includes(stage));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s4-ui-final-browser-'));
 const referenceOrigin='https://admin.example-cv.com';
@@ -31,9 +31,9 @@ async function navigate(path,selector){
   await browser.ready(`const e=document.querySelector(arguments[0]);return e?.getClientRects().length>0&&
     getComputedStyle(e).visibility==='visible'&&document.readyState==='complete';`,selector);
 }
-async function login(){
+async function login(account='a'){
   await navigate('/login','input[name=email]');
-  for (const [name,value] of [['email','user-a@example.invalid'],['password',TEST_PASSWORD]]){
+  for (const [name,value] of [['email','user-'+account+'@example.invalid'],['password',TEST_PASSWORD]]){
     await browser.exec(`const element=document.querySelector('input[name='+arguments[0]+']');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(element,arguments[1]);
       element.dispatchEvent(new Event('input',{bubbles:true}));`,name,value);
@@ -42,10 +42,16 @@ async function login(){
   await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-main h1")?.getClientRects().length;');
 }
 async function input(selector,value){
+  await browser.ready('return !!document.querySelector(arguments[0]);',selector);
   await browser.exec(`const element=document.querySelector(arguments[0]);
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element),'value').set.call(element,arguments[1]);
     element.dispatchEvent(new Event('input',{bubbles:true}));
     if(element instanceof HTMLSelectElement) element.dispatchEvent(new Event('change',{bubbles:true}));`,selector,value);
+}
+async function uiLanguage(language){
+  const selector='.ui-locale-switch button:nth-of-type('+(language==='zh'?1:2)+')';
+  await browser.native.pointerClick(selector);
+  await browser.ready('return document.querySelector(arguments[0])?.getAttribute("aria-pressed")==="true";',selector);
 }
 async function buttonText(selector,label){
   await browser.ready(`const target=[...document.querySelectorAll(arguments[0])].find(b=>
@@ -183,7 +189,7 @@ async function editLayout(){
   assert.deepEqual(transitions,['projects','links']);
 }
 async function checkTools(){
-  await browser.native.pointerClick('.ui-locale-switch button:nth-of-type(2)');
+  await uiLanguage('en');
   await navigate('/dashboard/ai','.s412-ai');
   const left='.s412-ai-main-field textarea';
   const right='.s412-ai-result textarea';
@@ -275,6 +281,223 @@ async function checkTools(){
   assert.equal(authority.editor.writes,0);
   assert.equal(authority.events.length,0);
 }
+
+const previewPane='.site-preview-dialog .public-preview[data-full-site]';
+const previewGeometry=`
+  const pane=document.querySelector(arguments[0]);
+  const nav=pane.querySelector('.public-nav-divider').getBoundingClientRect();
+  const scale=pane.getBoundingClientRect().width/pane.offsetWidth;
+  const canvasScale=Number(getComputedStyle(pane).getPropertyValue('--public-canvas-scale'))||1;
+  const visible=[...pane.querySelectorAll('.public-section:not([hidden]),.public-contact')];
+  const dividers=visible.map(section=>{
+    const r=section.getBoundingClientRect();
+    return {section:section.dataset.siteSection,left:(r.left-nav.left)/(scale*canvasScale),
+      right:(r.right-nav.right)/(scale*canvasScale)};
+  });
+  const section=arguments[1]&&pane.querySelector('[data-site-section="'+arguments[1]+'"]');
+  const distance=section?(section.getBoundingClientRect().top-nav.top)/scale:null;
+  return {scale,canvasScale,layout:pane.dataset.siteLayout,dividers,distance,scroll:pane.scrollTop,
+    width:pane.offsetWidth,height:pane.offsetHeight,language:pane.lang};
+`;
+async function previewClick(pane,section){
+  const selector=pane+' [data-preview-nav="'+section+'"]';
+  await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"nearest",inline:"nearest"});',selector);
+  await browser.native.pointerClick(selector);
+}
+async function previewCondition(pane,section){
+  try{
+    await browser.ready('const m=(function(){'+previewGeometry+'}).apply(null,arguments);'+
+      'return arguments[1]==="profile"?m.scroll===0:Math.abs(m.distance)<=1.01;',pane,section);
+  }catch(error){
+    throw Error(section+' did not align: '+JSON.stringify(await browser.exec(previewGeometry,pane,section)),{cause:error});
+  }
+  const measured=await browser.exec(previewGeometry,pane,section);
+  for(const rule of measured.dividers){
+    assert.ok(Math.abs(rule.left)<=1.01&&Math.abs(rule.right)<=1.01,JSON.stringify({section,rule,measured}));
+  }
+  return measured;
+}
+async function checkPreview(){
+  await uiLanguage('en');
+  // The editor's own follow behavior remains distinct from a website button click.
+  const split='.editor-preview .public-preview';
+  await navigate('/dashboard/editor#education',split);
+  await browser.ready('return document.querySelector(arguments[0])?.scrollTop>0;',split);
+  const editorRules=await browser.exec(previewGeometry,split);
+  assert.ok(editorRules.dividers.every(rule=>Math.abs(rule.left)<=1.01&&Math.abs(rule.right)<=1.01),JSON.stringify(editorRules));
+  await shot('split-education');
+  await navigate('/dashboard/editor?preview=1',previewPane);
+  const dialog='.site-preview-dialog[open]';
+  const choose=(label,value)=>input(dialog+' select[aria-label="'+label+'"]',value);
+  const records=[];
+  const scenarios=[
+    {name:'desktop-zh-100',device:'desktop',zoom:'100',lang:'zh',outer:[1440,900]},
+    {name:'desktop-en-85',device:'desktop',zoom:'85',lang:'en',outer:[1440,900]},
+    {name:'desktop-fit',device:'desktop',zoom:'fit',lang:'zh',outer:[1140,700]},
+    {name:'laptop-zh-85',device:'laptop',zoom:'85',lang:'zh',outer:[1370,900]},
+    {name:'tablet-en-fit',device:'tablet',zoom:'fit',lang:'en',outer:[1370,900]},
+    {name:'tablet-landscape-zh-85',device:'tablet',zoom:'85',lang:'zh',outer:[1370,900],swap:true},
+    {name:'phone-zh-100',device:'mobile',zoom:'100',lang:'zh',outer:[800,900]},
+    {name:'phone-en-85',device:'mobile',zoom:'85',lang:'en',outer:[390,844]},
+    {name:'custom-en-fit',device:'desktop',zoom:'fit',lang:'en',outer:[1200,800],custom:[694,718]},
+  ];
+  for(const scenario of scenarios){
+    await browser.native.viewport({width:scenario.outer[0],height:scenario.outer[1]});
+    await choose('Device',scenario.device);
+    if(scenario.swap)await browser.native.pointerClick('.site-preview-swap');
+    if(scenario.custom){
+      for(const [name,value] of [['Width',scenario.custom[0]],['Height',scenario.custom[1]]]){
+        const selector=dialog+' input[aria-label="'+name+'"]';
+        await browser.exec('document.querySelector(arguments[0]).focus();',selector);
+        await input(selector,String(value));
+        await browser.exec('document.querySelector(arguments[0]).blur();',selector);
+      }
+    }
+    await choose('Zoom',scenario.zoom);
+    await choose('Content language',scenario.lang);
+    await browser.ready('return document.querySelector(arguments[0])?.lang===arguments[1];',previewPane,scenario.lang==='zh'?'zh-CN':'en');
+    if(scenario.name==='desktop-fit'){
+      // Safari's requested window height includes browser chrome; use actual scale.
+      const {scale}=await browser.exec(previewGeometry,previewPane);
+      const height=scenario.outer[1]+Math.round((.57-scale)*900);
+      await browser.native.viewport({width:scenario.outer[0],height});
+      await browser.ready('const m=(function(){'+previewGeometry+'}).apply(null,arguments);return m.scale>.54&&m.scale<.60;',previewPane);
+    }
+    const keys=await browser.exec('return [...document.querySelectorAll(arguments[0]+" [data-preview-nav]")].map(element=>element.dataset.previewNav);',previewPane);
+    assert.deepEqual(keys,['profile','experience','projects','skills','awards','contact']);
+    for(const key of keys){
+      await previewClick(previewPane,key);
+      const measured=await previewCondition(previewPane,key);
+      records.push({scenario:scenario.name,key,...measured});
+      if(scenario.name==='desktop-zh-100'||scenario.name==='phone-en-85'||key==='projects')
+        await shot(scenario.name+'-'+key);
+    }
+  }
+  const desktopFit=records.find(row=>row.scenario==='desktop-fit').scale;
+  assert.ok(desktopFit>.54&&desktopFit<.60,String(desktopFit));
+  await browser.exec(`const pane=document.querySelector(arguments[0]);
+    for(const key of ['experience','awards','projects'])pane.querySelector('[data-preview-nav="'+key+'"]').click();`,previewPane);
+  await previewCondition(previewPane,'projects');
+  await browser.native.pointerClick(previewPane+' .public-nav-language');
+  await browser.ready('return document.querySelector(arguments[0])?.lang==="zh-CN";',previewPane);
+  await previewCondition(previewPane,'projects');
+  await browser.native.pointerClick('.site-preview-appearance-toggle');
+  const option=(value)=>browser.native.pointerClick('.site-preview-settings label:has(input[value="'+value+'"]) > span');
+  await option('reading');
+  await browser.ready('return document.querySelector(arguments[0]).dataset.previewFont==="reading";',previewPane);
+  await option('evergreen');
+  await option('compact');
+  await browser.native.pointerClick('.site-preview-visibility label:has(input[value="awards"])');
+  assert.equal(await browser.exec('return !!document.querySelector(arguments[0]+" [data-preview-nav=awards]");',previewPane),false);
+  await browser.native.pointerClick('.site-preview-example');
+  await previewClick(previewPane,'contact');
+  records.push({scenario:'empty-hidden-contact',key:'contact',...await previewCondition(previewPane,'contact')});
+  await browser.native.pointerClick('.site-preview-picker:has(.site-preview-type-sample) label:has(input[value=custom]) > span');
+  await choose('Chinese text','kai');
+  await choose('English text','times');
+  await choose('Name and headings','serif');
+  const fonts=`const pane=document.querySelector(arguments[0]);return {body:getComputedStyle(pane).fontFamily,
+    title:getComputedStyle(pane.querySelector('h1')).fontFamily};`;
+  assert.match((await browser.exec(fonts,previewPane)).body,/Kaiti SC/);
+  await shot('custom-fonts-zh');
+  await choose('Content language','en');
+  const english=await browser.exec(fonts,previewPane);
+  assert.match(english.body,/Times New Roman/);
+  assert.match(english.title,/Georgia/);
+  await shot('custom-fonts-en');
+  await browser.native.escape();
+  await browser.ready('return !document.querySelector(".site-preview-dialog[open]");');
+  await browser.native.pointerClick('.dashboard-sidebar nav a[href="/dashboard"]');
+  await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-overview-intro");');
+  await browser.native.pointerClick('.dashboard-sidebar a[href="/dashboard/editor?preview=appearance"]');
+  await browser.ready('return !!document.querySelector(".site-preview-dialog[data-preview-panel=appearance][open]");');
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).value;',dialog+' select[aria-label="English text"]'),'times');
+  await buttonText('.site-preview-custom-fonts button','Restore default fonts');
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).dataset.previewFont;',previewPane),'default');
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).dataset.previewPalette;',previewPane),'evergreen');
+  await buttonText('.site-preview-settings > button','Restore default appearance');
+  assert.deepEqual(await browser.exec(`const p=document.querySelector(arguments[0]);return [p.dataset.previewFont,p.dataset.previewPalette,
+    p.dataset.previewLayout,!!p.querySelector('[data-preview-nav=awards]')];`,previewPane),['default','default','default',true]);
+  await shot('restore-appearance');
+  await browser.native.escape();
+  assert.equal(authority.events.length,0);
+  assert.equal(authority.editor.writes,0);
+  writeFileSync(join(evidence,kind+'-geometry.json'),JSON.stringify({editorRules,records,english},null,2)+'\n',{mode:0o600});
+}
+
+async function checkFinalWorkspace(){
+  const screensByRoute=[
+    ['overview','/dashboard','.dashboard-overview-intro h1'],
+    ['website','/dashboard/website','.website-management h2'],
+    ...['profile','introduction','education','experience','projects','skills','awards','contact','links','site-text']
+      .map(module=>[module,'/dashboard/editor#'+module,'.editor-pane']),
+    ['files','/dashboard/files','.dashboard-main h1'],
+    ['shares','/dashboard/shares','.dashboard-main h1'],
+    ['history','/dashboard/history','.history-workspace h1'],
+    ['ai','/dashboard/ai','.s412-ai-heading h1'],
+    ['publication','/dashboard/editor?preview=publication','.publication-workspace-heading h1'],
+    ['settings','/dashboard/editor?preview=appearance','.site-preview-dialog[data-preview-panel=appearance][open]'],
+    ['preview','/dashboard/editor?preview=1',previewPane],
+    ['account','/account','.account-security'],
+    ['password','/change-password','.account-form'],
+  ];
+  const measured=[];
+  for(const [language,width,height] of [['zh',1440,900],['en',390,844]]){
+    await browser.native.viewport({width,height});
+    await navigate('/dashboard','.dashboard-overview-intro h1');
+    await uiLanguage(language);
+    for(const [key,path,selector] of screensByRoute){
+      await navigate(path,selector);
+      const page=await browser.exec(`const content=document.querySelector(arguments[0]);
+        return {key:arguments[1],viewport:innerWidth,pageWidth:document.documentElement.scrollWidth,
+          heading:content.querySelector('h1,h2')?.textContent??content.getAttribute('aria-label')??content.textContent.trim().slice(0,60)};`,selector,key);
+      assert.ok(page.pageWidth<=page.viewport+1,JSON.stringify(page));
+      measured.push({language,...page});
+      if(['overview','website','files','shares','account','settings','preview'].includes(key))await shot(key+'-'+language+'-'+width);
+    }
+  }
+  await navigate('/dashboard','.dashboard-overview-intro h1');
+  await browser.native.pointerClick('.dashboard-menu-toggle');
+  await browser.ready('return !document.querySelector(".dashboard-mobile-navigation")?.hidden;');
+  await browser.native.tab();
+  await browser.native.escape();
+  await browser.ready('return document.querySelector(".dashboard-mobile-navigation")?.hidden&&document.activeElement.matches(".dashboard-menu-toggle");');
+  await shot('mobile-navigation');
+
+  await browser.native.viewport({width:1280,height:820});
+  await editorSection('profile','[data-edit-field="name"][data-edit-locale=zh]');
+  const name='[data-edit-field="name"][data-edit-locale=zh]';
+  await input(name,'仅用于验收的甲账号草稿');
+  await uiLanguage('zh');
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).value;',name),'仅用于验收的甲账号草稿');
+  await browser.native.pointerClick('.dashboard-sidebar nav a[href="/dashboard"]');
+  await browser.ready('return document.querySelector(".dashboard-overview-status")?.textContent.includes("有未保存的修改");');
+  await browser.exec('history.back();');
+  await browser.ready('return location.hash==="#profile"&&document.querySelector(arguments[0])?.value===arguments[1];',name,'仅用于验收的甲账号草稿');
+  await browser.exec('history.forward();');
+  await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-overview-intro");');
+  await browser.native.pointerClick('.dashboard-sidebar a[href="/dashboard/editor?preview=appearance"]');
+  await browser.ready('return !!document.querySelector(".site-preview-dialog[open]");');
+  await browser.native.pointerClick('.site-preview-picker:has(.site-preview-type-sample) label:has(input[value=custom]) > span');
+  await browser.native.escape();
+  await browser.ready('return !document.querySelector(".site-preview-dialog[open]");');
+  const account='.dashboard-sidebar nav a[href="/account"]';
+  await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"nearest"});',account);
+  await browser.native.pointerClick(account);
+  await browser.ready('return !!document.querySelector(".account-security");');
+  await buttonText('.account-security button','退出登录');
+  await browser.ready('return location.pathname==="/login";');
+  await login('b');
+  await editorSection('profile',name);
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).value;',name),'');
+  await browser.native.pointerClick('.dashboard-header .dashboard-preview-button');
+  await browser.ready('return !!document.querySelector(arguments[0]);',previewPane);
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).dataset.previewFont;',previewPane),'default');
+  await browser.native.escape();
+  assert.equal(authority.editor.writes,0);
+  assert.equal(authority.events.length,0);
+  writeFileSync(join(evidence,kind+'-routes.json'),JSON.stringify(measured,null,2)+'\n',{mode:0o600});
+}
 try {
   if(kind==='safari'){
     driverPort=await freeLocalPort();
@@ -304,6 +527,10 @@ try {
     await editLayout();
   }else if(stage==='tools'){
     await checkTools();
+  }else if(stage==='preview'){
+    await checkPreview();
+  }else if(stage==='regression'){
+    await checkFinalWorkspace();
   }else{
   for(const [name,path,selector] of [
     ['overview','/dashboard','.dashboard-intro h1'],

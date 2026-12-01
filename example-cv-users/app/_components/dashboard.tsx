@@ -1,11 +1,10 @@
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
-import {useAiMode,useShareNavigation,useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
+import {useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import {WebsiteSettingsPreview,type SettingsPreview} from './website-settings-preview';
 import {useWebsiteSettingsNavigation} from './website-settings-navigation';
-import {defaultPreviewAppearance} from '../../lib/editor/preview-appearance';
 import type {PreviewPanel} from '../../lib/context';
 
 import {moduleFromHash, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
@@ -153,7 +152,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   const scope=useWorkspaceScope();
   const workspace = useWorkspaceSnapshot();
   const settings=useWebsiteSettingsNavigation(scope,initialSettings);
-  const [appearance,setAppearance]=useState(defaultPreviewAppearance);
+  const [appearance,setAppearance]=useWorkspaceAppearance();
   const section=settings.open?'site-settings':originSection;
 
   const draft = editorDraft ?? workspace?.draft;

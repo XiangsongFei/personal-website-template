@@ -10,7 +10,7 @@ import type {SitePreview} from '../../lib/editor/preview-model';
 import {publicLinksDisplay} from '../../lib/editor/site-links';
 import {customSectionTitle, editableNavigationSections, previewSections, sectionTitleFields, siteNavigationLabel, type PreviewSection} from '../../lib/editor/site-text';
 
-import {defaultPreviewAppearance,customPreviewTheme,type PreviewAppearance} from '../../lib/editor/preview-appearance';
+import {defaultPreviewAppearance,customPreviewTheme,previewFontStacks,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {PrivateAssetImage,PrivatePdfDownload,experienceLifetime,referencedAsset,type AssetProjection} from './private-assets';
 import {PreviewIcon} from './preview-icons';
 import {PreviewContactNetwork} from './preview-contact-network';
@@ -37,10 +37,10 @@ function syncCanvasFrames(owner: HTMLElement) {
 
 // Measure the scroller's response, including when it reaches its end.
 function alignPreview(owner: HTMLElement, distance: () => number) {
-  let scale = 1;
+  let scale = owner.getBoundingClientRect().height / owner.offsetHeight || 1;
   for (let attempt = 0; attempt < 4; attempt++) {
     const gap = distance();
-    if (Math.abs(gap) <= 1.25) break;
+    if (Math.abs(gap) <= scale * .5) break;
     const previous = owner.scrollTop;
     const next = Math.max(0, previous + gap / scale);
     const extra = Math.ceil(next - (owner.scrollHeight - owner.clientHeight));
@@ -157,12 +157,16 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
   const previewId=useId();
   const heroName=fullSite?previewId:'site-preview-name';
   const theme=fullSite&&appearance.palette==='custom'?customPreviewTheme(appearance.customColors):undefined;
-  const colors=theme?{
-    '--preview-custom-background':theme.background,
-    '--preview-custom-accent':theme.accentText,
-    '--preview-custom-ink':theme.text,
-    '--preview-custom-muted':theme.secondary,
-  } as CSSProperties:undefined;
+  const fonts=fullSite&&appearance.font==='custom'?previewFontStacks(appearance.customFonts,locale):undefined;
+  const previewStyle={
+    ...(theme&&{
+      '--preview-custom-background':theme.background,
+      '--preview-custom-accent':theme.accentText,
+      '--preview-custom-ink':theme.text,
+      '--preview-custom-muted':theme.secondary,
+    }),
+    ...(fonts&&{'--preview-body-font':fonts.body,'--preview-heading-font':fonts.heading}),
+  } as CSSProperties;
   const hidden=(section:PreviewSection)=>(appearance.hidden as readonly PreviewSection[]).includes(section);
   const draft = preview.content;
   const [contactOverride,setContactOverride]=useState({module,expanded:module==='contact'});
@@ -170,12 +174,13 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
   const contactExpanded=contactOverride.module===module?contactOverride.expanded:module==='contact';
   const viewport = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLElement>(null);
-  const anchoredSection = useRef<PreviewSection>(module);
+  const navigationDivider = useRef<HTMLSpanElement>(null);
+  const anchor = useRef({section:module as PreviewSection,offset:0,divider:false});
   const followSection = useRef(true);
   const correction = useRef(0);
   const pendingSection = useRef<PreviewSection>(undefined);
   const fieldReveal = useRef<{target: EditFeedback; handled: boolean; fallback: boolean; manual: boolean} | null>(null);
-  const languageAnchor = useRef<{section: PreviewSection; offset: number} | null>(null);
+  const languageAnchor = useRef<typeof anchor.current | null>(null);
   const labels = (key: PreviewSection) => previewSections[key][locale === 'zh' ? 0 : 1];
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const example = (module: EditorModule, field: string, language: ContentLocale | 'shared' = locale) =>
@@ -228,28 +233,33 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     return name.trim() || year.trim() ? [{clientId: row.clientId, name, year}] : [];
   });
 
-  const align=useCallback((owner:HTMLElement,target:HTMLElement,offset=0)=>{
+  const align=useCallback((owner:HTMLElement,target:HTMLElement,offset=0,divider=false)=>{
     cancelAnimationFrame(correction.current);
     const update = () => {
       if (!target.isConnected || !owner.clientHeight) return;
       syncCanvasFrames(owner);
-      alignPreview(owner, () => target.getBoundingClientRect().top - previewBounds(owner, navigation.current).top + offset);
+      alignPreview(owner, () => {
+        const edge = divider && target.matches('.public-section,.public-contact')
+          ? navigationDivider.current?.getBoundingClientRect().top
+          : undefined;
+        return target.getBoundingClientRect().top - (edge ?? previewBounds(owner,navigation.current).top) + offset;
+      });
     };
     update();
     correction.current = requestAnimationFrame(update);
   },[]);
 
-  const position=useCallback((section:PreviewSection,offset=0)=>{
+  const position=useCallback((section:PreviewSection,offset=0,divider=false)=>{
     const owner = viewport.current;
     const target = owner?.querySelector<HTMLElement>(`[data-site-section="${section}"]`);
     if (!owner || !owner.clientHeight || !target || target.hidden) return false;
     cancelAnimationFrame(correction.current);
     owner.style.removeProperty('--site-preview-end-space');
-    anchoredSection.current = section;
+    anchor.current = {section,offset,divider};
     followSection.current = true;
     if (section === 'profile' && offset === 0) {
       owner.scrollTop = 0;
-    } else align(owner, target, offset);
+    } else align(owner, target, offset, divider);
     return true;
   },[align]);
 
@@ -280,7 +290,8 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       syncCanvasFrames(owner);
       const currentNavHeight = navigation.current?.getBoundingClientRect().height ?? 0;
       if (followSection.current && (resized || currentNavHeight !== navHeight)) {
-        if(!position(anchoredSection.current)) position('profile');
+        const {section,offset,divider}=anchor.current;
+        if(!position(section,offset,divider)) position('profile');
       }
       navHeight = currentNavHeight;
     };
@@ -292,7 +303,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       observer.disconnect();
       cancelAnimationFrame(correction.current);
     };
-  }, [fullSite,appearance.font,appearance.layout,appearance.hidden,position]);
+  }, [fullSite,appearance.font,appearance.customFonts,appearance.layout,appearance.hidden,position]);
 
   useLayoutEffect(() => {
     const owner = viewport.current;
@@ -311,16 +322,22 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     if (!pendingSection.current) return;
     const section = pendingSection.current;
     pendingSection.current = undefined;
-    position(section);
+    position(section,0,true);
   }, [contactExpanded,position]);
 
   useLayoutEffect(() => {
-    if (followSection.current) position(anchoredSection.current);
+    const {section,offset,divider}=anchor.current;
+    if (followSection.current) position(section,offset,divider);
   }, [showExamples,position]);
 
   function switchLanguage() {
     const owner = viewport.current;
     if (!owner) return;
+    if (followSection.current && anchor.current.divider) {
+      languageAnchor.current=anchor.current;
+      onLocaleChange(locale==='zh'?'en':'zh');
+      return;
+    }
     syncCanvasFrames(owner);
     const {top} = previewBounds(owner, navigation.current);
     const sections = Array.from(owner.querySelectorAll<HTMLElement>('[data-site-section]')).filter(section=>!section.hidden);
@@ -330,6 +347,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       languageAnchor.current = {
         section: current.dataset.siteSection as PreviewSection,
         offset: Math.max(0, top - current.getBoundingClientRect().top),
+        divider: false,
       };
     }
     onLocaleChange(locale === 'zh' ? 'en' : 'zh');
@@ -337,9 +355,9 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
 
   useLayoutEffect(() => {
     if (!languageAnchor.current) return;
-    const {section, offset} = languageAnchor.current;
+    const {section,offset,divider} = languageAnchor.current;
     languageAnchor.current = null;
-    position(section, offset);
+    position(section,offset,divider);
   }, [locale,position]);
 
   const dateContent = JSON.stringify([
@@ -450,7 +468,8 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
   function goToSection(key: PreviewSection) {
     const expandContact = key === 'contact';
     if (expandContact === contactExpanded) {
-      position(key);
+      pendingSection.current=undefined;
+      position(key,0,true);
     } else {
       // Position after React commits the height of the contact details.
       pendingSection.current = key;
@@ -465,18 +484,25 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
   // The named scroll region is focusable so keyboard users can scroll the site.
   // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex
   return <div className="site-preview-viewport public-preview" ref={viewport} tabIndex={0}
-    data-full-site={fullSite||undefined} style={colors} data-preview-palette={appearance.palette} data-preview-font={appearance.font} data-preview-layout={appearance.layout}
-    onWheel={preserveManualScroll} onPointerDown={preserveManualScroll} onTouchStart={preserveManualScroll}
+    data-full-site={fullSite||undefined} style={previewStyle} data-preview-palette={appearance.palette} data-preview-font={appearance.font} data-preview-layout={appearance.layout}
+    onWheel={preserveManualScroll} onPointerDown={event=>{
+      if (!(event.target instanceof Element && event.target.closest('.site-preview-nav'))) preserveManualScroll();
+    }} onTouchStart={event=>{
+      if (!(event.target instanceof Element && event.target.closest('.site-preview-nav'))) preserveManualScroll();
+    }}
     onKeyDown={event => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) preserveManualScroll();
     }}
     role="region" aria-label={text('个人网站预览内容', 'Personal website preview content')} lang={locale === 'zh' ? 'zh-CN' : 'en'}>
     <nav className="site-preview-nav public-canvas-frame" ref={navigation} aria-label={text('预览网站导航', 'Preview website navigation')}>
-      <div className="public-nav public-canvas">
-        {navButton('profile', 'public-nav-home')}
-        <div className="public-nav-links">{editableNavigationSections.filter(key=>!hidden(key)).map(key => navButton(key))}</div>
-        <button type="button" className="public-nav-language" aria-label={text('切换预览语言', 'Switch preview language')}
-          onClick={switchLanguage}>{locale === 'zh' ? 'EN' : '中文'}</button>
+      <div className="public-canvas">
+        <div className="public-nav">
+          {navButton('profile', 'public-nav-home')}
+          <div className="public-nav-links">{editableNavigationSections.filter(key=>!hidden(key)).map(key => navButton(key))}</div>
+          <button type="button" className="public-nav-language" aria-label={text('切换预览语言', 'Switch preview language')}
+            onClick={switchLanguage}>{locale === 'zh' ? 'EN' : '中文'}</button>
+          <span className="public-nav-divider" ref={navigationDivider} aria-hidden="true"/>
+        </div>
       </div>
     </nav>
     <div className="public-canvas-frame"><article className="site-preview-page public-canvas">

@@ -1,11 +1,41 @@
 import type {PreviewSection} from './site-text';
+import type {ContentLocale} from './draft';
 
 export const previewPalettes=['default','evergreen','indigo','white','custom'] as const;
-export const previewFonts=['default','reading'] as const;
+export const previewFonts=['default','reading','custom'] as const;
+export const previewChineseFonts=['system','song','kai'] as const;
+export const previewEnglishFonts=['system','arial','georgia','times'] as const;
+export const previewHeadingFonts=['sans','serif'] as const;
 export const previewLayouts=['default','compact'] as const;
 export const optionalPreviewSections=['introduction','education','experience','projects','skills','awards'] as const satisfies readonly PreviewSection[];
 
 type PreviewColors={background:string;accent:string};
+type PreviewFonts={
+  zh:typeof previewChineseFonts[number];
+  en:typeof previewEnglishFonts[number];
+  heading:typeof previewHeadingFonts[number];
+};
+
+const chineseStacks={
+  system:'system-ui, "PingFang SC", "Microsoft YaHei", sans-serif',
+  song:'"Songti SC", SimSun, "Noto Serif CJK SC", serif',
+  kai:'"Kaiti SC", KaiTi, "STKaiti", "Songti SC", serif',
+} satisfies Record<PreviewFonts['zh'],string>;
+const englishStacks={
+  system:'system-ui, -apple-system, sans-serif',
+  arial:'Arial, Helvetica, sans-serif',
+  georgia:'Georgia, "Times New Roman", serif',
+  times:'"Times New Roman", Times, serif',
+} satisfies Record<PreviewFonts['en'],string>;
+
+export function previewFontStacks(fonts:PreviewFonts,locale:ContentLocale){
+  const chinese=locale==='zh';
+  const body=chinese?chineseStacks[fonts.zh]:englishStacks[fonts.en];
+  const heading=fonts.heading==='serif'
+    ? (chinese?chineseStacks.song:englishStacks.georgia)
+    : (chinese?chineseStacks.system:englishStacks.system);
+  return {body,heading};
+}
 
 export const presetPreviewColors={
   default:{background:'#ffffff',accent:'#202020'},
@@ -20,11 +50,13 @@ export type PreviewAppearance={
   layout:typeof previewLayouts[number];
   hidden:readonly (typeof optionalPreviewSections[number])[];
   customColors:PreviewColors;
+  customFonts:PreviewFonts;
 };
 
 export const defaultPreviewAppearance:PreviewAppearance={
   palette:'default',font:'default',layout:'default',hidden:[],
   customColors:{background:'#ffffff',accent:'#315844'},
+  customFonts:{zh:'system',en:'system',heading:'sans'},
 };
 
 export function previewHex(value:string){

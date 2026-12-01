@@ -110,7 +110,7 @@ async function scenario(name,engine,launch={}){
       const current=page.locator('.record-list li:has(.record-title[aria-expanded=true])');
       await textInput(current,field).fill(zh);
       await textInput(current,field,'en').fill(en);
-      if(section==='projects')await textInput(current,'href').fill('javascript:noop()');
+      if(section==='projects')await textInput(current,'shared:href','shared').fill('javascript:noop()');
       if(section==='awards')await textInput(current,'year').fill('2026');
     }
     const entry=page.locator('.dashboard-header-actions').getByRole('button',{name:labels.preview,exact:true});
@@ -317,7 +317,7 @@ async function scenario(name,engine,launch={}){
     assert.equal(await page.locator('dialog[open]').count(),0);
     await login(other,origin,'b');
     await other.goto(origin+'/dashboard/website');
-    await other.locator('.website-boundary a[href="/dashboard/editor?preview=1"]').click();
+    await other.locator('.website-management a[href="/dashboard/editor?preview=1"]').click();
     try {await dialog(other).waitFor({timeout:9000});}
     catch(error){throw Error('Website preview did not open at '+new URL(other.url()).pathname+
       new URL(other.url()).search,{cause:error});}

@@ -21,6 +21,9 @@
 .site-preview-dialog::backdrop { background: rgb(20 24 22 / 28%); }
 html:has(.site-preview-dialog[open]) { overflow: hidden; padding-inline-end: var(--site-preview-scrollbar-gap, 0px); }
 .site-preview-dialog label { margin: 0; }
+.site-preview-custom-fonts { display: grid; gap: 8px; }
+.site-preview-custom-fonts .site-preview-choice { justify-content: space-between; }
+.site-preview-custom-fonts .site-preview-restore { justify-self: start; }
 
 .site-preview-header, .site-preview-toolbar, .site-preview-status {
   display: flex;
