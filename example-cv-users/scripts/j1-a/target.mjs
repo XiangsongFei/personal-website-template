@@ -135,11 +135,13 @@ export async function waitForRest(proc, path) {
   throw Error('J1_A_REST_NOT_READY');
 }
 
-export function unixRpc(socketPath, name, args, token, profile = 'site_api') {
+export function unixRpc(socketPath, name, args, token, profile = 'site_api', dispatchSignal) {
   const payload = JSON.stringify(args);
+  const timeout = AbortSignal.timeout(4500);
   return new Promise((resolve, reject) => {
     const req = request({
-      socketPath, path: '/rpc/' + name, method: 'POST', agent: false, signal: AbortSignal.timeout(4500),
+      socketPath, path: '/rpc/' + name, method: 'POST', agent: false,
+      signal: dispatchSignal ? AbortSignal.any([timeout, dispatchSignal]) : timeout,
       headers: {
         'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), 'Content-Profile': profile,
         ...(token ? { Authorization: 'Bearer ' + token } : {}),

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadSql, replaceOnce, sha256 } from '../scripts/j1-a/inputs.mjs';
+import { boundedDispatch } from '../scripts/j1-a/native.mjs';
 import { createMeter, flows, limits, totalHttp } from '../scripts/j1-a/plan.mjs';
 import { catalog, closeTransport, localBridge, openReadTransport } from '../scripts/j1-a/sql.mjs';
 import { executeScope } from '../scripts/j1-a/workflow.mjs';
@@ -125,6 +126,40 @@ test('regular SQL exhaustion does not consume the independent close observation 
   for (let i=0; i<limits.closeSql; i++) meter.sql();
   assert.throws(() => meter.sql(), /BUDGET_STOP/);
   assert.equal(meter.snapshot().counts.closeSql, limits.closeSql);
+});
+
+test('timed-out Worker dispatch aborts outbound I/O and waits for disposal before returning to close', async () => {
+  const controller = new AbortController();
+  const order = [];
+  let stopped;
+  const pending = new Set();
+  const run = boundedDispatch(signal => {
+    const proxy = new Promise(resolve => signal.addEventListener('abort', () => {
+      setImmediate(() => { order.push('proxy settled'); resolve(); });
+    }, { once: true }));
+    pending.add(proxy);
+    return new Promise(resolve => signal.addEventListener('abort', () => {
+      order.push('dispatch aborted');
+      resolve();
+    }, { once: true }));
+  }, {
+    controller, pending, timeout: 5, drainTimeout: 1000,
+    quarantine: () => new Promise(resolve => { stopped = resolve; }),
+  });
+  while (!stopped) await new Promise(resolve => setImmediate(resolve));
+  order.push('worker disposed');
+  stopped();
+  await assert.rejects(run, /J1_A_WORKER_TIMEOUT/);
+  assert.deepEqual(order.sort(), ['dispatch aborted', 'proxy settled', 'worker disposed']);
+});
+
+test('failed Worker disposal leaves containment unverified after abort', async () => {
+  const controller = new AbortController();
+  const run = boundedDispatch(() => Promise.reject(Error('dispatch failed')), {
+    controller, pending: new Set(), quarantine: async () => { throw Error('Worker still running'); },
+  });
+  await assert.rejects(run, /J1_A_WORKER_DRAIN_UNKNOWN/);
+  assert.equal(controller.signal.aborted, true);
 });
 
 test('missing and changed Text 01 are rejected and literal derivation requires uniqueness', () => {

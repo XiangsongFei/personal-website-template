@@ -22,6 +22,21 @@ const within = (job, ms, code) => {
     .finally(() => clearTimeout(timer));
 };
 
+export async function boundedDispatch(start, { controller, pending, quarantine, timeout = 22_000, drainTimeout = 8_000 }) {
+  const job = Promise.resolve().then(() => start(controller.signal));
+  try {
+    return await within(job, timeout, 'J1_A_WORKER_TIMEOUT');
+  } catch (error) {
+    controller.abort(error);
+    // Disposal stops code in workerd, including work that outlives its client.
+    // Await the dispatched request and already-admitted outbound I/O as well.
+    const outcomes = await within(Promise.allSettled([job, ...pending, quarantine()]),
+      drainTimeout, 'J1_A_WORKER_DRAIN_UNKNOWN');
+    if (outcomes.at(-1).status !== 'fulfilled') throw Error('J1_A_WORKER_DRAIN_UNKNOWN');
+    throw error;
+  }
+}
+
 export function syntheticPeople(run) {
   return ['a','b'].map(label => ({ label, email: run + '-' + label + '@example.invalid',
     password: randomBytes(24).toString('base64url'), key: randomUUID() }));
@@ -46,16 +61,19 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
   const jwk = { ...pair.privateKey.export({ format: 'jwk' }), kid, alg: 'ES256', use: 'sig', key_ops: ['sign'] };
   const target = dbTarget(run, inputs.binding.tools, meter);
   let pinned = false, migrated = false, installed = false, auth, rest, restIdentity, worker, authPort, workerPort, origin, authBase, active, last;
+  let workerDisposal;
   function admin() {
     const header = encode({ alg: 'ES256', kid, typ: 'JWT' });
     const claims = encode({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 60 });
     const input = header + '.' + claims;
     return input + '.' + sign('sha256', Buffer.from(input), { key: pair.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
   }
-  async function goTrue(hop, kind, path, method = 'GET', token, body) {
+  async function goTrue(hop, kind, path, method = 'GET', token, body, dispatchSignal) {
+    dispatchSignal?.throwIfAborted();
     if (kind !== 'readiness') assertListenerOwner(auth, authPort);
     hop(kind);
-    return fetch(authBase + path, { method, redirect: 'error', signal: AbortSignal.timeout(3800),
+    const timeout = AbortSignal.timeout(3800);
+    return fetch(authBase + path, { method, redirect: 'error', signal: dispatchSignal ? AbortSignal.any([timeout, dispatchSignal]) : timeout,
       headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}) });
   }
@@ -69,25 +87,46 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
     assert.ok(!interrupted(), 'J1_A_INTERRUPTED');
     assert.ok(freeGiB('/private/tmp') >= 6, 'J1_A_DISK_STOP');
   }
+  function disposeWorker() {
+    if (worker) workerDisposal ??= worker.dispose();
+    return workerDisposal;
+  }
   function workerStep(id, path, { method = 'GET', person, body, headers = {} } = {}) {
     return meter.step(id, async hop => {
       if (!id.startsWith('logout-')) noStop();
-      active = { id, hop, person };
+      const controller = new AbortController();
+      const pending = new Set();
+      active = { id, hop, person, signal: controller.signal, pending };
       try {
-        hop('worker');
-        const response = await within(worker.dispatchFetch(origin + path, {
-          method, redirect: 'manual',
-          headers: { ...headers, ...(body ? { Origin: origin, 'Content-Type': 'application/json' } : {}),
-            ...(person?.cookie ? { Cookie: person.cookie } : {}) },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        }), 18_000, 'J1_A_WORKER_TIMEOUT');
-        const value = await within(response.json(), 4000, 'J1_A_RESPONSE_TIMEOUT');
-        return { status: response.status, body: value, headers: response.headers };
+        return await boundedDispatch(async signal => {
+          hop('worker');
+          const response = await worker.dispatchFetch(origin + path, {
+            method, redirect: 'manual', signal,
+            headers: { ...headers, ...(body ? { Origin: origin, 'Content-Type': 'application/json' } : {}),
+              ...(person?.cookie ? { Cookie: person.cookie } : {}) },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+          const value = await response.json();
+          return { status: response.status, body: value, headers: response.headers };
+        }, { controller, pending, quarantine: disposeWorker });
       } finally { active = undefined; }
     });
   }
-  async function authProxy(request) {
-    const context = active;
+  function requireContext(context) {
+    assert.ok(context && active === context, 'J1_A_PROXY_FLOW_CHANGED');
+    context.signal.throwIfAborted();
+  }
+  function trackProxy(handler) {
+    return async request => {
+      const context = active;
+      requireContext(context);
+      const job = handler(request, context);
+      context.pending.add(job);
+      try { return await job; }
+      finally { context.pending.delete(job); }
+    };
+  }
+  async function authProxy(request, context) {
     const url = new URL(request.url);
     assert.ok(context && url.origin === authOrigin && url.pathname.startsWith('/auth/v1/') &&
       request.headers.get('apikey') === keyName, 'J1_A_AUTH_PROXY_SCOPE');
@@ -104,30 +143,30 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
     if (kind === 'user' || kind === 'logout') {
       assert.ok(context.person?.token && bearer === context.person.token, 'J1_A_AUTH_TOKEN_SCOPE');
     }
-    assert.equal(active, context, 'J1_A_AUTH_FLOW_CHANGED');
-    const response = await goTrue(context.hop, kind, path, request.method, kind === 'user' || kind === 'logout' ? bearer : undefined, body);
+    requireContext(context);
+    const response = await goTrue(context.hop, kind, path, request.method, kind === 'user' || kind === 'logout' ? bearer : undefined,
+      body, context.signal);
     if (kind === 'password' && response.ok) {
       const data = await response.clone().json();
-      assert.equal(active, context, 'J1_A_AUTH_FLOW_CHANGED');
+      requireContext(context);
       assert.equal(data.user?.id, context.person.uid);
       context.person.sid = identityFromToken(data.access_token, pair, context.person);
       context.person.token = data.access_token;
     }
     return response;
   }
-  async function privateProxy(request) {
-    const context = active;
+  async function privateProxy(request, context) {
     const url = new URL(request.url);
     const token = request.headers.get('authorization');
     assert.ok(context && /^worker-[ab]$/.test(context.id) && request.method === 'POST' &&
       url.origin === privateOrigin && url.pathname === '/rpc/get_my_site' && !url.search && !request.headers.has('cookie') &&
       token === 'Bearer ' + context.person.token, 'J1_A_PRIVATE_PROXY_SCOPE');
     assert.deepEqual(await request.json(), {});
-    assert.equal(active, context, 'J1_A_PRIVATE_FLOW_CHANGED');
+    requireContext(context);
     assertSocketIdentity(target.restSocket, restIdentity);
     context.hop('binding');
     context.hop('rpc');
-    const r = await unixRpc(target.restSocket, 'get_my_site', {}, context.person.token);
+    const r = await unixRpc(target.restSocket, 'get_my_site', {}, context.person.token, 'site_api', context.signal);
     last = { name: 'get_my_site', status: r.status, code: r.body.code };
     return Response.json(r.body, { status: r.status });
   }
@@ -207,7 +246,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
           USERS_MODE: 'isolated', USERS_PROJECT_REF: project, USERS_APP_ORIGIN: origin, USERS_SUPABASE_URL: authOrigin,
           USERS_PUBLISHABLE_KEY: keyName, USERS_CURRENT_PASSWORD_POLICY: 'ON', USERS_INTRODUCTION_MODE: 'synthetic',
         },
-        outboundService: authProxy, serviceBindings: { USERS_INTRODUCTION_RPC: privateProxy },
+        outboundService: trackProxy(authProxy), serviceBindings: { USERS_INTRODUCTION_RPC: trackProxy(privateProxy) },
       });
       const address = await within(worker.ready, 15_000, 'J1_A_WORKER_NOT_READY');
       assert.equal(address.hostname, '127.0.0.1');
@@ -269,11 +308,19 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       }
     },
     async logout(person) {
-      const result = await workerStep('logout-' + person.label, '/api/account/logout', { method: 'POST', person, body: {} });
-      assert.equal(result.status, 200);
+      if (workerDisposal) {
+        await meter.step('logout-' + person.label, async hop => {
+          assert.ok(person.token, 'J1_A_CLEANUP_TOKEN_MISSING');
+          const response = await goTrue(hop, 'logout', '/logout?scope=local', 'POST', person.token);
+          assert.ok(response.status === 200 || response.status === 204, 'J1_A_CLEANUP_LOGOUT_UNCONFIRMED');
+        });
+      } else {
+        const result = await workerStep('logout-' + person.label, '/api/account/logout', { method: 'POST', person, body: {} });
+        assert.equal(result.status, 200);
+      }
       person.cookie = undefined;
     },
-    async stopWorker() { if (worker) await within(worker.dispose(), 8000, 'J1_A_WORKER_SURVIVED'); },
+    async stopWorker() { if (worker) await within(disposeWorker(), 8000, 'J1_A_WORKER_SURVIVED'); },
     findCleanupIdentities() {
       if (!migrated) return;
       const rows = target.observe(listedUsers(people.map(person => person.email)));

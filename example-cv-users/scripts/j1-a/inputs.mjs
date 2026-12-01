@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export const app = realpathSync(new URL('../../', import.meta.url));
 export const baseline = 'b8e9bba14d7956653f6246b76689aaf9db4e134b';
@@ -98,15 +99,21 @@ export function inspect(config) {
   ]));
   const workerd = join(app, 'node_modules/@cloudflare/workerd-darwin-arm64/bin/workerd');
   const scripts = Object.fromEntries(tree(join(app, 'scripts/j1-a')));
+  const runtimeModule = 'tests/runtime.mjs';
+  const runtimeDigest = sha256(checkedFile(join(app, runtimeModule)));
+  const executionModules = Object.fromEntries([
+    ...Object.entries(scripts).map(([path, digest]) => ['scripts/j1-a/' + path, digest]),
+    [runtimeModule, runtimeDigest],
+  ].map(([path, digest]) => [pathToFileURL(join(app, path)).href, digest]));
   return {
-    sql,
+    sql, executionModules,
     binding: {
       baseline, head, sql: sql.entries.map(({name, sha256}) => ({name, sha256})),
       originalM7: sql.originalM7, text: config.text,
       tools: binaries(config.tools), node: { version: process.versions.node, sha256: sha256(readFileSync(process.execPath)) },
       packages, workerd: sha256(checkedFile(workerd)), lockfile: sha256(readFileSync(join(app, 'package-lock.json'))),
       worker: { files: Object.keys(files).length, entry: files['server/index.js'], sha256: sha256(JSON.stringify(files)) },
-      scripts: sha256(JSON.stringify(scripts)),
+      scripts: sha256(JSON.stringify(scripts)), runtimeModule: { path: runtimeModule, sha256: runtimeDigest },
     },
   };
 }

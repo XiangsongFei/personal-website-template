@@ -1,6 +1,6 @@
 # J1-A 空态闭态验收候选
 
-基线为 `b8e9bba14d7956653f6246b76689aaf9db4e134b`。生产保持 Version 38 闭态。J1-A 预演使用合成 I/O，数据库、GoTrue、PostgREST 和实际 Users Worker 真实联动状态为 `NOT_RUN`。J0 结论继续有效。J3-BUG-001 为 P1 / BLOCKED，S3.8 Hosted Gate 2 为 NO-GO，正式下载为 BLOCKED。
+基线为 `b8e9bba14d7956653f6246b76689aaf9db4e134b`。生产保持 Version 38 闭态。J1-A 的 PostgreSQL、GoTrue、PostgREST 和实际 Users Worker 本机闭态联动已通过。运行 `j1-a-411b44ca619df16a` 的九项真实探针和独立退场见 [J1-A 真实验收报告](REAL-ACCEPTANCE.zh.md)。建站、Grant 和完整业务编辑仍为 `NOT_RUN`。J3-BUG-001 为 P1 / BLOCKED，S3.8 Hosted Gate 2 为 NO-GO，正式下载为 BLOCKED。
 
 ## 运行绑定
 
@@ -25,9 +25,9 @@
 
 原 Registered Proof ADR 保持。M3 实验函数只作为完整安装顺序中的历史源码，在开放任何测试接入前由 M5 替换。A 的测试只生成单次 GoTrue 合成签名材料。M1–M7 由专用非 superuser deployer 安装。受保护读探针前仅授予五个精确读签名的 EXECUTE，移除历史 Text 01 自带的匿名公开函数 ACL，保留原物理 CHECK 和全部业务门。PostgREST 通过专用 Unix socket 暴露 `site_api`，不配置匿名角色，业务探针事务固定 rollback。真实服务身份不足时闭门返回 PT503；A 的无资格身份与闭门同时成立，单独归因 Grant 条件留给后续对应验收。Worker 仅配置合成域名的受限出站代理及一个限定私有读 binding。
 
-## 下一轮真实 A 审批范围
+## 已执行的 A 批次审批范围
 
-当前只准备审批。获得明确授权后，使用新的运行号 `j1-a-<16 hex>`，为 `--execute <inputs.json> <approval.json> <approval SHA-256>` 提供独立的短期审批回执。回执可在授权后写入私有目录，字段为 `authorization`、`scope`、`bindingSHA`、`run`、`expiresAt`，授权文本取 `APPROVED_TO_START_ONE_LOCAL_REAL_J1_A`，scope 取 `J1-A-EMPTY-CLOSED`。批准须引用最终候选的实际摘要。本轮没有生成该审批回执。
+以下范围曾以运行提交 `dc69f782562a7c4fde1264688a645f31cf58e725` 获批并执行一次。真实结论与回执以验收报告为准。后续审查修订会生成新的候选摘要，现有回执只绑定原运行提交。
 
 - 单套 macOS ARM64 隔离目标。PG17.12 专用 Unix socket，GoTrue 2.198.0 独占回环，PostgREST 16.6 专用 UDS，Worker 只绑定回环及固定合成配置。两次一次性 `.invalid` 测试账号创建和两次 Worker 登录，独立观察真实签发、会话和刷新账本。建站、保存、Grant、代次、专项资格、Storage、AI、生产或托管写入预算均为零。
 - HTTP 硬上限 90。开机与就绪 12（有界 JWKS 八次和健康一次），身份 18（两个直连创建各 1、两次 Worker 登录各最多 6，含出错时防护性退出），闭态读取 48（合成最坏路径 19，含两个 Worker 读的内部 Auth 和 binding/UDS、六个直接 RPC 及原键和负控），独立退出和删除预留 12（有界计划 6）。认证子上限正常 28、清理 4；RPC 24，原键只读 2，均计入 HTTP；独立 SQL 16、清理 SQL 8。业务探针不挪用清理额度。合成最大分支共 48 跳，90 为审批硬上限。
@@ -37,7 +37,7 @@
 
 ## 磁盘与大文件清理准备
 
-J1 新工作树、依赖和构建实测约 0.65 GiB 文件分配量；依赖从锁文件一致的已有安装复制。构建增量按最多 2 GiB 预估，后续 A 预估为 2 GiB（独占 PG、Auth 账本、Worker 私有临时文件和带限请求日志）。启动时要求工作区卷和临时目录卷各至少 8 GiB；正常派发时低于 6 GiB 停止，继续保留清理空间。单套串行运行，无 Docker、UTM 和历史整档复制。
+J1 新工作树、依赖和构建实测约 0.65 GiB 文件分配量，依赖从锁文件一致的已有安装复制。构建增量按最多 2 GiB 预估。A 实际磁盘观测见真实验收报告。启动时要求工作区卷和临时目录卷各至少 8 GiB。正常派发时低于 6 GiB 停止，继续保留清理空间。单套串行运行，无 Docker、UTM 和历史整档复制。
 
 J1-A 的 Text 01、工具与 363 文件 Worker 都不引用 `restricted/work/s36-ref-host/` 的旧 VM、ISO、ext4、raw。清理前把这一结论限于当前 A 候选。4 个同摘要的 `r0-final-package.{DEfhwTEu,OjH6HnhU,osbKbA15,wxUqFabN}/os-before.raw` 每件逻辑 12,884,901,888 字节、分配 1,943,117,824 字节。保留 `HXvqJL00` 的同摘要内容。本机四副本可以在 J1-A 后先经独立异盘校验、路径映射和精确批准再处理，实际回收上限约 7.77 GB、下限 0。APFS 克隆和稀疏块会影响回收。原树和归档在同一卷。
 

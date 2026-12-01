@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { lstatSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { dirname, join } from 'node:path';
 import { app, checkedFile, inspect, privateRoot, sha256 } from './inputs.mjs';
 import { createMeter, flows, limits, totalHttp } from './plan.mjs';
@@ -36,6 +37,32 @@ function runBinding(inputs) {
   };
 }
 
+async function executionModules(pins) {
+  // Validate the bytes returned to Node's ESM loader, so an edit between
+  // approval verification and import cannot substitute executable source.
+  const loaded = new Set();
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      const module = nextLoad(url, context);
+      if (Object.hasOwn(pins, url)) {
+        assert.ok(module.source && sha256(Buffer.from(module.source)) === pins[url], 'J1_A_MODULE_DIGEST');
+        loaded.add(url);
+      }
+      return module;
+    },
+  });
+  try {
+    const native = await import('./native.mjs');
+    const workflow = await import('./workflow.mjs');
+    const worker = await import('../../tests/runtime.mjs');
+    for (const path of ['./native.mjs', './target.mjs', './workflow.mjs', '../../tests/runtime.mjs'])
+      assert.ok(loaded.has(new URL(path, import.meta.url).href), 'J1_A_MODULE_NOT_VERIFIED');
+    return { ...native, ...workflow, runtime: worker.runtime };
+  } finally {
+    hooks.deregister();
+  }
+}
+
 async function main() {
   assert.ok((mode === '--inspect' && process.argv.length === 4)
     || (mode === '--execute' && process.argv.length === 6 && /^[a-f0-9]{64}$/.test(approvalSHA)), 'J1_A_USAGE');
@@ -57,6 +84,7 @@ async function main() {
   const expiry = Date.parse(authorization.expiresAt);
   assert.ok(Number.isFinite(expiry) && expiry > Date.now() && expiry <= Date.now() + 3_600_000, 'J1_A_APPROVAL_WINDOW');
 
+  const { nativeIo, syntheticPeople, executeScope, runtime } = await executionModules(inputs.executionModules);
   const path = join(privateRoot, authorization.run + '.json');
   const receipt = { mode: 'LOCAL_REAL', scope: binding.scope, run: authorization.run, bindingSHA, approvalSHA,
     controllerPid: process.pid, startedAt: new Date().toISOString(), outcome: 'IN_PROGRESS', cases: [] };
@@ -66,9 +94,6 @@ async function main() {
     renameSync(next, path);
   };
   writeFileSync(path, JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
-  const { nativeIo, syntheticPeople } = await import('./native.mjs');
-  const { executeScope } = await import('./workflow.mjs');
-  const { runtime } = await import('../../tests/runtime.mjs');
   const meter = createMeter();
   const people = syntheticPeople(authorization.run);
   let interrupted = false;
