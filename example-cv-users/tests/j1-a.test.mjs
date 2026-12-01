@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadSql, replaceOnce, sha256 } from '../scripts/j1-a/inputs.mjs';
+import { loadSql, replaceOnce, sha256, stageWorkerArtifact } from '../scripts/j1-a/inputs.mjs';
 import { boundedDispatch } from '../scripts/j1-a/native.mjs';
 import { createMeter, flows, limits, totalHttp } from '../scripts/j1-a/plan.mjs';
 import { catalog, closeTransport, localBridge, openReadTransport } from '../scripts/j1-a/sql.mjs';
@@ -160,6 +160,25 @@ test('failed Worker disposal leaves containment unverified after abort', async (
   });
   await assert.rejects(run, /J1_A_WORKER_DRAIN_UNKNOWN/);
   assert.equal(controller.signal.aborted, true);
+});
+
+test('only verified Worker bytes enter the private runtime directory', () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'j1-a-worker-unit-'));
+  try {
+    const source = join(root, 'source');
+    const destination = join(root, 'isolated');
+    const original = 'export default "approved"';
+    const pins = { 'server/index.js': sha256(original) };
+    mkdirSync(join(source, 'server'), { recursive: true });
+    const entry = join(source, 'server/index.js');
+    writeFileSync(entry, original);
+    writeFileSync(join(source, 'unapproved.js'), 'export default "unapproved"');
+    assert.equal(stageWorkerArtifact(source, destination, pins), destination);
+    writeFileSync(entry, 'export default "substituted"');
+    assert.equal(readFileSync(join(destination, 'server/index.js'), 'utf8'), original);
+    assert.equal(existsSync(join(destination, 'unapproved.js')), false);
+    assert.throws(() => stageWorkerArtifact(source, join(root, 'changed'), pins), /J1_A_FILE_DIGEST/);
+  } finally { rmSync(root, { recursive: true }); }
 });
 
 test('missing and changed Text 01 are rejected and literal derivation requires uniqueness', () => {

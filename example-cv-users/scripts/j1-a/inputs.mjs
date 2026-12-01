@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const app = realpathSync(new URL('../../', import.meta.url));
@@ -78,6 +78,17 @@ function tree(directory, path = '') {
     return [[relative, sha256(readFileSync(full))]];
   });
 }
+export function stageWorkerArtifact(source, destination, files) {
+  mkdirSync(destination, { mode: 0o700 });
+  for (const [relative, digest] of Object.entries(files)) {
+    assert.ok(relative.split('/').every(part => part && !['.', '..'].includes(part)), 'J1_A_BUILD_PATH');
+    const bytes = checkedFile(join(source, relative), digest);
+    const target = join(destination, relative);
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    writeFileSync(target, bytes, { flag: 'wx', mode: 0o400 });
+  }
+  return destination;
+}
 export function freeGiB(path) {
   const { bsize, bavail } = statfsSync(path);
   return bsize * bavail / 1024 ** 3;
@@ -106,7 +117,7 @@ export function inspect(config) {
     [runtimeModule, runtimeDigest],
   ].map(([path, digest]) => [pathToFileURL(join(app, path)).href, digest]));
   return {
-    sql, executionModules,
+    sql, executionModules, workerFiles: files, workerdPath: workerd,
     binding: {
       baseline, head, sql: sql.entries.map(({name, sha256}) => ({name, sha256})),
       originalM7: sql.originalM7, text: config.text,

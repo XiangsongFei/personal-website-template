@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID, sign, verify } from 'node:crypto';
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { freeGiB, sha256 } from './inputs.mjs';
+import { app, checkedFile, freeGiB, sha256, stageWorkerArtifact } from './inputs.mjs';
 import { authAcl, authLogin, apiLogin, bootstrap, catalog, closeTransport, issuer, localBridge,
   openReadTransport, project, readFunctions } from './sql.mjs';
 import { assertListenerOwner, assertSocketIdentity, authCatalog, child, dbTarget, freePort, listedUsers, portClosed, stopChild, unixRpc, waitForRest } from './target.mjs';
@@ -175,6 +176,9 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       noStop();
       receipt.targetRoot = target.root;
       persist();
+      const workerDirectory = stageWorkerArtifact(join(app, 'dist'), join(target.root, 'worker-dist'), inputs.workerFiles);
+      const workerdPath = join(target.root, 'workerd');
+      writeFileSync(workerdPath, checkedFile(inputs.workerdPath, inputs.binding.workerd), { flag: 'wx', mode: 0o500 });
       receipt.dbFingerprint = target.start();
       pinned = true;
       persist();
@@ -240,6 +244,9 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       }, 'rest');
       restIdentity = await waitForRest(rest, target.restSocket);
       origin = 'http://127.0.0.1:8795';
+      // This process is dedicated to the approved runner. Miniflare retains
+      // these private paths for startup and static asset reads.
+      process.env.MINIFLARE_WORKERD_PATH = workerdPath;
       worker = makeWorker({
         host: '127.0.0.1', port: 0,
         bindings: {
@@ -247,7 +254,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
           USERS_PUBLISHABLE_KEY: keyName, USERS_CURRENT_PASSWORD_POLICY: 'ON', USERS_INTRODUCTION_MODE: 'synthetic',
         },
         outboundService: trackProxy(authProxy), serviceBindings: { USERS_INTRODUCTION_RPC: trackProxy(privateProxy) },
-      });
+      }, workerDirectory);
       const address = await within(worker.ready, 15_000, 'J1_A_WORKER_NOT_READY');
       assert.equal(address.hostname, '127.0.0.1');
       workerPort = Number(address.port);
