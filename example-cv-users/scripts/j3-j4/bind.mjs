@@ -6,6 +6,7 @@ import {basename,dirname,join} from 'node:path';
 import {app,checkedFile,freeGiB,inspect,privateRoot,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {issuer,project} from '../j1-a/sql.mjs';
 import {buildFromCommit} from './artifact.mjs';
+import {textRpcSignatures} from '../j3/text-window.mjs';
 import {closedTransport} from './closed-transport.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
 import {recoveryTools} from '../j2/native-recovery.mjs';
@@ -31,7 +32,7 @@ const ports=files?{worker:19441,auth:19442,storage:19443,safari:19444,postgresSo
 function target(label){
   const root='/private/tmp/ecv-'+run+(label==='source'?'':'-restore');
   assert.equal(existsSync(root),false,'JOINT_ACCEPTANCE_TARGET_EXISTS');
-  return {root,postgresData:join(root,'pg'),unixSocketDirectory:join(root,'pgsock'),
+  return {root,marker:label==='source'?run:run+'-restore',postgresData:join(root,'pg'),unixSocketDirectory:join(root,'pgsock'),
     postgrestSocket:join(root,'rest.sock'),storageData:files?join(root,'objects'):undefined,
     host:'127.0.0.1',ports,pgTcpListen:false};
 }
@@ -72,13 +73,23 @@ const futureAuthority={
   sessions:'Issue short-lived local GoTrue tokens; bind exact UID, SID, Owner, site, role and Grant in private pre-open witness; no external Auth.',
   grants:'Business only, exact site and session; no history, publish, PDF share, Outbox or AI.',
   expectedC2:'J2_C1 FOUNDATION proves DB metadata only. J2_C2 remains NOT_RUN.',
-  permissionChanges:'Bind actual activation SQL after independent review before execution, outside this inspect-only candidate.',
+  qualification:files?{
+    beforeOpen:'Bind source run UUID, both Owners, Storage Worker, exact issued proof and generation on the local database.',
+    restoredContent:'Existing native read still requires the original upload Session/Permit and committed command XIDs. New read authority is required on the restore cluster.',
+  }:{
+    source:'scripts/j3/text-window.mjs',sha256:sourcePins['scripts/j3/text-window.mjs'],rpc:textRpcSignatures,
+    order:['closed schema-cache exposure','bound owner and grant probe','timed text window','close and revoke','drain services','clear sessions','independent observation'],
+    beforeOpen:'Bind exact cluster fingerprint, two existing Owner/Site pairs, matching live sessions, Grant and issuance proof.',
+  },
 };
 const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BYTE-RESTORE':'J3-OWNER-TEXT-AND-PRIVATE-PREVIEW',
   sourceHead:native.binding.head,main:native.binding.baseline,worker:{...native.binding.worker,...built},workerFiles:native.workerFiles,
   workerRuntime:native.binding.workerRuntime,lockfile:native.binding.lockfile,tools:native.binding.tools,browser,
   sql:{installationPlan:plan.sha256,entries:sql,executionOrder:sql.map(entry=>entry.id),m7:plan.manifest.originalM7,
-    selectedSql:sha256(JSON.stringify(sql)),transportPatch:closedTransport(native.sql.entries,run,targets.source.unixSocketDirectory)},
+    selectedSql:sha256(JSON.stringify(sql)),transportPatches:{
+      source:closedTransport(native.sql.entries,run,targets.source.unixSocketDirectory),
+      ...(files?{restore:closedTransport(native.sql.entries,run,targets.restore.unixSocketDirectory,'restore')}:{})
+    }},
   ...(files?{storage:{...stockStorageInputs(config.storageSource).binding,environment:{TENANT_ID:run,GLOBAL_S3_BUCKET:run,
       TUS_USE_FILE_VERSION_SEPARATOR:'false',STORAGE_BACKEND:'file'}},backupTools:recoveryTools(native.binding.tools.psql)}:
     {storage:{version:'1.98.0',disposition:'BASELINE_ONLY_NO_STORAGE_PROCESS'}}),
