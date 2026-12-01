@@ -735,7 +735,7 @@ try{
     await browser.screenshot('mock-facts-retained');
     await button('Refine','.s412-ai');
     await field('.s412-ai-controls label:nth-child(2) select','en');
-    await field('.s412-ai-inputs > label textarea','I used Figma to put together community navigation designs.');
+    await field('.s412-ai-main-field textarea','I used Figma to put together community navigation designs.');
     await browser.native.pointerClick('.s412-ai-check input');
     fixture.controls.unknown=true;
     await button('Review suggestion','.s412-ai');
@@ -749,7 +749,7 @@ try{
     await logout();
     await login('b');await locale('en');
     assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),0);
-    assert.equal(await browser.exec('return document.querySelector(".s412-ai-inputs > label textarea").value;'),'');
+    assert.equal(await browser.exec('return document.querySelector(".s412-ai-main-field textarea").value;'),'');
     mark('mock HTTP receipt recovery without a new key, logout and other-account cleanup');
   }
   if(phase.startsWith('inline-')){
