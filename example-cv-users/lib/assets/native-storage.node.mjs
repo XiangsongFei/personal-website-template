@@ -80,6 +80,22 @@ export function createNativeAssetStorage({
       unavailable();
     }
     try {
+      let bytes;
+      if (!create) {
+        if (response.headers.get('content-type') !== assetMime(asset.kind) ||
+          response.headers.get('content-length') !== String(asset.size) || !response.body) unavailable();
+        // Stock Storage writes its response log when the stream finishes.
+        // Drain the bounded body before waiting for that observation, and
+        // keep the bytes private until both witnesses have been verified.
+        bytes = new Uint8Array(asset.size);
+        let offset = 0;
+        for await (const part of response.body) {
+          if (offset + part.byteLength > bytes.length) unavailable();
+          bytes.set(part,offset);
+          offset += part.byteLength;
+        }
+        if (offset !== asset.size || await sha256(bytes) !== asset.sha256) unavailable();
+      }
       const evidence = await observe({requestId,operation,objectKey,nativeVersion,leaseId:step.id,signal});
       const roles = expectedRoles[operation];
       if (!evidence || evidence.sessionUser !== roles.sessionUser || evidence.effectiveRole !== roles.effectiveRole || evidence.requestId !== requestId || evidence.operation !== operation ||
@@ -87,18 +103,7 @@ export function createNativeAssetStorage({
         evidence.uid !== step.uid || evidence.sid !== step.sid || evidence.role !== step.role ||
         !uuid(evidence.nativeVersion) || (nativeVersion && evidence.nativeVersion !== nativeVersion) ||
         (!create && evidence.noCache !== true)) unavailable();
-      if (create) return {evidence};
-      if (response.headers.get('content-type') !== assetMime(asset.kind) ||
-        response.headers.get('content-length') !== String(asset.size) || !response.body) unavailable();
-      const bytes = new Uint8Array(asset.size);
-      let offset = 0;
-      for await (const part of response.body) {
-        if (offset + part.byteLength > bytes.length) unavailable();
-        bytes.set(part,offset);
-        offset += part.byteLength;
-      }
-      if (offset !== asset.size || await sha256(bytes) !== asset.sha256) unavailable();
-      return {bytes,evidence};
+      return create?{evidence}:{bytes,evidence};
     } catch (error) {
       if (error instanceof BusinessError) throw error;
       unavailable();
