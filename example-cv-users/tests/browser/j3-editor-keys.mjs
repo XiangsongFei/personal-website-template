@@ -83,33 +83,29 @@ try{
     ['links','shared:github'],['site-text','portfolioLabel'],
   ];
   async function exerciseRenderedFields(section,inventoryKey=section){
-    const controls=await browser.exec(`document.querySelectorAll('[data-j3-coverage]').forEach(e=>e.removeAttribute('data-j3-coverage'));
-      return [...document.querySelectorAll('.editor-pane :is(input,textarea)[data-edit-field]')]
-      .filter(e=>e.getClientRects().length&&!e.matches(':disabled')&&!e.readOnly&&e.type!=='file')
-      .map((e,index)=>{
-        e.dataset.j3Coverage=String(index);
-        return {field:e.dataset.editField,locale:e.dataset.editLocale,index};
-      });`);
+    const renderedControls=`[...document.querySelectorAll('.editor-pane :is(input,textarea)[data-edit-field]')]
+      .filter(e=>e.getClientRects().length&&!e.matches(':disabled')&&!e.readOnly&&e.type!=='file')`;
+    const controls=await browser.exec(`return ${renderedControls}
+      .map((e,index)=>({field:e.dataset.editField,locale:e.dataset.editLocale,index}));`);
     const inventory=controls.map(({field,locale})=>locale+':'+(field.startsWith('method:')?'method':field)).sort();
     assert.deepEqual(inventory,fieldInventory[inventoryKey],inventoryKey);
     for(const checklist of controls){
-      const selector='[data-j3-coverage="'+checklist.index+'"]';
       const fieldLabel=inventoryKey+'/'+checklist.field+'/'+checklist.locale;
-      // Adding a record can shift the real click target while the pane settles.
-      // Verify actual focus before issuing any keystrokes.
-      const readFocus=()=>browser.exec(`const active=document.activeElement,target=document.querySelector(arguments[0]);
-        return {focused:!!target&&active===target,field:active?.dataset.editField??null,tag:active?.tagName};`,selector);
-      let focus;
-      for(let attempt=0;attempt<3;attempt++){
-        await click(selector);
-        focus=await readFocus();
-        if(focus.focused)break;
-      }
-      assert.equal(focus.focused,true,fieldLabel+' focus '+JSON.stringify(focus));
+      // The representative flow tests pointer focus separately. Select the
+      // exact mounted control here and require a native input event for it.
+      await browser.ready(`const target=(${renderedControls})[arguments[0]];
+        if(target?.dataset.editField!==arguments[1]||target?.dataset.editLocale!==arguments[2])return false;
+        target.focus({preventScroll:true});
+        if(document.activeElement!==target)return false;
+        window.j3CoverageTarget=target;
+        window.j3CoverageInput=null;
+        target.addEventListener('input',event=>{window.j3CoverageInput=event.isTrusted;},{once:true});
+        return true;`,checklist.index,checklist.field,checklist.locale);
       await browser.native.pressKey('Meta+a');
       await browser.native.typeKeys('Q');
-      const value=await browser.exec('const e=document.querySelector(arguments[0]);return [e?.value,e===document.activeElement];',selector);
-      assert.deepEqual(value,['Q',true],section+'/'+checklist.field+'/'+checklist.locale);
+      const value=await browser.exec(`const target=window.j3CoverageTarget;
+        return [target?.value,document.activeElement===target,target?.isConnected,window.j3CoverageInput];`);
+      assert.deepEqual(value,['Q',true,true,true],fieldLabel);
     }
     return controls.map(({field,locale})=>({field,locale}));
   }
@@ -127,7 +123,10 @@ try{
     if(expectation==='coverage'){
       if(section==='contact')for(const panel of ['focus','status'])
         await click('section[aria-labelledby=editor-contact-'+panel+'] .record-add');
-      if(section==='projects')await click('.project-methods .record-add');
+      if(section==='projects'){
+        await click('.project-methods .record-add');
+        await browser.ready('return document.activeElement?.dataset?.editField?.startsWith("method:zh:")===true;');
+      }
       if(section==='education'){
         await click('.editor-pane .editor-record-choice button');
         await click('.editor-pane [data-record-option=summerSchool]');
