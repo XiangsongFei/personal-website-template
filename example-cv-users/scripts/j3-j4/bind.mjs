@@ -54,7 +54,8 @@ const native=inspect(config,{workerDirectory:built.directory});
 assert.equal(native.binding.head,built.sourceHead,'JOINT_WORKER_SOURCE_CHANGED');
 const futureAuthority={
   authIssuer:issuer,project,
-  identities:['alice','bob',...(files?['delegated-storage-worker']:[])].map(name=>({name,email:run+'-'+name+'@example.invalid'})),
+  identities:['alice','bob',...(files?['worker']:[])].map(name=>({name,email:run+'-'+name+'@example.invalid',
+    ...(name==='worker'?{role:'delegated-storage-worker'}:{})})),
   sessions:'Issue short-lived local GoTrue tokens; bind exact UID, SID, Owner, site, role and Grant in private pre-open witness; no external Auth.',
   grants:'Business only, exact site and session; no history, publish, PDF share, Outbox or AI.',
   expectedC2:'J2_C1 FOUNDATION proves DB metadata only. J2_C2 remains NOT_RUN.',
