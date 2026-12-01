@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {loadSql,nativeBinaries,safeEnv} from '../scripts/j1-a/inputs.mjs';
 import {issuer,project} from '../scripts/j1-a/sql.mjs';
+import {observeJ3Receipts,verifyJ3Receipts} from '../scripts/j3/observe-receipts.mjs';
 import {clearTextSessions,closeTextWindow,exposeTextTransport,observeClosedText,openTextWindow,textRpcSignatures} from '../scripts/j3/text-window.mjs';
 
 const run='j3-'+randomBytes(8).toString('hex');
@@ -125,6 +126,36 @@ test('J3 authority SQL compiles and fails closed on a disposable PostgreSQL cata
       const scope={...witness,deadlineEpochSeconds:Math.floor(Date.now()/1000)+120};
       sql(openTextWindow(target,scope));
       assert.equal(sql('SELECT enabled FROM site_private.resume_text_runtime;').trim(),'t');
+      const receiptRequest=randomUUID();
+      const {uid,sid,site:siteId}=witness.owners[0];
+      const digest='9'.repeat(64),historyOperation=randomUUID(),introductionRequest=randomUUID();
+      const expected=[
+        {uid,sid,siteId,digest,requestId:receiptRequest,section:'profile',expectedRevision:0},
+        {uid,sid,siteId,digest,requestId:introductionRequest,section:'introduction',expectedRevision:0},
+      ];
+      sql(`
+        CREATE TABLE site_private.operation_requests(id uuid,site_id uuid,request_id uuid,actor_auth_user_id uuid,
+          actor_session_id uuid,payload_digest text,operation text,state text);
+        CREATE TABLE site_data.draft_revisions(site_id uuid,operation_id uuid,section_key text,site_revision bigint,actor_auth_user_id uuid);
+        CREATE TABLE site_private.text_publication_audit(site_id uuid,operation_id uuid,actor_auth_user_id uuid,
+          actor_session_id uuid,draft_revision bigint,action text);
+        CREATE TABLE site_private.resume_text_receipts(site_id uuid,section text,request_id uuid,actor_uid uuid,
+          actor_sid uuid,basis_revision bigint,digest text,revision bigint);
+        CREATE TABLE site_private.resume_text_revisions(site_id uuid,section text,request_id uuid,actor_uid uuid,
+          revision bigint,occurred_at timestamptz);
+        CREATE TABLE site_private.publication_outbox(id uuid);
+        CREATE TABLE site_data.site_publications(state text,snapshot_id uuid,publication_revision bigint);
+        INSERT INTO site_private.resume_text_receipts VALUES('${siteId}','profile','${receiptRequest}','${uid}','${sid}',0,'${digest}',1);
+        INSERT INTO site_private.resume_text_revisions VALUES('${siteId}','profile','${receiptRequest}','${uid}',1,now());
+        INSERT INTO site_private.operation_requests VALUES('${historyOperation}','${siteId}','${introductionRequest}',
+          '${uid}','${sid}','${digest}','save_text_draft','succeeded');
+        INSERT INTO site_data.draft_revisions VALUES('${siteId}','${historyOperation}','introduction',1,'${uid}');
+        INSERT INTO site_private.text_publication_audit VALUES('${siteId}','${historyOperation}','${uid}','${sid}',1,'save_text_draft');
+      `);
+      const observation=keys=>JSON.parse(sql(observeJ3Receipts(target,keys)));
+      assert.equal(verifyJ3Receipts(expected,observation(expected)),true);
+      const wrongSession=[expected[0],{...expected[1],sid:witness.owners[1].sid}];
+      assert.equal(verifyJ3Receipts(wrongSession,observation(wrongSession)),false);
       sql(closeTextWindow(target));
       sql(closeTextWindow(target));
       sql(clearTextSessions(target));

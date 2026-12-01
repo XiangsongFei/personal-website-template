@@ -19,7 +19,7 @@ const sqlUuid=id=>{
   return literal(id)+'::uuid';
 };
 
-function targetFence({run,identity}){
+export function j3TargetFence({run,identity}){
   assert.match(run,/^j3-[a-f0-9]{16}$/,'J3_WINDOW_RUN');
   assert.match(identity,/^[a-f0-9]{64}$/,'J3_WINDOW_CLUSTER');
   const root='/private/tmp/ecv-'+run;
@@ -53,7 +53,7 @@ const publicTextCallable=`
 
 function transaction(target,sql){
   return `BEGIN;
-${targetFence(target)}
+${j3TargetFence(target)}
 SELECT pg_advisory_xact_lock(3303,5);
 ${sql}
 COMMIT;`;
@@ -164,7 +164,7 @@ DELETE FROM auth.sessions;`);
 
 export function observeClosedText(target){
   return `BEGIN READ ONLY;
-${targetFence(target)}
+${j3TargetFence(target)}
 ${closedCheck(false)}
 SELECT json_build_object(
   'businessAndTextClosed',(${allRuntimeClosed}),

@@ -26,8 +26,10 @@ for(const id of ['J3','J4']){
 test('text preview includes both collection rounds and all underlying RPCs',()=>{
   const plan=acceptancePlan('J3');
   const preview=plan.normal.find(group=>group.id==='preview-session');
-  assert.equal(preview.calls.savedPreview,4);
-  assert.ok(preview.cost.rpc >= 4*2*(2+1+9));
+  const persisted=plan.normal.find(group=>group.id==='ten-modules');
+  assert.equal(persisted.calls.textSave,23);
+  assert.equal(persisted.calls.savedPreview+preview.calls.savedPreview,4);
+  assert.ok(preview.cost.rpc+persisted.cost.rpc >= 4*2*(2+1+9));
   assert.equal(plan.caps.storage,0);
   assert.equal(plan.caps.backups,0);
 });
