@@ -77,3 +77,11 @@ export function copyStoppedFileBackend(run,{source,destination,committed,expecte
   assert.deepEqual(observe(destination,entries),observed,'J4_FILE_BACKUP_STAGING');
   return {manifest:observed,sha256:sha256(JSON.stringify(observed))};
 }
+
+// Recheck the restored directory just before opening its read policy. This
+// uses a closed local file backend and the independently matched inventory.
+export function observeRestoredFileBackend(run,committed){
+  const entries=byteInventory(run,committed);
+  const manifest=observe('/private/tmp/ecv-'+run+'-restore/objects',entries);
+  return {manifest,sha256:sha256(JSON.stringify(manifest))};
+}

@@ -8,19 +8,13 @@ function tupleId(id) {
   return literal(id)+'::uuid';
 }
 
-// The source XIDs are proved on the stopped service's source database. After
-// restore they are opaque historical values; their status isn't queried again.
-export function readJ4RecoveryCatalog({run,label,identity,nativeRun,sites}){
+export function j4RecoveryFence({run,label,identity}){
   assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_CATALOG_RUN');
   assert.ok(['source','restore'].includes(label),'J4_CATALOG_TARGET');
   assert.match(identity,/^[a-f0-9]{64}$/,'J4_CATALOG_CLUSTER');
-  assert.ok(Array.isArray(sites)&&sites.length===2&&new Set(sites).size===2,'J4_CATALOG_SITE_SCOPE');
-  const root='/private/tmp/ecv-'+run+(label==='restore'?'-restore':'');
   const marker=run+(label==='restore'?'-restore':'');
-  const selected=sites.map(tupleId).join(',');
-  const boundRun=tupleId(nativeRun);
-  return `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
-SET LOCAL search_path=pg_catalog;
+  const root='/private/tmp/ecv-'+marker;
+  return `SET LOCAL search_path=pg_catalog;
 DO $target$ BEGIN
   IF current_database()<>'ecv_s49_r02' OR session_user<>'supabase_admin' OR current_user<>session_user
     OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>'' OR current_setting('port')<>'55474'
@@ -31,7 +25,18 @@ DO $target$ BEGIN
         (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex')
         FROM pg_control_system()) IS DISTINCT FROM ${literal(identity)}
   THEN RAISE EXCEPTION 'J4_CATALOG_TARGET_DRIFT' USING ERRCODE='42501'; END IF;
-END $target$;
+END $target$;`;
+}
+
+// Prove source XIDs on the stopped service's source database. After
+// restore they are opaque historical values.
+export function readJ4RecoveryCatalog({run,label,identity,nativeRun,sites}){
+  assert.ok(Array.isArray(sites)&&sites.length===2&&new Set(sites).size===2,'J4_CATALOG_SITE_SCOPE');
+  const marker=run+(label==='restore'?'-restore':'');
+  const selected=sites.map(tupleId).join(',');
+  const boundRun=tupleId(nativeRun);
+  return `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+${j4RecoveryFence({run,label,identity})}
 DO $closed$ BEGIN
   IF EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend')
     OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready)

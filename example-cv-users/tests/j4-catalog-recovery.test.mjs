@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {readJ4RecoveryCatalog,verifyJ4CatalogRecovery} from '../scripts/j4/catalog-recovery.mjs';
+import {prepareJ4RestoreRead} from '../scripts/j4/restore-read.mjs';
+import {issuer,literal,project} from '../scripts/j1-a/sql.mjs';
+import {sha256} from '../scripts/j1-a/inputs.mjs';
 import {assetKinds} from '../lib/assets/contract.ts';
 
 const run='j4-'+'a'.repeat(16);
@@ -56,18 +60,48 @@ test('J4 archive proof preserves ready objects, immutable native versions, old r
   assert.throws(()=>verifyJ4CatalogRecovery(run,rollback,restore),/J4_CATALOG_SOURCE_COMMIT/);
 });
 
+
+function recoveryReadInput({run,source,restore,owners,expiresAt}){
+  const manifest=verifyJ4CatalogRecovery(run,source,restore);
+  return {run,source,restore,owners,expiresAt,bytes:{manifest,sha256:sha256(JSON.stringify(manifest))}};
+}
+
+function ownerFor(run,siteId){
+  return {siteId,uid:randomUUID(),sid:randomUUID(),grantId:randomUUID(),proofId:randomUUID(),generation:'native-'+run+'-restore'};
+}
+
+test('J4 restore authority binds compared catalog, bytes, fresh grant generation and exact owner pairs',()=>{
+  const owners=sites.map(id=>ownerFor(run,id));
+  const input=recoveryReadInput({run,source,restore,owners,expiresAt:1});
+  const candidate=prepareJ4RestoreRead({...input,owners:owners.map(owner=>({...owner,token:'synthetic-secret-do-not-retain'}))});
+  assert.doesNotMatch(JSON.stringify(candidate),/synthetic-secret-do-not-retain/);
+  assert.equal(candidate.tickets.length,rows.length);
+  assert.equal(candidate.tickets.filter(ticket=>ticket.file.mime==='application/pdf').length,2);
+  assert.ok(candidate.tickets.every(ticket=>ticket.file.siteId===ticket.owner.siteId));
+  assert.match(candidate.open,/FOR SELECT TO authenticated/);
+  assert.doesNotMatch(candidate.open,/pg_xact_status|GRANT (?:INSERT|UPDATE|DELETE)|DISABLE ROW LEVEL SECURITY/);
+  assert.match(candidate.close,/J4_RESTORE_READ_WRONG_WINDOW/);
+  assert.throws(()=>prepareJ4RestoreRead({...input,bytes:{...input.bytes,sha256:'0'.repeat(64)}}),/BYTE_WITNESS/);
+  const bad=structuredClone(input.bytes.manifest);
+  bad[0].nativeVersion=randomUUID();
+  assert.throws(()=>prepareJ4RestoreRead({...input,bytes:{manifest:bad,sha256:sha256(JSON.stringify(bad))}}),/BYTE_BINDING/);
+  assert.throws(()=>prepareJ4RestoreRead({...input,owners:[owners[0],{...owners[1],sid:owners[0].sid}]}),/OWNER_sid/);
+  assert.throws(()=>prepareJ4RestoreRead({...input,owners:[owners[0],{...owners[1],generation:'native-'+run}]}),/GENERATION/);
+});
+
 const nativeConfig=process.env.J3_TEST_PG_TOOLS;
 test('J4 PostgreSQL catalog rehearsal validates a committed source and an independent restored catalog',
   {skip:process.platform!=='darwin'||!nativeConfig,timeout:60_000},async()=>{
     const {execFileSync}=await import('node:child_process');
     const {randomBytes}=await import('node:crypto');
-    const {existsSync,mkdirSync,readFileSync,rmSync}=await import('node:fs');
+    const {existsSync,mkdirSync,rmSync}=await import('node:fs');
     const {join}=await import('node:path');
     const {nativeBinaries,safeEnv}=await import('../scripts/j1-a/inputs.mjs');
     const tools=nativeBinaries(JSON.parse(readFileSync(nativeConfig)).tools);
     const localRun='j4-'+randomBytes(8).toString('hex');
     const asset=rows[0],historyKey=history[0].requestId,removedKey=history[1].requestId;
-    function readCatalog(label,xid){
+    const owners=sites.map(id=>ownerFor(localRun,id));
+    function readCatalog(label,xid,before){
       const marker=localRun+(label==='source'?'':'-restore');
       const root='/private/tmp/ecv-'+marker;
       mkdirSync(root,{mode:0o700});
@@ -85,16 +119,29 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
         sql('CREATE DATABASE ecv_s49_r02;','postgres');
         sql(`
           CREATE SCHEMA auth; CREATE SCHEMA storage; CREATE SCHEMA site_private; CREATE SCHEMA site_data;
-          CREATE TABLE auth.sessions(id uuid); CREATE TABLE auth.refresh_tokens(id uuid);
-          CREATE TABLE site_private.business_session_grants(revoked_at timestamptz);
-          CREATE TABLE site_private.proof_generations(revoked_at timestamptz);
-          CREATE TABLE site_data.sites(id uuid);
-          INSERT INTO site_data.sites VALUES ('${sites[0]}'),('${sites[1]}');
-          CREATE TABLE site_private.business_runtime AS SELECT true AS singleton,false AS enabled,false AS proof_verifier_ready;
+          CREATE TABLE auth.sessions(id uuid,user_id uuid,not_after timestamptz); CREATE TABLE auth.refresh_tokens(id uuid);
+          CREATE TABLE auth.users(id uuid,email_confirmed_at timestamptz,is_anonymous boolean,banned_until timestamptz);
+          CREATE TABLE site_private.business_session_grants(id uuid,auth_user_id uuid,auth_session_id uuid,security_epoch bigint,
+            purpose text,issued_at timestamptz,last_renewed_at timestamptz,expires_at timestamptz,absolute_expires_at timestamptz,
+            issuer_version text,revoked_at timestamptz,reason text);
+          CREATE TABLE site_private.proof_generations(key_id text,not_before timestamptz,verify_until timestamptz,revoked_at timestamptz);
+          CREATE TABLE site_private.user_security_state(auth_user_id uuid,security_epoch bigint,business_enabled boolean,
+            security_hold boolean,hold_reason text);
+          CREATE TABLE site_private.grant_proofs(proof_id uuid,auth_user_id uuid,auth_session_id uuid,security_epoch bigint,
+            key_id text,project_ref text,action text,consumed_at timestamptz,grant_result jsonb);
+          CREATE TABLE site_data.sites(id uuid,owner_auth_user_id uuid,status text,deleted_at timestamptz);
+          CREATE TABLE site_data.site_members(site_id uuid,auth_user_id uuid,role text,state text);
+          CREATE TABLE site_data.site_publications(site_id uuid,state text);
+          ${owners.map(owner=>`INSERT INTO site_data.sites VALUES ('${owner.siteId}','${owner.uid}','active',NULL);
+            INSERT INTO site_data.site_members VALUES ('${owner.siteId}','${owner.uid}','owner','active');
+            INSERT INTO site_data.site_publications VALUES ('${owner.siteId}','unpublished');`).join('\n')}
+          CREATE TABLE site_private.business_runtime AS SELECT true AS singleton,false AS enabled,false AS proof_verifier_ready,
+            '${project}'::text AS project_ref,'${issuer}'::text AS auth_issuer;
           CREATE TABLE site_private.text_publication_runtime AS SELECT true AS singleton,false AS write_enabled,
             false AS public_read_enabled,false AS outbox_enabled;
           CREATE TABLE site_private.s49_asset_runtime AS SELECT true AS singleton,false AS enabled;
-          CREATE TABLE site_private.s49_native_runs(id uuid,closed_at timestamptz,worker_uid uuid);
+          CREATE TABLE site_private.s49_native_runs(id uuid,closed_at timestamptz,worker_uid uuid,worker_sid uuid,generation text);
+          CREATE TABLE site_private.s49_run_owners(owner_sid uuid,grant_id uuid);
           CREATE TABLE site_private.s49_native_permits(id uuid,run_id uuid,site_id uuid,asset_id uuid,prepare_key uuid,revoked_at timestamptz);
           CREATE TABLE site_private.s49_files(site_id uuid,asset_id uuid,object_version uuid,kind text,byte_size integer,sha256 text);
           CREATE TABLE site_private.s49_ready_files(site_id uuid,asset_id uuid,object_version uuid,native_version uuid,
@@ -105,12 +152,14 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
           CREATE TABLE site_private.s49_file_audit(site_id uuid,request_id uuid,revision bigint);
           CREATE TABLE site_private.s49_native_creations(permit_id uuid,native_version uuid,registry_xid xid8);
           CREATE TABLE storage.buckets(id text,public boolean,versioning_status text);
-          CREATE TABLE storage.objects(id uuid,bucket_id text,name text,version text,owner_id text);
+          CREATE TABLE storage.objects(id uuid,bucket_id text,name text,version text,owner_id text,
+            is_versioned boolean DEFAULT true,is_delete_marker boolean DEFAULT false);
           INSERT INTO storage.buckets VALUES('users-site-assets-private',false,'ENABLED');
         `);
         const permit=randomUUID();
         sql(`BEGIN;
-          INSERT INTO site_private.s49_native_runs VALUES('${target.nativeRun}',now(),'${asset.registryOwner}');
+          INSERT INTO site_private.s49_native_runs VALUES('${target.nativeRun}',now(),'${asset.registryOwner}',
+            '${randomUUID()}','native-${localRun}');
           INSERT INTO site_private.s49_native_permits VALUES('${permit}','${target.nativeRun}','${asset.siteId}','${asset.assetId}','${asset.originalKey}',now());
           INSERT INTO site_private.s49_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}','avatar',${asset.size},'${asset.sha256}');
           INSERT INTO site_private.s49_ready_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}',
@@ -129,8 +178,13 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
           (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system();`).trim();
         const query=readJ4RecoveryCatalog({...target,run:localRun,label,identity});
         const catalog=JSON.parse(sql(query));
-        sql(`INSERT INTO auth.sessions VALUES('${randomUUID()}');`);
+        const held=randomUUID();
+        sql(`INSERT INTO auth.sessions VALUES('${held}');`);
         assert.throws(()=>sql(query),error=>String(error.stderr).includes('J4_CATALOG_NOT_CLOSED'));
+        sql(`DELETE FROM auth.sessions WHERE id='${held}';`);
+        if(label==='restore'){
+          verifyRestoredAccess({run:localRun,source:before,restore:catalog,owners,sql});
+        }
         return catalog;
       }finally{
         if(existsSync(join(pg,'postmaster.pid')))call('pg_ctl',['-D',pg,'-m','fast','-w','stop']);
@@ -141,7 +195,114 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
     const before=readCatalog('source');
     assert.equal(before.rows.length,1);
     assert.equal(before.rows[0].sourceCommit,true);
-    const after=readCatalog('restore',before.rows[0].registryXid);
+    const after=readCatalog('restore',before.rows[0].registryXid,before);
     assert.equal(after.rows[0].sourceCommit,null);
     assert.equal(verifyJ4CatalogRecovery(localRun,before,after)[0].nativeVersion,asset.nativeVersion);
   });
+
+function verifyRestoredAccess({run,source,restore,owners,sql}){
+  const generation=owners[0].generation;
+  const oldSid=randomUUID(),oldGrant=randomUUID();
+  const storageSource=readFileSync(new URL('../supabase/candidates/s49/02-native-binding-review.sql',import.meta.url),'utf8');
+  const liveAuth=storageSource.match(/CREATE FUNCTION site_private[.]s49_live_auth_session\(.*?(?=CREATE FUNCTION site_private[.]s49_native_lease_scope\()/s)?.[0];
+  assert.ok(liveAuth,'J4_FIXTURE_S49_LIVE_SESSION_SQL');
+  sql(`
+    CREATE ROLE postgres NOSUPERUSER BYPASSRLS;
+    CREATE ROLE supabase_storage_admin LOGIN NOINHERIT;
+    CREATE ROLE ecv_s49_scope_reader NOLOGIN NOINHERIT;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticator NOLOGIN;
+    CREATE ROLE service_role NOLOGIN;
+    GRANT authenticated TO supabase_storage_admin WITH INHERIT FALSE, SET TRUE;
+    CREATE SCHEMA s49_storage_gate AUTHORIZATION ecv_s49_scope_reader;
+    REVOKE ALL ON SCHEMA s49_storage_gate FROM PUBLIC;
+    GRANT USAGE ON SCHEMA s49_storage_gate,storage TO authenticated;
+    GRANT USAGE ON SCHEMA site_private,site_data TO ecv_s49_scope_reader;
+    GRANT SELECT ON site_data.sites,site_data.site_members,site_data.site_publications,
+      site_private.business_runtime,site_private.text_publication_runtime,site_private.business_session_grants,
+      site_private.user_security_state,site_private.proof_generations,site_private.grant_proofs,
+      site_private.s49_files,site_private.s49_ready_files,site_private.s49_native_runs,site_private.s49_native_permits TO ecv_s49_scope_reader;
+    GRANT USAGE ON SCHEMA auth TO postgres;
+    GRANT SELECT ON auth.users,auth.sessions TO postgres;
+    ${liveAuth}
+    GRANT EXECUTE ON FUNCTION site_private.s49_live_auth_session(uuid,uuid) TO ecv_s49_scope_reader;
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE storage.objects FORCE ROW LEVEL SECURITY;
+    GRANT SELECT ON storage.objects TO authenticated;
+    CREATE POLICY s49_native_read ON storage.objects FOR SELECT TO authenticated USING(false);
+    INSERT INTO site_private.s49_run_owners VALUES ('${oldSid}','${oldGrant}');
+    INSERT INTO site_private.proof_generations VALUES ('${generation}',now()-interval '1 minute',now()+interval '5 minutes',NULL);
+    ${owners.map(owner=>`
+      INSERT INTO auth.users VALUES ('${owner.uid}',now(),false,NULL);
+      INSERT INTO auth.sessions VALUES ('${owner.sid}','${owner.uid}',now()+interval '5 minutes');
+      INSERT INTO site_private.business_session_grants VALUES ('${owner.grantId}','${owner.uid}','${owner.sid}',0,'business',
+        now(),now(),now()+interval '4 minutes',now()+interval '5 minutes','r3-ticket-v1:${generation}',NULL);
+      INSERT INTO site_private.user_security_state VALUES ('${owner.uid}',0,true,false,'none');
+      INSERT INTO site_private.grant_proofs VALUES ('${owner.proofId}','${owner.uid}','${owner.sid}',0,
+        '${generation}','${project}','issue',now(),jsonb_build_object('grant_id','${owner.grantId}'));
+      `).join('\n')}
+  `);
+  const deadline=Number(sql('SELECT extract(epoch FROM now())::bigint;').trim())+80;
+  const input=recoveryReadInput({run,source,restore,owners,expiresAt:deadline});
+  const candidate=prepareJ4RestoreRead(input);
+  const [ticket]=candidate.tickets;
+  const {owner,file,objectKey,trace}=ticket;
+  const wrong=owners.find(row=>row.uid!==owner.uid);
+  const sqlExpect=(sqlText,code)=>assert.throws(()=>sql(sqlText),error=>String(error.stderr).includes(code));
+  const nativePath=ticket.path;
+  assert.equal(nativePath,'/object/authenticated/users-site-assets-private/'+objectKey+'?versionId='+file.nativeVersion);
+  const selector='SELECT count(*) FROM storage.objects;';
+  const makeRead=({uid=owner.uid,sid=owner.sid,id=trace,path=nativePath,method='GET',operation='storage.object.get_authenticated',
+    relation=selector,sessionRole='supabase_storage_admin',expires=deadline,isolation='read committed'}={})=>{
+    const claims=JSON.stringify({sub:uid,session_id:sid,exp:expires,iss:issuer,aud:'authenticated',role:'authenticated',
+      is_anonymous:false,amr:[{method:'password'}]});
+    return `BEGIN ISOLATION LEVEL ${isolation};
+    SET SESSION AUTHORIZATION ${sessionRole};
+    SET LOCAL ROLE authenticated;
+    SET LOCAL request.jwt.claims TO ${literal(claims)};
+    SET LOCAL request.headers TO ${literal(JSON.stringify({'sb-request-id':id}))};
+    SET LOCAL request.path TO ${literal(path)};
+    SET LOCAL request.method TO ${literal(method)};
+    SET LOCAL storage.operation TO ${literal(operation)};
+    ${relation}
+    ROLLBACK;
+    RESET SESSION AUTHORIZATION;`;
+  };
+  assert.equal(sql(makeRead()).trim(),'0');
+  sqlExpect(prepareJ4RestoreRead({...input,owners:owners.map(row=>row.uid===owner.uid?{...row,sid:oldSid}:row)}).open,
+    'J4_RESTORE_READ_INSTALL_SCOPE');
+  sql(candidate.open);
+  assert.equal(sql(makeRead()).trim(),'1');
+  for(const args of [{uid:wrong.uid,sid:wrong.sid},{sid:oldSid},{id:randomUUID()},{path:nativePath.split('?')[0]},
+    {path:nativePath.replace(file.nativeVersion,randomUUID())},{path:nativePath.replace(file.siteId,wrong.siteId)},
+    {method:'POST'},{operation:'storage.object.signed_url'},{sessionRole:'authenticated'},{expires:deadline-1000},
+    {isolation:'repeatable read'}]){
+    assert.equal(sql(makeRead(args)).trim(),'0',JSON.stringify(args));
+  }
+  sqlExpect(makeRead({relation:'SELECT count(*) FROM j4_restore_read.tickets;'}),'permission denied');
+  sqlExpect(makeRead({relation:'DELETE FROM storage.objects;'}),'permission denied');
+  sqlExpect('BEGIN; SET LOCAL ROLE anon; SELECT count(*) FROM storage.objects; ROLLBACK;','permission denied');
+  sqlExpect(prepareJ4RestoreRead(input).close,'J4_RESTORE_READ_WRONG_WINDOW');
+  const revoke=`UPDATE site_private.business_session_grants SET revoked_at=now() WHERE id='${owner.grantId}';`;
+  assert.deepEqual(sql(makeRead()+revoke+makeRead()).trim().split('\n'),['1','0']);
+  sql(`UPDATE site_private.business_session_grants SET revoked_at=NULL WHERE id='${owner.grantId}';`);
+  assert.equal(sql(makeRead()).trim(),'1');
+  sql("UPDATE j4_restore_read.tickets SET expires_at=now()-interval '1 second';");
+  assert.equal(sql(makeRead()).trim(),'0');
+  sql(`UPDATE j4_restore_read.tickets SET expires_at=to_timestamp(${deadline});`);
+  assert.equal(sql(makeRead()).trim(),'1');
+  sql(`UPDATE auth.sessions SET not_after=now()-interval '1 second' WHERE id='${owner.sid}';`);
+  assert.equal(sql(makeRead()).trim(),'0');
+  sql(`UPDATE auth.sessions SET not_after=now()+interval '5 minutes' WHERE id='${owner.sid}';`);
+  assert.equal(sql(makeRead()).trim(),'1');
+  sql(`UPDATE site_private.s49_asset_runtime SET enabled=true;`);
+  assert.equal(sql(makeRead()).trim(),'0');
+  sql(`UPDATE site_private.s49_asset_runtime SET enabled=false;`);
+  assert.equal(sql(makeRead()).trim(),'1');
+  sql(candidate.close);
+  sql(candidate.close);
+  assert.equal(sql(makeRead()).trim(),'0');
+  assert.deepEqual(JSON.parse(sql(candidate.observeClosed)),{writeGatesClosed:true,activeGrants:0,activeGenerations:0,
+    ticketsRemoved:true,policyRemoved:true,functionRemoved:true,runtimeAclRemoved:true});
+}

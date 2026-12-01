@@ -8,7 +8,7 @@ import {validateResumePdf} from '../lib/assets/pdf.node.mjs';
 import {validateBoundedPNG} from '../lib/business/storage-png-validator.node.mjs';
 import {fixturePdf,fixturePng,fixtureReplacementPng} from './fixtures/private-assets.mjs';
 import {sha256} from '../scripts/j1-a/inputs.mjs';
-import {byteInventory,copyStoppedFileBackend} from '../scripts/j4/file-backup.mjs';
+import {byteInventory,copyStoppedFileBackend,observeRestoredFileBackend} from '../scripts/j4/file-backup.mjs';
 
 const example={siteId:'11111111-1111-4111-8111-111111111111',assetId:'22222222-2222-4222-8222-222222222222',
   objectVersion:'33333333-3333-4333-8333-333333333333',nativeVersion:'44444444-4444-4444-8444-444444444444',kind:'avatar'};
@@ -99,6 +99,7 @@ test('J4 Stock Storage FileBackend reads restored PNG and bilingual PDF at their
     for(const item of profiles)observe(sourceObjects,'write',item);
     const snapshot=copyStoppedFileBackend(run,{source:sourceObjects,destination:backup,committed});
     assert.deepEqual(copyStoppedFileBackend(run,{source:backup,destination:restore,committed,expected:snapshot.manifest}),snapshot);
+    assert.deepEqual(observeRestoredFileBackend(run,committed),snapshot);
     for(const item of profiles){
       const restored=observe(restore,'read',item);
       assert.deepEqual(restored,Buffer.from(item.bytes));

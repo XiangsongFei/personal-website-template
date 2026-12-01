@@ -58,7 +58,10 @@ const futureAuthority={
   qualification:files?{
     beforeOpen:'Bind source run UUID, both Owners, Storage Worker, exact issued proof and generation on the local database.',
     recoveryObservation:{source:'scripts/j4/catalog-recovery.mjs',sha256:sourcePins['scripts/j4/catalog-recovery.mjs']},
-    restoredContent:'Existing native read still requires the original upload Session/Permit and committed command XIDs. New read authority is required on the restore cluster.',
+    recoveryRead:{source:'scripts/j4/restore-read.mjs',sha256:sourcePins['scripts/j4/restore-read.mjs'],
+      bytesSource:'scripts/j4/file-backup.mjs',bytesSHA256:sourcePins['scripts/j4/file-backup.mjs'],
+      target:'restore only',windowSeconds:120,authority:'Fresh exact Owner/SID/Grant/proof/generation; matched catalog and byte witness; versioned Stock Storage GET only.'},
+    restoredContent:'Old upload Session, Permit and source XIDs stay historical. The restored Owner must satisfy a newly issued and independently closed read authority.',
   }:{
     source:'scripts/j3/text-window.mjs',sha256:sourcePins['scripts/j3/text-window.mjs'],rpc:textRpcSignatures,
     nativeFoundation:{source:'scripts/j3/native-driver.mjs',sha256:sourcePins['scripts/j3/native-driver.mjs']},
