@@ -21,11 +21,21 @@ const epochSeconds = () => Math.floor(Date.now() / 1000);
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const code = 'J1_B_COMMIT_UNKNOWN';
 const unknown = () => Object.assign(Error(code), { status: 'UNKNOWN' });
-const actorOf = session => session.startsWith('alice') ? 'alice' : 'bob';
+const actorOf = session => session?.startsWith('alice') ? 'alice' : 'bob';
 const gateCheck = 'business_runtime_proof_verifier_ready_check';
 const genName = run => 'native-' + run;
 
-export function nativeDriver({ run, inputs, persistTarget, persistReconciliation, interrupted }) {
+export function nativeDriver({ run, inputs, persistTarget, persistReconciliation, interrupted, textProfile }) {
+  const textBinding=textProfile?.binding;
+  const textAcceptance=!!textBinding;
+  assert.equal(run.startsWith('j3-'),textAcceptance,'J3_NATIVE_PROFILE');
+  if(textAcceptance){
+    assert.equal(textBinding.profile,'J3');
+    assert.equal(textBinding.run,run);
+    assert.equal(textBinding.targets.source.root,'/private/tmp/ecv-'+run);
+    assert.equal(textBinding.targets.source.ports.auth,19342);
+  }
+  if(textAcceptance)assert.deepEqual(textBinding.sql.transportPatches.source,textProfile.bridge,'J3_NATIVE_BRIDGE_CHANGED');
   const target = dbTarget(run, inputs.binding.tools, { sql() {} });
   const account = Object.fromEntries(['alice', 'bob'].map(name => [name, {
     email: run + '-' + name + '@example.invalid', password: randomBytes(24).toString('base64url'),
@@ -35,7 +45,7 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
   const jwk = { ...pair.privateKey.export({ format: 'jwk' }), kid, alg: 'ES256', use: 'sig', key_ops: ['sign'] };
   const sessions = new Map();
   const generation = genName(run);
-  let auth, rest, socketIdentity, authPort, initialized = false, migrated = false, installed = false, closing = false, signing;
+  let auth, rest, socketIdentity, authPort, targetIdentity, textTransport=false, initialized = false, migrated = false, installed = false, closing = false, signing;
   const charge = (hop, ...kinds) => {
     if (!closing) assert.ok(!interrupted() && freeGiB('/private/tmp') >= 6, 'J1_B_LOCAL_STOP');
     hop(...kinds);
@@ -76,7 +86,8 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   }
   function rpc(hop, name, args, token, ...kinds) {
-    assert.ok(!closing && Object.hasOwn(signatures, name), 'J1_B_RPC_SCOPE');
+    const allowed=textTransport?textProfile.signatures.some(signature=>signature.startsWith('site_api.'+name+'(')):Object.hasOwn(signatures,name);
+    assert.ok(!closing && allowed, 'J1_B_RPC_SCOPE');
     assertSocketIdentity(target.restSocket, socketIdentity);
     charge(hop, 'rpc', ...kinds);
     return unixRpc(target.restSocket, name, args, token);
@@ -87,6 +98,16 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
       WHERE backend_type='client backend' AND usename=${literal(apiLogin)} AND client_addr IS NULL;`);
     assert.ok(row.length === 1 && row[0].xact === null, 'J1_B_BACKEND_WITNESS');
     return row[0];
+  }
+  async function startRest(label){
+    const publicJwk = { ...pair.publicKey.export({ format: 'jwk' }), kid, alg: 'ES256', use: 'sig' };
+    rest = await child(inputs.binding.tools.rest, target.root, [], {
+      PGRST_DB_URI: target.dsn(apiLogin), PGRST_DB_SCHEMAS: 'site_api', PGRST_DB_CONFIG: 'false',
+      PGRST_DB_CHANNEL_ENABLED: 'false', PGRST_DB_POOL: '1', PGRST_OPENAPI_MODE: 'disabled',
+      PGRST_JWT_AUD: 'authenticated', PGRST_JWT_SECRET: JSON.stringify({ keys: [publicJwk] }),
+      PGRST_SERVER_UNIX_SOCKET: target.restSocket, PGRST_SERVER_UNIX_SOCKET_MODE: '600', PGRST_LOG_LEVEL: 'crit',
+    }, label);
+    socketIdentity = await waitForRest(rest, target.restSocket);
   }
   const dbScope = `current_setting('j1a.run')=${literal(run)} AND current_database()='postgres'
     AND inet_server_addr() IS NULL AND current_setting('listen_addresses')=''`;
@@ -103,10 +124,12 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
       persistTarget({ root: target.root });
       charge(hop, 'sql');
       const identity = target.start();
+      targetIdentity=identity;
       initialized = true;
       persistTarget({ root: target.root, identity });
       query(hop, 'BEGIN;\n' + bootstrap + '\nCOMMIT;');
-      authPort = await freePort();
+      authPort = textAcceptance?textBinding.targets.source.ports.auth:await freePort();
+      if(textAcceptance)assert.ok(await portClosed(authPort),'J3_NATIVE_AUTH_PORT_IN_USE');
       const url = 'http://127.0.0.1:' + authPort;
       const env = {
         GOTRUE_JWT_SECRET: randomBytes(32).toString('hex'), GOTRUE_JWT_KEYS: JSON.stringify([jwk]),
@@ -126,7 +149,7 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
         if (index === 0) query(hop, 'GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;');
         if (index === 2) query(hop, 'GRANT SELECT ON site_private.business_runtime TO postgres;');
       }
-      query(hop, localBridge(inputs.sql.entries, 'j1-b'));
+      query(hop, textAcceptance?textProfile.bridge.sql:localBridge(inputs.sql.entries, 'j1-b'));
       query(hop, closeTransport);
       installed = true;
       auth = await child(inputs.binding.tools.auth, target.root, ['serve'], env, 'auth');
@@ -173,8 +196,8 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
     async openIsolatedGate(hop) {
       const now = epochSeconds();
       const macKey = await crypto.subtle.importKey('raw', randomBytes(32), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-      signing = { project, id: generation, notBefore: now - 5, signUntil: now + 900, verifyUntil: now + 960, revoked: false, macKey };
-      assert.ok(installed && sessions.size === 4 && Object.values(account).every(person => uuid(person.uid)), 'J1_B_OPEN_SCOPE');
+      signing = { project, id: generation, notBefore: now - 5, signUntil: now + (textAcceptance?1200:900), verifyUntil: now + (textAcceptance?1260:960), revoked: false, macKey };
+      assert.ok(installed && sessions.size === (textAcceptance?2:4) && Object.values(account).every(person => uuid(person.uid)), 'J1_B_OPEN_SCOPE');
       query(hop, `BEGIN;${fixtureGuard}
         SELECT pg_advisory_xact_lock(3303,5);
         INSERT INTO site_private.proof_generations(key_id,not_before,sign_until,verify_until)
@@ -187,14 +210,7 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
         ALTER ROLE ${apiLogin} LOGIN;
         ALTER ROLE ${registrar} LOGIN;
         COMMIT;`);
-      const publicJwk = { ...pair.publicKey.export({ format: 'jwk' }), kid, alg: 'ES256', use: 'sig' };
-      rest = await child(inputs.binding.tools.rest, target.root, [], {
-        PGRST_DB_URI: target.dsn(apiLogin), PGRST_DB_SCHEMAS: 'site_api', PGRST_DB_CONFIG: 'false',
-        PGRST_DB_CHANNEL_ENABLED: 'false', PGRST_DB_POOL: '1', PGRST_OPENAPI_MODE: 'disabled',
-        PGRST_JWT_AUD: 'authenticated', PGRST_JWT_SECRET: JSON.stringify({ keys: [publicJwk] }),
-        PGRST_SERVER_UNIX_SOCKET: target.restSocket, PGRST_SERVER_UNIX_SOCKET_MODE: '600', PGRST_LOG_LEVEL: 'crit',
-      }, 'rest');
-      socketIdentity = await waitForRest(rest, target.restSocket);
+      await startRest('rest');
     },
     qualification(hop, id) {
       const { uid, sid } = lookup(id);
@@ -241,7 +257,7 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
         assert.equal(target.query(`SELECT site_private.register_business_ticket(${literal(JSON.stringify(checked))}::jsonb);`, registrar).trim(), 't');
         const response = await rpc(hop, 'apply_business_grant', { envelope: { proof: checked } }, actor.token);
         assert.equal(response.status, 200);
-        return response.body;
+        return textAcceptance?{...response.body,proofId:proof.proof_id}:response.body;
       } catch { throw unknown(); }
     },
     rpc(hop, id, name, args, options) {
@@ -370,6 +386,95 @@ export function nativeDriver({ run, inputs, persistTarget, persistReconciliation
         AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`), true);
       return true;
     },
+    ...(textAcceptance?{text:{
+      target:()=>({run,identity:targetIdentity}),
+      root:target.root,
+      identitySlot(name){
+        assert.ok(Object.hasOwn(account,name),'J3_NATIVE_ACTOR');
+        const {email,password}=account[name];
+        return {email,password};
+      },
+      async authHop(hop,request,publishableKey,loginSlot){
+        const url=new URL(request.url);
+        assert.equal(url.origin,new URL(issuer).origin,'J3_NATIVE_AUTH_ORIGIN');
+        assert.ok(url.pathname.startsWith('/auth/v1/')&&request.headers.get('apikey')===publishableKey,
+          'J3_NATIVE_AUTH_BINDING');
+        const path=url.pathname.slice('/auth/v1'.length)+url.search;
+        const token=request.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_.-]+)$/)?.[1];
+        const json=(status,body)=>status===204?new Response(null,{status}):Response.json(body,{status});
+        if(request.method==='POST'&&path==='/token?grant_type=password'){
+          const actor=account[actorOf(loginSlot)];
+          const body=await request.json();
+          // A login slot is selected before the Worker request, and can be
+          // used only once. The native account and the Cookie share one SID.
+          assert.ok(!!loginSlot&&!sessions.has(loginSlot)&&actor&&body.email===actor.email&&
+            body.password===actor.password,'J3_NATIVE_AUTH_ACTOR');
+          charge(hop,'password');
+          const result=await authRequest(hop,path,{method:'POST',body});
+          if(result.status===200){
+            const claims=authenticate(result.body.access_token);
+            assert.equal(claims.sub,actor.uid,'J3_NATIVE_AUTH_UID');
+            sessions.set(loginSlot,{uid:claims.sub,sid:claims.session_id,expiresAt:claims.exp*1000,token:result.body.access_token});
+          }
+          return json(result.status,result.body);
+        }
+        if(request.method==='GET'&&path==='/.well-known/jwks.json'){
+          const result=await authRequest(hop,path);
+          return json(result.status,result.body);
+        }
+        assert.ok((request.method==='GET'&&path==='/user'||request.method==='POST'&&path==='/logout?scope=local')&&
+          token&&[...sessions.values()].some(session=>session.token===token),'J3_NATIVE_AUTH_PATH');
+        const result=await authRequest(hop,path,{method:request.method,token});
+        return json(result.status,result.body);
+      },
+      generationDeadline:()=>signing?.verifyUntil*1000,
+      beginClose(){closing=true;},
+      session(label){
+        const {uid,sid,expiresAt}=lookup(label);
+        return {uid,sid,expiresAt};
+      },
+      async closeBootstrap(hop){
+        await stopChild(rest);
+        if(existsSync(target.restSocket)){
+          assertSocketIdentity(target.restSocket,socketIdentity);
+          unlinkSync(target.restSocket);
+        }
+        query(hop,`BEGIN;${textProfile.fence({run,identity:targetIdentity})}
+          SELECT pg_advisory_xact_lock(3303,5);
+          UPDATE site_private.business_runtime SET enabled=false,proof_verifier_ready=false WHERE singleton;
+          ALTER TABLE site_private.business_runtime ADD CONSTRAINT ${gateCheck} CHECK(NOT proof_verifier_ready);
+          ALTER ROLE ${apiLogin} NOLOGIN;
+          ALTER ROLE ${registrar} NOLOGIN;
+          REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA site_api FROM PUBLIC,anon,authenticated,authenticator,service_role;
+          COMMIT;`);
+      },
+      async connectText(hop){
+        assert.equal(textTransport,false,'J3_NATIVE_TEXT_TRANSPORT_REUSE');
+        charge(hop,'rpc');
+        await startRest('text-rest');
+        textTransport=true;
+      },
+      async textHop(hop,request){
+        assert.equal(textTransport,true,'J3_NATIVE_CLOSED_TRANSPORT');
+        const url=new URL(request.url);
+        assert.ok(['https://users.draft.example.invalid','https://users.resume.example.invalid'].includes(url.origin)&&
+          request.method==='POST'&&!url.search&&/^[/]rpc[/][a-z_]+$/.test(url.pathname)&&!request.headers.has('cookie'),
+          'J3_NATIVE_WORKER_BINDING');
+        const name=url.pathname.slice(5);
+        assert.notEqual(name,'apply_business_grant','J3_NATIVE_USE_REGISTERED_PROOF');
+        const token=request.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_.-]+)$/)?.[1];
+        assert.ok(token&&[...sessions.values()].some(session=>session.token===token),'J3_NATIVE_RPC_SESSION');
+        const writing=name==='save_text_draft'||name==='save_resume_text';
+        charge(hop,'binding');
+        const result=await rpc(hop,name,await request.json(),token,...(writing?['write']:[]));
+        return Response.json(result.body,{status:result.status});
+      },
+      query: (hop,sql,role)=>query(hop,sql,role),
+      async drain(){
+        await stopChild(rest);
+        await stopChild(auth);
+      },
+    }}:{}),
     async closeOwnedResources(_hop, removalAllowed) {
       await stopChild(rest);
       await stopChild(auth);

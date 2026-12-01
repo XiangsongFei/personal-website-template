@@ -47,7 +47,7 @@ function group(id, description, calls, additional = {}) {
 const text = {
   normal: [
     group('foundation','One closed foundation and transport preflight, two synthetic Owners, site creation with original keys, four browser Sessions and scoped Grants.',
-      {accountFixture:2,session:4,firstSite:2,baseGrant:4,closedRequest:10},{auth:10,rpc:12,sql:22,generations:1}),
+      {accountFixture:2,session:4,firstSite:2,baseGrant:4,closedRequest:10},{auth:10,rpc:12,sql:25,generations:1}),
     group('ten-modules','Alice and Bob explicitly save the ten bilingual modules. Repeatable sections include stable IDs, add, delete and reorder.',
       {dashboard:24,textRead:38,introductionSave:2,textSave:23,savedPreview:2},{sql:12}),
     group('concurrency','Tabs overlap and preserve dirty sections. Test stale CAS, changed draft while saving, exact idempotent replay, lost reply and original-key reconciliation.',
@@ -55,7 +55,7 @@ const text = {
     group('preview-session','Separate local draft, full saved private preview and the pinned synthetic published source. Refresh, re-login and switch Accounts.',
       {dashboard:12,textRead:22,savedPreview:2,previewQualification:8,closedRequest:6},{sql:8}),
     group('eligibility','Wrong scope, different tenant, anonymous, revocation and Session expiry. Confirm closed paths and independent no-write side effects.',
-      {dashboard:4,textRead:8,closedRequest:18},{auth:8,rpc:8,sql:14}),
+      {dashboard:4,textRead:8,textSave:2,closedRequest:18},{auth:8,rpc:8,sql:14}),
     group('browser-headroom','Bounded auto refresh, browser variance and extra readonly page checks.',
       {dashboard:18,textRead:20,previewQualification:4}),
   ],

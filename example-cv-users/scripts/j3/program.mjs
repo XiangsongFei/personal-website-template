@@ -54,9 +54,9 @@ export async function runJ3Program(driver,{monotonic=()=>performance.now(),wall=
       confirmReceipt:(...args)=>driver.confirmOriginalKey(charge,...args),
     }));
     assert.equal(await step('independent-persistence-readback',()=>driver.verifyPersisted(charge,persisted)),true);
-    assert.equal(await step('concurrent-stale-and-exact-replay',()=>driver.verifyConcurrency(charge,owners)),true);
+    assert.equal(await step('concurrent-stale-and-exact-replay',()=>driver.verifyConcurrency(charge,owners,freeze,record)),true);
     assert.equal(await step('browser-private-preview-and-relogin',()=>driver.verifyBrowserAndPreview(charge,owners)),true);
-    assert.equal(await step('revocation-and-expiry',()=>driver.verifyRevocation(charge,owners)),true);
+    assert.equal(await step('revocation-and-expiry',()=>driver.verifyRevocation(charge,owners,freeze,record)),true);
   }catch(error){
     failure={step:activeStep,status:error?.status==='UNKNOWN'?'UNKNOWN':'STOP'};
   }finally{
@@ -72,7 +72,7 @@ export async function runJ3Program(driver,{monotonic=()=>performance.now(),wall=
     }catch { cleanup[method]=false; }
   }
   // OS-only process/socket teardown must run even if no metered calls remain.
-  try { cleanup.stopResources=await driver.stopResources()===true; }
+  try { cleanup.stopResources=await driver.stopResources({removalAllowed:!failure&&Object.values(cleanup).every(Boolean)})===true; }
   catch { cleanup.stopResources=false; }
   return {failure,cleanup,meter:meter.snapshot(),
     success:!failure&&Object.values(cleanup).every(Boolean),persisted};

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {loadSql,nativeBinaries,safeEnv} from '../scripts/j1-a/inputs.mjs';
+import {dbTarget} from '../scripts/j1-a/target.mjs';
 import {issuer,project} from '../scripts/j1-a/sql.mjs';
 import {observeJ3Receipts,verifyJ3Receipts} from '../scripts/j3/observe-receipts.mjs';
-import {clearTextSessions,closeTextWindow,exposeTextTransport,observeClosedText,openTextWindow,textRpcSignatures} from '../scripts/j3/text-window.mjs';
+import {clearTextSessions,closeTextWindow,exposeTextTransport,observeClosedText,openTextWindow,revokeJ3Subjects,textRpcSignatures} from '../scripts/j3/text-window.mjs';
 
 const run='j3-'+randomBytes(8).toString('hex');
 const owner=()=>Object.fromEntries(['uid','sid','site','grant','proof'].map(name=>[name,randomUUID()]));
@@ -54,21 +55,15 @@ test('J4 closed transport binds different source and restore markers', {skip:!na
 test('J3 authority SQL compiles and fails closed on a disposable PostgreSQL catalog',
   {skip:process.platform!=='darwin'||!nativeConfig,timeout:60_000},()=>{
     const tools=nativeBinaries(JSON.parse(readFileSync(nativeConfig)).tools);
-    const root='/private/tmp/ecv-'+run;
-    mkdirSync(root,{mode:0o700});
-    const data=join(root,'pg'),sock=join(root,'pgsock');
+    const owned=dbTarget(run,tools,{sql(){}});
+    const {root,data,socket:sock}=owned;
     const call=(key,args,input)=>execFileSync(tools[key].path,args,{
       cwd:root,env:safeEnv,input,encoding:'utf8',timeout:12_000,stdio:['pipe','pipe','pipe'],
     });
     const sql=input=>call('psql',['-XqAtw','-v','ON_ERROR_STOP=1','-h',sock,'-p','55473','-d','postgres','-U','supabase_admin'],input);
     const denied=(action,label)=>assert.throws(action,error=>String(error.stderr).includes(label),label);
     try{
-      mkdirSync(sock,{mode:0o700});
-      call('initdb',['-D',data,'-U','supabase_admin','--auth-local=trust','--auth-host=reject','--no-locale']);
-      call('pg_ctl',['-D',data,'-l',join(root,'pg.log'),'-o',
-        `-c listen_addresses='' -k ${sock} -p 55473 -c unix_socket_permissions=0700 -c j1a.run=${run}`,'-w','start']);
-      const identity=sql(`SELECT encode(sha256(convert_to(system_identifier::text||'/'||
-        (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system();`).trim();
+      const identity=owned.start();
       const target={run,identity};
       denied(()=>sql(exposeTextTransport(fixtureTarget)),'J3_WINDOW_TARGET_DRIFT');
       const roles=['anon','authenticated','authenticator','service_role','postgres','supabase_auth_admin',
@@ -156,6 +151,10 @@ test('J3 authority SQL compiles and fails closed on a disposable PostgreSQL cata
       assert.equal(verifyJ3Receipts(expected,observation(expected)),true);
       const wrongSession=[expected[0],{...expected[1],sid:witness.owners[1].sid}];
       assert.equal(verifyJ3Receipts(wrongSession,observation(wrongSession)),false);
+      sql(revokeJ3Subjects(target,{revoked:witness.owners[0],expired:witness.owners[1]}));
+      const revoked=sql('SELECT count(*) FROM site_private.business_session_grants WHERE revoked_at IS NOT NULL;').trim();
+      const expired=sql('SELECT count(*) FROM auth.sessions WHERE not_after<clock_timestamp();').trim();
+      assert.deepEqual([revoked,expired],['1','1']);
       sql(closeTextWindow(target));
       sql(closeTextWindow(target));
       sql(clearTextSessions(target));
@@ -164,8 +163,8 @@ test('J3 authority SQL compiles and fails closed on a disposable PostgreSQL cata
         otherConnections:0,openLoginRoles:0,textPublicCallable:false,rpcExecuteGrants:0,
       });
     }finally{
-      if(existsSync(join(data,'postmaster.pid')))call('pg_ctl',['-D',data,'-m','fast','-w','stop']);
+      owned.stop();
       assert.ok(!existsSync(join(data,'postmaster.pid'))&&!existsSync(join(sock,'.s.PGSQL.55473')));
-      rmSync(root,{recursive:true});
+      owned.remove();
     }
   });

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {existsSync,readdirSync,realpathSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -79,6 +80,8 @@ const futureAuthority={
     restoredContent:'Existing native read still requires the original upload Session/Permit and committed command XIDs. New read authority is required on the restore cluster.',
   }:{
     source:'scripts/j3/text-window.mjs',sha256:sourcePins['scripts/j3/text-window.mjs'],rpc:textRpcSignatures,
+    nativeFoundation:{source:'scripts/j3/native-driver.mjs',sha256:sourcePins['scripts/j3/native-driver.mjs']},
+    setupSiteKeys:{alice:randomUUID(),bob:randomUUID()},
     runProgram:{source:'scripts/j3/program.mjs',sha256:sourcePins['scripts/j3/program.mjs']},
     receiptObservation:{source:'scripts/j3/observe-receipts.mjs',sha256:sourcePins['scripts/j3/observe-receipts.mjs']},
     order:['closed schema-cache exposure','bound owner and grant probe','timed text window','close and revoke','drain services','clear sessions','independent observation'],
@@ -97,7 +100,7 @@ const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BY
       TUS_USE_FILE_VERSION_SEPARATOR:'false',STORAGE_BACKEND:'file'}},backupTools:recoveryTools(native.binding.tools.psql)}:
     {storage:{version:'1.98.0',disposition:'BASELINE_ONLY_NO_STORAGE_PROCESS'}}),
   sourcePins,targets,authority:futureAuthority,scenario,disk:{startupGiB:startup,operatingGiB:6},
-  approval:{fields:['authorization','scope','bindingSHA','run','expiresAt'],authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
+  approval:{fields:['authorization','scope','bindingSHA','run','expiresAt',...(files?[]:['siteKeys'])],authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
   readiness:'INSPECT_ONLY_PENDING_EXECUTION_PREFLIGHT'};
 const result={binding,bindingSHA:sha256(JSON.stringify(binding)),realRun:'NOT_RUN'};
 process.stdout.write(JSON.stringify(result,null,2)+'\n');

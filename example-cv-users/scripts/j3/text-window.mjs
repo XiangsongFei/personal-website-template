@@ -181,3 +181,24 @@ SELECT json_build_object(
   'rpcExecuteGrants',(SELECT count(*) FROM (${regularExec.replace('SELECT FROM','SELECT 1 FROM')}) AS acl));
 ROLLBACK;`;
 }
+
+// End-of-run checks use different causes and different synthetic subjects.
+export function revokeJ3Subjects(target,{revoked,expired}){
+  assert.notEqual(revoked.uid,expired.uid,'J3_REVOCATION_DISTINCT_OWNER');
+  assert.notEqual(revoked.sid,expired.sid,'J3_REVOCATION_DISTINCT_SESSION');
+  return transaction(target,`DO $revoke$ BEGIN
+UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout'
+  WHERE (id,auth_user_id,auth_session_id)=(${sqlUuid(revoked.grant)},${sqlUuid(revoked.uid)},${sqlUuid(revoked.sid)})
+    AND revoked_at IS NULL AND expires_at>clock_timestamp()
+    AND EXISTS(SELECT FROM auth.sessions WHERE (user_id,id)=(${sqlUuid(revoked.uid)},${sqlUuid(revoked.sid)})
+      AND (not_after IS NULL OR not_after>clock_timestamp()));
+IF NOT FOUND THEN RAISE EXCEPTION 'J3_REVOCATION_GOOD_GRANT_REQUIRED' USING ERRCODE='42501'; END IF;
+UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second'
+  WHERE (user_id,id)=(${sqlUuid(expired.uid)},${sqlUuid(expired.sid)})
+    AND (not_after IS NULL OR not_after>clock_timestamp())
+    AND EXISTS(SELECT FROM site_private.business_session_grants WHERE (id,auth_user_id,auth_session_id)=
+      (${sqlUuid(expired.grant)},${sqlUuid(expired.uid)},${sqlUuid(expired.sid)})
+      AND revoked_at IS NULL AND expires_at>clock_timestamp());
+IF NOT FOUND THEN RAISE EXCEPTION 'J3_REVOCATION_GOOD_SESSION_REQUIRED' USING ERRCODE='42501'; END IF;
+END $revoke$;`);
+}

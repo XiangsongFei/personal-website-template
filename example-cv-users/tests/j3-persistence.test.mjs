@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {verifyJ3Concurrency} from '../scripts/j3/concurrency.mjs';
 import {runJ3Program} from '../scripts/j3/program.mjs';
 import {runJ3Persistence} from '../scripts/j3/persistence.mjs';
 import {acceptanceRouteLimit,createAcceptanceMeter} from '../scripts/j3-j4/plan.mjs';
@@ -123,7 +124,7 @@ test('J3 controller runs the Worker matrix only after closed verification, then 
     drainServices:mark('drain',true),
     clearSessions:mark('clear',true,{sql:1,safetyMutations:1}),
     observeClosure:mark('observe',closedWitness),
-    stopResources:()=>{order.push('stop');return true;},
+    stopResources:({removalAllowed})=>{assert.equal(removalAllowed,true);order.push('stop');return true;},
   };
   const done=await runJ3Program(driver,{wall:()=>1000});
   assert.equal(done.success,true);
@@ -143,7 +144,7 @@ test('J3 controller closes after a failed preflight and forces owned process tea
     throw Error('fixture: denial');
   },drainServices(){order.push('drain');return true;},clearSessions(charge){
     order.push('clear');charge({sql:1,safetyMutations:1});
-  },observeClosure(){order.push('observe');return false;},stopResources(){order.push('stop');return true;}};
+  },observeClosure(){order.push('observe');return false;},stopResources({removalAllowed}){assert.equal(removalAllowed,false);order.push('stop');return true;}};
   const result=await runJ3Program(driver,{monotonic:()=>milliseconds});
   assert.deepEqual(order,['install','close','drain','clear','observe','stop']);
   assert.equal(result.success,false);
@@ -172,4 +173,30 @@ test('J3 independent receipt observer is read-only, fenced and requires every ex
   assert.equal(verifyJ3Receipts(keys,{committed:committed.slice(1),outbox:0,published:0}),false);
   assert.throws(()=>verifyJ3Receipts(keys,{committed,outbox:1,published:0}),/J3_RECEIPT_OUTBOX/);
   assert.throws(()=>observeJ3Receipts(target,[{...keys[0],digest:"'"}]),/J3_RECEIPT_DIGEST/);
+});
+
+
+for(const lost of [false,true])test('J3 real Worker CAS and original replay, lost reply='+lost,async t=>{
+  const {io,scenario,meter,journal,calls}=await fixture(t);
+  await runJ3Persistence(io);
+  scenario.textFixture.controls.lost=lost;
+  const observe=attempts=>{
+    meter.take({sql:1});
+    const committed=attempts.filter(key=>{
+      const row=scenario.textFixture.receipts.get(key.siteId+':'+key.section+':'+key.requestId);
+      return row?.sid===key.sid&&row?.basis===key.expectedRevision&&row?.value.digest===key.digest;
+    }).map(key=>key.requestId).sort();
+    return {committed,outbox:0,published:0};
+  };
+  const check=verifyJ3Concurrency({actor:io.owners[0],transport:io.transport,observe,freeze:io.freeze,record:io.record});
+  if(lost){
+    await assert.rejects(check,{status:'UNKNOWN'});
+    assert.equal(meter.snapshot().reserve.keyReads,1);
+    assert.equal(journal.at(-1).outcome,'reconciled');
+    assert.equal(calls.at(-1).route,'originalTextRead');
+  }else{
+    assert.equal(await check,true);
+    assert.equal(journal.at(-1).outcome,'same-key-replay-confirmed');
+  }
+  assert.equal(scenario.textFixture.writes,24);
 });
