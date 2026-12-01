@@ -1,12 +1,12 @@
 # S3 + S4 联合验收准备
 
-正式基线为 Version 38。本轮本地准备、离线验证与独立审查和各真实运行的审批分开记录。J1-B、J2-A、J2-B、J2-C 均无新增真实验收结果。Hosted Gate 2 仍为 `HOSTED_GATE_2_NO_GO`，正式下载仍为 `FORMAL_DOWNLOAD_BLOCKED`。
+正式基线为 Version 38。本地准备、离线验证与独立审查和各真实运行的审批分开记录。J2-A 已完成首次真实闭态安装。J1-B、J2-B、J2-C 均无新增真实验收结果。Hosted Gate 2 仍为 `HOSTED_GATE_2_NO_GO`，正式下载仍为 `FORMAL_DOWNLOAD_BLOCKED`。
 
 | 批次 | 已准备的候选和证据 | 实际状态 |
 | --- | --- | --- |
 | J1-A | 原运行 `j1-a-411b44ca619df16a`、源码 `dc69f78`、报告 `fa26783`，九项闭态探针及独立退场，HTTP 33/90、US$0 | `J1_A_CLOSED_NATIVE_ACCEPTANCE_PASS`，本轮未重跑 |
 | J1-B | 独立绑定、15 项矩阵、两账号四 Session、Registered Proof、实际站点与 Grant RPC、原键对账与退场程序 | 原生业务待单独批准，`NOT_RUN` |
-| J2-A | 29 份不可变 SQL、Stock Storage、权限与联合闭态观察，独立绑定和批准入口 | 待单独批准，`NOT_RUN` |
+| J2-A | 29 份不可变 SQL、三次同库改名、Stock Storage、14 项闭态目录检查、独立退场 | `J2_A_JOINT_CLOSED_NATIVE_ACCEPTANCE_PASS`。 [运行与逐项回执](J2/REAL-ACCEPTANCE.zh.md) |
 | J2-B | 两站原 S3 revision 0、Owner mirror、前置 S4.9 文件和历史引用、原始摘要前后比较 | 合成流程离线，真实前向运行 `NOT_RUN` |
 | J2-C1 | 固定工具及两套靶的基础恢复候选，预置备份摘要、恢复权限和终态观察 | 离线备份校验，原生隔离恢复 `NOT_RUN` |
 | J2-C2 | 文本、文件、历史、发布、Outbox、分享和 AI 账本的合成一致性夹具；真实目录一致点和业务覆盖随 J3–J7 | 联合合成合同离线验证，真实恢复 `NOT_RUN` |

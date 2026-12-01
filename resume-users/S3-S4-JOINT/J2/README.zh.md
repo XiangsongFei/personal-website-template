@@ -1,6 +1,6 @@
 # J2 统一 SQL、前向升级与恢复准备
 
-Version 38 保持正式基线。J2-A 闭态安装、J2-B 合成旧数据前向升级及 J2-C1 基础隔离恢复均有运行候选，真实执行仍为 `NOT_RUN`。J2-C2 有联合数据合成夹具，真实业务恢复随对应模块准入。Hosted Gate 2 保持 `HOSTED_GATE_2_NO_GO`，正式下载保持 `FORMAL_DOWNLOAD_BLOCKED`。J3-BUG-001 保持 P1 / BLOCKED。
+Version 38 保持正式基线。J2-A 已完成首次真实本机联合闭态安装与独立退场。J2-B 前向升级、J2-C1 基础隔离恢复及 J2-C2 对应真实业务恢复仍为 `NOT_RUN`。Hosted Gate 2 保持 `HOSTED_GATE_2_NO_GO`，正式下载保持 `FORMAL_DOWNLOAD_BLOCKED`。J3-BUG-001 保持 P1 / BLOCKED。[J2-A 真实验收与逐项回执](REAL-ACCEPTANCE.zh.md)
 
 ## A 的安装顺序
 
@@ -54,9 +54,9 @@ Version 38 保持正式基线。J2-A 闭态安装、J2-B 合成旧数据前向�
 
 `scripts/j2/recovery.mjs` 提供 foundation 和 joint 两种合成数据。C2 另检查文件和版本字节、同租户引用、发布基座、Outbox 未决状态、已撤销分享及 AI 账本。后续须在批准的统一一致点同时恢复数据库和文件，逐件核验字节摘要、版本、租户和关系。恢复观察期间暂停消费者，Outbox 与 AI 的 UNKNOWN 原样留待原操作对账，分享不恢复可用凭据。C2 合成合同已通过，真实文件、发布、分享和 AI 恢复在 J3–J7 各自达到业务准入后分项验证。
 
-## 首批 J2-A 独立审批
+## 已执行的首批 J2-A 独立审批
 
-`example-cv-users/scripts/j2/run.mjs --inspect <J2 私有 inputs.json>` 从干净 HEAD 非执行验证。配置包含 J1 私有目录下的 `text`、J2 私有目录下的 `outbox`、J1 沿用的 `tools` 及现有 Stock Storage 源目录的 `storageSource`。批准只绑定最终可审 HEAD 和对应摘要，范围 `J2-A-EMPTY-JOINT-CLOSED`，授权文本 `APPROVED_TO_START_ONE_LOCAL_REAL_J2_A`，新的 `j2-a-<16 hex>` 运行 ID。批准回执需带 `expiresAt` 和独立 SHA-256。本轮未生成执行批准。
+`example-cv-users/scripts/j2/run.mjs --inspect <J2 私有 inputs.json>` 从干净 HEAD 非执行验证。配置包含 J1 私有目录下的 `text`、J2 私有目录下的 `outbox`、J1 沿用的 `tools` 及现有 Stock Storage 源目录的 `storageSource`。本批实际批准范围为 `J2-A-EMPTY-JOINT-CLOSED`，授权文本为 `APPROVED_TO_START_ONE_LOCAL_REAL_J2_A`，批准已随 `j2-a-1791653c75e2d24a` 消耗。[批准 HEAD、摘要及结果](REAL-ACCEPTANCE.zh.md)
 
 - 一套 PG17.12 靶、3 次同库改名，按 29 条 SQL 安装，正常维护 SQL 16，正常观察 SQL 56，Stock Storage 只读健康 HTTP 60。Auth 账号、业务 RPC、文件对象写入、发布、AI 调用和云费用限额均为零。
 - 主窗口 15 分钟，闭合观察窗口 10 分钟。独立预留维护 SQL 4 和只读 SQL 4。每个完成的 SQL 单独落私有 checkpoint；无安装回执标为 UNKNOWN，保存最后确认项和未决项。自动重派零。
