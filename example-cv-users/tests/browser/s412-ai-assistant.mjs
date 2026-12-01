@@ -325,7 +325,7 @@ async function compactEditorActions(){
   assert.equal(await browser.exec(opacity,shortcut),'0');
   await browser.screenshot('editor-ordinary');
   await browser.native.hover(fieldSelector);
-  assert.equal(await browser.exec(opacity,shortcut),'1');
+  assert.equal(await browser.exec(opacity,shortcut),'0');
   assert.deepEqual(await browser.exec(bounds,fieldSelector),original);
   await browser.native.hover('.dashboard-header');
   await focus(fieldSelector);
@@ -344,7 +344,7 @@ async function compactEditorActions(){
   await clickVisible(shortcut);
   await includes('.editor-pane [data-field="name"] .editor-ai-menu[open]','Translate to English');
   await browser.screenshot('editor-shortcut-narrow');
-  mark('editor shortcut reveals on hover and focus without layout shifts, works at 390px, and restores focus on Escape');
+  mark('editor shortcut stays hidden on hover and appears on focus without layout shifts, works at 390px, and restores focus on Escape');
 }
 
 const undoButton='.editor-action-buttons button:first-child';
@@ -557,6 +557,7 @@ async function fullScope(){
       assert.equal(await browser.exec('return document.querySelectorAll(".translation-settings,.inline-translation-toolbar,.inline-translation-examples").length;'),0);
       await browser.ready('return !!document.querySelector(".editor-introduction .editor-ai-menu summary");');
       await browser.screenshot('full-01-empty');
+      await clickVisible(fieldLocator(section,'description','zh'));
       await clickVisible('.editor-introduction .editor-ai-menu summary');
       await includes('.editor-introduction .editor-ai-menu[open]','Translate to English');
       await clickVisible('.editor-introduction .editor-ai-menu summary');
@@ -570,10 +571,6 @@ async function fullScope(){
     if(section==='contact'){
       for(const part of ['focus','status'])await clickVisible('section[aria-labelledby=editor-contact-'+part+'] .record-add');
     }
-    if(section==='links'){
-      await browser.ready('return !!document.querySelector(".link-display-toggle");');
-      await clickVisible('.link-display-toggle');
-    }
     const category=async label=>{
       await clickVisible('.editor-pane .editor-record-choice .media-menu-trigger');
       await button(label,'.editor-record-choice .media-action-panel:popover-open');
@@ -582,7 +579,14 @@ async function fullScope(){
     if(section==='skills')await category('Custom');
     for(const name of Object.keys(translationFields[section])){
       if(section==='education'&&name==='customCategoryLabel')await category('Custom');
-      await fullField(section,name);
+      const placement=section==='profile'&&['contactFocusHeading','contactStatusHeading'].includes(name)?'contact':
+        section==='site-text'?({
+          educationLabel:'education',experienceLabel:'experience',projectHeading:'projects',skillsLabel:'skills',
+          honorsLabel:'awards',kaggleLabel:'projects',updatedAtLabel:'profile',
+        })[name]??section:section;
+      if(placement!==section)await selectFullSection(placement);
+      try{await fullField(section,name);}
+      finally{if(placement!==section)await selectFullSection(section);}
     }
     console.log('PASS both directions',section);
   }
@@ -671,6 +675,7 @@ try{
     await field(introZh,'Original sample Chinese');
     await field(introEn,'Existing synthetic English');
     await includes('.editor-pane','Unsaved:');
+    await clickVisible(introZh);
     await clickVisible('.editor-introduction .editor-ai-menu summary');await button('Translate to English','.editor-introduction .editor-ai');
     try{await includes(dialog,'Existing synthetic English');}
     catch(error){
@@ -697,6 +702,7 @@ try{
     await browser.native.pointerClick('.editor-preview .public-nav-language');
     await includes('.editor-preview','I used Figma');
     if(!split)await button('Edit','.editor-view-switch');
+    await clickVisible(introZh);
     await clickVisible('.editor-introduction .editor-ai-menu summary');await button('Translate to English','.editor-introduction .editor-ai');
     // Test-only event models a field edit arriving while a previously opened
     // suggestion still holds its original field snapshot.

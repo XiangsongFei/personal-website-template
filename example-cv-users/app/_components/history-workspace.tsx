@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {useCallback,useEffect,useEffectEvent,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {useRouter} from 'vinext/shims/navigation';
 import {WorkspaceLink} from './workspace-link';
 import {publicationExampleActivities,publicationExampleDetails} from '../../lib/history/publication-examples';
@@ -21,7 +21,8 @@ type Source='example'|'account'|'unopened';
 type Tab=HistoryTab;
 const publicationActions=['publish','update-publication','unpublish','republish'] as const;
 type Filters={search:string;section:string;action:string;from:string;through:string};
-type State<T>={key:string;result:T}|{key:string;error:'loading'|'denied'|'unavailable'|'failed'|'unopened'};
+type HistoryFailure='denied'|'unavailable'|'failed'|'unopened'|'invalid-page';
+type State<T>={key:string;result:T}|{key:string;error:'loading'|HistoryFailure};
 const emptyFilters:Filters={search:'',section:'',action:'',from:'',through:''};
 const sectionLabels:Record<string,[string,string]>={
   profile:['个人资料','Profile'],introduction:['个人介绍','Introduction'],education:['教育经历','Education'],
@@ -58,14 +59,19 @@ const versionName=(version:Version,locale:Locale)=>exampleVersionName(version.id
 const slotLabel=(slot:string,locale:Locale)=>labels[slot]||slot.startsWith('project:')?label(slot,locale):label('files',locale);
 const pageSize=6;
 
-function useHistoryRequest<T>(scope:string,path:string|null,epoch:number){
+function useHistoryRequest<T>(scope:string,path:string|null,epoch:number,onFailure?:(failure:HistoryFailure)=>void){
   const key=scope+'|'+epoch+'|'+path;
   const [state,setState]=useState<State<T>>({key,error:'loading'});
+  const deliver=useEffectEvent((next:State<T>)=>{
+    if(next.key!==key)return;
+    setState(next);
+    if('error' in next&&next.error!=='loading')onFailure?.(next.error);
+  });
   useEffect(()=>{
     if(!path)return;
     const controller=new AbortController();
     const stop=watchAccountSession(()=>controller.abort(),true);
-    const settle=(next:State<T>)=>setState(current=>current.key===key?next:current);
+    const settle=(next:State<T>)=>{if(!controller.signal.aborted)deliver(next);};
     void (async()=>{
       try{
         const response=await fetch(historyPath+path,{cache:'no-store',credentials:'same-origin',redirect:'error',
@@ -73,7 +79,8 @@ function useHistoryRequest<T>(scope:string,path:string|null,epoch:number){
         if(controller.signal.aborted)return;
         if(!response.ok){
           const error=response.status===401||response.status===403||response.status===409?'denied':
-            response.status===404?'unopened':response.status===503?'unavailable':'failed';
+            response.status===404?'unopened':response.status===503?'unavailable':
+            response.status===400&&new URLSearchParams(path.split('?')[1]).has('cursor')?'invalid-page':'failed';
           settle({key,error});
           return;
         }
@@ -278,7 +285,12 @@ function Comparison({before,after,sources,activity=false}:{before:Content;after:
   </div>;
 }
 
-export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:{source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab}){
+type HistoryWorkspaceProps={source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab};
+export function HistoryWorkspace(props:HistoryWorkspaceProps){
+  return <ScopedHistory key={JSON.stringify([props.scope,props.source,props.publishing,props.publicationTab])} {...props}/>;
+}
+
+function ScopedHistory({source,scope,publishing=false,publicationTab}:HistoryWorkspaceProps){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const router=useRouter();
@@ -293,9 +305,12 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
   const [restoreImpact,setRestoreImpact]=useState(false);
   const [relatedVersion,setRelatedVersion]=useState<Version>();
   const relatedButton=useRef<HTMLButtonElement>(null);
-  const [cursor,setCursor]=useState<string|null>(null);
+  const [cursors,setCursors]=useState<readonly string[]>([]);
+  const cursor=cursors.at(-1);
+  const [pageReset,setPageReset]=useState(false);
   const [epoch,refresh]=useState(0);
-  const [accountEnded,setAccountEnded]=useState(false);
+  const [accessEnded,setAccessEnded]=useState<'denied'|'unopened'>();
+  const accountEnded=!!accessEnded;
   const [modal,setModal]=useState<{kind:'activity';item:Activity}|{kind:'version';id:string}|{kind:'create'}>();
   const [comparison,setComparison]=useState<string>('');
   const [restoreNotice,setRestoreNotice]=useState(false);
@@ -309,11 +324,12 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
     const focus=requestAnimationFrame(()=>activeTabRef.current?.focus({preventScroll:true}));
     return ()=>cancelAnimationFrame(focus);
   },[publicationTab,activeTabRef]);
-  useEffect(()=>watchAccountSession(()=>{
-    setAccountEnded(true);
+  const endAccess=useCallback((reason:'denied'|'unopened')=>{
+    setAccessEnded(reason);setCursors([]);setPageReset(false);
     setModal(undefined);setRelatedVersion(undefined);setComparison('');
     setVersionsCreated([]);setName('');setNote('');
-  },true),[]);
+  },[]);
+  useEffect(()=>watchAccountSession(()=>endAccess('denied'),true),[endAccess]);
   useEffect(()=>{
     if(tab==='versions'&&relatedVersion&&!modal&&!accountEnded)relatedButton.current?.focus();
   },[tab,relatedVersion,modal,accountEnded]);
@@ -321,12 +337,16 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
   if(cursor)query.set('cursor',cursor);
   const mode=accountEnded||publicationOnly&&source==='account'&&!publishing?'unopened':source;
   const remote=mode==='account';
-  const listing=useHistoryRequest<HistoryPage<Activity|Version>>(scope,remote?'/'+tab+'?'+query:null,epoch);
+  const listing=useHistoryRequest<HistoryPage<Activity|Version>>(scope,remote?'/'+tab+'?'+query:null,epoch,failure=>{
+    if(failure==='denied'||failure==='unopened')endAccess(failure);
+    if(failure==='invalid-page'){setCursors([]);setPageReset(true);}
+  });
+  const onDetailFailure=(failure:HistoryFailure)=>{if(failure==='denied')endAccess(failure);};
   const activity=modal?.kind==='activity'?modal.item:null;
   const activityRevision=activity?activityRevisionId(activity,mode==='example'):null;
   const selected=modal?.kind==='version'?modal.id:activityRevision;
-  const detailRead=useHistoryRequest<VersionDetail>(scope,remote&&selected?'/version/'+selected:null,epoch);
-  const compareRead=useHistoryRequest<VersionDetail>(scope,remote&&comparison&&comparison!=='current'?'/version/'+comparison:null,epoch);
+  const detailRead=useHistoryRequest<VersionDetail>(scope,remote&&selected?'/version/'+selected:null,epoch,onDetailFailure);
+  const compareRead=useHistoryRequest<VersionDetail>(scope,remote&&comparison&&comparison!=='current'?'/version/'+comparison:null,epoch,onDetailFailure);
   const examples=publicationOnly?publicationExampleDetails:[...versionsCreated,...exampleDetails];
   const detail=remote?(detailRead&&'result' in detailRead?detailRead.result:undefined):examples.find(entry=>entry.version.id===selected);
   const matchingActivityDetail=activity&&detail?.version.id===activityRevision&&detail?.version.section===activity.section&&
@@ -346,17 +366,18 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
   const examplesPage=filteredExamples.slice(offset,offset+pageSize);
   const data=mode==='example'?{items:examplesPage,next:offset+pageSize<filteredExamples.length?String(offset+pageSize):null}:
     listing&&'result' in listing?listing.result:undefined;
-  const state=accountEnded?'denied':mode==='unopened'?'unopened':mode==='example'||data?null:
-    listing&&'error' in listing?listing.error:'loading';
+  const state=accessEnded??(mode==='unopened'?'unopened':mode==='example'||data?null:
+    listing&&'error' in listing?listing.error:'loading');
   const statuses={
     loading:t('正在读取历史记录…','Loading history…'),
     denied:t('当前会话没有权限读取历史记录。','This session cannot access the history.'),
     unopened:publicationOnly?t('本站的发布历史尚未开放。','Publication history is not enabled for this site.'):t('本站历史业务暂未开放。','Site history is currently unavailable for this workspace.'),
     unavailable:t('历史记录服务暂不可用。','The history service is temporarily unavailable.'),
     failed:t('未能读取历史记录。','History could not be loaded.'),
+    'invalid-page':t('此分页位置已失效。','This history page is no longer available.'),
   };
   function resetFilters(){
-    setFilters(defaults);setApplied(defaults);setCursor(null);setDateFilter('all');setRelatedVersion(undefined);
+    setFilters(defaults);setApplied(defaults);setCursors([]);setPageReset(false);setDateFilter('all');setRelatedVersion(undefined);
   }
   function switchTab(next:Tab){
     if(next===tab)return;
@@ -407,7 +428,7 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
       {mode!=='unopened'&&<form className="history-filters" onSubmit={event=>{
         event.preventDefault();if(dateConflict)return;
         setApplied({...filters,...historyDateRange(dateFilter,{from:filters.from,through:filters.through}),search:filters.search.trim()});
-        setCursor(null);setRelatedVersion(undefined);
+        setCursors([]);setPageReset(false);setRelatedVersion(undefined);
       }}>
         <label className="history-search">{t('搜索','Search')}
           <span><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -501,10 +522,16 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
           </li>;
         })}
       </ol>}
-      {data&&(cursor||data.next)&&<div className="history-pagination">
-        {cursor&&<button className="dashboard-action" onClick={()=>setCursor(null)}>{t('回到第一页','First page')}</button>}
-        {data.next&&<button className="dashboard-action" onClick={()=>setCursor(data.next)}>{t('下一页','Next page')}</button>}
-      </div>}
+      {pageReset&&<p className="history-note" role="status">{t('分页位置已失效，已返回第一页。','The previous page position expired. Returned to page one.')}</p>}
+      {!accountEnded&&(data||cursor)&&<nav className="history-pagination" aria-label={t('历史分页','History pagination')}>
+        <button type="button" className="dashboard-action" disabled={!cursor}
+          onClick={()=>{setPageReset(false);setCursors(cursors.slice(0,-1));}}>{t('上一页','Previous page')}</button>
+        <span role="status">{t('第 '+(cursors.length+1)+' 页','Page '+(cursors.length+1))}</span>
+        <button type="button" className="dashboard-action" disabled={!data?.next||cursors.includes(data.next)}
+          onClick={()=>{if(data?.next&&!cursors.includes(data.next)){setPageReset(false);setCursors([...cursors,data.next]);}}}>{t('下一页','Next page')}</button>
+        {cursors.length>1&&<button type="button" className="dashboard-action dashboard-action-text"
+          onClick={()=>{setPageReset(false);setCursors([]);}}>{t('回到第一页','First page')}</button>}
+      </nav>}
     </section>
     {!accountEnded&&modal&&<HistoryDialog close={close}
       view={modal.kind==='activity'?modal.item.id:modal.kind==='version'?modal.id+':'+versionView:'create'}
@@ -598,7 +625,7 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
           if(!name.trim()||mode!=='example')return;
           const base=exampleDetails[0],version={...base.version,id:crypto.randomUUID(),at:new Date().toISOString(),
             name:name.trim(),note:note.trim()||undefined,number:versionsCreated.length+3};
-          setVersionsCreated([{...base,version},...versionsCreated]);setCursor(null);close();
+          setVersionsCreated([{...base,version},...versionsCreated]);setCursors([]);setPageReset(false);close();
         }}>
           <label>{t('版本名称','Version name')}<input required maxLength={80} value={name} onChange={event=>setName(event.target.value)}/></label>
           <label>{t('备注','Note')}<textarea maxLength={500} value={note} onChange={event=>setNote(event.target.value)}/></label>

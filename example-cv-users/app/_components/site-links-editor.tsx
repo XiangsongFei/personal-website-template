@@ -1,31 +1,19 @@
 'use client';
 
-import {useId, useState} from 'react';
+import {useId} from 'react';
 import {editBothTranslations, editTranslation, safeHttpUrl} from '../../lib/editor/records';
 import {safePublicEmail, type LinksDraft} from '../../lib/editor/site-links';
-import {DashboardIcon, UnsavedDot} from './dashboard';
-import {useHiddenFieldFeedback} from './field-feedback';
 import {PreviewIcon} from './preview-icons';
 import {PairedField} from './paired-field';
 import {RecordField} from './repeatable-editor';
 import {SharedUrlField} from './shared-url-field';
 import {useUiLocale} from './ui-locale';
 
-const displayFields = [
-  {field: 'linkedInDisplayName', language: 'shared'},
-  {field: 'linkedInLabel', language: 'shared'},
-  {field: 'linkedInLabel', language: 'zh'},
-  {field: 'linkedInLabel', language: 'en'},
-] as const;
-
 export function SiteLinksEditor({draft, onChange}: {
   draft: LinksDraft; onChange: (next: LinksDraft) => void;
 }) {
   const {locale} = useUiLocale();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const settingsId = useId();
   const privacyId = useId();
-  const settings = useHiddenFieldFeedback(displayFields);
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const shared = draft.shared;
   const urlError = (value: string) => value.trim() && !safeHttpUrl(value)
@@ -65,19 +53,11 @@ export function SiteLinksEditor({draft, onChange}: {
     <section className="editor-link-platform" aria-labelledby="editor-links-linkedin">
       <div className="editor-link-platform-heading">
         <h3 id="editor-links-linkedin"><PreviewIcon kind="linkedin"/>LinkedIn</h3>
-        <button type="button" className="dashboard-action dashboard-action-text link-display-toggle" aria-expanded={settingsOpen}
-          aria-controls={settingsId} onClick={() => setSettingsOpen(open => !open)}>
-          <DashboardIcon kind="chevron-right"/>
-          <span className="dashboard-visually-hidden">LinkedIn · </span>
-          {text('展示设置', 'Display settings')}
-          {settings.modified && <UnsavedDot/>}
-          {settings.pending && <span className="link-review-marker">{text('待双语检查', 'Translation review needed')}</span>}
-        </button>
       </div>
       <SharedUrlField identity={{field:'linkedInHref'}} label={text('主页网址','Profile URL')}
         zh={draft.translations.zh?.linkedInHref} en={draft.translations.en?.linkedInHref}
         onChange={linkedInHref=>onChange({...draft,translations:editBothTranslations(draft.translations,{linkedInHref})})}/>
-      <div id={settingsId} className="editor-link-grid editor-link-settings" hidden={!settingsOpen}>
+      <div className="editor-link-grid editor-link-settings">
         {sharedField('linkedInDisplayName', text('显示名称', 'Display name'))}
         {sharedField('linkedInLabel', text('按钮文字', 'Button label'))}
         <PairedField identity={{field:'linkedInLabel'}} label={text('联系标签','Contact label')} maxLength={200}

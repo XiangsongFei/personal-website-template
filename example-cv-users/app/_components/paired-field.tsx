@@ -93,7 +93,7 @@ export function PairedField({label, identity, value, onChange, multiline = false
           keyDown:event=>inline.key(event,language),start:()=>inline.start(language),end:next=>inline.end(language,next),
           actions:inline.suggestion&&inline.suggestion.source!==language?<TranslationSuggestion control={inline} language={language}/>:undefined,
         }:undefined} multiline={multiline} long={long} compact={compact} type={type} maxLength={maxLength}
-        error={error?.(current)} count={count?.(current)} matrix={matrix}/>;
+        error={error?.(current)} count={count?.(current)} matrix={matrix} reviewBelow/>;
     })}
   </div>;
 

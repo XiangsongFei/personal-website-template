@@ -7,7 +7,7 @@ import {forgetAiRequests} from '../../lib/ai/pending';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
-import {cancelModule, editorModules, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
+import {cancelModule, editorModules, emptyDraft, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
 import {guideFieldCleared, updateGuideOverrides, type GuideOverrides} from '../../lib/editor/preview-model';
 import {guidePlaceholder} from '../../lib/editor/filling-guide';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
@@ -469,6 +469,15 @@ export function useWorkspaceSnapshot() {
   return useSyncExternalStore(subscribe,()=>readWorkspaceSnapshot(scope),()=>undefined);
 }
 
+export function useWorkspaceTitles(loadSaved = false) {
+  const scope=useWorkspaceScope();
+  const {text}=usePreviewCapabilities();
+  const {savedStates}=useTextPersistence(scope,loadSaved&&text?'site-text':undefined,emptyDraft);
+  useTextPersistence(scope,loadSaved&&text?'contact':undefined,emptyDraft);
+  const local=useWorkspaceSnapshot();
+  return useMemo(()=>local?.draft??(text&&savedStates?withSavedText(emptyDraft,savedStates):undefined),[local,text,savedStates]);
+}
+
 export function useWorkspaceAppearance() {
   const scope=useWorkspaceScope();
   const appearance=useSyncExternalStore(subscribe,
@@ -499,6 +508,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
   const saved = persistence.state?.state === 'ready' ? persistence.state.baseline : undefined;
   const introductionBaseline = useMemo(() => saved ? {...initialDraft, introduction: introductionText(saved)} : initialDraft, [initialDraft, saved]);
   const siteTextPersistence=useTextPersistence(scope,resumeTextEnabled?'site-text':undefined,introductionBaseline);
+  const profileCopyPersistence=useTextPersistence(scope,resumeTextEnabled&&module==='contact'?'profile':undefined,introductionBaseline);
   const activeTextPersistence=useTextPersistence(scope,resumeTextEnabled&&module!=='site-text'&&isTextSection(module)?module:undefined,
     introductionBaseline);
   const textPersistence=module==='site-text'?siteTextPersistence:activeTextPersistence;
@@ -514,7 +524,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
   const current = useMemo(() => collectEditorFields(draft, module), [draft, module]);
   const siteBaseline = useMemo(() => collectEditorFields(initial, 'site-text'), [initial]);
   const siteCurrent = useMemo(() => collectEditorFields(draft, 'site-text'), [draft]);
-  const update = (change: (previous: LocalDraft) => LocalDraft|undefined, undo = false) => {
+  const update = (change: (previous: LocalDraft) => LocalDraft|undefined, undo = false, owner = module) => {
     if (!scope || scope !== currentScope) return;
     const previous = read();
     const before = previous?.draft ?? initial;
@@ -522,7 +532,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
     if(!next)return;
     draftEditSequence++;
     const nextDirty = modules.filter(module => moduleIsDirty(next, module, initial));
-    const guideOverrides = updateGuideOverrides(previous?.guideOverrides ?? noGuideOverrides, before, next, module, undo);
+    const guideOverrides = updateGuideOverrides(previous?.guideOverrides ?? noGuideOverrides, before, next, owner, undo);
     if (!nextDirty.length && !Object.keys(guideOverrides).length) {
       entry = undefined;
       updateDraftGuards();
@@ -530,12 +540,8 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
       return;
     }
     const reviews = {...previous?.reviews};
-    const affected: EditorModule[] = [module];
-    if (module !== 'site-text' && before['site-text'] !== next['site-text']) affected.push('site-text');
-    for (const owner of affected) {
-      reviews[owner] = nextDirty.includes(owner) ? reviewChanges(collectEditorFields(before, owner),
-        collectEditorFields(next, owner), owner === 'site-text' ? siteBaseline : baseline, reviews[owner] ?? noReviews).reviews : noReviews;
-    }
+    reviews[owner] = nextDirty.includes(owner) ? reviewChanges(collectEditorFields(before, owner),
+      collectEditorFields(next, owner), collectEditorFields(initial, owner), reviews[owner] ?? noReviews).reviews : noReviews;
     entry = {scope, draft: nextDirty.length ? next : initial, dirtyModules: nextDirty, guideOverrides, reviews};
     updateDraftGuards();
     notify();
@@ -549,7 +555,8 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
       guideFieldCleared(guideOverrides, owner, field.field, language, field.item) ? undefined
         : guidePlaceholder(owner, field.field, language, field.item, draft),
   });
-  const undo = () => update(current => cancelModule(current, module, initial), true);
+  const undo = (owner = module) => update(current => cancelModule(current, owner, initial), true, owner);
+  const ownerDirty = (owner:EditorModule) => dirtyModules.includes(owner);
   const aiSnapshot=()=>draftEditSequence;
   const aiBaseline=(section:EditorModule=module)=>{
     if(section==='introduction'){
@@ -564,9 +571,11 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
       const next=change(previous);
       accepted=!!next;
       return next;
-    });
+    },false,section);
     return accepted;
   }
-  return {scope, draft, persistence, textPersistence, update, undo, aiSnapshot, aiBaseline, applyAi, guideOverrides, dirtyModules, modified, fields: feedback(module, baseline, current),
-    siteTextFields: feedback('site-text', siteBaseline, siteCurrent),siteTextReady};
+  return {scope, draft, persistence, textPersistence, siteTextPersistence, profileCopyPersistence, update, undo, ownerDirty,
+    aiSnapshot, aiBaseline, applyAi, guideOverrides, dirtyModules, modified, fields: feedback(module, baseline, current),
+    siteTextFields: feedback('site-text', siteBaseline, siteCurrent),siteTextReady,
+    profileCopyFields: feedback('profile',collectEditorFields(initial,'profile'),collectEditorFields(draft,'profile'))};
 }

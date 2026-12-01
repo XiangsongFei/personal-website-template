@@ -1,6 +1,6 @@
 'use client';
 
-import {Fragment,useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes} from 'react';
+import {Fragment,useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode} from 'react';
 import {type FieldKey} from '../../lib/editor/bilingual-review';
 import {type ContentLocale} from '../../lib/editor/draft';
 import {ReviewField, useFieldFeedback} from './field-feedback';
@@ -127,28 +127,18 @@ export function RecordField({label, accessibleLabel, value, onChange, multiline 
   </div>;
 }
 
-export function RecordSelect({label, identity, ...props}: {
-  id: string; label: string; identity: FieldKey;
-} & Pick<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange' | 'children'>) {
-  const feedback = useFieldFeedback(identity, 'shared');
-  return <div className="editor-field" data-text-kind="short" data-shared-row data-field-modified={feedback.modified || undefined}>
-    <div className="editor-field-label"><label htmlFor={props.id}>{label}</label></div>
-    <select {...props} data-edit-field={'shared:' + identity.field} data-edit-item={identity.item} data-edit-locale="shared"/>
-  </div>;
-}
-
 export function RecordChoice({id,label,identity,value,options,onChange}:{
   id:string;label:string;identity:FieldKey;value:string;
-  options:readonly (readonly [string,string])[];onChange:(value:string)=>void;
+  options:readonly (readonly [string,string,ReactNode?])[];onChange:(value:string)=>void;
 }) {
   const feedback = useFieldFeedback(identity, 'shared');
-  const selected = options.find(([key])=>key===value)?.[1] ?? label;
+  const [,selected,icon] = options.find(([key])=>key===value) ?? ['',label];
   return <div className="editor-field editor-record-choice" data-text-kind="short" data-shared-row data-field-modified={feedback.modified || undefined}>
     <div className="editor-field-label"><label htmlFor={id}>{label}</label></div>
-    <MediaMenu label={selected} accessibleLabel={label+' · '+selected}
+    <MediaMenu label={selected} accessibleLabel={label+' · '+selected} icon={icon}
       triggerAttributes={{id,'data-edit-field':'shared:'+identity.field,'data-edit-item':identity.item,'data-edit-locale':'shared'}}>
-      {options.map(([key,option])=><button key={key} type="button" className="media-button" data-record-option={key} aria-pressed={key===value}
-        onClick={()=>onChange(key)}>{option}</button>)}
+      {options.map(([key,option,image])=><button key={key} type="button" className="media-button" data-record-option={key} aria-pressed={key===value}
+        onClick={()=>onChange(key)}>{image}{option}</button>)}
     </MediaMenu>
   </div>;
 }

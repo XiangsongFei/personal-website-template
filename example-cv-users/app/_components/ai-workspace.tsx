@@ -176,6 +176,9 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
       {t('采用到未保存草稿','Apply to unsaved draft')}
     </button>}
     {!editor&&<button type="button" className="media-button" onClick={clearResult}>{t('清空结果','Clear result')}</button>}
+    {!editor&&suggestion.change_notes.length>0&&<MediaMenu compact label={t('核对细节','Review details')}>
+      <ul className="s412-ai-review-details">{suggestion.change_notes.map((value,i)=><li key={i}>{value}</li>)}</ul>
+    </MediaMenu>}
     {copied&&<span role="status">{t('已复制','Copied')}</span>}
   </div>;
   const changeNotes=suggestion&&suggestion.change_notes.length>0&&
@@ -187,7 +190,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     {!!suggestion.facts_to_confirm.length&&<><h3>{t('待补充或确认','Facts to confirm')}</h3>
       <ul>{suggestion.facts_to_confirm.map((value,i)=><li key={i}>{value}</li>)}</ul>
     </>}
-    {changeNotes}
+    {editor&&changeNotes}
   </>;
   const extraFacts=mode==='generate'&&<div className="s412-ai-extra-area">
     <details className="s412-ai-extra">

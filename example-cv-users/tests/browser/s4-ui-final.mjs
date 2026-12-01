@@ -8,11 +8,12 @@ import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
 import {freeLocalPort,localSocketClosed,startS49Child,stopS49Child} from '../../scripts/s49/native-services.mjs';
 import {TEST_KEY,TEST_PASSWORD} from '../auth-fixture.mjs';
 import {aiFixture} from '../fixtures/ai-assistant.mjs';
+import {fixturePdf} from '../fixtures/private-assets.mjs';
 import {emptyLinks} from '../../lib/editor/site-links.ts';
 
 const kind=process.argv[2],evidence=resolve(process.argv[3]),stage=process.argv[4]??'baseline';
 assert.ok(['chrome','safari'].includes(kind));
-assert.ok(['baseline','overview','editor','tools','preview','regression','hotfix-editor','hotfix-tools','hotfix-pdf'].includes(stage));
+assert.ok(['baseline','overview','editor','tools','preview','regression','hotfix-editor','hotfix-tools','hotfix-pdf','hotfix02-editor','hotfix02-tools','hotfix02-history'].includes(stage));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s4-ui-final-browser-'));
 const referenceOrigin='https://admin.example-cv.com';
@@ -21,7 +22,7 @@ const firstUrl='https://example.invalid/first';
 const secondUrl='https://example.invalid/second';
 const legacyIds=['ba0e9e6f-ba22-4c7e-aaeb-9f85cc77a3e0','813fa3ed-5c2f-4c7f-98b6-67494f22e9ad','ec85ffa9-92d7-4a07-8630-d1507aa8808a'];
 let driver,driverPort,local,browser,authority;
-const isolated=stage==='editor'||stage==='hotfix-editor';
+const isolated=['editor','hotfix-editor','hotfix02-editor','hotfix02-history'].includes(stage);
 async function shot(name){
   await browser.exec('return document.fonts.ready.then(()=>true);');
   await browser.screenshot(name);
@@ -41,12 +42,18 @@ async function navigate(path,selector){
     getComputedStyle(e).visibility==='visible'&&document.readyState==='complete';`,selector);
 }
 async function login(account='a'){
-  await navigate('/login','input[name=email]');
-  if(kind==='safari'&&stage.startsWith('hotfix-')){
+  if(!await browser.exec('return location.pathname==="/login"&&!!document.querySelector("input[name=email]");')){
+    await navigate('/login','input[name=email]');
+  }
+  await browser.ready('return !!document.querySelector(".account-form button[type=submit]")&&!document.querySelector(".dashboard");');
+  if(kind==='safari'&&stage.startsWith('hotfix')){
     await browser.exec(`void fetch('/api/account/login',{method:'POST',headers:{'content-type':'application/json'},
       body:JSON.stringify({email:arguments[0],password:arguments[1]})}).then(response=>{
+        document.documentElement.dataset.fixtureLogin=String(response.status);
         if(response.ok)location.assign('/dashboard');
-      });`,'user-'+account+'@example.invalid',TEST_PASSWORD);
+      },()=>{document.documentElement.dataset.fixtureLogin='failed';});`,'user-'+account+'@example.invalid',TEST_PASSWORD);
+    await browser.ready('return location.pathname==="/dashboard"||!!document.documentElement.dataset.fixtureLogin;');
+    assert.equal(await browser.exec('return location.pathname==="/dashboard"?"200":document.documentElement.dataset.fixtureLogin;'),'200');
     await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-main h1")?.getClientRects().length;');
     return;
   }
@@ -71,7 +78,7 @@ async function category(label) {
 }
 async function uiLanguage(language){
   const selector='.ui-locale-switch button:nth-of-type('+(language==='zh'?1:2)+')';
-  if(stage.startsWith('hotfix-'))await browser.ready('return !!document.querySelector(".dashboard[data-settings-ready]");');
+  if(stage.startsWith('hotfix'))await browser.ready('return !!document.querySelector(".dashboard[data-settings-ready]");');
   if(!await browser.exec('return document.querySelector(arguments[0])?.getAttribute("aria-pressed")==="true";',selector))
     await visibleClick(selector);
   await browser.ready('return document.querySelector(arguments[0])?.getAttribute("aria-pressed")==="true";',selector);
@@ -494,6 +501,346 @@ async function hotfixPreviewAndShares(){
   assert.equal(await browser.exec('return document.documentElement.scrollWidth<=innerWidth;'),true);
   await shot('sharing-compact-390');
 }
+async function hotfix02Editor(){
+  await uiLanguage('en');
+  const project='.editor-pane [data-edit-field=title][data-edit-locale=en]';
+  const title=lang=>'.editor-pane [data-edit-field=projectHeading][data-edit-locale='+lang+']';
+  const overviewLink='.dashboard-sidebar nav a[href="/dashboard"]';
+  const headingInPreview='.editor-preview [data-site-section=projects] h2';
+  const copy='[data-copy-actions=site-text]';
+  await editorSection('projects','.record-list .record-title');
+  await visibleClick('.record-list .record-title');
+  await browser.ready('return !!document.querySelector(arguments[0]);',project);
+  const item=await browser.exec('return document.querySelector(arguments[0]).dataset.editItem;',project);
+  await visibleClick(title('zh'));
+  await input(title('zh'),'项目实证与应用');
+  await visibleClick(title('en'));
+  await input(title('en'),'Selected applied research projects');
+  await browser.ready('return document.querySelector(".editor-change-summary [data-dirty=true]")?.textContent==="Unsaved: Website copy";');
+  assert.ok(await browser.exec(`return document.querySelector('.editor-save').disabled&&
+    !document.querySelector('.dashboard-sidebar a[href="#projects"] [data-unsaved-dot]');`));
+  await input(project,'Edited test project');
+  await browser.ready('return document.querySelector(arguments[0])?.textContent===arguments[1];',headingInPreview,'Selected applied research projects');
+  await browser.ready('return document.querySelector(".dashboard-breadcrumb")?.textContent.includes("Selected applied research projects");');
+  await shot('custom-title-and-project-draft');
+  await visibleClick(overviewLink);
+  const shortcut='.dashboard-shortcuts a[href="/dashboard/editor#projects"]';
+  await browser.ready('return document.querySelector(arguments[0]+" h3")?.textContent===arguments[1];',shortcut,'Selected applied research projects');
+  await uiLanguage('zh');
+  await browser.ready('return document.querySelector(arguments[0]+" h3")?.textContent===arguments[1];',shortcut,'项目实证与应用');
+  await shot('overview-custom-shortcut-zh');
+  await browser.native.viewport({width:390,height:844});
+  await visibleClick('.dashboard-menu-toggle');
+  await browser.ready('return document.querySelector(".dashboard-mobile-navigation .dashboard-custom-label")?.textContent==="项目实证与应用";');
+  assert.ok(await browser.exec('return document.documentElement.scrollWidth<=innerWidth+1;'));
+  await shot('mobile-custom-navigation');
+  await browser.native.escape();
+  await browser.native.viewport({width:1440,height:900});
+  await uiLanguage('en');
+  await visibleClick(shortcut);
+  await visibleClick(copy+' button:first-child');
+  await browser.ready('return document.querySelector(arguments[0])?.value==="";',title('en'));
+  await browser.ready('return document.querySelector(".editor-change-summary [data-dirty=true]")?.textContent.includes("Projects");');
+  assert.equal(authority.editor.writes,0);
+  if(!await browser.exec('return !!document.querySelector(arguments[0]);',project))await visibleClick('.record-list .record-title');
+  assert.deepEqual(await browser.exec('const e=document.querySelector(arguments[0]);return [e.value,e.dataset.editItem];',project),['Edited test project',item]);
+  await visibleClick(title('en'));
+  await input(title('en'),'Persisted project heading');
+  await buttonText(copy+' button','Save all website copy');
+  await browser.ready('return document.querySelector(arguments[0]+" [role=status]")?.textContent==="Draft saved.";',copy);
+  assert.equal(authority.editor.writes,1);
+  await browser.ready('return document.querySelector(".editor-change-summary [data-dirty=true]")?.textContent.includes("Persisted project heading");');
+  const site=[...authority.sites.values()][0];
+  function translation(record,key){return record.content.translations.en[key];}
+  const current=()=>authority.editor.previewSections(site.id);
+  assert.equal(translation(current().find(row=>row.section==='site-text'),'projectHeading'),'Persisted project heading');
+  assert.equal(current().find(row=>row.section==='projects').content.entries[0].translations.en.title,'Synthetic project');
+
+  const projectZh=project.replace('=en','=zh');
+  await visibleClick(projectZh);
+  await browser.ready('return document.querySelector(".editor-preview [data-site-section=projects] [data-preview-entry] [data-preview-value=title]")?.textContent==="合成项目";');
+  await browser.exec('document.querySelector(arguments[0]).focus();',project);
+  await input(project,'Programmatic fixture edit');
+  assert.equal(await browser.exec('return document.querySelector(".editor-preview [data-site-section=projects] [data-preview-entry] [data-preview-value=title]")?.textContent;'),'合成项目');
+  await visibleClick(project);
+  await browser.ready('return document.querySelector(".editor-preview [data-site-section=projects] [data-preview-entry] [data-preview-value=title]")?.textContent==="Programmatic fixture edit";');
+  await shot('localized-preview-record');
+  await add();
+  const second='.editor-pane .record-list > li:nth-child(2) [data-edit-field=title][data-edit-locale=en]';
+  await visibleClick(second);
+  await input(second,'Second record by UUID');
+  const secondId=await browser.exec('return document.querySelector(arguments[0]).dataset.editItem;',second);
+  assert.notEqual(secondId,item);
+  await browser.ready(`const record=[...document.querySelectorAll('.editor-preview [data-site-section=projects] [data-preview-entry]')].find(e=>e.dataset.previewEntry===arguments[0]);
+    const text=record?.querySelector('[data-preview-value=title] [data-preview-edit-feedback=active]');
+    return text?.textContent==='Second record by UUID';`,secondId);
+  await shot('preview-second-project-identity');
+  await input(title('en'),'');
+  await browser.ready('return document.querySelector(".editor-heading h1")?.textContent==="Projects";');
+  await visibleClick(copy+' button:first-child');
+  await browser.ready('return document.querySelector(".editor-heading h1")?.textContent==="Persisted project heading";');
+  assert.equal(authority.editor.writes,1);
+
+  await navigate('/dashboard','.dashboard-overview-intro');
+  await browser.ready('return document.querySelector(arguments[0]+" h3")?.textContent==="Persisted project heading";',shortcut);
+  await editorSection('contact','[data-edit-field=contactStatusHeading]');
+  const field='[data-edit-field=contactStatusHeading][data-edit-locale=en]';
+  await visibleClick(field);
+  await input(field,'Working arrangements');
+  await buttonText('[data-copy-actions=profile] button','Save all profile fields');
+  await browser.ready('return document.querySelector("[data-copy-actions=profile] [role=status]")?.textContent==="Draft saved.";');
+  assert.equal(authority.editor.writes,2);
+  assert.equal(translation(current().find(row=>row.section==='profile'),'contactStatusHeading'),'Working arrangements');
+  assert.ok(await browser.exec('return !document.querySelector(".editor-pane [data-edit-field=contactFocusHeading]")?.disabled;'));
+  const status='section[aria-labelledby=editor-contact-status]';
+  await visibleClick(status+' .record-add');
+  await visibleClick(status+' .editor-record-choice .media-menu-trigger');
+  assert.equal(await browser.exec('return document.querySelectorAll(".media-action-panel:popover-open button svg").length;'),3);
+  await buttonText('.media-action-panel:popover-open button','Open');
+  const statusTitle=status+' [data-edit-field=title][data-edit-locale=en]';
+  await visibleClick(statusTitle);
+  await input(statusTitle,'Open to civic technology');
+  await browser.ready('return document.querySelector(arguments[0]+" .record-title")?.textContent.includes("Open to civic technology");',status);
+  await visibleClick(status+' .editor-record-choice .media-menu-trigger');
+  await shot('contact-status-icon-menu');
+  await browser.native.escape();
+  await shot('contact-copy-owner');
+  await editorSection('links','[data-edit-field="shared:linkedInHref"]');
+  assert.equal(await browser.exec(`return document.querySelectorAll('.editor-pane [data-edit-field="shared:linkedInHref"]').length;`),1);
+  assert.equal(await browser.exec('return document.querySelectorAll(".editor-pane [data-edit-field=linkedInLabel]").length;'),2);
+  await shot('linkedin-fields');
+  await editorSection('profile','[data-edit-field=updatedAtLabel]');
+  assert.equal(await browser.exec('return document.querySelectorAll(".editor-pane [data-edit-field=contactStatusHeading]").length;'),0);
+  const previewLanguage=()=>browser.exec('return document.querySelector(".editor-preview [data-preview-palette]").lang;');
+  await visibleClick('[data-edit-field=updatedAtLabel][data-edit-locale=en]');
+  await browser.ready('return document.querySelector(".editor-preview [data-preview-palette]").lang==="en";');
+  await visibleClick('[data-edit-field="shared:footerName"]');
+  assert.equal(await previewLanguage(),'en');
+  await shot('profile-footer-copy');
+  await editorSection('site-text','[data-edit-field=portfolioLabel]');
+  assert.equal(await browser.exec('return document.querySelectorAll(".editor-pane [data-edit-field=projectHeading], .editor-pane [data-edit-field=updatedAtLabel]").length;'),0);
+  await editorSection('education','.editor-records>.record-add');
+  await add();
+  const row='.editor-matrix-row[data-field=title]';
+  const language=code=>row+' [data-edit-locale='+code+']';
+  const icon=row+' .editor-ai-menu > summary';
+  await browser.ready('return !!document.querySelector(arguments[0]);',icon);
+  const opacity=()=>browser.exec('return getComputedStyle(document.querySelector(arguments[0])).opacity;',icon);
+  await browser.native.hover(row);
+  assert.equal(await opacity(),'0');
+  await visibleClick(language('zh'));
+  await input(language('zh'),'学院');
+  await visibleClick(language('en'));
+  await input(language('en'),'Academy');
+  await browser.ready('return getComputedStyle(document.querySelector(arguments[0])).opacity==="1";',icon);
+  const measures=()=>browser.exec(`return [...document.querySelectorAll(arguments[0]+' textarea')].map(e=>{
+    const box=e.getBoundingClientRect(),style=getComputedStyle(e);
+    return {top:box.top,bottom:box.bottom,height:box.height,clientHeight:e.clientHeight,scrollHeight:e.scrollHeight,
+      line:parseFloat(style.lineHeight),endPadding:parseFloat(style.paddingBottom)};
+  });`,row);
+  const inline=await measures();
+  assert.equal(inline.length,2);
+  assert.ok(Math.abs(inline[0].top-inline[1].top)<=1&&Math.abs(inline[0].bottom-inline[1].bottom)<=1,JSON.stringify(inline));
+  await shot('aligned-bilingual-fields');
+  await input(language('zh'),'较长的中文院校名称与交互设计研究方向'.repeat(16));
+  await browser.ready('return document.querySelector(arguments[0]+" .editor-pair-values").dataset.pairLayout==="stacked";',row);
+  const stackedChinese=await measures();
+  assert.ok(stackedChinese[0].height>stackedChinese[1].height+stackedChinese[0].line,JSON.stringify(stackedChinese));
+  await input(language('zh'),'学院');
+  await input(language('en'),'International Center for Civic Interaction and Accessible Design '.repeat(10));
+  await browser.ready('return document.querySelector(arguments[0]+" .editor-pair-values").dataset.pairLayout==="stacked";',row);
+  const stackedEnglish=await measures();
+  assert.ok(stackedEnglish[1].height>stackedEnglish[0].height+stackedEnglish[1].line,JSON.stringify(stackedEnglish));
+  assert.equal(stackedEnglish[1].endPadding,stackedEnglish[0].endPadding);
+  await shot('stacked-english-height');
+  writeFileSync(join(evidence,kind+'-bilingual-bounds.json'),JSON.stringify({inline,stackedChinese,stackedEnglish},null,2)+'\n',{mode:0o600});
+  await browser.native.viewport({width:390,height:844});
+  await visibleClick(language('en'));
+  await visibleClick(icon);
+  assert.ok(await browser.exec('return !!document.querySelector(arguments[0])?.parentElement.open;',icon));
+  await shot('editor-390-active-ai');
+  assert.equal(authority.events.length,0);
+}
+
+const historyScenario={expired:false,denied:false,delay:false,calls:[]};
+function historyFixture(auth){
+  return async request=>{
+    const actor=auth.principal(request);
+    if(!actor||historyScenario.denied)return Response.json({code:'42501'},{status:403});
+    const {view_key:view,args}=await request.json();
+    const publication=args.section==='publication';
+    const alice=actor.id===auth.ids.A;
+    const section=publication?'publication':alice?'projects':'skills';
+    const cursor=args.cursor;
+    historyScenario.calls.push({alice,view,section,cursor,search:args.search});
+    if(cursor&&historyScenario.expired)return Response.json({code:'22023'},{status:400});
+    if(cursor&&historyScenario.delay)await wait(600);
+    const offset=cursor?Number(cursor):0;
+    const count=alice&&!args.search?15:1;
+    return Response.json({
+      items:Array.from({length:Math.min(6,Math.max(count-offset,0))},(_,i)=>{
+        const number=count-offset-i;
+        const at=new Date(Date.UTC(2026,10,number+1)).toISOString();
+        const id=section+':'+number;
+        if(view==='versions')return {id,at,section,number,kind:publication?'published':'revision'};
+        return {id:publication?'publication-event:'+number:id,at,section,revision:number,
+          ...(publication?{action:'publish',versionId:id}:{action:'save'})};
+      }),
+      next:count>offset+6?String(offset+6):null,
+    });
+  };
+}
+
+async function hotfix02History(){
+  await uiLanguage('en');
+  await navigate('/dashboard/history','.history-workspace');
+  const nav='nav.history-pagination';
+  const next=nav+' button:nth-of-type(2)';
+  const prev=nav+' button:nth-of-type(1)';
+  const advance=()=>visibleClick(next+':not(:disabled)');
+  async function page(n){
+    try{await browser.ready('return document.querySelector(arguments[0]+" [role=status]")?.textContent==="Page "+arguments[1];',nav,n);}
+    catch(error){
+      const view=await browser.exec('return [location.pathname+location.search,document.querySelector(arguments[0])?.textContent,document.querySelector(".history-status")?.textContent];',nav);
+      throw Error('History page '+n+' did not render: '+JSON.stringify(view),{cause:error});
+    }
+  }
+  const loaded=()=>browser.ready('return !!document.querySelector(".history-workspace [role=tabpanel] ol li");');
+  const disabled=selector=>browser.exec('return !!document.querySelector(arguments[0])?.disabled;',selector);
+  await page(1);
+  assert.ok(await disabled(prev));
+  await advance();
+  await page(2);
+  await advance();
+  await page(3);
+  await loaded();
+  assert.ok(await disabled(next));
+  await shot('history-page-three');
+  await visibleClick(prev);
+  await page(2);
+  await advance();
+  await page(3);
+  await buttonText(nav+' button','First page');
+  await page(1);
+  historyScenario.expired=true;
+  await advance();
+  await browser.ready('return document.querySelector(".history-workspace").textContent.includes("The previous page position expired.");');
+  await page(1);
+  historyScenario.expired=false;
+  historyScenario.delay=true;
+  await advance();
+  await page(2);
+  await input('.history-search input','new query');
+  await buttonText('.history-filter-actions button','Apply filters');
+  await page(1);
+  await loaded();
+  await wait(650);
+  assert.ok(await disabled(next));
+  historyScenario.delay=false;
+  await buttonText('.history-filter-actions button','Reset');
+  await buttonText('.history-tabs button','Version history');
+  await page(1);
+  await advance();
+  await page(2);
+  await loaded();
+  await visibleClick(prev);
+  await page(1);
+  await shot('history-versions-pager');
+  await navigate('/dashboard/history?history=publication&tab=activity','.history-publication-scope');
+  await page(1);
+  await advance();
+  await page(2);
+  await buttonText('.history-tabs button','Version history');
+  await page(1);
+  await advance();
+  await page(2);
+  await loaded();
+  await shot('publication-history-pager');
+  historyScenario.denied=true;
+  await advance();
+  await browser.ready('return document.querySelector(".history-workspace").textContent.includes("This session cannot access the history.");');
+  assert.ok(await browser.exec('return !document.querySelector("nav.history-pagination")&&!document.querySelector(".history-workspace ol li");'));
+  historyScenario.denied=false;
+  await navigate('/account','.account-security');
+  await buttonText('.account-security button','Sign out');
+  await browser.ready('return location.pathname==="/login";');
+  await login('b');
+  await navigate('/dashboard/history','.history-workspace');
+  await page(1);
+  const contents=await browser.exec('return document.querySelector(".history-workspace ol")?.textContent;');
+  assert.match(contents,/Skills/);
+  assert.doesNotMatch(contents,/Projects/);
+  assert.ok(await disabled(next));
+  await shot('history-owner-switch');
+  assert.ok(historyScenario.calls.some(item=>item.cursor==='12'&&item.view==='activity'));
+  assert.ok(historyScenario.calls.some(item=>item.section==='publication'&&item.view==='versions'&&item.cursor==='6'));
+  assert.ok(historyScenario.calls.some(item=>item.search==='new query'&&!item.cursor));
+  assert.ok(historyScenario.calls.some(item=>!item.alice&&!item.cursor));
+}
+
+async function hotfix02Tools(){
+  await uiLanguage('en');
+  await navigate('/dashboard/history','.history-workspace');
+  const nav='nav.history-pagination';
+  const next=nav+' button:nth-of-type(2)';
+  const prev=nav+' button:nth-of-type(1)';
+  const page=n=>browser.ready('return document.querySelector(arguments[0]+" [role=status]")?.textContent==="Page "+arguments[1];',nav,n);
+  await page(1);
+  await visibleClick(next);
+  await page(2);
+  await visibleClick(prev);
+  await page(1);
+  await visibleClick(next);
+  await page(2);
+  await shot('history-pagination-page-two');
+  await buttonText('.history-filter-actions button','Apply filters');
+  await page(1);
+  await buttonText('.history-tabs button','Version history');
+  await page(1);
+  await buttonText('.history-tabs button','Change log');
+  const row='.history-row';
+  await visibleClick(row);
+  await browser.ready('return !!document.querySelector(".history-dialog[open]");');
+  await browser.native.escape();
+  await browser.ready('return document.activeElement.matches(arguments[0]);',row);
+  const outline=selector=>browser.exec('return getComputedStyle(document.querySelector(arguments[0])).outlineColor;',selector);
+  await visibleClick(row);
+  await visibleClick('.history-dialog > header button');
+  await browser.ready('return document.activeElement.matches(arguments[0]);',row);
+  assert.equal(await outline(row),'rgba(0, 0, 0, 0)');
+  await visibleClick(row);
+  await browser.native.escape();
+  await browser.ready('return document.activeElement.matches(arguments[0])&&document.activeElement.matches(":focus-visible");',row);
+  assert.notEqual(await outline(row),'rgba(0, 0, 0, 0)');
+  await browser.native.tab();
+  await browser.ready('return document.activeElement.matches(":focus-visible");');
+  await browser.native.shiftTab();
+  await browser.ready('return document.activeElement.matches(":focus-visible");');
+  await shot('history-keyboard-focus');
+
+  await navigate('/dashboard/files','.media-directory');
+  await browser.attach('Add PDF file',await fixturePdf(false,'Synthetic local PDF'),'local-hotfix-check.pdf','application/pdf');
+  await browser.ready('return document.querySelector(".media-file-list")?.textContent.includes("local-hotfix-check.pdf");');
+  assert.deepEqual(await browser.exec(`const pdf=[...document.querySelectorAll('.media-file-list li')].find(e=>e.textContent.includes('local-hotfix-check.pdf'));
+    return {sample:!!document.querySelector('#share-sample-files'),first:pdf.querySelector('button')?.textContent.trim(),
+      disabled:!!pdf.querySelector('button[aria-describedby=local-pdf-share-state]:disabled'),links:pdf.querySelectorAll('a[href*="/dashboard/shares"]').length};`),
+    {sample:false,first:'Share',disabled:true,links:0});
+  await shot('local-pdf-closed-share');
+  await navigate('/dashboard/shares','.pdf-share-owner');
+  await buttonText('.pdf-share-owner button','New share');
+  await browser.ready('return [...document.querySelector("#share-file")?.options??[]].some(option=>option.textContent.includes("resume-sample-en.pdf"));');
+  await shot('standalone-share-samples');
+
+  await navigate('/dashboard/ai','.s412-ai');
+  await buttonText('.s412-ai-choices button','Generate');
+  await browser.ready('return !!document.querySelector(".s412-ai-extra summary");');
+  await browser.native.pointerClick('.s412-ai-extra summary');
+  assert.equal(await browser.exec('return document.querySelectorAll(".s412-ai-extra-fields textarea").length;'),4);
+  await buttonText('.s412-ai-actions button','Review suggestion');
+  await browser.ready('return !!document.querySelector(".s412-ai-result textarea")?.value;');
+  assert.equal(await browser.exec('return !!document.querySelector(".s412-ai-change-notes");'),false);
+  await shot('ai-standalone-facts-and-result');
+}
 async function hotfixPdf(){
   await uiLanguage('zh');
   await navigate('/dashboard/files','.media-workspace');
@@ -579,7 +926,8 @@ async function checkTools(){
   await editorSection('introduction','.editor-introduction .editor-ai summary');
   const intro='.editor-introduction textarea[data-edit-locale=en]';
   await input(intro,'Existing English text for review. '.repeat(85));
-  await browser.native.pointerClick('.editor-introduction .editor-ai summary');
+  await visibleClick(intro);
+  await visibleClick('.editor-introduction .editor-ai summary');
   await buttonText('.editor-ai-options button','Translate to English');
   const dialog='.s412-ai-dialog[open]';
   await browser.ready('return !!document.querySelector(".s412-ai-task[data-editor-stage=input]");');
@@ -881,7 +1229,7 @@ try {
         {siteId:id,section:'links',revision:1,content:{...emptyLinks,translations:{zh:{linkedInHref:firstUrl},
           ...(index===0?{en:{linkedInHref:secondUrl}}:{})}}},
       ]):undefined;
-      const fixture=aiFixture({origin,production:!isolated,withEditor:true,textSeed});
+      const fixture=aiFixture({origin,production:!isolated,withEditor:true,textSeed,history:stage==='hotfix02-history'?historyFixture:undefined});
       return {ready:fixture.then(f=>{authority=f;return f.mf.ready;}),dispose:async()=>{await (await fixture).mf.dispose();},
         async dispatchFetch(target,init){
           const url=new URL(target),headers=new Headers(init.headers);
@@ -892,7 +1240,13 @@ try {
   browser=await openS49Browser({kind,origin:local.origin,evidence,safariDriver:driverPort?'http://127.0.0.1:'+driverPort:undefined});
   await browser.native.viewport({width:1440,height:900});
   await login();
-  if(stage==='hotfix-pdf'){
+  if(stage==='hotfix02-history'){
+    await hotfix02History();
+  }else if(stage==='hotfix02-editor'){
+    await hotfix02Editor();
+  }else if(stage==='hotfix02-tools'){
+    await hotfix02Tools();
+  }else if(stage==='hotfix-pdf'){
     await hotfixPdf();
   }else if(stage==='hotfix-editor'){
     await hotfixEditor();

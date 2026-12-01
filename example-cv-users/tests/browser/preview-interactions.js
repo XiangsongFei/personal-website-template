@@ -38,7 +38,7 @@ async page => {
   };
   const home = () => pane.locator('[data-preview-nav="profile"]').click();
   const language = () => pane.locator('.public-nav-language').click();
-  const undo = () => editor.getByRole('button', {name: '撤销修改'}).click();
+  const undo = () => editor.locator('.editor-actions').getByRole('button', {name: /^撤销/}).click();
   const exampleNodes = pane.locator('[data-preview-example], [data-preview-example-record], [data-preview-example-destination]');
   const unchanged = () => editor.getByRole('status').filter({hasText: '暂无修改'}).isVisible();
   await field('name', 'zh').waitFor();
@@ -186,7 +186,6 @@ async page => {
   await undo();
 
   await section('links', '#contact');
-  await editor.locator('.link-display-toggle').click();
   for (const [fieldName, marker, previewField, label, home] of [
     ['githubLabel', 'github', 'githubLabel', '代码主页', 'https://github.com/'],
     ['linkedInLabel', 'linkedin-action', 'linkedInButtonLabel', '职业主页', 'https://www.linkedin.com/'],
@@ -318,10 +317,12 @@ async page => {
     }, {section, key}, {timeout: 3000});
     for (const [module, heading] of Object.entries(headings)) {
       await section(module);
+      if (await pane.getAttribute('lang') !== 'zh-CN') await language();
       const title = pane.locator('h2[data-preview-value="' + heading + '"]');
       const siteNav = pane.locator('[data-preview-nav="' + module + '"]');
       const publicNavLabel = await siteNav.count() ? await siteNav.textContent() : undefined;
       check(await field(heading, 'zh').getAttribute('placeholder') === await title.textContent(), module + ' title is missing guidance');
+      await field(heading, 'zh').click();
       await field(heading, 'zh').fill('测试栏目 ' + module);
       await checkLabels(module, '测试栏目 ' + module);
       check(await title.textContent() === '测试栏目 ' + module && await title.locator('[data-preview-edit-feedback]').count() === 1,
@@ -334,6 +335,7 @@ async page => {
         await interfaceLanguage('English');
         await checkLabels(module, 'Education');
         check(await title.textContent() === '测试栏目 education', 'interface language changed the preview language');
+        await field(heading, 'en').click();
         await field(heading, 'en').fill('UnbrokenEducationName'.repeat(8));
         const label = menu(module).locator('.dashboard-custom-label');
         check(await label.evaluate(node => {
@@ -347,20 +349,19 @@ async page => {
         await interfaceLanguage('中文');
         await checkLabels(module, '测试栏目 education');
       }
+      await field(heading, 'en').click();
       await field(heading, 'en').fill('Custom heading: ' + module);
       await interfaceLanguage('English');
       await checkLabels(module, 'Custom heading: ' + module);
       await interfaceLanguage('中文');
-      await language();
       check(await title.textContent() === 'Custom heading: ' + module, module + ' English heading is out of sync');
-      await language();
     }
     await section('site-text', '#contact');
-    check(await field('educationLabel', 'zh').inputValue() === '测试栏目 education', 'centralized title editor is out of sync');
-    await field('educationLabel', 'en').fill('Education and training');
+    check(await field('educationLabel', 'zh').count() === 0, 'the website copy editor has a duplicate education title');
+    await section('profile');
     await field('updatedAtLabel', 'zh').fill('更新于');
     await section('education');
-    check(await field('educationLabel', 'en').inputValue() === 'Education and training', 'title change did not sync back to the module');
+    check(await field('educationLabel', 'en').inputValue() === 'Custom heading: education', 'the education title was lost across navigation');
     await shot('04d-section-title');
     await page.setViewportSize({width: 1250, height: 530});
     await editor.locator('.record-add').click();
@@ -368,7 +369,7 @@ async page => {
     await school.fill('用于检测定位的学校名称'.repeat(3));
     await school.blur();
     await pane.evaluate(node => { node.scrollTop = 0; });
-    await school.focus();
+    await school.click();
     await aligned('education', 'title');
     const currentTop = () => pane.evaluate(node => node.scrollTop);
     const initialTop = await currentTop();
@@ -384,15 +385,16 @@ async page => {
     await aligned('education', 'title');
     await shot('04e-field-reveal');
     await undo();
-    check(await field('educationLabel', 'zh').inputValue() === '' && await education.locator('[data-preview-example-record]').count() > 0,
-      'module undo failed to restore both heading and records');
-    await checkLabels('education', '教育经历');
+    check(await field('educationLabel', 'zh').inputValue() === '测试栏目 education' &&
+      await education.locator('[data-preview-example-record]').count() > 0, 'record undo reset the website copy');
+    await checkLabels('education', '测试栏目 education');
     await page.setViewportSize({width: 1440, height: 900});
-    await section('site-text', '#contact');
-    check(await field('updatedAtLabel', 'zh').inputValue() === '更新于' &&
-      await field('projectHeading', 'zh').inputValue() === '测试栏目 projects', 'module undo reset another heading or website copy');
-    await undo();
-    check(await unchanged(), 'centralized text undo left phantom dirty sections');
+    await section('profile');
+    check(await field('updatedAtLabel', 'zh').inputValue() === '更新于', 'record undo reset footer copy');
+    await section('projects');
+    check(await field('projectHeading', 'zh').inputValue() === '测试栏目 projects', 'record undo reset another heading');
+    await editor.locator('[data-copy-actions="site-text"]').getByRole('button', {name: '撤销全部网站文案'}).click();
+    check(await unchanged(), 'website copy undo left phantom dirty sections');
     await section('contact');
     await field('contactLabel', 'zh').fill('联系信息');
     await checkLabels('contact', '联系信息');

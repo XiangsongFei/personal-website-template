@@ -1,7 +1,7 @@
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
-import {useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot} from './workspace-draft';
+import {useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot,useWorkspaceTitles} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import {WebsiteSettingsPreview,type SettingsPreview} from './website-settings-preview';
 import {useWebsiteSettingsNavigation} from './website-settings-navigation';
@@ -151,11 +151,12 @@ export function DashboardShell({children,section:originSection='overview',editor
   const {locale, setLocale} = useUiLocale();
   const scope=useWorkspaceScope();
   const workspace = useWorkspaceSnapshot();
+  const workspaceTitles = useWorkspaceTitles(!editorDraft);
   const settings=useWebsiteSettingsNavigation(scope,initialSettings);
   const [appearance,setAppearance]=useWorkspaceAppearance();
   const section=settings.open?'site-settings':originSection;
 
-  const draft = editorDraft ?? workspace?.draft;
+  const draft = editorDraft ?? workspaceTitles;
   const dirtyModules = workspace?.dirtyModules ?? [];
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const custom = customSectionTitle(draft, section, locale);
@@ -174,27 +175,37 @@ export function DashboardShell({children,section:originSection='overview',editor
     return () => { window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', restore); };
   }, []);
   useEffect(() => {
+    const dashboard=root.current;
+    if(!dashboard)return;
+    const html=document.documentElement;
+    function setModality(value:'keyboard'|'pointer') {
+      dashboard!.dataset.inputModality=value;
+      html.dataset.dashboardInputModality=value;
+    }
+    const pointerModality=()=>setModality('pointer');
     const keyboardModality = (event: KeyboardEvent) => {
-      const dashboard = root.current;
       const target = event.target;
       const activating = (event.key === 'Enter' || event.key === ' ') && target instanceof HTMLElement &&
-        dashboard?.contains(target) && target.closest('button, a, summary');
-      if (dashboard && (event.key === 'Tab' || activating)) dashboard.dataset.inputModality = 'keyboard';
+        target.closest('button, a, summary, select');
+      if (['Tab','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key)||activating)
+        setModality('keyboard');
     };
+    document.addEventListener('pointerdown',pointerModality,true);
     document.addEventListener('keydown', keyboardModality, true);
-    return () => document.removeEventListener('keydown', keyboardModality, true);
+    return () => {
+      document.removeEventListener('pointerdown',pointerModality,true);
+      document.removeEventListener('keydown', keyboardModality, true);
+      delete html.dataset.dashboardInputModality;
+    };
   }, []);
   useEffect(()=>{
     const dashboard=root.current;
     if(!dashboard)return;
-    const pointer=()=>{dashboard.dataset.inputModality='pointer';};
     const escape=(event:KeyboardEvent)=>{
       if(event.key==='Escape'&&open&&!event.defaultPrevented&&!dashboard.querySelector('.site-preview-dialog[open]')){event.preventDefault();setOpen(false);toggle.current?.focus();}
     };
-    dashboard.addEventListener('pointerdown',pointer,true);
     dashboard.addEventListener('keydown',escape);
     return ()=>{
-      dashboard.removeEventListener('pointerdown',pointer,true);
       dashboard.removeEventListener('keydown',escape);
     };
   },[open]);
@@ -242,6 +253,7 @@ export function DashboardShell({children,section:originSection='overview',editor
 
 export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNavigation?:boolean}) {
   const {locale} = useUiLocale();
+  const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
   const ai = useAiMode();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -277,8 +289,9 @@ export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNaviga
       </div>
       <ul className="dashboard-shortcuts">{shortcuts.map(([module, zhDescription, enDescription]) => {
         const item = resumeNavigation.find(item => item.id === module);
+        const label=customSectionTitle(draft,module,locale)??item?.[locale];
         return <li key={module}><WorkspaceLink href={`/dashboard/editor#${module}`}>
-          <DashboardIcon kind={module}/><div><h3>{item?.[locale]}</h3><p>{text(zhDescription, enDescription)}</p></div>
+          <DashboardIcon kind={module}/><div><h3>{label}</h3><p>{text(zhDescription, enDescription)}</p></div>
         </WorkspaceLink></li>;
       })}</ul>
     </section>

@@ -198,7 +198,7 @@ try{
       assert.deepEqual(queries[0].args,{section:'publication',include_publication:'yes'});
       assert.equal(queries[0].view,tab);
       if(tab==='activity'){
-        await activate('.history-pagination button');
+        await activate('nav.history-pagination button:nth-of-type(2):not(:disabled)');
         await ready('return !!document.querySelector(`[data-history-id="publication-event:1"]`)&&!document.querySelector(`[data-history-id="publication-event:2"]`)');
         assert.deepEqual(fixture.historyHits.at(-1).args,{section:'publication',cursor:'publication-fixture-next',include_publication:'yes'});
         await settingsRoundtrip('发布记录第二页','.history-workspace');

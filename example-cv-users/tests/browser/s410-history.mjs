@@ -146,7 +146,7 @@ try{
   await ready('return !document.querySelector(".history-filters input[type=date]")');
   await screenshot('activity-zh');
   await activate('.history-pagination button:last-child');
-  await ready('return document.querySelectorAll(".history-pagination button").length===2');
+  await ready('return document.querySelector(".history-pagination [role=status]")?.textContent==="第 2 页"');
   assert.equal(await exec('return document.querySelectorAll(".history-row").length'),6);
   await activate('.history-pagination button:first-child');
   await activate(first);
@@ -156,8 +156,8 @@ try{
   assert.equal(await buttonText('恢复示例'),false);
   await screenshot('activity-detail-direct');
   await activate(close);
-  metrics.pointerOutline=await exec('return getComputedStyle(document.querySelector(arguments[0])).outlineStyle',first);
-  assert.equal(metrics.pointerOutline,'none');
+  metrics.pointerOutline=await exec('return getComputedStyle(document.querySelector(arguments[0])).outlineColor',first);
+  assert.equal(metrics.pointerOutline,'rgba(0, 0, 0, 0)');
   assert.equal(await exec('return document.activeElement===document.querySelector(arguments[0])',first),true);
   await activate(first);
   assert.equal(await buttonText('前往相关版本'),true);

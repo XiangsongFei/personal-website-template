@@ -6,10 +6,11 @@ import {watchAccountSession} from '../../lib/account/session-change';
 const MenuFocus=createContext<(()=>void)|undefined>(undefined);
 export const useMediaMenuFocus=()=>useContext(MenuFocus);
 
-export function MediaMenu({label,accessibleLabel,children,compact=false,keepControlsOpen=false,triggerAttributes}:{
+export function MediaMenu({label,accessibleLabel,children,compact=false,keepControlsOpen=false,triggerAttributes,icon}:{
   label:string;accessibleLabel?:string;compact?:boolean;keepControlsOpen?:boolean;
   triggerAttributes?:{id?:string;'data-edit-field'?:string;'data-edit-item'?:string;'data-edit-locale'?:string};
   children:ReactNode;
+  icon?:ReactNode;
 }){
   const id=useId(),trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -76,7 +77,7 @@ export function MediaMenu({label,accessibleLabel,children,compact=false,keepCont
   }
   return <div className="media-action-menu">
     <button className={'media-button media-menu-trigger'+(compact?' media-menu-link':'')} ref={trigger}
-      type="button" aria-label={accessibleLabel} popoverTarget={id} {...triggerAttributes}>{label}</button>
+      type="button" aria-label={accessibleLabel} popoverTarget={id} {...triggerAttributes}>{icon}{label}</button>
     {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Dismiss after the native controls handle activation. */}
     <div id={id} ref={panel} className="media-action-panel" popover="auto" role="group" aria-label={accessibleLabel??label}
       onClick={event=>{if(!keepControlsOpen&&event.target instanceof Element&&event.currentTarget.contains(event.target)&&event.target.closest('button,a'))close();}}

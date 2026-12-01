@@ -32,18 +32,6 @@ export function useFieldFeedback(field: FieldKey | undefined, language: ContentL
     acknowledge: () => state.acknowledge(field)};
 }
 
-export function useHiddenFieldFeedback(fields: readonly {field: string; language: ContentLocale | 'shared'}[]) {
-  const state = useContext(FieldFeedbackContext);
-  if (!state) return {modified: false, pending: false};
-  return {
-    modified: fields.some(({field, language}) => fieldModified(state.current, state.baseline, {field}, language)),
-    pending: fields.some(({field, language}) => {
-      const review = state.reviews.get(bilingualFieldKey({field}));
-      return language !== 'shared' && review?.pending && review.source !== language;
-    }),
-  };
-}
-
 export function ReviewField({id, onConfirm, children}: {id: string; onConfirm: () => void; children: ReactNode}) {
   const {locale} = useUiLocale();
   const noChange = locale === 'zh' ? '无需修改' : 'No changes needed';
