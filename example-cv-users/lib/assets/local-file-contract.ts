@@ -16,8 +16,13 @@ export type LocalMime=(typeof extensions)[keyof typeof extensions];
 export type LocalImageMime=Exclude<LocalMime,'application/pdf'>;
 export type HeifMime='image/heic'|'image/heif';
 export type LocalFileKind=AssetKind|'pdf';
+export const localPdfRejections=['pdf-invalid','pdf-format','pdf-structure','pdf-encrypted','pdf-annotations','pdf-active','pdf-pages','pdf-read','pdf-unavailable'] as const;
+export type LocalPdfRejection=(typeof localPdfRejections)[number];
 export type LocalFileFailure='format'|'mismatch'|'size'|'dimensions'|'image-invalid'|'thumbnail'|
-  'heif-unsupported'|'heif-unavailable'|'pdf-invalid'|'pdf-pages'|'full'|'filename'|'unavailable';
+  'heif-unsupported'|'heif-unavailable'|LocalPdfRejection|'full'|'filename'|'unavailable';
+export function isLocalPdfRejection(value:unknown):value is LocalPdfRejection {
+  return localPdfRejections.some(reason=>reason===value);
+}
 export const isHeifMime=(type:LocalMime):type is HeifMime=>type==='image/heic'||type==='image/heif';
 export const isLocalPdf=(kind:LocalFileKind)=>kind==='pdf'||isPdf(kind);
 export const localFileFitsSlot=(kind:LocalFileKind,slotKind:AssetKind)=>kind===slotKind||

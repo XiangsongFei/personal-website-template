@@ -11,6 +11,7 @@ import type {AiDraftSnapshot} from '../../lib/ai/draft';
 import {useAiMode,useWorkspaceScope} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import {TranslationSettings} from './translation-settings';
+import {MediaMenu} from './media-menu';
 import {translationField,type TranslationSection} from '../../lib/ai/translation-fields';
 import './ai-workspace.css';
 
@@ -41,17 +42,12 @@ const symbol={closed:['真实 AI 尚未开放。','Live AI is unavailable.'],inv
 } as const satisfies Record<AiFailure,readonly [string,string]>;
 export function AiWorkspace(){
   const {locale}=useUiLocale();
-  const mode=useAiMode(),scope=useWorkspaceScope();
   return <section className="s412-ai" aria-labelledby="ai-title">
     <header className="s412-ai-heading">
       <div>
         <h1 id="ai-title">{locale==='zh'?'AI 助手':'AI assistant'}</h1>
         <p>{locale==='zh'?'优化简历表达、整理事实或翻译双语内容。':'Refine your résumé, draft from facts, or translate between Chinese and English.'}</p>
       </div>
-      {scope&&mode!=='closed'&&<details className="s412-ai-settings">
-        <summary>{locale==='zh'?'设置':'Settings'}</summary>
-        <TranslationSettings/>
-      </details>}
     </header>
     <AiTask initialMode="refine" initialSection="introduction" initialSource={locale} binding={null}/>
   </section>;
@@ -182,6 +178,33 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     {!editor&&<button type="button" className="media-button" onClick={clearResult}>{t('清空结果','Clear result')}</button>}
     {copied&&<span role="status">{t('已复制','Copied')}</span>}
   </div>;
+  const changeNotes=suggestion&&suggestion.change_notes.length>0&&
+    <details className="s412-ai-change-notes"><summary>{t('修改说明','Change notes')}</summary>
+      <ul>{suggestion.change_notes.map((value,i)=><li key={i}>{value}</li>)}</ul>
+    </details>;
+  const resultGuidance=suggestion&&<>
+    <p className="s412-ai-note">{t('请核对事实、术语和个人与团队成果。','Verify the facts, terminology and attribution before using this text.')}</p>
+    {!!suggestion.facts_to_confirm.length&&<><h3>{t('待补充或确认','Facts to confirm')}</h3>
+      <ul>{suggestion.facts_to_confirm.map((value,i)=><li key={i}>{value}</li>)}</ul>
+    </>}
+    {changeNotes}
+  </>;
+  const extraFacts=mode==='generate'&&<div className="s412-ai-extra-area">
+    <details className="s412-ai-extra">
+      <summary>{t('补充更多信息（选填）','Add more information (optional)')}
+        {filledFacts.length>0&&<span>{t(`已填写 ${filledFacts.length} 项`,`${filledFacts.length} filled`)}</span>}
+      </summary>
+      <div className="s412-ai-extra-fields">
+        {optionalFactKeys.map(key=><label key={key}>{label(factLabels[key])}
+          <textarea rows={1} value={presentedFacts[key]} readOnly={isExample} disabled={locked} maxLength={1800}
+            onChange={event=>{setFacts(previous=>({...previous,[key]:event.target.value}));clearResult();}}/>
+        </label>)}
+      </div>
+    </details>
+    {filledFacts.length>0&&<dl className="s412-ai-fact-summary">{filledFacts.map(key=><div key={key}>
+      <dt>{label(factLabels[key])}</dt><dd>{presentedFacts[key]}</dd>
+    </div>)}</dl>}
+  </div>;
 
   return <div className="s412-ai-task" ref={task} data-editor-task={editor?'true':undefined}
     data-editor-stage={editor?(editorResult?'result':'input'):undefined}>
@@ -192,15 +215,21 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
         <p>{isExample?t('真实 AI 尚未开放。当前仅提供固定合成示例，真实服务仍待单独验收。','Live AI is not enabled. Fixed examples are available while the live connection awaits verification.'):
           t('仅处理下方所示输入；当前使用 Mock，尚无真实模型调用。','Only the input shown below is processed. This mode uses a mock provider.')}</p>
       </div>
-      {isExample&&!editor&&<details className="s412-ai-scenario">
-        <summary>{t('示例体验选项','Example options')}</summary>
+      {!editor&&<div className="s412-ai-menus" key={scope}>
+      <div className="s412-ai-settings">
+        <MediaMenu label={t('设置','Settings')} keepControlsOpen><TranslationSettings/></MediaMenu>
+      </div>
+      {isExample&&<div className="s412-ai-scenario">
+        <MediaMenu label={t('示例体验选项','Example options')} keepControlsOpen>
         <label>{t('体验状态','Example outcome')}<select value={scenario} disabled={locked}
           onChange={event=>{setScenario(event.target.value as typeof scenario);clearResult();}}>
           <option value="ready">{t('正常','Success')}</option>
           <option value="quota">{t('额度用尽','Quota reached')}</option>
           <option value="unavailable">{t('服务不可用','Unavailable')}</option>
         </select></label>
-      </details>}
+        </MediaMenu>
+      </div>}
+      </div>}
     </div>}
     {!editor&&<div className="s412-ai-choices" role="group" aria-label={t('AI 功能','AI task')}>
       {aiModes.map(value=><button key={value} type="button" aria-pressed={mode===value} disabled={locked}
@@ -219,26 +248,14 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     </div>}
     <div className="s412-ai-columns">
     {!editorResult&&<div className="s412-ai-inputs">
+    <div className="s412-ai-input-body">
     {mode==='generate'?<div className="s412-ai-facts">
       <label className="s412-ai-main-field"><span className="s412-ai-column-title">{t('你实际完成了哪些工作？','What work did you actually do?')}</span>
         <textarea rows={4} aria-describedby={activityNote} value={presentedFacts.activities} readOnly={isExample} disabled={locked} maxLength={1800}
           onChange={event=>{setFacts(previous=>({...previous,activities:event.target.value}));clearResult();}}/>
         <span className="s412-ai-note" id={activityNote}>{label(activityHelp[section as AiSection])} {t('只填写已确认的事实。','Include only facts you can confirm.')}</span>
       </label>
-      <details className="s412-ai-extra">
-        <summary>{t('补充更多信息（选填）','Add more information (optional)')}
-          {filledFacts.length>0&&<span>{t(`已填写 ${filledFacts.length} 项`,`${filledFacts.length} filled`)}</span>}
-        </summary>
-        <div className="s412-ai-extra-fields">
-          {optionalFactKeys.map(key=><label key={key}>{label(factLabels[key])}
-            <textarea rows={1} value={presentedFacts[key]} readOnly={isExample} disabled={locked} maxLength={1800}
-              onChange={event=>{setFacts(previous=>({...previous,[key]:event.target.value}));clearResult();}}/>
-          </label>)}
-        </div>
-      </details>
-      {filledFacts.length>0&&<dl className="s412-ai-fact-summary">{filledFacts.map(key=><div key={key}>
-        <dt>{label(factLabels[key])}</dt><dd>{presentedFacts[key]}</dd>
-      </div>)}</dl>}
+      {extraFacts}
     </div>:<label className="s412-ai-main-field"><span className="s412-ai-column-title">{isExample?t('示例原文','Example source'):t('本次准备发送的原文','Source text to submit')}</span>
       <textarea value={sourceText} rows={4} maxLength={4000} readOnly={isExample||!!editor} disabled={locked}
         onChange={event=>{setText(event.target.value);clearResult();}}/>
@@ -248,14 +265,16 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     {!isExample&&<><p className="s412-ai-note">{size} / {maxInputBytes} {t('字节','bytes')}</p>
       <label className="s412-ai-check"><input type="checkbox" checked={confirmed} disabled={locked}
         onChange={event=>setConfirmed(event.target.checked)}/>{t('确认只提交上方选定内容和已核实的事实。','Submit only the selected content and confirmed facts above.')}</label></>}
-    {!editor&&submitActions}
     {pending&&!checking&&<p className="s412-ai-note">{t('关闭页面不会确认上游已停止，也不会自动重发。','Closing the page does not confirm that processing stopped. Requests are never automatically resent.')}</p>}
     {problem&&<p role="alert" className="s412-ai-error">{label(symbol[problem])}</p>}
+    </div>
+    {!editor&&<div className="s412-ai-submit">{submitActions}</div>}
     </div>}
     {!editor&&!suggestion&&<section className="s412-ai-empty" aria-label={t('建议结果','Suggestion result')}>
       <h2 className="s412-ai-column-title">{t('建议','Suggestion')}</h2><p>{t('查看建议后，结果会显示在这里。','Your suggestion will appear here.')}</p>
     </section>}
     {suggestion&&<section className="s412-ai-result" aria-label={t('建议结果','Suggestion result')}>
+      <div className="s412-ai-output">
       <h2 className="s412-ai-column-title" tabIndex={editor?-1:undefined}>{t('建议','Suggestion')} · {languageLabel[target]}</h2>
       {editor?<div className="s412-ai-comparison">
         <div className="s412-ai-original">
@@ -267,10 +286,9 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
         <label>{t('建议文本','Suggested text')}<textarea readOnly rows={4} value={suggestion.suggestion}/></label>
       </div>:<textarea aria-label={t('建议文本','Suggested text')} readOnly rows={4} value={suggestion.suggestion}/>}
       {editor&&isExample&&<p className="s412-ai-note">{t('示例建议来自固定案例。','This suggestion comes from a fixed example.')}</p>}
-      <p className="s412-ai-note">{t('请核对事实、术语和个人与团队成果。','Verify the facts, terminology and attribution before using this text.')}</p>
-      {!!suggestion.facts_to_confirm.length&&<><h3>{t('待补充或确认','Facts to confirm')}</h3><ul>{suggestion.facts_to_confirm.map((value,i)=><li key={i}>{value}</li>)}</ul></>}
-      {!!suggestion.change_notes.length&&<details className="s412-ai-change-notes"><summary>{t('修改说明','Change notes')}</summary><ul>{suggestion.change_notes.map((value,i)=><li key={i}>{value}</li>)}</ul></details>}
-      {!editor&&resultActions}
+      </div>
+      {!editor&&<div className="s412-ai-result-actions">{resultActions}</div>}
+      {editor?resultGuidance:<div className="s412-ai-guidance">{resultGuidance}</div>}
       {conflict&&<p role="alert">{t('字段、记录或保存版本已变化。本建议未采用，请重新打开检查。','The field, record or saved revision changed. Reopen the task to review it.')}</p>}
       {adopted&&<p role="status">{t('已填写到草稿，尚未保存。','Applied to the unsaved draft. Use Save to keep it.')}</p>}
     </section>}

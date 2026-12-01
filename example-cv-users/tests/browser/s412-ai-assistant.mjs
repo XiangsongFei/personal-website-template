@@ -483,9 +483,9 @@ async function settings(enabled){
   await browser.ready('return !!document.querySelector(arguments[0]);',selector);
   const selected=await browser.exec('return document.querySelector(arguments[0]).getAttribute("aria-checked")==="true";',selector);
   if(selected!==enabled){
-    if(!await browser.exec('return document.querySelector(".s412-ai-settings")?.open;'))await clickVisible('.s412-ai-settings summary');
+    if(!await browser.exec('return !!document.querySelector(".s412-ai-settings .media-action-panel:popover-open");'))await clickVisible('.s412-ai-settings .media-menu-trigger');
     await button('Smart translation','.translation-settings');
-    if(enabled)await button('Enable',dialog);
+    if(enabled)await button('Enable','.translation-confirm');
     await browser.ready('return document.querySelector(arguments[0]).getAttribute("aria-checked")===String(arguments[1]);',selector,enabled);
   }
 }
@@ -574,11 +574,14 @@ async function fullScope(){
       await browser.ready('return !!document.querySelector(".link-display-toggle");');
       await clickVisible('.link-display-toggle');
     }
-    const category='.editor-pane select[data-edit-field="shared:category"]';
-    if(section==='education')await field(category,'summerSchool');
-    if(section==='skills')await field(category,'custom');
+    const category=async label=>{
+      await clickVisible('.editor-pane .editor-record-choice .media-menu-trigger');
+      await button(label,'.editor-record-choice .media-action-panel:popover-open');
+    };
+    if(section==='education')await category('Summer School');
+    if(section==='skills')await category('Custom');
     for(const name of Object.keys(translationFields[section])){
-      if(section==='education'&&name==='customCategoryLabel')await field(category,'custom');
+      if(section==='education'&&name==='customCategoryLabel')await category('Custom');
       await fullField(section,name);
     }
     console.log('PASS both directions',section);
@@ -650,13 +653,13 @@ try{
     await includes('.s412-ai-result [role="status"]','Copied');
     await browser.screenshot('workspace-en');
     await narrow();await browser.screenshot('workspace-en-narrow');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await field('.s412-ai-scenario select','quota');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await button('Review suggestion','.s412-ai');await includes('.s412-ai [role="alert"]','quota');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await field('.s412-ai-scenario select','unavailable');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await button('Review suggestion','.s412-ai');await includes('.s412-ai [role="alert"]','unavailable');
     mark('English workspace, narrow layout and quota state');
     await browser.native.viewport({width:1440,height:940});
@@ -732,7 +735,7 @@ try{
     await browser.screenshot('mock-facts-retained');
     await button('Refine','.s412-ai');
     await field('.s412-ai-controls label:nth-child(2) select','en');
-    await field('.s412-ai-inputs > label textarea','I used Figma to put together community navigation designs.');
+    await field('.s412-ai-main-field textarea','I used Figma to put together community navigation designs.');
     await browser.native.pointerClick('.s412-ai-check input');
     fixture.controls.unknown=true;
     await button('Review suggestion','.s412-ai');
@@ -746,7 +749,7 @@ try{
     await logout();
     await login('b');await locale('en');
     assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),0);
-    assert.equal(await browser.exec('return document.querySelector(".s412-ai-inputs > label textarea").value;'),'');
+    assert.equal(await browser.exec('return document.querySelector(".s412-ai-main-field textarea").value;'),'');
     mark('mock HTTP receipt recovery without a new key, logout and other-account cleanup');
   }
   if(phase.startsWith('inline-')){

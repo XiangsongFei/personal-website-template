@@ -1,14 +1,16 @@
 /* S4.2 only; Dashboard tokens and all S2 page styles stay unchanged. */
 .website-workspace{min-width:0}
 .website-workspace p{color:var(--dashboard-muted);font-size:14px;line-height:1.6}
-.website-status,.website-guide,.website-address,.website-management{margin-top:24px;padding-top:16px;border-top:1px solid var(--dashboard-line)}
+.website-status,.website-guide,.website-address,.website-management{margin-top:24px;padding-top:16px}
+.website-address,.website-management{border-top:1px solid var(--dashboard-line)}
 .website-workspace :is(.website-status,.website-address,.website-management)>h2{font-size:17px}
 .website-workspace .website-status-value{margin:8px 0 0;font-weight:600;color:var(--dashboard-text)}
 .website-status>div[role]>p{margin:4px 0 0}
 .website-guide-heading{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
 .website-status-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px}
 .website-address dl{margin:8px 0 0}
-.website-address dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 3fr;gap:16px;padding:10px 0;border-bottom:1px solid var(--dashboard-line)}
+.website-address dl>div{display:grid;grid-template-columns:minmax(130px,1fr) 3fr;gap:16px;padding:7px 0}
+.website-management .dashboard-action-secondary{background-color:#fff}
 .website-address [data-website-publication] p{margin:0}
 .website-workspace button:disabled{opacity:1;background:#F5F5F5;color:var(--dashboard-muted);border-color:var(--dashboard-line);cursor:not-allowed}
 .website-workspace button:not(:disabled):hover{filter:none;text-decoration:underline;text-underline-offset:3px}

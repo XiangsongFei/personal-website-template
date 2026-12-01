@@ -1,6 +1,6 @@
 'use client';
 
-import {createContext, useContext, type ReactNode} from 'react';
+import {createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {editorLocales, type FieldKey} from '../../lib/editor/bilingual-review';
 import type {ContentLocale} from '../../lib/editor/draft';
 import {RecordField} from './repeatable-editor';
@@ -15,18 +15,58 @@ const MatrixContext = createContext(false);
 
 export function FieldMatrix({children}: {children: ReactNode}) {
   return <MatrixContext.Provider value={true}>
-    <div className="editor-field-matrix">
-      <div className="editor-matrix-headings" aria-hidden="true">
-        <span lang="zh-CN">中文</span><span lang="en">English</span>
-      </div>
-      {children}
-    </div>
+    <div className="editor-field-matrix">{children}</div>
   </MatrixContext.Provider>;
 }
 
-export function PairedField({label, identity, value, onChange, multiline = false, long = false, stacked = false, hideLegend = false, compact = false, section: sectionOverride, type, maxLength, error, count, disabled}: {
+export function useAdaptivePair(enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const ruler = useRef<CanvasRenderingContext2D | null>(null);
+  const composing = useRef(false);
+  const [stacked, setStacked] = useState(false);
+
+  const measure = useCallback(() => {
+    const row = ref.current;
+    if (!enabled || !row?.clientWidth || composing.current) return;
+    ruler.current ??= document.createElement('canvas').getContext('2d');
+    const context = ruler.current;
+    if (!context) return;
+    const half = (row.clientWidth - (parseFloat(getComputedStyle(row).columnGap) || 0)) / 2;
+    let needed = 0;
+    for (const field of row.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input,textarea')) {
+      const css = getComputedStyle(field);
+      context.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const displayed = field.value || field.placeholder;
+      const width = context.measureText(displayed).width;
+      const reserved = [css.paddingInlineStart, css.paddingInlineEnd, css.borderInlineStartWidth, css.borderInlineEndWidth]
+        .reduce((sum, part) => sum + (parseFloat(part) || 0), 0);
+      needed = Math.max(needed, width + reserved + 6);
+    }
+    // The half-column width remains the reference in both layouts. A small
+    // return margin prevents oscillation at fractional zoom and resize edges.
+    setStacked(previous => needed > half - (previous ? 10 : 0));
+  }, [enabled]);
+
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    if (!enabled || !ref.current) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(ref.current);
+    document.fonts.addEventListener('loadingdone', measure);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener('loadingdone', measure);
+    };
+  }, [enabled, measure]);
+
+  return {ref, stacked: enabled && stacked,
+    onCompositionStartCapture: () => { composing.current = true; },
+    onCompositionEndCapture: () => { composing.current = false; queueMicrotask(measure); }};
+}
+
+export function PairedField({label, identity, value, onChange, multiline = false, long = false, hideLegend = false, compact = false, section: sectionOverride, type, maxLength, error, count, disabled}: {
   label: string; identity: FieldKey; value: (locale: ContentLocale) => string; onChange: (locale: ContentLocale, value: string) => void;
-  multiline?: boolean; disabled?: boolean; long?: boolean; stacked?: boolean; hideLegend?: boolean; compact?: boolean; section?: TranslationSection; type?: 'text' | 'url'; maxLength?: number;
+  multiline?: boolean; disabled?: boolean; long?: boolean; hideLegend?: boolean; compact?: boolean; section?: TranslationSection; type?: 'text' | 'url'; maxLength?: number;
   error?: (value: string) => string | undefined; count?: (value: string) => string;
 }) {
   const {locale}=useUiLocale();
@@ -39,8 +79,9 @@ export function PairedField({label, identity, value, onChange, multiline = false
   const location=eligible&&section?{section,item:identity.item,field}:undefined;
   const menu=location?<EditorAiActions location={location} label={label}/>:null;
   const matrix = useContext(MatrixContext) && !multiline && type !== 'url';
+  const {stacked, ...adaptive} = useAdaptivePair(!multiline && type !== 'url');
   const layout = stacked || multiline || type === 'url' ? 'stacked' : matrix ? 'matrix' : 'paired';
-  const controls = <div className="editor-pair-values" data-pair-layout={layout}>
+  const controls = <div className="editor-pair-values" data-pair-layout={layout} {...adaptive}>
     {editorLocales.map(language => {
       const current = value(language);
       return <RecordField key={language} label={localeNames[language]} accessibleLabel={label + ' · ' + localeNames[language]}
@@ -52,12 +93,15 @@ export function PairedField({label, identity, value, onChange, multiline = false
           keyDown:event=>inline.key(event,language),start:()=>inline.start(language),end:next=>inline.end(language,next),
           actions:inline.suggestion&&inline.suggestion.source!==language?<TranslationSuggestion control={inline} language={language}/>:undefined,
         }:undefined} multiline={multiline} long={long} compact={compact} type={type} maxLength={maxLength}
-        error={error?.(current)} count={count?.(current)} matrix={layout==='matrix'}/>;
+        error={error?.(current)} count={count?.(current)} matrix={matrix}/>;
     })}
   </div>;
 
   if (matrix) {
-    return <div className="editor-pair editor-matrix-row" data-field={identity.field} data-matrix-stacked={stacked||undefined}>
+    return <div className="editor-pair editor-matrix-row" data-field={identity.field} data-matrix-paired={!stacked || undefined}>
+      {!stacked && <div className="editor-matrix-headings" aria-hidden="true">
+        <span lang="zh-CN">中文</span><span lang="en">English</span>
+      </div>}
       <span className="editor-matrix-label"><span aria-hidden="true">{label}</span>{menu}</span>
       {controls}
       {inline.problem&&<p role="status">{locale==='zh'?'字段已变化，请重新检查译文。':'The field changed. Review a new translation.'}</p>}

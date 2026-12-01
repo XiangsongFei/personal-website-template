@@ -242,7 +242,6 @@ export function DashboardShell({children,section:originSection='overview',editor
 
 export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNavigation?:boolean}) {
   const {locale} = useUiLocale();
-  const workspace = useWorkspaceSnapshot();
   const shares = useShareNavigation();
   const ai = useAiMode();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -269,13 +268,6 @@ export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNaviga
             text('暂无可核对的公开地址。', 'No verified public address is available here.')}</p>
         </div></div>
         <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{text('查看网站状态', 'View website status')}<DashboardIcon kind="arrow"/></WorkspaceLink>
-      </section>
-      <section aria-labelledby="dashboard-resume-title">
-        <div className="dashboard-overview-label"><DashboardIcon kind="resume"/><div>
-          <h2 id="dashboard-resume-title">{text('简历编辑', 'Resume editing')}</h2>
-          <p>{workspace?.dirtyModules.length ? <><span className="dashboard-dirty-dot" aria-hidden="true"/> {text('有未保存的修改', 'Unsaved changes')}</> :
-            text('可以编辑中英文内容并查看实时预览。', 'Edit Chinese and English content with a live preview.')}</p>
-        </div></div>
       </section>
     </div>
     <section className="dashboard-content" aria-labelledby="dashboard-content-title" aria-describedby="dashboard-availability">

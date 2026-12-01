@@ -14,9 +14,11 @@
 .pdf-share-record-heading h2{font-size:1.06rem}
 .pdf-share-filters,.pdf-share-chips,.pdf-share-actions,.pdf-share-language{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .pdf-share-filters .media-button,.pdf-share-chips .media-button{gap:5px;font-size:.83rem}
-.pdf-share-filters .media-button[aria-pressed=true],.pdf-share-chips .media-button[aria-pressed=true]{
+.pdf-share-chips .media-button[aria-pressed=true]{
   color:#194c35;background:#edf5ed;border-color:#a5c5b2
 }
+.pdf-share-filters .media-button{border-color:transparent;border-radius:4px;background:transparent}
+.pdf-share-filters .media-button[aria-pressed=true]{background:#eaf1ec;color:#315841}
 .pdf-share-filters .media-button span{font-variant-numeric:tabular-nums;color:#4e6655}
 .pdf-share-list{list-style:none;padding:0;margin:0}
 .pdf-share-list li,.pdf-share-document{border-top:1px solid #e2e8e3;padding:14px 0}
@@ -25,11 +27,9 @@
 .pdf-share-file-icon{display:grid;place-items:center;flex:0 0 28px;height:29px;border-radius:5px;background:#edf4ee;color:#3f6b51}
 .pdf-share-file-icon .dashboard-icon{width:15px;height:15px}
 .pdf-share-file,.pdf-share-document-details,.pdf-share-record-status{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
-.pdf-share-file small,.pdf-share-record-status small,.pdf-share-details,.pdf-share-feedback{color:#4d6055;font-size:.8rem}
+.pdf-share-file small,.pdf-share-record-status small,.pdf-share-feedback{color:#4d6055;font-size:.8rem}
 .pdf-share-record-status{justify-items:start}
-.pdf-share-details summary{cursor:pointer;width:fit-content}
-.pdf-share-details small{display:block;margin-top:4px}
-.pdf-share-details code{overflow-wrap:anywhere}
+.pdf-share-pinned-version{padding:4px 6px;max-inline-size:min(28rem,calc(100vw - 32px));overflow-wrap:anywhere}
 .pdf-share-state{font-size:.74rem;font-weight:600;color:#48564e;background:#eff1ef;border-radius:4px;padding:2px 6px;white-space:nowrap}
 .pdf-share-state[data-state=active]{color:#28583f;background:#eaf3eb}
 .pdf-share-state[data-state=revoked]{color:#75382f;background:#f8eeec}

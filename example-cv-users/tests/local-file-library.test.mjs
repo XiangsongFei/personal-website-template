@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {PDFDocument} from 'pdf-lib';
+import {PDFDocument,PDFName} from 'pdf-lib';
 import {fixturePng} from './fixtures/private-assets.mjs';
 import {assignExperienceFile,clearFileExperience,experienceBlob,experienceFileLifetime,experienceUrl,
   readFileExperience,removeExperienceFile,removeFailedExperienceFile,resetFileExperience,selectExperienceFile,
   verifyFileExperience} from '../lib/assets/local-experience.ts';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {validateStaticPdf} from '../lib/assets/static-pdf.mjs';
+import {checkExperienceFile} from '../lib/assets/local-file-validation.ts';
 
 test('confirmed deletion revokes only its file and preserves the shared identity until confirmation',async context=>{
   const scope='scope-local-test';
@@ -93,4 +94,35 @@ test('a valid static PDF beyond twenty pages reports the page limit',async()=>{
   const bytes=await doc.save({useObjectStreams:false});
   const reject=reason=>{throw Error(reason??'invalid PDF');};
   await assert.rejects(validateStaticPdf(bytes,data=>new TextDecoder('latin1').decode(data),reject),{message:'pages'});
+});
+
+test('local PDF diagnostics retain the static document restrictions',async()=>{
+  const doc=await PDFDocument.create();
+  doc.addPage();
+  const decode=data=>new TextDecoder('latin1').decode(data);
+  const reject=reason=>{throw Error(reason??'invalid PDF');};
+  const valid=await doc.save({useObjectStreams:false});
+  await validateStaticPdf(valid,decode,reject);
+  const compressed=await doc.save();
+  await assert.rejects(validateStaticPdf(compressed,decode,reject),{message:'structure'});
+  const classic=Buffer.from(valid);
+  const mislabeled=Buffer.from(classic);
+  mislabeled[0]=0x41;
+  await assert.rejects(validateStaticPdf(mislabeled,decode,reject),{message:'format'});
+  const encrypted=Buffer.from(classic.toString('latin1').replace('startxref','/Encrypt\nstartxref'),'latin1');
+  await assert.rejects(validateStaticPdf(encrypted,decode,reject),{message:'encrypted'});
+  doc.getPage(0).node.set(PDFName.of('Annots'),doc.context.obj([]));
+  await assert.rejects(validateStaticPdf(await doc.save({useObjectStreams:false}),decode,reject),{message:'annotations'});
+  doc.getPage(0).node.delete(PDFName.of('Annots'));
+  doc.catalog.set(PDFName.of('OpenAction'),doc.context.obj({S:PDFName.of('JavaScript')}));
+  await assert.rejects(validateStaticPdf(await doc.save({useObjectStreams:false}),decode,reject),{message:'active'});
+});
+
+test('an unreadable or partially available PDF reports a file read problem',async()=>{
+  const signal=new AbortController().signal;
+  const missing=new File([new Uint8Array(200)],'cloud.pdf',{type:'application/pdf'});
+  missing.slice=()=>new Blob([]);
+  assert.equal(await checkExperienceFile(missing,'application/pdf',signal),'pdf-read');
+  missing.slice=()=>({arrayBuffer:async()=>{throw new DOMException('Unavailable','NotReadableError');}});
+  assert.equal(await checkExperienceFile(missing,'application/pdf',signal),'pdf-read');
 });

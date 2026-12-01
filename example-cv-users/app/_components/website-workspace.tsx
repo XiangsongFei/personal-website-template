@@ -80,7 +80,7 @@ export function WebsiteWorkspace({model,publicationScope}: {model: SiteViewModel
     <section className="website-management" aria-labelledby="website-management-title">
       <h2 id="website-management-title">{text('网站管理','Website management')}</h2>
       <div className="website-status-actions">
-        <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-primary">{text('完整网站预览','Full website preview')}</WorkspaceLink>
+        <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-secondary">{text('完整网站预览','Full website preview')}</WorkspaceLink>
         <WorkspaceLink href="/dashboard/editor?preview=appearance" className="dashboard-action dashboard-action-secondary">{text('网站设置','Website settings')}</WorkspaceLink>
         <WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{text('预览与发布','Preview & publish')}</WorkspaceLink>
         <WorkspaceLink href="/account" className="dashboard-action dashboard-action-text">{text('账户与安全', 'Account & security')} →</WorkspaceLink>

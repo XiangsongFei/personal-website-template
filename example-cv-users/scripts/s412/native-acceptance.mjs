@@ -258,9 +258,9 @@ async function translationSetting(browser,kind,enabled){
   await locale(browser,kind);
   const state=await browser.exec('return document.querySelector(arguments[0]).getAttribute("aria-checked")==="true";',scopeCheck);
   if(state!==enabled){
-    await click(browser,kind,'.s412-ai-settings summary');
+    await click(browser,kind,'.s412-ai-settings .media-menu-trigger');
     await click(browser,kind,scopeCheck);
-    if(enabled)await click(browser,kind,'dialog[open] .media-button-primary');
+    if(enabled)await click(browser,kind,'.translation-confirm .media-button-primary');
     await browser.ready('return document.querySelector(arguments[0])?.getAttribute("aria-checked")===String(arguments[1]);',scopeCheck,enabled);
   }
 }
@@ -275,10 +275,10 @@ async function undo(browser,kind){
 }
 export async function browserManual(browser,kind,expected){
   await browser.native.navigate('/dashboard/ai');
-  const action='.s412-ai-inputs > .s412-ai-actions .media-button-primary';
+  const action='.s412-ai-submit .media-button-primary';
   await locale(browser,kind);
   await fill(browser,'.s412-ai-controls label:nth-of-type(2) select','en');
-  await fill(browser,'.s412-ai-controls + label textarea',inlineExample('introduction','en'));
+  await fill(browser,'.s412-ai-main-field textarea',inlineExample('introduction','en'));
   await click(browser,kind,'.s412-ai-check input');
   await click(browser,kind,action);
   await browser.ready('return !!document.querySelector(".s412-ai-result textarea, .s412-ai-error");');
@@ -340,7 +340,7 @@ export async function browserOverlap(browser,actor,{holdFinish,readback,dispatch
     assert.equal(originalItems[0].requestId,requestId);
     await onHeld?.(originalItems[0],before);
     assert.deepEqual(await other.exec(pendingItems),[]);
-    const source='.s412-ai-controls + label textarea';
+    const source='.s412-ai-main-field textarea';
     await other.waitFor(source);
     await editField(other,source,'I reviewed the map.');
     await other.click('.s412-ai-check input');

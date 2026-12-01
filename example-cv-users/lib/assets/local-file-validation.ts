@@ -1,4 +1,4 @@
-import {isHeifMime,localMaxThumbnailBytes,validLocalDimensions,type LocalImageMime,type LocalMime,type LocalFileFailure} from './local-file-contract.ts';
+import {isHeifMime,isLocalPdfRejection,localMaxThumbnailBytes,validLocalDimensions,type LocalImageMime,type LocalMime,type LocalFileFailure,type LocalPdfRejection} from './local-file-contract.ts';
 import {inspectLocalImage} from './local-image-structure.ts';
 
 async function checkPngScanlines(segments:BlobPart[],strides:readonly number[],signal:AbortSignal){
@@ -125,19 +125,21 @@ export async function createImagePreview(file:Blob,mime:LocalImageMime,maxEdge:7
 }
 
 function checkPdf(file:File,signal:AbortSignal){
-  return new Promise<true|'pdf-invalid'|'pdf-pages'|undefined>(resolve=>{
+  return new Promise<true|LocalPdfRejection|undefined>(resolve=>{
     if(signal.aborted){resolve(undefined);return;}
-    const worker=new Worker(new URL('./local-pdf.worker.ts',import.meta.url),{type:'module'});
-    const stop=()=>finish('pdf-invalid');
+    let worker:Worker;
+    try{worker=new Worker(new URL('./local-pdf.worker.ts',import.meta.url),{type:'module'});}
+    catch{resolve('pdf-unavailable');return;}
+    const stop=()=>finish('pdf-unavailable');
     const timer=window.setTimeout(stop,12_000);
-    function finish(result:true|'pdf-invalid'|'pdf-pages'){
+    function finish(result:true|LocalPdfRejection){
       window.clearTimeout(timer);
       signal.removeEventListener('abort',stop);
       worker.terminate();
       resolve(signal.aborted?undefined:result);
     }
     signal.addEventListener('abort',stop,{once:true});
-    worker.onmessage=event=>finish(event.data===true?true:event.data==='pdf-pages'?'pdf-pages':'pdf-invalid');
+    worker.onmessage=event=>finish(event.data===true?true:isLocalPdfRejection(event.data)?event.data:'pdf-invalid');
     worker.onerror=stop;
     worker.onmessageerror=stop;
     try{worker.postMessage(file);}catch{stop();}
@@ -155,7 +157,14 @@ function knownFormat(bytes:Uint8Array){
 
 export async function checkExperienceFile(file:File,mime:LocalMime,signal:AbortSignal):Promise<Blob|true|LocalFileFailure|undefined>{
   if(signal.aborted)return;
-  const actual=knownFormat(new Uint8Array(await file.slice(0,16).arrayBuffer()));
+  let header:Uint8Array;
+  try{header=new Uint8Array(await file.slice(0,16).arrayBuffer());}
+  catch(error){
+    if(mime!=='application/pdf')throw error;
+    return signal.aborted?undefined:'pdf-read';
+  }
+  if(mime==='application/pdf'&&header.length!==Math.min(16,file.size))return 'pdf-read';
+  const actual=knownFormat(header);
   const expected=isHeifMime(mime)?'heif':mime.split('/')[1];
   if(actual&&actual!==expected)return 'mismatch';
   if(mime==='application/pdf')return checkPdf(file,signal);

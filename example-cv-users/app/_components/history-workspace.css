@@ -43,9 +43,11 @@
   position: absolute; inset-inline-start: 50%; inset-block-end: calc(var(--history-control) / 2);
   transform: translate(-50%,50%); color: var(--history-muted);
 }
-.history-workspace .history-date input[type=date] { min-inline-size: 0; line-height: 1.25; }
-.history-date input::-webkit-date-and-time-value { margin: 0; text-align: start; min-height: 1.25em; }
-.history-date input::-webkit-datetime-edit { display: inline-flex; align-items: center; }
+.history-workspace .history-date input[type=date] { display: flex; align-items: center; min-inline-size: 0; line-height: normal; }
+.history-date input::-webkit-date-and-time-value {
+  display: flex; align-items: center; block-size: 100%; min-block-size: 0; margin: 0; text-align: start;
+}
+.history-date input::-webkit-datetime-edit { display: inline-flex; align-items: center; padding-block: 0; }
 @media(max-width:620px) {
   .history-date-range { flex-basis: 100%; max-width: 360px; }
 }

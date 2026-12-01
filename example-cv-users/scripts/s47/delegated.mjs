@@ -207,9 +207,8 @@ async function exerciseSkills(page,browser){
     await page.locator('.editor-records > button.record-add').click();
     const active=page.locator('.record-list li:has(.record-title[aria-expanded="true"])');
     ids.push(await active.getAttribute('data-entry-id'));
-    const categories=active.locator('select[data-edit-field="shared:category"]');
-    assert.ok((await categories.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value))).includes(preset));
-    await categories.selectOption(preset);
+    await active.locator('button[data-edit-field="shared:category"]').click();
+    await active.locator('.media-action-panel:popover-open [data-record-option="'+preset+'"]').click();
     if(preset==='custom')await fillPair(active,'title',['合成技能','Synthetic skills']);
     await fillPair(active,'items',['明确录入的技能 '+i,'Explicitly entered skill '+i]);
   }
