@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { freeGiB } from '../j1-a/inputs.mjs';
 import { authAcl, authLogin, bootstrap, closeTransport, issuer, literal, localBridge } from '../j1-a/sql.mjs';
 import { assertListenerOwner, child, dbTarget, freePort, portClosed, stopChild } from '../j1-a/target.mjs';
-import { legacyFileObserveSql, legacyFileSql, legacyObserveSql, legacySeedSql, verifyLegacyFiles, verifyLegacyUpgrade } from './legacy.mjs';
+import { legacyCompatibilitySql, legacyFileObserveSql, legacyFileSql, legacyObserveSql, legacySeedSql, verifyLegacyFiles, verifyLegacyUpgrade } from './legacy.mjs';
 import { resolveRename } from './install-plan.mjs';
 import { stageStockStorage } from './stock-storage.mjs';
 
@@ -157,6 +157,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       const legacyFilesAfter = observe(database, legacyFileObserveSql);
       verifyLegacyUpgrade(legacySitesBefore, legacySitesAfter);
       verifyLegacyFiles(legacyFilesBefore, legacyFilesAfter);
+      assert.equal(observe(database, legacyCompatibilitySql), true, 'J2_LEGACY_ENCODINGS_CHANGED');
       save({ legacySitesAfter, legacyFilesAfter });
     },
     closeFoundationTransport() { query(database, closeTransport); },
@@ -277,6 +278,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       assert.ok(Object.values(catalog).every(Boolean), 'J2_RECOVERY_CLOSED_CATALOG');
       verifyLegacyUpgrade(sites, observe(database, legacyObserveSql));
       verifyLegacyFiles(fileRefs, observe(database, legacyFileObserveSql));
+      assert.equal(observe(database, legacyCompatibilitySql), true, 'J2_LEGACY_ENCODINGS_CHANGED');
       save({ restoredCatalog: catalog, sourceRowsMatched: true });
     },
     async close(succeeded) {

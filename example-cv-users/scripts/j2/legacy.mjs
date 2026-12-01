@@ -60,12 +60,38 @@ SET CONSTRAINTS ALL IMMEDIATE;
 COMMIT;`;
 }
 
+// Keep original columns even when a later migration adds a compatibility
+// column. Rows are scoped and ordered so extra, missing and changed rows all
+// produce a different snapshot.
+function ownedRows(table, order, ignored = [], scope = 's.id') {
+  const excluded = ignored.length ? ' - ARRAY[' + ignored.map(literal).join(',') + ']::text[]' : '';
+  return `(SELECT coalesce(jsonb_agg(to_jsonb(entry)${excluded} ORDER BY ${order}),'[]'::jsonb)
+    FROM ${table} entry WHERE entry.site_id=${scope})`;
+}
+
 export const legacyObserveSql = `
 SELECT coalesce(jsonb_agg(jsonb_build_object('site',s.id,'owner',s.owner_auth_user_id,
   'siteRevision',s.draft_revision,'oldRevision',d.site_revision,'revisionBytes',d.payload::text,'oldDigest',d.digest,
   'digestMatches',d.digest=encode(extensions.digest(convert_to(d.payload::text,'UTF8'),'sha256'),'hex'),
   'request',o.request_id,'requestDigest',o.payload_digest,'ownerMirror',m.auth_user_id,'stableRecord',e.id,
-  'zh',zh.text,'en',en.text,'defaultLocale',ss.default_locale) ORDER BY s.id),'[]'::jsonb)
+  'zh',zh.text,'en',en.text,'defaultLocale',ss.default_locale,
+  'rows',jsonb_build_object(
+    'account',(SELECT jsonb_build_object('id',id,'email',email,'confirmed',email_confirmed_at,'anonymous',is_anonymous)
+      FROM auth.users WHERE id=s.owner_auth_user_id),
+    'site',to_jsonb(s),
+    'members',${ownedRows('site_data.site_members', 'entry.auth_user_id')},
+    'domains',${ownedRows('site_data.site_domains', 'entry.id')},
+    'locales',${ownedRows('site_data.site_locales', 'entry.locale COLLATE "C"')},
+    'settings',to_jsonb(ss),
+    'section',${ownedRows('site_data.section_state', 'entry.section_key COLLATE "C"')},
+    'publication',${ownedRows('site_data.site_publications', 'entry.site_id')},
+    'entries',${ownedRows('site_data.intro_entries', 'entry.id')},
+    'translations',${ownedRows('site_data.intro_translations', 'entry.parent_id,entry.locale COLLATE "C"')},
+    'operations',${ownedRows('site_private.operation_requests', 'entry.id',
+      ['digest_encoding','canonical_request','basis_draft_revision','basis_publication_revision'])},
+    'history',${ownedRows('site_data.draft_revisions', 'entry.site_revision', ['digest_encoding','previous_revision'])},
+    'audit',${ownedRows('site_private.site_audit_events', 'entry.id')}
+  )) ORDER BY s.id),'[]'::jsonb)
 FROM site_data.sites s
 JOIN site_data.site_members m ON m.site_id=s.id AND m.role='owner' AND m.state='active'
 JOIN site_data.draft_revisions d ON d.site_id=s.id AND d.site_revision=0
@@ -84,9 +110,37 @@ export function verifyLegacyUpgrade(before, after) {
     assert.ok(row.digestMatches && /^[a-f0-9]{64}$/.test(row.oldDigest) && /^[a-f0-9]{64}$/.test(row.requestDigest));
     const content = JSON.parse(row.revisionBytes);
     assert.deepEqual(content.entries, [{ id: expected.record, position: 0, translations: { zh: expected.zh, en: expected.en } }]);
+    const original = row.rows;
+    assert.ok(original?.account?.confirmed && original.account.id === expected.uid &&
+      original.account.email === expected.slug + '@example.invalid' && original.account.anonymous === false, 'J2_LEGACY_ACCOUNT');
+    assert.equal(original.site.id, expected.site);
+    assert.equal(original.settings.default_locale, expected.locale);
+    for (const field of ['members','domains','section','publication','entries','operations','history','audit'])
+      assert.equal(original[field].length, 1, 'J2_LEGACY_ROWS_' + field.toUpperCase());
+    assert.deepEqual(original.locales.map(entry => [entry.locale, entry.enabled]), [['en', true], ['zh', true]]);
+    assert.equal(original.translations.length, 2);
+    assert.equal(original.domains[0].slug, expected.slug);
+    assert.equal(original.publication[0].state, 'unpublished');
+    assert.equal(original.publication[0].publication_revision, 0);
+    assert.equal(original.publication[0].snapshot_id, null);
+    assert.equal(original.operations[0].id, expected.operation);
+    assert.equal(original.operations[0].actor_session_id, expected.sid);
+    assert.equal(original.operations[0].state, 'succeeded');
+    assert.deepEqual(original.operations[0].result, { schema_version: 1, request_id: expected.key,
+      site_id: expected.site, persisted: true, publication: { state: 'unpublished', snapshot_id: null, publication_revision: 0 } });
+    assert.equal(original.audit[0].operation_id, expected.operation);
+    assert.equal(original.audit[0].result, 'succeeded');
   }
   assert.deepEqual(after, before, 'J2_LEGACY_DATA_CHANGED');
 }
+
+export const legacyCompatibilitySql = `SELECT to_json(
+  (SELECT count(*) FROM site_data.draft_revisions WHERE site_revision=0 AND section_revision=0
+    AND digest_encoding='pg-jsonb-text-v1' AND previous_revision IS NULL)=2
+  AND (SELECT count(*) FROM site_private.operation_requests WHERE operation='create_site'
+    AND digest_encoding='ecv-create-site-lines-v1' AND canonical_request IS NULL
+    AND basis_draft_revision IS NULL AND basis_publication_revision IS NULL)=2
+  AND NOT EXISTS(SELECT FROM site_private.text_digest_mappings));`;
 
 const fixtureAsset = '30000000-0000-4000-8000-000000000031';
 const fileVersion = '30000000-0000-4000-8000-000000000032';
@@ -134,7 +188,16 @@ COMMIT;`;
 export const legacyFileObserveSql = `
 SELECT coalesce(jsonb_agg(jsonb_build_object('site',f.site_id,'owner',s.owner_auth_user_id,'asset',f.asset_id,
   'version',f.object_version,'nativeVersion',rf.native_version,'uploadKey',rf.upload_request_id,
-  'referenceKey',r.request_id,'kind',r.slot,'digest',f.sha256) ORDER BY f.site_id),'[]'::jsonb)
+  'referenceKey',r.request_id,'kind',r.slot,'digest',f.sha256,
+  'rows',jsonb_build_object(
+    'files',${ownedRows('site_private.s49_files', 'entry.asset_id')},
+    'readyFiles',${ownedRows('site_private.s49_ready_files', 'entry.asset_id')},
+    'operations',${ownedRows('site_private.s49_file_operations', 'entry.kind COLLATE "C",entry.request_id')},
+    'receipts',${ownedRows('site_private.s49_file_receipts', 'entry.request_id')},
+    'revisions',${ownedRows('site_private.s49_file_revisions', 'entry.revision')},
+    'audit',${ownedRows('site_private.s49_file_audit', 'entry.request_id')},
+    'snapshotFiles',${ownedRows('site_private.s49_snapshot_files', 'entry.snapshot_id,entry.asset_id')}
+  )) ORDER BY f.site_id),'[]'::jsonb)
 FROM site_private.s49_files f
 JOIN site_data.sites s ON s.id=f.site_id
 JOIN site_private.s49_ready_files rf USING(site_id,asset_id,object_version)
@@ -143,6 +206,21 @@ JOIN site_private.s49_file_audit a ON a.site_id=r.site_id AND a.request_id=r.req
 WHERE r.revision=1 AND rf.verifier_sha256=f.sha256 AND r.slot=f.kind;`;
 
 export function verifyLegacyFiles(before, after) {
-  assert.deepEqual(before, legacyFileEvidence, 'J2_LEGACY_FILE_FIXTURE');
+  assert.equal(before.length, legacyFileEvidence.length, 'J2_LEGACY_FILE_FIXTURE');
+  for (const [index, { rows, ...reference }] of before.entries()) {
+    const expected = legacyFileEvidence[index];
+    assert.deepEqual(reference, expected, 'J2_LEGACY_FILE_FIXTURE');
+    for (const field of ['files','readyFiles','revisions','audit'])
+      assert.equal(rows[field].length, 1, 'J2_LEGACY_FILE_ROWS_' + field.toUpperCase());
+    assert.equal(rows.operations.length, 2);
+    assert.deepEqual(rows.receipts, []);
+    assert.deepEqual(rows.snapshotFiles, []);
+    assert.deepEqual([rows.files[0].display_name, rows.files[0].byte_size], ['synthetic.pdf', 29]);
+    for (const [operation, kind, key] of [[rows.operations[0], 'reference', referenceKey], [rows.operations[1], 'upload', uploadKey]]) {
+      assert.deepEqual([operation.kind, operation.request_id, operation.actor_uid, operation.actor_sid,
+        operation.grant_id, operation.fingerprint, operation.asset_id], [kind, key, expected.owner, legacySites[index].sid,
+        fakeGrant, expected.digest, kind === 'upload' ? expected.asset : null]);
+    }
+  }
   assert.deepEqual(after, before, 'J2_LEGACY_FILE_CHANGED');
 }

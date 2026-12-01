@@ -189,20 +189,44 @@ test('J2-B seeds the original revision-zero fixture and the earliest file-refere
   assert.ok(io.events.indexOf('seed legacy file references') < io.events.indexOf('install s49/02-native-binding-review.sql'));
   assert.deepEqual(result.completed.slice(-2), ['legacy-preservation', 'closed-catalog']);
   assert.match(legacyFileSql('j2-b-0123456789abcdef'), /s49_file_revisions/);
-  const crossTenant = structuredClone(legacyFileEvidence);
-  crossTenant[0].owner = crossTenant[1].owner;
-  assert.throws(() => verifyLegacyFiles(legacyFileEvidence, crossTenant), /J2_LEGACY_FILE_CHANGED/);
+  const rows = legacyFileEvidence.map((ref, index) => {
+    const operation = (kind, request_id, asset_id) => ({ kind, request_id, asset_id, actor_uid: ref.owner,
+      actor_sid: legacySites[index].sid, grant_id: '30000000-0000-4000-8000-000000000034', fingerprint: ref.digest });
+    return { ...ref, rows: { files: [{ display_name: 'synthetic.pdf', byte_size: 29 }], readyFiles: [{}], revisions: [{}],
+      audit: [{}], receipts: [], snapshotFiles: [],
+      operations: [operation('reference', ref.referenceKey, null), operation('upload', ref.uploadKey, ref.asset)] } };
+  });
+  verifyLegacyFiles(rows, structuredClone(rows));
+  const changed = structuredClone(rows);
+  changed[0].rows.operations[0].actor_sid = legacySites[1].sid;
+  assert.throws(() => verifyLegacyFiles(rows, changed), /J2_LEGACY_FILE_CHANGED/);
+  const resized = structuredClone(rows);
+  resized[0].rows.files[0].byte_size = 28;
+  assert.throws(() => verifyLegacyFiles(rows, resized), /J2_LEGACY_FILE_CHANGED/);
 });
 
 test('legacy upgrade comparison fails on owner mirror, historical bytes or bilingual record drift', () => {
   const rows = legacySites.map(site => ({ site: site.site, owner: site.uid, ownerMirror: site.uid, siteRevision: 0,
     oldRevision: 0, stableRecord: site.record, zh: site.zh, en: site.en, defaultLocale: site.locale, request: site.key,
     digestMatches: true, oldDigest: 'ab'.repeat(32), requestDigest: 'cd'.repeat(32),
-    revisionBytes: JSON.stringify({ entries: [{ id: site.record, position: 0, translations: { zh: site.zh, en: site.en } }] }) }));
+    revisionBytes: JSON.stringify({ entries: [{ id: site.record, position: 0, translations: { zh: site.zh, en: site.en } }] }),
+    rows: { account: { confirmed: 'synthetic', id: site.uid, email: site.slug + '@example.invalid', anonymous: false },
+      site: { id: site.site }, settings: { default_locale: site.locale }, members: [{}], section: [{ revision: 0 }],
+      entries: [{}], history: [{}], domains: [{ slug: site.slug }], translations: [{ locale: 'en' }, { locale: 'zh' }],
+      locales: [{ locale: 'en', enabled: true }, { locale: 'zh', enabled: true }],
+      publication: [{ state: 'unpublished', publication_revision: 0, snapshot_id: null }],
+      operations: [{ id: site.operation, actor_session_id: site.sid, state: 'succeeded', result: { schema_version: 1, request_id: site.key,
+        site_id: site.site, persisted: true, publication: { state: 'unpublished', snapshot_id: null, publication_revision: 0 } } }],
+      audit: [{ operation_id: site.operation, result: 'succeeded' }] } }));
   verifyLegacyUpgrade(rows, structuredClone(rows));
   for (const key of ['ownerMirror', 'revisionBytes', 'stableRecord']) {
     const changed = structuredClone(rows);
     changed[1][key] = 'changed';
+    assert.throws(() => verifyLegacyUpgrade(rows, changed), /J2_LEGACY_DATA_CHANGED/);
+  }
+  for (const field of ['domains', 'locales', 'section', 'publication', 'operations', 'audit']) {
+    const changed = structuredClone(rows);
+    changed[1].rows[field].pop();
     assert.throws(() => verifyLegacyUpgrade(rows, changed), /J2_LEGACY_DATA_CHANGED/);
   }
   assert.match(legacySeedSql('j2-b-0123456789abcdef'), /business_runtime WHERE singleton AND NOT enabled/);
