@@ -115,10 +115,18 @@ async function logout(){
 }
 async function uiLanguage(value){
   const language=value==='en'?'en':'zh-CN';
-  const label=value==='en'?'English':'中文';
-  await browser.ready('return !!document.querySelector(".ui-locale-switch button");');
-  if(await browser.exec('return document.documentElement.lang;')!==language)await button(label,'.ui-locale-switch');
-  await browser.ready('return document.documentElement.lang===arguments[0];',language);
+  const control='.ui-locale-switch button:'+(value==='en'?'last-child':'first-child');
+  const selected='return document.documentElement.lang===arguments[0]&&document.querySelector(arguments[1])?.getAttribute("aria-pressed")==="true";';
+  await browser.ready('return !!document.querySelector(arguments[0])&&!!document.querySelector(".dashboard[data-settings-ready]");',control);
+  if(await browser.exec(selected,language,control))return;
+  for(let retry=0;retry<(kind==='safari'?3:1);retry++){
+    await browser.native.pointerClick(control);
+    for(let check=0;check<8;check++){
+      if(await browser.exec(selected,language,control))return;
+      await wait(50);
+    }
+  }
+  await browser.ready(selected,language,control);
 }
 async function locale(value){
   if(await browser.exec('return location.pathname;')!=='/dashboard/ai')await browser.native.navigate('/dashboard/ai');
@@ -219,12 +227,13 @@ async function inlineSample(){
   await field(introEn,'temporary change');await field(introEn,english);
   await ghost(introZh,chinese);
   await narrow();await browser.screenshot('inline-en-zh-narrow');
-  await button('采用译文建议 · 合成示例','.editor-introduction');
-  if(await browser.exec('return !!document.querySelector(arguments[0]);',dialog))await button('采用翻译',dialog);
+  await clickVisible('.editor-introduction .inline-translation-chip');
+  if(await browser.exec('return !!document.querySelector(arguments[0]);',dialog))await clickVisible(dialog+' .media-button-primary');
   await browser.ready('return document.querySelector(arguments[0]).value===arguments[1];',introZh,chinese);
   mark('reverse ghost, Escape, restored guide, and click adoption at 390px');
 
   await browser.native.viewport({width:1440,height:940});
+  await uiLanguage('zh');
   await field(introEn,'Existing English baseline');
   await field(introZh,'中间输入');await field(introZh,chinese);
   await includes('.inline-translation-chip','译文');
@@ -297,6 +306,42 @@ async function inlineName(){
   assert.equal(writes().length,0);
   assert.equal(aiRequests().length,0);
   mark('name verification is required before first or cached example adoption, with no AI or save requests');
+}
+
+async function compactEditorActions(){
+  await browser.native.navigate('/dashboard/editor#profile');
+  await uiLanguage('en');
+  const fieldSelector='.editor-pane [data-edit-field="name"][data-edit-locale="zh"]';
+  const shortcut='.editor-pane [data-field="name"] .editor-ai-menu summary';
+  const opacity='return getComputedStyle(document.querySelector(arguments[0])).opacity;';
+  const bounds='const {x,y,width,height}=document.querySelector(arguments[0]).getBoundingClientRect();return {x,y,width,height};';
+  await browser.ready('return !!document.querySelector(arguments[0]);',shortcut);
+  await browser.native.hover('.dashboard-header');
+  await browser.exec('document.activeElement.blur();');
+  const original=await browser.exec(bounds,fieldSelector);
+  assert.equal(await browser.exec(opacity,shortcut),'0');
+  await browser.screenshot('editor-ordinary');
+  await browser.native.hover(fieldSelector);
+  assert.equal(await browser.exec(opacity,shortcut),'1');
+  assert.deepEqual(await browser.exec(bounds,fieldSelector),original);
+  await browser.native.hover('.dashboard-header');
+  await focus(fieldSelector);
+  assert.equal(await browser.exec(opacity,shortcut),'1');
+  assert.deepEqual(await browser.exec(bounds,fieldSelector),original);
+  await browser.screenshot('editor-focused');
+  await clickVisible(shortcut);
+  await includes('.editor-pane [data-field="name"] .editor-ai-menu[open]','Translate to English');
+  assert.deepEqual(await browser.exec(bounds,fieldSelector),original);
+  await focus(shortcut);
+  await browser.native.escape();
+  await browser.ready('return document.querySelector(arguments[0])===document.activeElement&&!document.querySelector(arguments[0]).parentElement.open;',shortcut);
+  await narrow();
+  await browser.native.pointerClick(fieldSelector);
+  assert.equal(await browser.exec(opacity,shortcut),'1');
+  await clickVisible(shortcut);
+  await includes('.editor-pane [data-field="name"] .editor-ai-menu[open]','Translate to English');
+  await browser.screenshot('editor-shortcut-narrow');
+  mark('editor shortcut reveals on hover and focus without layout shifts, works at 390px, and restores focus on Escape');
 }
 
 const undoButton='.editor-action-buttons button:first-child';
@@ -379,7 +424,7 @@ async function inlineMock(){
     fixture.controls.holdFinish=null;
     previewGate.resolve();
   }
-  await includes('.inline-translation-chip','Translation');
+  await includes('.inline-translation-chip','View');
   assert.equal(fixture.events.filter(row=>row.action==='reserve').length,beforeQueue+2);
   mark('only the newest edit dispatches after the previous in-flight request has settled');
 
@@ -435,6 +480,7 @@ async function settings(enabled){
   await browser.ready('return !!document.querySelector(arguments[0]);',selector);
   const selected=await browser.exec('return document.querySelector(arguments[0]).getAttribute("aria-checked")==="true";',selector);
   if(selected!==enabled){
+    if(!await browser.exec('return document.querySelector(".s412-ai-settings")?.open;'))await clickVisible('.s412-ai-settings summary');
     await button('Smart translation','.translation-settings');
     if(enabled)await button('Enable',dialog);
     await browser.ready('return document.querySelector(arguments[0]).getAttribute("aria-checked")===String(arguments[1]);',selector,enabled);
@@ -561,29 +607,54 @@ try{
     await browser.ready('return document.readyState==="complete"&&!!document.querySelector(arguments[0]);',workbenchLink);
     if(kind==='safari')await browser.native.navigate('/dashboard/ai');
     else await browser.native.pointerClick(workbenchLink);
-    await includes('.s412-ai','示例模式');
+    await includes('.s412-ai','示例体验 · 不发送私人资料，不产生 AI 费用。');
+    await includes('.s412-ai','真实 AI 尚未开放');
+    assert.equal(await browser.exec('return getComputedStyle(document.querySelector(".s412-ai-columns")).gridTemplateColumns.split(" ").length;'),2);
     await button('查看建议','.s412-ai');await result('Figma');
-    await includes('.s412-ai-comparison','原始输入');
+    assert.equal(await browser.exec('return document.querySelectorAll(".s412-ai-original,.s412-ai-result textarea").length;'),1);
     await browser.screenshot('workspace-zh');
     await narrow();await browser.screenshot('workspace-zh-narrow');
+    assert.equal(await browser.exec('return getComputedStyle(document.querySelector(".s412-ai-columns")).gridTemplateColumns.split(" ").length;'),1);
     await browser.native.viewport({width:1150,height:920});
-    await button('内容生成','.s412-ai');await button('查看建议','.s412-ai');
+    await button('内容生成','.s412-ai');
+    assert.equal(await browser.exec('return [...document.querySelectorAll(".s412-ai-facts textarea")].filter(e=>e.getClientRects().length).length;'),1);
+    await browser.screenshot('workspace-generation');
+    await clickVisible('.s412-ai-extra summary');
+    assert.equal(await browser.exec('return [...document.querySelectorAll(".s412-ai-facts textarea")].filter(e=>e.getClientRects().length).length;'),5);
+    await browser.screenshot('workspace-generation-optional');
+    await clickVisible('.s412-ai-extra summary');
+    await button('查看建议','.s412-ai');
     await includes('.s412-ai-result','待补充或确认');
-    await button('采用到临时文本','.s412-ai');await includes('.s412-ai-result','未更改任何编辑器字段');
-    await button('双向翻译','.s412-ai');await includes('.s412-ai-controls','中文 → English');
+    assert.equal(await browser.exec('return document.querySelector(".s412-ai-result").textContent.includes("采用到临时文本");'),false);
+    await button('重新生成','.s412-ai');
+    await includes('.s412-ai-result','待补充或确认');
+    await button('清空结果','.s412-ai');
+    await includes('.s412-ai-empty','结果会显示在这里');
+    await button('双向翻译','.s412-ai');
+    await browser.ready('return document.querySelector(".s412-ai-controls select:last-child")!==null;');
     await button('查看建议','.s412-ai');await result('I used Figma');
     const source='.s412-ai-controls label:nth-child(2) select';
-    await field(source,'en');await includes('.s412-ai-controls','English → 中文');
+    await browser.screenshot('workspace-translation');
+    await field(source,'en');
+    assert.equal(await browser.exec('return !!document.querySelector(".s412-ai-result");'),false);
     await button('查看建议','.s412-ai');await result('我用 Figma');
     mark('protected workspace, Chinese refine, generate, and both translations');
 
     await locale('en');await includes('.s412-ai','Sample mode');
     await button('Refine','.s412-ai');
     await field(source,'en');await button('Review suggestion','.s412-ai');await result('I used Figma');
+    await button('Copy suggestion','.s412-ai-result');
+    await includes('.s412-ai-result [role="status"]','Copied');
     await browser.screenshot('workspace-en');
     await narrow();await browser.screenshot('workspace-en-narrow');
-    await field('.s412-ai-controls label:last-child select','quota');
+    await clickVisible('.s412-ai-scenario summary');
+    await field('.s412-ai-scenario select','quota');
+    await clickVisible('.s412-ai-scenario summary');
     await button('Review suggestion','.s412-ai');await includes('.s412-ai [role="alert"]','quota');
+    await clickVisible('.s412-ai-scenario summary');
+    await field('.s412-ai-scenario select','unavailable');
+    await clickVisible('.s412-ai-scenario summary');
+    await button('Review suggestion','.s412-ai');await includes('.s412-ai [role="alert"]','unavailable');
     mark('English workspace, narrow layout and quota state');
     await browser.native.viewport({width:1440,height:940});
     await browser.native.navigate('/dashboard/editor#introduction');
@@ -631,6 +702,7 @@ try{
     await button('Close',dialog);
     assert.equal(await browser.exec('return document.querySelectorAll(arguments[0])[1].value;',intro),'Later synthetic draft');
     mark('editor comparison, focus, cancellation, unsaved adoption, live preview and stale field protection');
+    if(kind==='chrome'||kind==='safari')await compactEditorActions();
     assert.equal(recorded.filter(row=>/\/api\/(ai|sites\/.*save)/.test(row.path)).length,0);
     mark('sample mode made no model or draft save requests');
 
@@ -643,8 +715,20 @@ try{
     version??=browser.native.info;
     await browser.native.viewport({width:1200,height:940});
     await login('a');await locale('en');
+    await button('Generate','.s412-ai');
+    await field('.s412-ai-facts > label textarea','I maintained the map.');
+    await clickVisible('.s412-ai-extra summary');
+    await field('.s412-ai-extra-fields label:nth-child(2) textarea','Research Assistant');
+    await field('.s412-ai-extra-fields label:nth-child(3) textarea','QGIS');
+    await clickVisible('.s412-ai-extra summary');
+    await includes('.s412-ai-extra summary','2 filled');
+    await includes('.s412-ai-fact-summary','Research Assistant');
+    await includes('.s412-ai-fact-summary','QGIS');
+    assert.equal(fixture.events.length,0);
+    await browser.screenshot('mock-facts-retained');
+    await button('Refine','.s412-ai');
     await field('.s412-ai-controls label:nth-child(2) select','en');
-    await field('.s412-ai-task > label textarea','I used Figma to put together community navigation designs.');
+    await field('.s412-ai-inputs > label textarea','I used Figma to put together community navigation designs.');
     await browser.native.pointerClick('.s412-ai-check input');
     fixture.controls.unknown=true;
     await button('Review suggestion','.s412-ai');
@@ -658,7 +742,7 @@ try{
     await logout();
     await login('b');await locale('en');
     assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),0);
-    assert.equal(await browser.exec('return document.querySelector(".s412-ai-task > label textarea").value;'),'');
+    assert.equal(await browser.exec('return document.querySelector(".s412-ai-inputs > label textarea").value;'),'');
     mark('mock HTTP receipt recovery without a new key, logout and other-account cleanup');
   }
   if(phase.startsWith('inline-')){
@@ -687,6 +771,7 @@ try{
   finally{try{if(local)assert.ok(await local.close());}
     finally{try{if(driver){
       await stopS49Child(driver);
+      for(let i=0;i<20&&!await localSocketClosed({host:'127.0.0.1',port:driverPort});i++)await wait(75);
       assert.ok(await localSocketClosed({host:'127.0.0.1',port:driverPort}));
     }}finally{rmSync(root,{recursive:true,force:true});}}}
 }

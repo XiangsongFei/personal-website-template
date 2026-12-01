@@ -258,6 +258,7 @@ async function translationSetting(browser,kind,enabled){
   await locale(browser,kind);
   const state=await browser.exec('return document.querySelector(arguments[0]).getAttribute("aria-checked")==="true";',scopeCheck);
   if(state!==enabled){
+    await click(browser,kind,'.s412-ai-settings summary');
     await click(browser,kind,scopeCheck);
     if(enabled)await click(browser,kind,'dialog[open] .media-button-primary');
     await browser.ready('return document.querySelector(arguments[0])?.getAttribute("aria-checked")===String(arguments[1]);',scopeCheck,enabled);
@@ -274,7 +275,7 @@ async function undo(browser,kind){
 }
 export async function browserManual(browser,kind,expected){
   await browser.native.navigate('/dashboard/ai');
-  const action='.s412-ai-task > .s412-ai-actions .media-button-primary';
+  const action='.s412-ai-inputs > .s412-ai-actions .media-button-primary';
   await locale(browser,kind);
   await fill(browser,'.s412-ai-controls label:nth-of-type(2) select','en');
   await fill(browser,'.s412-ai-controls + label textarea',inlineExample('introduction','en'));

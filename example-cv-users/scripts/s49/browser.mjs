@@ -51,6 +51,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         arrowDown:()=>page.keyboard.press('ArrowDown'),
         scrollKey:()=>page.keyboard.press('PageDown'),
         pointerClick:selector=>page.locator(selector).click(),
+        hover:selector=>page.locator(selector).hover(),
         clickAt:(x,y)=>page.mouse.click(x,y),
         async wheel(selector,delta,modifier){
           const rect=await page.locator(selector).boundingBox();
@@ -190,6 +191,12 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
           {type:'keyDown',value:'\uE00F'},{type:'keyUp',value:'\uE00F'},
         ]}]}),
         pointerClick:async selector=>wire(session+'/element/'+await element(selector)+'/click','POST',{}),
+        hover:async selector=>{
+          const target=await element(selector);
+          await wire(session+'/actions','POST',{actions:[{type:'pointer',id:'viewport-mouse',parameters:{pointerType:'mouse'},actions:[
+            {type:'pointerMove',duration:100,origin:{'element-6066-11e4-a52e-4f735466cecf':target},x:0,y:0},
+          ]}]});
+        },
         clickAt:(x,y)=>wire(session+'/actions','POST',{actions:[{type:'pointer',id:'viewport-mouse',parameters:{pointerType:'mouse'},actions:[
           {type:'pointerMove',duration:0,origin:'viewport',x,y},{type:'pointerDown',button:0},{type:'pointerUp',button:0},
         ]}]}),

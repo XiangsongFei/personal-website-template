@@ -43,7 +43,7 @@ export function EditorAiActions({location,label}:{location:DraftLocation;label:s
     if(event.key==='Escape'&&menu.current?.open){event.preventDefault();hideMenu();trigger.current?.focus();}
   }
   const close=()=>{setAction(undefined);requestAnimationFrame(()=>trigger.current?.focus());};
-  return <span className="editor-ai">
+  return <span className="editor-ai" data-translation-only={!fullActions||undefined}>
     <details className="editor-ai-menu" ref={menu} onBlur={event=>{
       const keyboard=event.currentTarget.closest('.dashboard')?.getAttribute('data-input-modality')!=='pointer';
       if(keyboard&&event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))hideMenu();
