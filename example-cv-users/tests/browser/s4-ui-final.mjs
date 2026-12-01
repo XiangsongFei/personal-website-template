@@ -512,11 +512,14 @@ async function hotfix02Editor(){
   await visibleClick('.record-list .record-title');
   await browser.ready('return !!document.querySelector(arguments[0]);',project);
   const item=await browser.exec('return document.querySelector(arguments[0]).dataset.editItem;',project);
-  await input(project,'Edited test project');
   await visibleClick(title('zh'));
   await input(title('zh'),'项目实证与应用');
   await visibleClick(title('en'));
   await input(title('en'),'Selected applied research projects');
+  await browser.ready('return document.querySelector(".editor-change-summary [data-dirty=true]")?.textContent==="Unsaved: Website copy";');
+  assert.ok(await browser.exec(`return document.querySelector('.editor-save').disabled&&
+    !document.querySelector('.dashboard-sidebar a[href="#projects"] [data-unsaved-dot]');`));
+  await input(project,'Edited test project');
   await browser.ready('return document.querySelector(arguments[0])?.textContent===arguments[1];',headingInPreview,'Selected applied research projects');
   await browser.ready('return document.querySelector(".dashboard-breadcrumb")?.textContent.includes("Selected applied research projects");');
   await shot('custom-title-and-project-draft');

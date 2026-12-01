@@ -168,22 +168,27 @@ test('clearing one-sided shared URLs suppresses both examples before and after s
   }
 });
 
-test('shared section headings make their section dirty and undo only restores its own heading and records', () => {
+test('section headings belong to website copy for dirty state, preview feedback and undo', () => {
   const titles = Object.fromEntries(Object.values(sectionTitleFields).map(key => [key, '新的标题']));
   const baseline = {...emptyDraft, 'site-text': {navigation: {}, translations: {en: {educationLabel: 'Education baseline'}}}};
   const draft = {...baseline, education: [newEducation('local', 0)], 'site-text': {
     navigation: {en: {projects: 'My navigation'}},
     translations: {zh: {...titles, updatedAtLabel: '我的更新时间'}, en: {educationLabel: 'Another heading'}},
   }};
-  for (const section of Object.keys(sectionTitleFields)) assert.equal(moduleIsDirty(draft, section, baseline), true, section);
+  assert.equal(moduleIsDirty(draft, 'site-text', baseline), true);
+  assert.equal(moduleIsDirty(draft, 'education', baseline), true);
+  for (const section of Object.keys(sectionTitleFields).filter(section => section!=='education'))
+    assert.equal(moduleIsDirty(draft, section, baseline), false, section);
+  const titlesOnly = {...draft, education: baseline.education};
+  assert.equal(moduleIsDirty(titlesOnly, 'education', baseline), false);
   const marks = modifiedEditorFields(draft, baseline, ['education', 'site-text']);
   assert.deepEqual(marks.filter(mark => mark.field === 'educationLabel').map(mark => [mark.module, mark.locale]),
     [['site-text', 'zh'], ['site-text', 'en']]);
   const sectionUndo = cancelModule(draft, 'education', baseline);
   assert.equal(moduleIsDirty(sectionUndo, 'education', baseline), false);
   assert.equal(sectionUndo.education, baseline.education);
-  assert.equal(sectionUndo['site-text'].translations.zh.educationLabel, undefined);
-  assert.equal(sectionUndo['site-text'].translations.en.educationLabel, 'Education baseline');
+  assert.equal(sectionUndo['site-text'].translations.zh.educationLabel, '新的标题');
+  assert.equal(sectionUndo['site-text'].translations.en.educationLabel, 'Another heading');
   assert.equal(sectionUndo['site-text'].translations.zh.projectHeading, '新的标题');
   assert.equal(sectionUndo['site-text'].translations.zh.updatedAtLabel, '我的更新时间');
   assert.equal(sectionUndo['site-text'].navigation, draft['site-text'].navigation);

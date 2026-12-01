@@ -7,7 +7,7 @@ import {forgetAiRequests} from '../../lib/ai/pending';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
-import {editorModules, emptyDraft, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
+import {cancelModule, editorModules, emptyDraft, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
 import {guideFieldCleared, updateGuideOverrides, type GuideOverrides} from '../../lib/editor/preview-model';
 import {guidePlaceholder} from '../../lib/editor/filling-guide';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
@@ -555,9 +555,8 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
       guideFieldCleared(guideOverrides, owner, field.field, language, field.item) ? undefined
         : guidePlaceholder(owner, field.field, language, field.item, draft),
   });
-  const undo = (owner = module) => update(current => ({...current,[owner]:initial[owner]}), true, owner);
-  const ownerDirty = (owner:EditorModule) =>
-    moduleIsDirty(owner==='site-text'?draft:{...draft,'site-text':initial['site-text']},owner,initial);
+  const undo = (owner = module) => update(current => cancelModule(current, owner, initial), true, owner);
+  const ownerDirty = (owner:EditorModule) => dirtyModules.includes(owner);
   const aiSnapshot=()=>draftEditSequence;
   const aiBaseline=(section:EditorModule=module)=>{
     if(section==='introduction'){
