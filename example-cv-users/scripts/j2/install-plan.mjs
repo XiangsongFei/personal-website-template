@@ -108,11 +108,13 @@ export async function applyInstallPlan(plan, driver, { legacy = false } = {}) {
       if (legacy) {
         await driver.seedLegacySites();
         await checkpoint('legacy-sites-before-upgrade');
+        await driver.observeUpgrade?.('legacy-baseline');
       }
     }
     if (entry.requires.includes('stock-storage-schema')) {
       await driver.installStockStorage();
       await checkpoint('stock-storage-schema');
+      if (legacy) await driver.observeUpgrade?.('stock-storage-schema');
     }
     assert.ok(entry.requires.every(dependency => completed.has(dependency)), 'J2_INSTALL_NOT_ORDERED');
     await expectPin();
@@ -120,16 +122,22 @@ export async function applyInstallPlan(plan, driver, { legacy = false } = {}) {
     await driver.install(entry);
     if (entry.id.startsWith('20261107180504_')) await driver.grantFoundationUsage();
     if (entry.id.startsWith('20261109104800_')) await driver.grantRuntimeObservation();
-    if (entry.id === '03-introduction-receipt.sql') await driver.closeFoundationTransport();
+    if (legacy && completed.has('legacy-sites-before-upgrade')) await driver.observeUpgrade?.(entry.id);
+    if (entry.id === '03-introduction-receipt.sql') {
+      await driver.closeFoundationTransport();
+      if (legacy) await driver.observeUpgrade?.('close-foundation-transport');
+    }
     await checkpoint(entry.id);
     if (legacy && entry.id.startsWith('s49/01-')) {
       await driver.seedLegacyFileReferences();
       await checkpoint('legacy-file-references-before-upgrade');
+      await driver.observeUpgrade?.('legacy-file-references');
     }
   }
   await expectPin();
   await driver.observeClosed(database);
   if (legacy) {
+    await driver.observeUpgrade?.('closed-directory');
     await driver.verifyLegacyEvidence();
     await checkpoint('legacy-preservation');
   }

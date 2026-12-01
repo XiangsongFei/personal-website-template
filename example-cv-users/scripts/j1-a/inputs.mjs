@@ -61,7 +61,7 @@ export function loadSql(textPath) {
         sqlEntry(name, checkedFile(join(app, 'supabase/candidates/s47', name), digest), digest))],
   };
 }
-function binaries(paths) {
+export function nativeBinaries(paths) {
   return Object.fromEntries(Object.entries(native).map(([kind, [expected, args, version]]) => {
     const path = paths[kind];
     const digest = sha256(checkedFile(path, expected ?? undefined));
@@ -151,7 +151,7 @@ export function inspect(config) {
     binding: {
       baseline, head, sql: sql.entries.map(({name, sha256}) => ({name, sha256})),
       originalM7: sql.originalM7, text: config.text,
-      tools: binaries(config.tools), node: { version: process.versions.node, sha256: sha256(readFileSync(process.execPath)) },
+      tools: nativeBinaries(config.tools), node: { version: process.versions.node, sha256: sha256(readFileSync(process.execPath)) },
       packages, workerd: sha256(checkedFile(workerd)), lockfile: sha256(readFileSync(join(app, 'package-lock.json'))),
       worker: { files: Object.keys(files).length, entry: files['server/index.js'], sha256: sha256(JSON.stringify(files)) },
       scripts: sha256(JSON.stringify(scripts)), runtimeModule: { path: runtimeModule, sha256: runtimeDigest },

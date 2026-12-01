@@ -37,17 +37,19 @@ export function dbTarget(run, tools, meter) {
   const restSocket = join(root, 'rest.sock');
   const port = 55471;
   let mayBeStarted = false;
-  function execute(tool, args, { input, env = {}, timeout = 30_000 } = {}) {
+  function execute(tool, args, { input, env = {}, timeout = 30_000, maxBuffer } = {}) {
     // Do not copy DB stderr or child environment into a receipt.
     try {
       return execFileSync(tools[tool].path, args, {
-        input, cwd: root, env: { ...safeEnv, ...env }, encoding: 'utf8',
+        input, cwd: root, env: { ...safeEnv, ...env }, encoding: 'utf8', maxBuffer,
         stdio: ['pipe', 'pipe', 'pipe'], timeout, killSignal: 'SIGKILL',
       });
     } catch { throw Error('J1_A_NATIVE_' + tool.toUpperCase()); }
   }
-  function queryDatabase(database, text, role = 'supabase_admin', settings = {}) {
+  function queryDatabase(database, text, role = 'supabase_admin', settings = {}, directory = false) {
     assert.ok(mayBeStarted, 'J1_A_DB_NOT_STARTED');
+    assert.ok(!directory || (jointMigration && role === 'supabase_admin' &&
+      text.startsWith('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;')), 'J2_DIRECTORY_READ_ONLY');
     assert.ok(database === 'postgres' || (jointMigration &&
       ['template1','ecv_s49_r02','ecv_s411_local'].includes(database)), 'J1_A_DB_SCOPE');
     const options = Object.entries(settings);
@@ -55,8 +57,8 @@ export function dbTarget(run, tools, meter) {
       /^ecv\.[a-z0-9_]+_target$/.test(key) && /^[a-z0-9-]+-local-candidate$/.test(value))), 'J1_A_DB_SETTINGS');
     return execute('psql', ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-w',
       '-h', root, '-p', String(port), '-d', database, '-U', role], {
-      input: text, env: { PGOPTIONS: '-c statement_timeout=5000 -c lock_timeout=3000'
-        + options.map(([key, value]) => ' -c ' + key + '=' + value).join('') }, timeout: 8000,
+      input: text, env: { PGOPTIONS: (directory ? '-c statement_timeout=20000' : '-c statement_timeout=5000') + ' -c lock_timeout=3000'
+        + options.map(([key, value]) => ' -c ' + key + '=' + value).join('') }, timeout: directory ? 30_000 : 8000, maxBuffer: directory ? 32 * 1024 ** 2 : undefined,
     });
   }
   const query = (text, role) => queryDatabase('postgres', text, role);

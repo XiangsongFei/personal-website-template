@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { checkedFile, safeEnv, sha256 } from '../j1-a/inputs.mjs';
+import { digest, directoryDiff, globalDirectory } from './directory.mjs';
 import { applyInstallPlan } from './install-plan.mjs';
 import { nativeInstallDriver } from './native.mjs';
 
@@ -37,12 +38,26 @@ export function stageVerifiedBackup(path, expected, destination) {
   assert.deepEqual(backupShape(destination), expected, 'J2_RECOVERY_STAGED_BACKUP');
 }
 
-export async function runFoundationRecovery({ run, plan, inputs, stock, tools, persist, interrupted }) {
+export function assertRecoveryIdentities(source, restore) {
+  assert.ok(source.database === 'ecv_s49_r02' && restore.database === source.database
+    && source.local === true && restore.local === true && /^j2-b-[0-9a-f]{16}$/.test(source.run)
+    && /^j2-a-[0-9a-f]{16}$/.test(restore.run) && source.run.slice(5) === restore.run.slice(5), 'J2_RECOVERY_PIN');
+  assert.notEqual(restore.identity, source.identity, 'J2_RECOVERY_SAME_CLUSTER');
+}
+
+export function observeRecoveryParity(driver, label, before, after, failure) {
+  const entries = directoryDiff(before, after);
+  driver.recordDirectory(label, { changes: entries.length, sha256: digest(entries), entries });
+  assert.equal(entries.length, 0, failure);
+}
+
+export async function runFoundationRecovery({ run, plan, inputs, stock, tools, persist, interrupted,
+  evidence, createDriver = nativeInstallDriver }) {
   assert.match(run, /^j2-c1-[0-9a-f]{16}$/);
   const suffix = run.slice(-16);
   const checkpoints = { source: {}, restore: {} };
-  const create = (role, label, legacy) => nativeInstallDriver({
-    run: 'j2-' + role + '-' + suffix, inputs, stock, recoveryTools: tools, legacy, interrupted,
+  const create = (role, label, legacy) => createDriver({
+    run: 'j2-' + role + '-' + suffix, inputs, stock, recoveryTools: tools, legacy, interrupted, directory: evidence(label),
     save: change => { Object.assign(checkpoints[label], change); persist({ [label]: checkpoints[label] }); },
   });
   let source, restore, backup;
@@ -55,8 +70,12 @@ export async function runFoundationRecovery({ run, plan, inputs, stock, tools, p
     await applyInstallPlan(plan, source, { legacy: true });
     const sourcePin = source.recoveryPin();
     const expected = source.captureRecovery();
+    const sourceDirectory = source.captureDirectory(true);
+    source.recordDirectory('pre-backup', sourceDirectory);
     const path = source.dumpFoundation();
     backup = backupShape(path);
+    const afterBackup = source.captureDirectory(true);
+    observeRecoveryParity(source, 'post-backup-diff', sourceDirectory, afterBackup, 'J2_BACKUP_SOURCE_CHANGED');
     persist({ backup, sourcePin });
 
     close.source = await source.close(false);
@@ -65,14 +84,21 @@ export async function runFoundationRecovery({ run, plan, inputs, stock, tools, p
     restore.start();
     await applyInstallPlan(plan, restore);
     const restorePin = restore.recoveryPin();
-    assert.notEqual(restorePin.identity, sourcePin.identity, 'J2_RECOVERY_SAME_CLUSTER');
+    assertRecoveryIdentities(sourcePin, restorePin);
+    const provisioned = restore.captureDirectory(false);
+    restore.recordDirectory('provisioned', provisioned);
+    observeRecoveryParity(restore, 'pre-restore-global-diff', globalDirectory(sourceDirectory),
+      globalDirectory(provisioned), 'J2_RECOVERY_GLOBAL_DRIFT');
     persist({ restorePin });
     restore.restoreFoundation(destination => stageVerifiedBackup(path, backup, destination));
+    const restored = restore.captureDirectory(true);
+    restore.recordDirectory('restored', restored);
+    observeRecoveryParity(restore, 'post-restore-catalog-diff', sourceDirectory, restored, 'J2_RECOVERY_DIRECTORY_DRIFT');
     restore.verifyRecovery(expected);
     assert.ok(!interrupted(), 'J2_INTERRUPTED');
     outcome = 'C1_FOUNDATION_RECOVERY_PASS';
   } catch (error) {
-    failure = /^(?:J1_A|J2)_[A-Z_0-9]+$/.test(error.message) ? error.message : 'J2_RECOVERY_STOP';
+    failure = error.message.split('\n')[0].match(/^(?:J1_A|J2)_[A-Z_0-9]+$/)?.[0] ?? 'J2_RECOVERY_STOP';
     if (['J2_RESTORE_UNKNOWN', 'J2_INSTALL_UNKNOWN', 'J2_RENAME_UNKNOWN'].includes(failure)) outcome = 'UNKNOWN';
   }
   for (const [name, driver] of [['restore', restore], ['source', source]]) {

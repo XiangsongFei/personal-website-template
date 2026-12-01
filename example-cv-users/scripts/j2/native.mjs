@@ -7,11 +7,12 @@ import { freeGiB } from '../j1-a/inputs.mjs';
 import { authAcl, authLogin, bootstrap, closeTransport, issuer, literal, localBridge } from '../j1-a/sql.mjs';
 import { assertListenerOwner, child, dbTarget, freePort, portClosed, stopChild } from '../j1-a/target.mjs';
 import { legacyCompatibilitySql, legacyFileObserveSql, legacyFileSql, legacyObserveSql, legacySeedSql, verifyLegacyFiles, verifyLegacyUpgrade } from './legacy.mjs';
+import { directoryQuery, readDirectory, upgradeObserver } from './directory.mjs';
 import { resolveRename } from './install-plan.mjs';
 import { stageStockStorage } from './stock-storage.mjs';
 
-const storageLogin = 'supabase_storage_admin';
-const storageRole = 'ecv_s49_storage_service';
+export const storageLogin = 'supabase_storage_admin';
+export const storageRole = 'ecv_s49_storage_service';
 const fixtureLogins = ['postgres', authLogin, storageLogin, 'ecv_s3_internal_api_login', 'ecv_s3_registration_login'];
 const databases = ['postgres', 'ecv_s49_r02', 'ecv_s411_local'];
 export const limits = Object.freeze({
@@ -19,6 +20,49 @@ export const limits = Object.freeze({
   close: Object.freeze({ observeSql: 4, maintenanceSql: 4 }),
   seconds: Object.freeze({ normal: 900, close: 600 }),
 });
+
+export const fixtureCloseSql = `DO $close$ DECLARE fixture text; BEGIN
+      FOREACH fixture IN ARRAY ARRAY[${fixtureLogins.map(literal).join(',')}] LOOP
+        IF EXISTS(SELECT FROM pg_roles WHERE rolname=fixture) THEN EXECUTE format('ALTER ROLE %I NOLOGIN',fixture); END IF;
+      END LOOP;
+      END $close$;`;
+export const stockBootstrapSql = `BEGIN;
+        CREATE ROLE ${storageRole} NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
+        CREATE ROLE ${storageLogin} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
+        GRANT anon,authenticated TO ${storageLogin};
+        GRANT ${storageRole} TO ${storageLogin} WITH INHERIT FALSE,SET TRUE;
+        CREATE SCHEMA storage AUTHORIZATION ${storageLogin}; COMMIT;`;
+export const authMigrationEnv = target => ({
+        GOTRUE_JWT_SECRET: randomBytes(32).toString('hex'), GOTRUE_JWT_ISSUER: issuer, GOTRUE_DB_DRIVER: 'postgres',
+        DB_NAMESPACE: 'auth', DATABASE_URL: target.dsn(authLogin), API_EXTERNAL_URL: 'http://127.0.0.1:1',
+        GOTRUE_SITE_URL: 'http://127.0.0.1:1', GOTRUE_DISABLE_SIGNUP: 'true', GOTRUE_API_HOST:'127.0.0.1', PORT:'1',
+      });
+export const stockMigrationEnv = (target, database, run, port) => ({
+        NODE_ENV: 'production', VERSION: '1.98.0', SERVER_HOST: '127.0.0.1', SERVER_PORT: String(port), TENANT_ID: run,
+        DATABASE_URL: target.dsn(storageLogin, database), DATABASE_APPLICATION_NAME: run,
+        DB_INSTALL_ROLES: 'false', DB_SUPER_USER: storageLogin, DB_SERVICE_ROLE: storageRole, DB_ALLOW_MIGRATION_REFRESH: 'false',
+        AUTH_JWT_SECRET: randomBytes(32).toString('hex'), STORAGE_BACKEND: 'file',
+        STORAGE_FILE_BACKEND_PATH: join(target.root, 'objects'), GLOBAL_S3_BUCKET: run,
+        STORAGE_VERSIONING_ENABLED: 'true', FILE_SIZE_LIMIT: '5242880', LOGFLARE_ENABLED: 'false', PG_QUEUE_ENABLE: 'false',
+        S3_PROTOCOL_ENABLED: 'false', VECTOR_ENABLED: 'false', VECTOR_STORE_MIGRATIONS_ENABLED: 'false', ICEBERG_ENABLED: 'false',
+        TRACING_ENABLED: 'false', OTEL_METRICS_ENABLED: 'false', PROMETHEUS_METRICS_ENABLED: 'false',
+      });
+
+export function profileLimits(profile) {
+  const observeSql = { empty: 56, legacy: 80, 'recovery-source': 88, 'recovery-restore': 56 }[profile];
+  assert.ok(observeSql, 'J2_PROFILE_BUDGET');
+  return { ...limits, normal: { ...limits.normal, observeSql } };
+}
+
+export function operationMeter(budget, counts, clock, allowed) {
+  return (phase, phaseStart, kind) => {
+    if (phase === 'normal') assert.ok(allowed(), 'J2_LOCAL_STOP');
+    assert.ok(clock() - phaseStart < budget.seconds[phase] * 1000, 'J2_TIME_STOP');
+    const used = counts[phase][kind] ?? 0;
+    assert.ok(used < budget[phase][kind], 'J2_BUDGET_STOP');
+    counts[phase][kind] = used + 1;
+  };
+}
 
 const closedCatalog = legacy => `SELECT json_build_object(
  'business',EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready),
@@ -62,18 +106,15 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants)
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
-export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, clock = () => performance.now() }) {
+export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory, clock = () => performance.now() }) {
   let phase = 'normal', phaseStart = clock(), database = 'postgres', storage, port, pinned, stage, pendingRename;
   let legacySitesBefore, legacyFilesBefore;
   const applied = [];
   const counts = { normal: {}, close: {} };
-  const charge = kind => {
-    if (phase === 'normal') assert.ok(!interrupted() && freeGiB('/private/tmp') >= 6, 'J2_LOCAL_STOP');
-    assert.ok(clock() - phaseStart < limits.seconds[phase] * 1000, 'J2_TIME_STOP');
-    const used = counts[phase][kind] ?? 0;
-    assert.ok(used < limits[phase][kind], 'J2_BUDGET_STOP');
-    counts[phase][kind] = used + 1;
-  };
+  const profile = recoveryTools ? (legacy ? 'recovery-source' : 'recovery-restore') : (legacy ? 'legacy' : 'empty');
+  const budget = profileLimits(profile);
+  const meter = operationMeter(budget, counts, clock, () => !interrupted() && freeGiB('/private/tmp') >= 6);
+  const charge = kind => meter(phase, phaseStart, kind);
   const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
   function query(db, sql, { role, kind = 'maintenanceSql', settings } = {}) {
     charge(kind);
@@ -95,12 +136,27 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     assert.deepEqual(value, { database: db, run, local: true, identity: pinned }, 'J2_TARGET_PIN');
     return value;
   }
+  function observeDirectory(sequences) {
+    assert.ok(directory, 'J2_DIRECTORY_NOT_BOUND');
+    const { expected, query: sql } = directoryQuery(directory.sql, { database, run, identity: pinned, socket: target.root }, sequences);
+    charge('observeSql');
+    if (sequences) {
+      charge('observeSql'); // Generate quoted state query from the sequence catalog.
+      charge('observeSql'); // Read exact last_value and is_called.
+    }
+    const output = target.queryDatabase(database, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n'
+      + sql + '\nROLLBACK;', 'supabase_admin', {}, true);
+    return readDirectory(output, expected, sequences);
+  }
+  const record = directory ? (label, payload) => {
+    const proof = directory.record(label, payload);
+    directory.proofs[label] = proof;
+    save({ directoryProofs: { ...directory.proofs } });
+  } : undefined;
+  const observeUpgrade = legacy && directory
+    ? upgradeObserver(directory.policy, directory.stages, observeDirectory, record) : undefined;
   function closeFixtureLogins() {
-    query(database, `DO $close$ DECLARE fixture text; BEGIN
-      FOREACH fixture IN ARRAY ARRAY[${fixtureLogins.map(literal).join(',')}] LOOP
-        IF EXISTS(SELECT FROM pg_roles WHERE rolname=fixture) THEN EXECUTE format('ALTER ROLE %I NOLOGIN',fixture); END IF;
-      END LOOP;
-      END $close$;`);
+    query(database, fixtureCloseSql);
   }
   function observePendingRename() {
     const candidate = pendingRename;
@@ -122,6 +178,9 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       save({ targetIdentity: pinned });
     },
     pin,
+    observeUpgrade,
+    captureDirectory: observeDirectory,
+    recordDirectory: record,
     checkpoint(id) {
       applied.push(id);
       save({ database, applied: [...applied], counts: structuredClone(counts) });
@@ -129,11 +188,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     bootstrapAuth() {
       query(database, 'BEGIN;\n' + bootstrap + '\nCOMMIT;');
       charge('maintenanceSql');
-      target.execute('auth', ['migrate'], { env: {
-        GOTRUE_JWT_SECRET: randomBytes(32).toString('hex'), GOTRUE_JWT_ISSUER: issuer, GOTRUE_DB_DRIVER: 'postgres',
-        DB_NAMESPACE: 'auth', DATABASE_URL: target.dsn(authLogin), API_EXTERNAL_URL: 'http://127.0.0.1:1',
-        GOTRUE_SITE_URL: 'http://127.0.0.1:1', GOTRUE_DISABLE_SIGNUP: 'true', GOTRUE_API_HOST:'127.0.0.1', PORT:'1',
-      } });
+      target.execute('auth', ['migrate'], { env: authMigrationEnv(target) });
       query(database, 'BEGIN;\n' + authAcl + '\nCOMMIT;');
     },
     grantFoundationUsage() { query(database, 'GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;'); },
@@ -187,23 +242,10 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     },
     async installStockStorage() {
       assert.equal(database, 'ecv_s49_r02');
-      query(database, `BEGIN;
-        CREATE ROLE ${storageRole} NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
-        CREATE ROLE ${storageLogin} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
-        GRANT anon,authenticated TO ${storageLogin};
-        GRANT ${storageRole} TO ${storageLogin} WITH INHERIT FALSE,SET TRUE;
-        CREATE SCHEMA storage AUTHORIZATION ${storageLogin}; COMMIT;`);
+      query(database, stockBootstrapSql);
       port = await freePort();
-      storage = await child({ path: stage.node }, stage.cwd, [stage.entry], {
-        NODE_ENV: 'production', VERSION: '1.98.0', SERVER_HOST: '127.0.0.1', SERVER_PORT: String(port), TENANT_ID: run,
-        DATABASE_URL: target.dsn(storageLogin, database), DATABASE_APPLICATION_NAME: run,
-        DB_INSTALL_ROLES: 'false', DB_SUPER_USER: storageLogin, DB_SERVICE_ROLE: storageRole, DB_ALLOW_MIGRATION_REFRESH: 'false',
-        AUTH_JWT_SECRET: randomBytes(32).toString('hex'), STORAGE_BACKEND: 'file',
-        STORAGE_FILE_BACKEND_PATH: join(target.root, 'objects'), GLOBAL_S3_BUCKET: run,
-        STORAGE_VERSIONING_ENABLED: 'true', FILE_SIZE_LIMIT: '5242880', LOGFLARE_ENABLED: 'false', PG_QUEUE_ENABLE: 'false',
-        S3_PROTOCOL_ENABLED: 'false', VECTOR_ENABLED: 'false', VECTOR_STORE_MIGRATIONS_ENABLED: 'false', ICEBERG_ENABLED: 'false',
-        TRACING_ENABLED: 'false', OTEL_METRICS_ENABLED: 'false', PROMETHEUS_METRICS_ENABLED: 'false',
-      }, 'storage');
+      storage = await child({ path: stage.node }, stage.cwd, [stage.entry],
+        stockMigrationEnv(target, database, run, port), 'storage');
       try {
         let healthy = false;
         for (let i = 0; i < limits.normal.storageHealth; i++) {
