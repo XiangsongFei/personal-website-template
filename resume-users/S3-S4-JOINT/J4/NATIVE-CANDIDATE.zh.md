@@ -30,9 +30,11 @@
 
 六次合法上传用于四件初始文件、头像与中文 PDF 替换。另预留一次对应覆盖拒绝的原生尝试。准备、claim、原生 GET/POST、Verifier 授权与 Seal SQL、回执与拒绝按实际层计量。私人预览采用 S4.9 批量私有读取，两轮和资格 HEAD 分开计算。正常／启动 **2,631**、独立退场／对账 **310**、总上限 **2,941** 次计量请求，其中恢复浏览器预留 320 次静态请求。其余 SQL、原键、两层写入、登录、Grant、Permit、代次及双靶时间窗口见 manifest。
 
-J4 源靶已在新建闭态 PostgreSQL 17.12 完成 29 项冻结安装并验证原生 Storage 1.98.0 的闭态启动。安装、闭态目录检查与安全退场分别计量，实际使用 88 次安装或观察 SQL、1 次健康请求和 3 次退场 SQL。实际应用账号、站点、Grant、bucket 及对象为 0。测试入口为 `tests/j4-source-foundation.test.mjs`，启用 `J4_TEST_CLOSED_FOUNDATION=1` 后使用固定回环端口。源端应用身份发放已完成定向预演，文件写入链继续待接通。
+J4 源靶已在新建闭态 PostgreSQL 17.12 完成 29 项冻结安装并验证原生 Storage 1.98.0 的闭态启动。安装、闭态目录检查与安全退场分别计量，实际使用 88 次安装或观察 SQL、1 次健康请求和 3 次退场 SQL。实际应用账号、站点、Grant、bucket 及对象为 0。测试入口为 `tests/j4-source-foundation.test.mjs`，启用 `J4_TEST_CLOSED_FOUNDATION=1` 后使用固定回环端口。源端应用身份发放与头像原生写入链已完成定向合成预演。
 
 J4 源端身份预演通过实际 Users Worker、GoTrue 2.198.0 和 PostgREST 16.6。两位合成 Owner 与一位委托 Worker 登录，实际创建两个独立站点并发放两个短时 Grant。建站请求键和签发证明键在派发前写入私有记录。独立 PostgreSQL 回读核对两组 UID、SID、站点、Grant、原回执及审计，并确认两次建站、两次证明注册和两次签发的事务均已提交。临时授权依照当前冻结文本兼容版本叠加，完成后恢复原函数和执行权限。源端业务、文件、公众读和 Outbox 总门始终闭态。该预演入口为 `tests/j4-source-qualification.test.mjs`，启用 `J4_TEST_SOURCE_QUALIFICATION=1` 时只运行本机合成身份与站点测试。
+
+启用 `J4_TEST_SOURCE_FILES=1` 时，同一闭态源靶通过实际 Users Worker、Stock Storage 1.98.0 文件后端和 Verifier 验证一个合成头像。用相同 392 字节核对上传和指定原生版本回读，分别核对文件内容摘要与 Seal 证明摘要。独立 PostgreSQL 确认原生对象登记事务已提交，上传回执与头像引用各用独立原键。版本固定的 Owner 读取通过，pending 及跨站读取拒绝。模拟丢弃引用保存响应后，用原键和独立 SQL 确认引用 revision 1 已提交，原生创建次数为一。退出时关闭文件窗口，撤回临时 ACL，Grant、Permit、租约、代次、Session、刷新令牌、连接和临时登录归零。该预演仅覆盖源端头像。项目图、双语 PDF 和源端真实上传后的一体化备份恢复留待候选预演。
 
 当前工件通过两位合成 Owner 的真实 Worker 回放，验证项目文本原键、稳定 UUID 和两次预览批量 RPC。每次业务窗口上限 18 分钟，并受 Session、Grant、代次和 Storage 原生窗口最早到期时间约束。两个靶各有 15 分钟独立安全窗口，合计 29 次闭态变更计数。
 

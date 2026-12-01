@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {uuid} from '../../lib/business/protocol.mjs';
+import {literal} from '../j1-a/sql.mjs';
+import {assertListenerOwner,portClosed,stopChild} from '../j1-a/target.mjs';
+import {stockMigrationEnv,storageLogin,storageRole} from '../j2/native.mjs';
+import {bindPrivateFiles} from '../s49/bind-private-files.mjs';
+import {startS49Child} from '../s49/native-services.mjs';
+import {createS49RunControl} from '../s49/run-control.mjs';
+import {createWriteJournal} from '../s49/write-journal.mjs';
+import {j4RecoveryFence} from './catalog-recovery.mjs';
+
+const database='ecv_s49_r02';
+const port=19443;
+const origin='https://localhost:19441';
+const endpoint='http://127.0.0.1:'+port;
+const originalPath=/^\/api\/files\/operations\/([a-f0-9-]+)$/;
+const privateOrigin='https://users.assets.example.invalid';
+
+// The source uses the reviewed S4.9 file, Permit and Verifier contracts. Its
+// database, socket, Stock tree and role are owned by the closed J4 foundation.
+export function createJ4SourceFiles({run,foundation,qualification,runId,auth,publicKey,take,freeze,persist,readHttp,credentialFor,signal}){
+  assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_FILES_RUN');
+  assert.ok(uuid(runId)&&[take,freeze,persist,readHttp,credentialFor].every(fn=>typeof fn==='function'),'J4_SOURCE_FILES_BINDING');
+  const root='/private/tmp/ecv-'+run;
+  const {target,stage,identity}=foundation;
+  assert.equal(foundation.database,database);
+  assert.equal(target.root,root);
+  assert.equal(target.socket,join(root,'pgsock'));
+  assert.equal(target.port,55474);
+  assert.equal(target.data,join(root,'pg'));
+  assert.equal(qualification.socketPath,target.restSocket);
+  assert.equal(stage.cwd,join(root,'stock-storage'));
+  assert.equal(stage.entry,join(stage.cwd,'dist/start/server.js'));
+  assert.equal(stage.node,join(stage.cwd,'toolchain/node-v26.13.1-darwin-arm64/bin/node'));
+  assert.ok(publicKey.kid===run+'-source'&&publicKey.kty==='EC'&&publicKey.crv==='P-256'&&publicKey.alg==='ES256'
+    &&publicKey.use==='sig'&&[publicKey.x,publicKey.y].every(value=>/^[\w-]{43}$/.test(value))&&publicKey.d===undefined,
+    'J4_SOURCE_FILES_PUBLIC_KEY');
+  assert.ok(qualification.observation.gatesClosed&&qualification.observation.receipts===2&&qualification.owners.length===2);
+  assert.match(qualification.workerToken,/^[\w-]+[.][\w-]+[.][\w-]+$/);
+  const safeKey=Object.fromEntries(['kid','kty','crv','alg','use','x','y'].map(key=>[key,publicKey[key]]));
+  const fence=j4RecoveryFence({run,label:'source',identity});
+  let phase='closed',stock,stockLoginAttempt=false,control,assetHandler,started=false,closing=false;
+  const pending=new Set(),originals=new Set(),cleanupTasks=[];
+  const reserve=()=>{freeze();};
+  const sql=input=>{
+    take({sql:1,...(closing?{safetyMutations:1}:{})});
+    return target.queryDatabase(database,input).trim();
+  };
+  const readOnly=input=>{
+    const normalized=input.trim().replace(/;$/,'');
+    return target.queryDatabase(database,'BEGIN READ ONLY;\n'+fence+'\n'+normalized+';\nROLLBACK;').trim();
+  };
+  const observation=()=>take({sql:1});
+  const record=(key,value)=>{
+    const result=persist({[key]:value});
+    assert.ok(!result||typeof result.then!=='function','J4_SOURCE_FILE_PERSIST_MUST_BE_SYNCHRONOUS');
+  };
+  const diagnostics={rpc:[],nativeHttp:[],nativeWitness:[]};
+  const budget={
+    take(kind){
+      if(kind==='independentSqlObservations')return observation();
+      assert.equal(kind,'fileVerifierMutation');
+      take({sql:1,nativeWrites:1});
+    },
+    http(layer,_route,...categories){
+      if(layer==='storage'){
+        take({storage:1,...(categories.includes('storageCreates')?{nativeCreates:1}:{nativeReads:1})});
+        return;
+      }
+      assert.equal(layer,'postgrest');
+      take({rpc:1,...(categories.includes('originalKeyReads')?{keyReads:1}:{}),
+        ...(categories.includes('workerPermits')?{permits:1}:{}),
+        ...(categories.includes('fileRpcMutation')?{nativeWrites:1}:{})});
+    },
+  };
+  const assertListener=()=>assertListenerOwner(stock,port);
+  const journal=createWriteJournal({origin,budget,readOnly,saveEvidence:record,readHttp});
+  journal.setCredentials(credentialFor);
+
+  async function startStorage(){
+    assert.ok(await portClosed(port),'J4_SOURCE_FILE_STORAGE_PORT');
+    signal?.throwIfAborted();
+    stockLoginAttempt=true;
+    sql(`BEGIN; ${fence}
+      DO $stock$ BEGIN
+        IF EXISTS(SELECT FROM site_private.s49_native_runs) OR EXISTS(SELECT FROM storage.objects)
+          OR NOT EXISTS(SELECT FROM storage.buckets WHERE id='users-site-assets-private' AND NOT public AND versioning_status='ENABLED')
+          OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(storageLogin)} AND NOT rolcanlogin AND NOT rolsuper
+            AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb)
+          OR NOT pg_has_role(${literal(storageLogin)},${literal(storageRole)},'SET')
+          OR EXISTS(SELECT FROM pg_stat_activity WHERE usename=${literal(storageLogin)})
+        THEN RAISE EXCEPTION 'J4_SOURCE_FILE_STORAGE_BINDING' USING ERRCODE='42501'; END IF;
+      END $stock$;
+      ALTER ROLE ${storageLogin} LOGIN PASSWORD NULL;
+      COMMIT;`);
+    stock=startS49Child(stage.node,[stage.entry],{cwd:stage.cwd,path:join(root,'storage.log'),env:{
+      PATH:'/usr/bin:/bin',...stockMigrationEnv(target,database,run,port),
+      TUS_USE_FILE_VERSION_SEPARATOR:'false',JWT_JWKS:JSON.stringify({keys:[safeKey]}),
+    }});
+    await once(stock,'spawn');
+    for(let attempt=0;attempt<40;attempt++){
+      signal?.throwIfAborted();
+      assert.ok(stock.exitCode===null&&stock.signalCode===null,'J4_SOURCE_FILE_STOCK_EXITED');
+      try{assertListener();}
+      catch(error){
+        if(error.message!=='J1_A_AUTH_LISTENER_OWNER')throw error;
+        await wait(100,undefined,{signal});
+        continue;
+      }
+      take({storage:1});
+      const health=await fetch(endpoint+'/status',{redirect:'error',signal:AbortSignal.timeout(400)});
+      await health.body?.cancel();
+      assert.equal(health.status,200,'J4_SOURCE_FILE_STOCK_HEALTH');
+      return;
+    }
+    throw Error('J4_SOURCE_FILE_STOCK_NOT_READY');
+  }
+  const closed=()=>Response.json({code:'BUSINESS_DENIED'},{status:403,headers:{'Cache-Control':'private, no-store'}});
+  return {
+    async open({beforeNativeCreate}={}){
+      assert.ok(!started&&!closing,'J4_SOURCE_FILES_ALREADY_USED');
+      started=true;
+      control=createS49RunControl({sql,readOnly,countObservation:observation,j4Target:{run,identity}});
+      record('bucket',control.prepareBucket());
+      await startStorage();
+      bindPrivateFiles({stack:{label:run,endpoint,sql,database:target.data,output:root,pgSocket:target.socket,
+        socketPath:target.restSocket,source:stage.cwd,cleanupTasks},
+      budget,auth,qualification,workerToken:qualification.workerToken,j4Run:run,assertListener,beforeNativeCreate,
+      usersWorker:{bindAssets(handler){assetHandler=handler;}},
+      observeWrite(details){
+        const result=journal.observeWrite(details);
+        originals.add(details.intent.requestId);
+        return result;
+      },
+      observeOwnerRpc:value=>diagnostics.rpc.push(value),recordNativeHttp:value=>diagnostics.nativeHttp.push(value),
+      observeNativeWitness:value=>diagnostics.nativeWitness.push(value)});
+      const bounds=control.open({runId,worker:qualification.worker,owners:qualification.owners,generation:qualification.generation});
+      phase='active';
+      record('window',bounds);
+      return bounds;
+    },
+    async handle(request){
+      const url=new URL(request.url);
+      const key=url.pathname.match(originalPath)?.[1];
+      if(url.origin!==privateOrigin||url.search||request.headers.has('cookie')||!assetHandler||
+        (phase!=='active'&&!(phase==='reconcile'&&request.method==='GET'&&originals.has(key))))return closed();
+      take({binding:1});
+      const task=assetHandler(request);
+      pending.add(task);
+      try{return await task;}
+      finally{pending.delete(task);}
+    },
+    beginCase(){journal.beginCase();},
+    async reconcile(error){
+      assert.equal(phase,'active','J4_SOURCE_FILE_RECONCILIATION_PHASE');
+      phase='reconcile';
+      reserve();
+      // The adapter leaves its prior intent under the original ID. The
+      // reserved phase admits GET receipts for that ID and no new mutations.
+      return journal.reconcile(error);
+    },
+    async close(){
+      phase='closed';
+      closing=true;
+      reserve();
+      const failed=[];
+      async function finish(label,action){
+        try{await action();}
+        catch{failed.push(label);}
+      }
+      await finish('owned-requests',async()=>{
+        const done=await Promise.race([
+          Promise.allSettled([...pending]).then(()=>true),
+          wait(8000,false,{ref:false}),
+        ]);
+        assert.ok(done&&pending.size===0);
+      });
+      await finish('verifier-and-witness',async()=>{
+        const results=await Promise.allSettled(cleanupTasks.map(task=>task()));
+        assert.ok(results.every(result=>result.status==='fulfilled'));
+      });
+      await finish('file-permissions',()=>control?.revoke());
+      await finish('stop-stock',()=>stopChild(stock));
+      await finish('storage-role',()=>{
+        if(stockLoginAttempt)sql(`BEGIN; ${fence} ALTER ROLE ${storageLogin} NOLOGIN PASSWORD NULL; COMMIT;`);
+      });
+      await finish('storage-listener',async()=>assert.ok(await portClosed(port)));
+      record('fileNativeTraffic',diagnostics);
+      assert.deepEqual(failed,[],'J4_SOURCE_FILE_RETIREMENT');
+    },
+    verifyClosed(){
+      assert.ok(closing&&control,'J4_SOURCE_FILE_CLOSE_NOT_STARTED');
+      const closed=control.observeRevoked();
+      observation();
+      const residue=JSON.parse(readOnly(`SELECT json_build_object(
+        'sessions',(SELECT count(*) FROM auth.sessions),
+        'refreshTokens',(SELECT count(*) FROM auth.refresh_tokens),
+        'stockLoginClosed',(SELECT NOT rolcanlogin FROM pg_roles WHERE rolname=${literal(storageLogin)}),
+        'workers',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`));
+      assert.deepEqual(residue,{sessions:0,refreshTokens:0,stockLoginClosed:true,workers:0});
+      const proof={...closed,...residue};
+      record('fileSourceClosed',proof);
+      return proof;
+    },
+  };
+}
