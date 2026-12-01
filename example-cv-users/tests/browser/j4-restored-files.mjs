@@ -61,8 +61,14 @@ try{
     await browser.ready('return document.querySelectorAll(arguments[0]).length===4;',list);
     const titles=await browser.exec('return [...document.querySelectorAll(arguments[0]+" strong")].map(row=>row.textContent).sort();',list);
     assert.deepEqual(titles,profiles.map(row=>row.name).sort());
-    assert.equal(await browser.exec(`return [...document.querySelectorAll('.private-assets-grid :is(input[type=file],select)')].every(el=>el.disabled)
-      &&[...document.querySelectorAll('.private-assets-grid button')].filter(el=>/移除引用|Remove reference/.test(el.textContent)).every(el=>el.disabled);`),true);
+    const disabledControls=await browser.exec(`
+      const grid=document.querySelector('.private-assets-grid');
+      const uploads=[...grid.querySelectorAll('input[type=file]')];
+      const selectors=[...grid.querySelectorAll('select')];
+      const removals=[...grid.querySelectorAll('button')].filter(el=>/移除引用|Remove reference/.test(el.textContent));
+      return [uploads,selectors,removals].map(items=>({total:items.length,disabled:items.filter(el=>el.disabled).length}));
+    `);
+    assert.deepEqual(disabledControls,[{total:4,disabled:4},{total:3,disabled:3},{total:3,disabled:3}]);
     await loaded(browser,profiles[0].name);
     const project=profiles[1].name;
     await browser.native.pointerClick('button[aria-label$="'+project+'"]');
@@ -76,8 +82,8 @@ try{
       const [heading,label]=await browser.exec('return [document.querySelector(arguments[0]+" h3").textContent,document.querySelector(arguments[1]).textContent];',section,button);
       if(kind==='chrome'){
         const saved=await browser.native.privateDownload(heading,entry.file.assetId,label);
-        assert.equal(saved.response.status,200);
-        assert.equal(saved.response.headers['cache-control'],'private, no-store');
+        assert.equal(saved.status,200);
+        assert.equal(saved.headers['cache-control'],'private, no-store');
         assert.equal(saved.name,entry.name);
         assert.deepEqual(saved.bytes,Buffer.from(entry.bytes));
         downloads.push({name:saved.name,size:saved.bytes.length,sha256:sha256(saved.bytes),method:'browser-download'});
