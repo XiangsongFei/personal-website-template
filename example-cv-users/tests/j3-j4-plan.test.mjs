@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {acceptancePlan,counters,createAcceptanceMeter} from '../scripts/j3-j4/plan.mjs';
+import {acceptancePlan,counters,createAcceptanceMeter,j3BrowserLimits} from '../scripts/j3-j4/plan.mjs';
 
 for(const id of ['J3','J4']){
   test(id+' budgets count every downstream hop and isolate cleanup',()=>{
@@ -28,8 +28,14 @@ test('text preview includes both collection rounds and all underlying RPCs',()=>
   const preview=plan.normal.find(group=>group.id==='preview-session');
   const persisted=plan.normal.find(group=>group.id==='ten-modules');
   assert.equal(persisted.calls.textSave,23);
-  assert.equal(persisted.calls.savedPreview+preview.calls.savedPreview,4);
-  assert.ok(preview.cost.rpc+persisted.cost.rpc >= 4*2*(2+1+9));
+  const roundTrips=persisted.calls.savedPreview+preview.calls.savedPreview;
+  assert.equal(persisted.calls.savedPreview,2);
+  assert.equal(preview.calls.savedPreview,2*j3BrowserLimits.preview);
+  assert.equal(preview.calls.previewQualification,2*j3BrowserLimits['preview-head']);
+  assert.ok(preview.cost.rpc+persisted.cost.rpc >= roundTrips*2*(2+1+9));
+  assert.equal(preview.additional.worker,2*j3BrowserLimits.asset);
+  assert.equal(plan.caps.logins,4);
+  assert.equal(plan.caps.grants,4);
   assert.equal(plan.caps.storage,0);
   assert.equal(plan.caps.backups,0);
 });

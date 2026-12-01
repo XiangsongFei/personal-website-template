@@ -202,3 +202,51 @@ UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second'
 IF NOT FOUND THEN RAISE EXCEPTION 'J3_REVOCATION_GOOD_SESSION_REQUIRED' USING ERRCODE='42501'; END IF;
 END $revoke$;`);
 }
+
+// The normal account logout must end its Auth Session before old authority is
+// discarded. This does not create or extend a Session.
+export function retireJ3BrowserSession(target,previous){
+  return transaction(target,`DO $retire$ BEGIN
+IF EXISTS(SELECT FROM auth.sessions WHERE id=${sqlUuid(previous.sid)})
+  OR EXISTS(SELECT FROM auth.refresh_tokens WHERE session_id=${sqlUuid(previous.sid)} AND revoked IS DISTINCT FROM true)
+  OR NOT EXISTS(SELECT FROM site_data.sites WHERE (id,owner_auth_user_id)=
+    (${sqlUuid(previous.site)},${sqlUuid(previous.uid)}))
+THEN RAISE EXCEPTION 'J3_BROWSER_OLD_SESSION_LIVE' USING ERRCODE='42501'; END IF;
+UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout'
+  WHERE (id,auth_user_id,auth_session_id)=(${sqlUuid(previous.grant)},${sqlUuid(previous.uid)},${sqlUuid(previous.sid)})
+  AND revoked_at IS NULL;
+END $retire$;`);
+}
+
+export function exposeJ3BrowserRegistrar(target,{uid,sid,site,generation,deadlineEpochSeconds}){
+  assert.equal(generation,'native-'+target.run,'J3_BROWSER_GENERATION');
+  assert.ok(Number.isSafeInteger(deadlineEpochSeconds)&&deadlineEpochSeconds>0,'J3_BROWSER_DEADLINE');
+  const cutoff='to_timestamp('+deadlineEpochSeconds+')';
+  return transaction(target,`DO $scope$ BEGIN
+IF ${cutoff}<=clock_timestamp()
+  OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND enabled AND proof_verifier_ready
+    AND project_ref=${literal(project)} AND auth_issuer=${literal(issuer)})
+  OR NOT EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND enabled)
+  OR NOT EXISTS(SELECT FROM site_private.text_publication_runtime WHERE singleton AND write_enabled AND NOT public_read_enabled AND NOT outbox_enabled)
+  OR to_regclass('storage.objects') IS NOT NULL OR EXISTS(${publicTextCallable})
+  OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='ecv_s3_registration_login'
+    AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication)
+  OR NOT EXISTS(SELECT FROM site_private.proof_generations WHERE key_id=${literal(generation)}
+    AND revoked_at IS NULL AND not_before<=clock_timestamp() AND sign_until>clock_timestamp() AND verify_until>=${cutoff})
+  OR NOT EXISTS(SELECT FROM auth.sessions s JOIN auth.users u ON u.id=s.user_id
+    JOIN site_data.sites site ON site.owner_auth_user_id=u.id
+    JOIN site_data.site_members m ON (m.site_id,m.auth_user_id)=(site.id,u.id)
+    WHERE (u.id,s.id,site.id)=(${sqlUuid(uid)},${sqlUuid(sid)},${sqlUuid(site)})
+      AND u.email_confirmed_at IS NOT NULL AND NOT u.is_anonymous
+      AND (u.banned_until IS NULL OR u.banned_until<=clock_timestamp())
+      AND (s.not_after IS NULL OR s.not_after>=${cutoff})
+      AND site.status='active' AND site.deleted_at IS NULL AND m.role='owner' AND m.state='active')
+  OR EXISTS(SELECT FROM site_private.business_session_grants WHERE auth_session_id=${sqlUuid(sid)})
+THEN RAISE EXCEPTION 'J3_BROWSER_NEW_SESSION_SCOPE' USING ERRCODE='42501'; END IF;
+END $scope$;
+ALTER ROLE ecv_s3_registration_login LOGIN;`);
+}
+
+export function closeJ3BrowserRegistrar(target){
+  return transaction(target,'ALTER ROLE ecv_s3_registration_login NOLOGIN;');
+}

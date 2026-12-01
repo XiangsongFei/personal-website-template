@@ -1,21 +1,26 @@
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
+import {mkdirSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {app,checkedFile,inspect,sha256} from '../j1-a/inputs.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 import {closeTransport,issuer,project} from '../j1-a/sql.mjs';
 import {nativeDriver} from '../j1-b/native.mjs';
+import {browserInputs} from '../j3-j4/browser-inputs.mjs';
 import {closedTransport} from '../j3-j4/closed-transport.mjs';
+import {acceptancePlan,j3BrowserLimits} from '../j3-j4/plan.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
 import {verifyApproval} from '../shared/joint-local-candidate.mjs';
 import {runtime} from '../../tests/runtime.mjs';
+import {openS49UsersWorker} from '../s49/users-worker.mjs';
 import {validateResult,uuid} from '../../lib/business/protocol.mjs';
 import {introductionPath,workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
 import {resumeTextPath,textCommand,textCommandDigest} from '../../lib/editor/resume-text.ts';
+import {j3BrowserRoute,j3SessionCookie,verifyJ3BrowserFlow,withJ3Browser} from './browser-flow.mjs';
 import {verifyJ3Concurrency} from './concurrency.mjs';
 import {verifyJ3Closure} from './program.mjs';
 import {observeJ3Receipts,verifyJ3Receipts} from './observe-receipts.mjs';
-import {clearTextSessions,closeTextWindow,exposeTextTransport,observeClosedText,openTextWindow,j3TargetFence,revokeJ3Subjects,textRpcSignatures} from './text-window.mjs';
+import {clearTextSessions,closeJ3BrowserRegistrar,closeTextWindow,exposeJ3BrowserRegistrar,exposeTextTransport,observeClosedText,openTextWindow,j3TargetFence,retireJ3BrowserSession,revokeJ3Subjects,textRpcSignatures} from './text-window.mjs';
 
 const kindCounters={auth:'auth',readiness:'auth',binding:'binding',rpc:'rpc',sql:'sql',
   grant:'grants',password:'logins',write:'nativeWrites',originalKey:'keyReads'};
@@ -54,6 +59,7 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
   verifyJ3NativeApproval(binding,approval,siteKeys);
   const workerRoot=join(app,'.runtime/s3-s4-joint/J3',binding.run+'-bound-build','dist');
   assert.equal(binding.worker.directory,workerRoot,'J3_NATIVE_WORKER_ROOT');
+  assert.deepEqual(binding.scenario,acceptancePlan('J3'),'J3_NATIVE_BUDGET_BINDING');
   const inputs=inspect(config,{workerDirectory:workerRoot});
   assert.equal(inputs.binding.head,binding.sourceHead,'J3_NATIVE_HEAD');
   assert.equal(inputs.binding.worker.sha256,binding.worker.sha256,'J3_NATIVE_WORKER');
@@ -72,14 +78,17 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
   assert.equal(plan.sha256,binding.sql.installationPlan,'J3_NATIVE_PLAN');
   assert.equal(sha256(JSON.stringify(subset)),binding.sql.selectedSql,'J3_NATIVE_SELECTED_PLAN');
   assert.deepEqual(subset,binding.sql.entries,'J3_NATIVE_SELECTED_SQL');
+  assert.deepEqual(binding.browser,browserInputs(binding.browser.playwright.path),'J3_NATIVE_BROWSER_BINDING');
   const target=binding.targets.source;
+  assert.deepEqual(target.ports,{worker:19341,auth:19342,safari:19343,postgresSocket:55473},'J3_NATIVE_BOUND_PORTS');
   const bridge=closedTransport(inputs.sql.entries,binding.run,target.unixSocketDirectory);
   const native=nativeDriver({run:binding.run,inputs,interrupted,
     textProfile:{binding,bridge,signatures:textRpcSignatures,fence:j3TargetFence},
     persistTarget:value=>mark({target:value}),persistReconciliation:value=>mark({siteSettlement:value})});
   const origin=originFor(target.ports.worker);
   const publishable='sb_publishable_'+randomBytes(24).toString('hex');
-  let activeHop,activeCharge,activeLogin,worker,inFlight=0,installationComplete=false,stopAllowed=false;
+  let activeHop,activeCharge,activeLogin,worker,gateway,browserFrame,textDeadline;
+  let inFlight=0,installationComplete=false,stopAllowed=false;
   const bootstrapWrites=[];
   let persistedKeys;
   const created={};
@@ -88,29 +97,57 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
     assert.equal(typeof activeHop,'function','J3_NATIVE_WORKER_OUTSIDE_DISPATCH');
     return activeHop;
   };
-  const dispatch=async(charge,path,{body,actor,method=body?'POST':'GET',logins=false,workerWrites=false,keyReads=false}={})=>{
-    assert.ok(!inFlight||(activeCharge===charge&&!activeLogin&&!logins),'J3_NATIVE_CONCURRENT_TRANSPORT');
-    assert.ok(path.startsWith('/')&&!path.startsWith('//'),'J3_NATIVE_WORKER_ROUTE');
-    charge({worker:1,...(workerWrites?{workerWrites:1}:{}),...(keyReads?{keyReads:1}:{})});
+  async function withDispatch(charge,login,send){
+    assert.ok(!inFlight||activeCharge===charge,'J3_NATIVE_CONCURRENT_TRANSPORT');
+    assert.ok(!login||!activeLogin,'J3_NATIVE_CONCURRENT_LOGIN');
     if(inFlight===0){
       activeCharge=charge;
       activeHop=hop(charge);
-      activeLogin=logins||undefined;
     }
+    if(login)activeLogin=login;
     inFlight++;
-    try{
-      return await worker.dispatchFetch(origin+path,{method,redirect:'manual',headers:{
-        ...(actor?{Cookie:actor.cookie,[workspaceScopeHeader]:actor.scope}:{}),
-        ...(body?{'Content-Type':'application/json',Origin:origin}:{}),
-      },...(body?{body:JSON.stringify(body)}:{})});
-    }finally{
+    try{return await send();}
+    finally{
+      if(login)activeLogin=undefined;
       if(--inFlight===0){
         activeHop=undefined;
         activeCharge=undefined;
-        activeLogin=undefined;
       }
     }
-  };
+  }
+  function dispatch(charge,path,{body,actor,method=body?'POST':'GET',logins=false,workerWrites=false,keyReads=false}={}){
+    assert.ok(path.startsWith('/')&&!path.startsWith('//'),'J3_NATIVE_WORKER_ROUTE');
+    charge({worker:1,...(workerWrites?{workerWrites:1}:{}),...(keyReads?{keyReads:1}:{})});
+    return withDispatch(charge,logins,()=>worker.dispatchFetch(origin+path,{method,redirect:'manual',headers:{
+      ...(actor?{Cookie:actor.cookie,[workspaceScopeHeader]:actor.scope}:{}),
+      ...(body?{'Content-Type':'application/json',Origin:origin}:{}),
+    },...(body?{body:JSON.stringify(body)}:{})}));
+  }
+  async function browserDispatch({url,method},forward){
+    const frame=browserFrame;
+    assert.ok(frame&&url.origin===origin,'J3_NATIVE_BROWSER_WINDOW');
+    const label=j3BrowserRoute(url,method);
+    try{
+      frame.charge({worker:1});
+      frame.requests++;
+      assert.ok(label&&Object.hasOwn(j3BrowserLimits,label),'J3_NATIVE_BROWSER_ROUTE');
+      const count=(frame.counts[label]??0)+1;
+      frame.counts[label]=count;
+      assert.ok(count<=j3BrowserLimits[label],'J3_NATIVE_BROWSER_REQUEST_LIMIT_'+label);
+      assert.ok(label!=='login'||frame.nextLogin,'J3_NATIVE_BROWSER_LOGIN_SLOT');
+      const res=await withDispatch(frame.charge,label==='login'?frame.nextLogin:false,forward);
+      if(label!=='asset')frame.routes.push({label,path:url.pathname,method,status:res.status,
+        noStore:/\bno-store\b/.test(res.headers.get('cache-control')??'')});
+      return res;
+    }catch(error){frame.fault=true;throw error;}
+  }
+  async function scopeOf(charge,cookie){
+    const page=await dispatch(charge,'/dashboard/editor',{method:'HEAD',actor:{cookie,scope:''}});
+    assert.equal(page.status,200,'J3_NATIVE_EDITOR_ENTRY');
+    const workspace=page.headers.get(workspaceScopeHeader);
+    assert.match(workspace,/^[a-f0-9]{64}$/,'J3_NATIVE_EDITOR_SCOPE');
+    return workspace;
+  }
   async function signIn(charge,actor){
     const response=await dispatch(charge,'/api/account/login',{
       body:native.text.identitySlot(actor),logins:actor,
@@ -122,11 +159,7 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       'J3_NATIVE_WORKER_COOKIE');
     const cookie=cookies.map(value=>value.split(';',1)[0]).join('; ');
     const metadata=native.text.session(actor);
-    const page=await dispatch(charge,'/dashboard/editor',{method:'HEAD',actor:{cookie,scope:''}});
-    assert.equal(page.status,200,'J3_NATIVE_EDITOR_ENTRY');
-    const workspace=page.headers.get(workspaceScopeHeader);
-    assert.match(workspace,/^[a-f0-9]{64}$/,'J3_NATIVE_EDITOR_SCOPE');
-    return {...metadata,cookie,scope:workspace};
+    return {...metadata,cookie,scope:await scopeOf(charge,cookie)};
   }
   const observeReceipts=(charge,metadata)=>JSON.parse(native.text.query(hop(charge),
     observeJ3Receipts(native.text.target(),metadata)));
@@ -138,21 +171,38 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
     assert.match(response.headers.get('cache-control'),/\bno-store\b/,'J3_NATIVE_TEXT_CACHE');
     return {status:response.status,value:await response.json()};
   };
+  async function closeWorker(){
+    if(!worker)return true;
+    if(gateway){
+      if(!await gateway.close())return false;
+    }else await worker.dispose();
+    if(!await portClosed(target.ports.worker))return false;
+    worker=undefined;
+    return true;
+  }
   return {
     async installClosed(charge){
       assert.ok(await portClosed(target.ports.worker),'J3_NATIVE_WORKER_PORT_IN_USE');
       await native.start(hop(charge));
-      worker=runtime({port:target.ports.worker,https:true,
-        bindings:{USERS_MODE:'isolated',USERS_PROJECT_REF:project,USERS_SUPABASE_URL:new URL(issuer).origin,
-          USERS_PUBLISHABLE_KEY:publishable,USERS_APP_ORIGIN:origin,USERS_CURRENT_PASSWORD_POLICY:'ON',
-          USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic'},
-        serviceBindings:{USERS_INTRODUCTION_RPC:request=>native.text.textHop(authorization(),request),
-          USERS_RESUME_TEXT_RPC:request=>native.text.textHop(authorization(),request)},
-        outboundService:request=>native.text.authHop(authorization(),request,publishable,activeLogin),
-      },workerRoot);
-      const address=await worker.ready;
-      assert.equal(address.hostname,'127.0.0.1','J3_NATIVE_WORKER_HOST');
-      assert.equal(address.port,String(target.ports.worker),'J3_NATIVE_WORKER_PORT');
+      gateway=await openS49UsersWorker({root:native.text.root,listenPort:target.ports.worker,
+        auth:{publishableKey:publishable},budget:{http(){}},recordDispatched(){},dispatch:browserDispatch,
+        recordHttp(event){
+          if(event.route!=='local_failure'||!browserFrame)return;
+          if(event.clientClosed)browserFrame.clientClosed++;
+          else browserFrame.fault=true;
+        },
+        makeRuntime(){
+          worker=runtime({
+            bindings:{USERS_MODE:'isolated',USERS_PROJECT_REF:project,USERS_SUPABASE_URL:new URL(issuer).origin,
+              USERS_PUBLISHABLE_KEY:publishable,USERS_APP_ORIGIN:origin,USERS_CURRENT_PASSWORD_POLICY:'ON',
+              USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic'},
+            serviceBindings:{USERS_INTRODUCTION_RPC:request=>native.text.textHop(authorization(),request),
+              USERS_RESUME_TEXT_RPC:request=>native.text.textHop(authorization(),request)},
+            outboundService:request=>native.text.authHop(authorization(),request,publishable,activeLogin),
+          },workerRoot);
+          return worker;
+        }});
+      assert.equal(gateway.origin,origin,'J3_NATIVE_WORKER_PORT');
       return true;
     },
     async bootstrapOwners(charge){
@@ -202,6 +252,8 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       native.text.query(hop(charge),exposeTextTransport(native.text.target()));
       await native.text.connectText(hop(charge));
       for(const member of members){
+        const closed=await native.rpc(hop(charge),member.label,'get_my_site',{},{});
+        assert.deepEqual([closed.status,closed.body?.code],[503,'PT503'],'J3_NATIVE_CLOSED_SCHEMA_CACHE');
         const response=await dispatch(charge,resumeTextPath+'/profile',{actor:member});
         const body=await response.json();
         assert.ok([403,503].includes(response.status)&&['BUSINESS_DENIED','BUSINESS_UNAVAILABLE'].includes(body.code),
@@ -214,7 +266,8 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       const seconds=Math.floor(expiresAt/1000)-3;
       native.text.query(hop(charge),openTextWindow(native.text.target(),{owners:members,
         generation:'native-'+binding.run,deadlineEpochSeconds:seconds}));
-      return {qualified:true,expiresAt:seconds*1000};
+      textDeadline=seconds*1000;
+      return {qualified:true,expiresAt:textDeadline};
     },
     textRequest,
     confirmOriginalKey(charge,receipt){
@@ -228,6 +281,85 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
     verifyConcurrency(charge,members,freeze,record){
       return verifyJ3Concurrency({actor:members[0],freeze,record,
         transport:(...args)=>textRequest(charge,...args),observe:metadata=>observeReceipts(charge,metadata)});
+    },
+    async verifyBrowserAndPreview(charge,members){
+      const evidence=join(dirname(workerRoot),'browser-evidence');
+      mkdirSync(evidence,{mode:0o700});
+      const profile=resumeTextPath+'/profile';
+      const baseline=await Promise.all(members.map(async member=>{
+        const response=await textRequest(charge,'textRead',member,profile);
+        assert.equal(response.status,200,'J3_NATIVE_BROWSER_INITIAL_PROFILE');
+        assert.equal(response.value.siteId,member.site,'J3_NATIVE_BROWSER_INITIAL_OWNER');
+        return response.value;
+      }));
+      const nameOf=snapshot=>Object.fromEntries(Object.entries(snapshot.content.translations)
+        .map(([locale,translation])=>[locale,translation.name]));
+      const replacements=[];
+      for(const [index,kind] of ['chrome','safari'].entries()){
+        const member=members[index],other=members[1-index];
+        const frame={charge,requests:0,clientClosed:0,counts:{},routes:[]};
+        browserFrame=frame;
+        try{
+          const result=await withJ3Browser({kind,origin,evidence,tools:binding.browser,
+            port:target.ports.safari,root:native.text.root},async browser=>{
+            const passed=await verifyJ3BrowserFlow({browser,origin,initialCookie:member.cookie,
+              first:nameOf(baseline[index]),second:nameOf(baseline[1-index]),
+              async checkUnchanged(){
+                assert.deepEqual(await textRequest(charge,'textRead',member,profile),{status:200,value:baseline[index]});
+              },
+              async confirmLogout(){
+                assert.equal((await textRequest(charge,'textRead',member,profile)).status,401,'J3_NATIVE_BROWSER_OLD_COOKIE');
+                native.text.query(hop(charge),retireJ3BrowserSession(native.text.target(),member));
+              },
+              async login(instance){
+                const slot=other.label+'-browser';
+                frame.nextLogin=slot;
+                await instance.login(native.text.identitySlot(other.label));
+                const session=native.text.session(slot);
+                assert.equal(session.uid,other.uid,'J3_NATIVE_BROWSER_WRONG_SUBJECT');
+                assert.notEqual(session.sid,other.sid,'J3_NATIVE_BROWSER_REUSED_SID');
+                assert.ok(session.expiresAt>=textDeadline,'J3_NATIVE_BROWSER_SESSION_TIME');
+                const cookie=j3SessionCookie(await instance.native.cookies(),origin);
+                const switched={...other,...session,cookie,scope:await scopeOf(charge,cookie)};
+                assert.notEqual(switched.scope,other.scope,'J3_NATIVE_BROWSER_REUSED_SCOPE');
+                const crossed=await textRequest(charge,'textRead',{...switched,scope:member.scope},profile);
+                assert.deepEqual([crossed.status,crossed.value.code],[409,'WORKSPACE_CHANGED'],'J3_NATIVE_BROWSER_SCOPE');
+                const db=native.text.target();
+                native.text.query(hop(charge),exposeJ3BrowserRegistrar(db,{...switched,generation:'native-'+binding.run,
+                  deadlineEpochSeconds:textDeadline/1000}));
+                let grant;
+                try{
+                  charge({nativeWrites:1});
+                  grant=await native.grant(hop(charge),slot,'issue');
+                }finally{native.text.query(hop(charge),closeJ3BrowserRegistrar(db));}
+                assert.ok(grant.status==='active'&&uuid(grant.grant_id)&&uuid(grant.proofId)&&
+                  Date.parse(grant.expires_at)>=textDeadline,'J3_NATIVE_BROWSER_NEW_GRANT');
+                switched.grant=grant.grant_id;
+                switched.proof=grant.proofId;
+                switched.grantDeadline=Date.parse(grant.expires_at);
+                assert.deepEqual(await textRequest(charge,'textRead',switched,profile),{status:200,value:baseline[1-index]});
+                replacements[1-index]=switched;
+              }});
+            for(const label of ['preview','preview-head'])
+              assert.equal(frame.routes.filter(request=>request.label===label&&request.status===200&&request.noStore).length,2,
+                'J3_NATIVE_BROWSER_SAVED_RESPONSE_'+label);
+            for(const label of ['login','logout'])
+              assert.equal(frame.routes.filter(request=>request.label===label&&request.status===200).length,1,'J3_NATIVE_BROWSER_ACCOUNT_RESPONSE');
+            const version=browser.native.info;
+            if(kind==='chrome')assert.equal(version,binding.browser.chrome.version,'J3_BROWSER_CHROME_VERSION');
+            else assert.ok(binding.browser.safari.version.includes(version),'J3_BROWSER_SAFARI_VERSION');
+            return {browser:version,passed};
+          });
+          assert.equal(result.passed,true,'J3_NATIVE_BROWSER_FLOW');
+          assert.equal(frame.fault,undefined,'J3_NATIVE_BROWSER_DISPATCH');
+          mark({browser:{kind,...result,requests:frame.requests,clientClosed:frame.clientClosed,counts:frame.counts,routes:frame.routes}});
+        }catch(error){
+          mark({browser:{kind,passed:false,requests:frame.requests,clientClosed:frame.clientClosed,counts:frame.counts,routes:frame.routes,error:error?.name??'Error'}});
+          throw error;
+        }finally{browserFrame=undefined;}
+      }
+      members.splice(0,members.length,...replacements);
+      return true;
     },
     async verifyRevocation(charge,members,freeze,record){
       const profile=resumeTextPath+'/profile';
@@ -270,13 +402,8 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       return true;
     },
     async drainServices(){
-      try{
-        if(worker){
-          await worker.dispose();
-          assert.ok(await portClosed(target.ports.worker),'J3_NATIVE_WORKER_NOT_CLOSED');
-          worker=undefined;
-        }
-      }finally{await native.text.drain();}
+      try{assert.ok(await closeWorker(),'J3_NATIVE_WORKER_NOT_CLOSED');}
+      finally{await native.text.drain();}
       return true;
     },
     clearSessions(charge){
@@ -300,14 +427,7 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       return result;
     },
     async stopResources({removalAllowed}){
-      let workerStopped=true;
-      try{
-        if(worker){
-          await worker.dispose();
-          workerStopped=await portClosed(target.ports.worker);
-          if(workerStopped)worker=undefined;
-        }
-      }catch{workerStopped=false;}
+      const workerStopped=await closeWorker().catch(()=>false);
       const stopped=await native.closeOwnedResources(undefined,
         workerStopped&&removalAllowed&&stopAllowed&&bootstrapWrites.length===0);
       return workerStopped&&stopped;

@@ -8,7 +8,7 @@ import {loadSql,nativeBinaries,safeEnv} from '../scripts/j1-a/inputs.mjs';
 import {dbTarget} from '../scripts/j1-a/target.mjs';
 import {issuer,project} from '../scripts/j1-a/sql.mjs';
 import {observeJ3Receipts,verifyJ3Receipts} from '../scripts/j3/observe-receipts.mjs';
-import {clearTextSessions,closeTextWindow,exposeTextTransport,observeClosedText,openTextWindow,revokeJ3Subjects,textRpcSignatures} from '../scripts/j3/text-window.mjs';
+import {clearTextSessions,closeJ3BrowserRegistrar,closeTextWindow,exposeJ3BrowserRegistrar,exposeTextTransport,observeClosedText,openTextWindow,retireJ3BrowserSession,revokeJ3Subjects,textRpcSignatures} from '../scripts/j3/text-window.mjs';
 
 const run='j3-'+randomBytes(8).toString('hex');
 const owner=()=>Object.fromEntries(['uid','sid','site','grant','proof'].map(name=>[name,randomUUID()]));
@@ -84,7 +84,7 @@ test('J3 authority SQL compiles and fails closed on a disposable PostgreSQL cata
         CREATE TABLE auth.users(id uuid,user_confirmed boolean DEFAULT true,email_confirmed_at timestamptz DEFAULT now(),
           is_anonymous boolean DEFAULT false,banned_until timestamptz);
         CREATE TABLE auth.sessions(id uuid,user_id uuid,not_after timestamptz DEFAULT now()+interval '10 minutes');
-        CREATE TABLE auth.refresh_tokens(session_id uuid);
+        CREATE TABLE auth.refresh_tokens(session_id uuid,revoked boolean DEFAULT false);
         CREATE TABLE site_data.sites(id uuid,owner_auth_user_id uuid,status text DEFAULT 'active',deleted_at timestamptz);
         CREATE TABLE site_data.site_members(site_id uuid,auth_user_id uuid,role text DEFAULT 'owner',state text DEFAULT 'active');
         CREATE TABLE site_private.business_session_grants(id uuid,auth_user_id uuid,auth_session_id uuid,
@@ -97,7 +97,7 @@ test('J3 authority SQL compiles and fails closed on a disposable PostgreSQL cata
           key_id text DEFAULT '${generation}',action text DEFAULT 'issue',consumed_at timestamptz DEFAULT now(),
           project_ref text DEFAULT '${project}',grant_result jsonb);
         CREATE TABLE site_private.proof_generations(key_id text,revoked_at timestamptz,not_before timestamptz DEFAULT now(),
-          verify_until timestamptz DEFAULT now()+interval '10 minutes');
+          verify_until timestamptz DEFAULT now()+interval '10 minutes',sign_until timestamptz DEFAULT now()+interval '8 minutes');
         ${[...textRpcSignatures,'site_api.publish_site(uuid,jsonb,text)','public.read_public_text(text,text)']
           .map(f=>`CREATE FUNCTION ${f} RETURNS boolean LANGUAGE sql AS 'SELECT false'; REVOKE EXECUTE ON FUNCTION ${f} FROM PUBLIC;`).join('\n')}
       `);
@@ -155,6 +155,21 @@ test('J3 authority SQL compiles and fails closed on a disposable PostgreSQL cata
       const revoked=sql('SELECT count(*) FROM site_private.business_session_grants WHERE revoked_at IS NOT NULL;').trim();
       const expired=sql('SELECT count(*) FROM auth.sessions WHERE not_after<clock_timestamp();').trim();
       assert.deepEqual([revoked,expired],['1','1']);
+      const previous=witness.owners[0];
+      const replacement={...previous,sid:randomUUID(),generation,deadlineEpochSeconds:scope.deadlineEpochSeconds};
+      denied(()=>sql(retireJ3BrowserSession(target,previous)),'J3_BROWSER_OLD_SESSION_LIVE');
+      sql(`DELETE FROM auth.sessions WHERE id='${previous.sid}';`);
+      denied(()=>sql(retireJ3BrowserSession(target,previous)),'J3_BROWSER_OLD_SESSION_LIVE');
+      sql(`UPDATE auth.refresh_tokens SET revoked=true WHERE session_id='${previous.sid}';`);
+      sql(retireJ3BrowserSession(target,previous));
+      denied(()=>sql(exposeJ3BrowserRegistrar(target,replacement)),'J3_BROWSER_NEW_SESSION_SCOPE');
+      sql(`INSERT INTO auth.sessions(id,user_id) VALUES('${replacement.sid}','${replacement.uid}');`);
+      denied(()=>sql(exposeJ3BrowserRegistrar(target,{...replacement,site:witness.owners[1].site})),'J3_BROWSER_NEW_SESSION_SCOPE');
+      sql(exposeJ3BrowserRegistrar(target,replacement));
+      assert.equal(sql(`SELECT rolcanlogin FROM pg_roles WHERE rolname='ecv_s3_registration_login';`).trim(),'t');
+      denied(()=>sql(exposeJ3BrowserRegistrar(target,replacement)),'J3_BROWSER_NEW_SESSION_SCOPE');
+      sql(closeJ3BrowserRegistrar(target));
+      assert.equal(sql(`SELECT rolcanlogin FROM pg_roles WHERE rolname='ecv_s3_registration_login';`).trim(),'f');
       sql(closeTextWindow(target));
       sql(closeTextWindow(target));
       sql(clearTextSessions(target));

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {existsSync,readdirSync,realpathSync} from 'node:fs';
-import {createRequire} from 'node:module';
-import {basename,dirname,join} from 'node:path';
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
 import {app,checkedFile,freeGiB,inspect,privateRoot,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {issuer,project} from '../j1-a/sql.mjs';
 import {buildFromCommit} from './artifact.mjs';
+import {browserInputs} from './browser-inputs.mjs';
 import {textRpcSignatures} from '../j3/text-window.mjs';
 import {closedTransport} from './closed-transport.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
@@ -42,26 +42,7 @@ assert.ok(freeGiB(app)>=startup&&freeGiB('/private/tmp')>=startup,'JOINT_ACCEPTA
 const targets=files?{source:target('source'),restore:target('restore'),
   backup:{root:'/private/tmp/ecv-'+run+'-backup',objects:'/private/tmp/ecv-'+run+'-backup/objects'}}:{source:target('source') };
 if(files)assert.equal(existsSync(targets.backup.root),false,'JOINT_ACCEPTANCE_BACKUP_EXISTS');
-const playwrightEntry=realpathSync(playwright);
-const requirePlaywright=createRequire(playwrightEntry);
-const browserPackagePins=Object.fromEntries(['playwright','playwright-core'].map(name=>{
-  const packageJson=realpathSync(requirePlaywright.resolve(name+'/package.json'));
-  const directory=dirname(packageJson);
-  const info=JSON.parse(checkedFile(packageJson));
-  assert.equal(info.name,name,'JOINT_PLAYWRIGHT_PACKAGE');
-  assert.ok(name!=='playwright'||dirname(playwrightEntry)===directory&&basename(playwrightEntry)==='index.mjs',
-    'JOINT_PLAYWRIGHT_ENTRY');
-  const files=Object.fromEntries(readdirSync(directory,{recursive:true,withFileTypes:true})
-    .filter(entry=>!entry.isDirectory()).map(entry=>join(entry.parentPath,entry.name).slice(directory.length+1))
-    .sort().map(path=>[path,sha256(checkedFile(join(directory,path)))]));
-  return [name,{directory,version:info.version,count:Object.keys(files).length,sha256:sha256(JSON.stringify(files))}];
-}));
-const browser = {playwright:{path:playwrightEntry,packages:browserPackagePins},
-  chrome:{path:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',version:execFileSync(
-    '/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString','/Applications/Google Chrome.app/Contents/Info.plist'],
-    {encoding:'utf8',env:safeEnv,timeout:5000}).trim()},
-  safari:{path:'/usr/bin/safaridriver',version:execFileSync('/usr/bin/safaridriver',['--version'],
-    {encoding:'utf8',env:safeEnv,timeout:5000}).trim()}};
+const browser=browserInputs(playwright);
 const appPaths=execFileSync('/usr/bin/git',['ls-files','-z','--','.'],{cwd:app,env:safeEnv,timeout:5000})
   .toString().split('\0').filter(Boolean);
 const sourcePins=Object.fromEntries(appPaths.map(path=>[path,sha256(checkedFile(join(app,path)))]));
@@ -83,6 +64,8 @@ const futureAuthority={
     nativeFoundation:{source:'scripts/j3/native-driver.mjs',sha256:sourcePins['scripts/j3/native-driver.mjs']},
     setupSiteKeys:{alice:randomUUID(),bob:randomUUID()},
     runProgram:{source:'scripts/j3/program.mjs',sha256:sourcePins['scripts/j3/program.mjs']},
+    browserFlow:{source:'scripts/j3/browser-flow.mjs',sha256:sourcePins['scripts/j3/browser-flow.mjs']},
+    browserSessions:'Two prepared Owner Sessions, then one browser form login per Owner. Confirm native logout before removing stale Grant; mint only a scoped replacement for a new bound SID.',
     receiptObservation:{source:'scripts/j3/observe-receipts.mjs',sha256:sourcePins['scripts/j3/observe-receipts.mjs']},
     order:['closed schema-cache exposure','bound owner and grant probe','timed text window','close and revoke','drain services','clear sessions','independent observation'],
     beforeOpen:'Bind exact cluster fingerprint, two existing Owner/Site pairs, matching live sessions, Grant and issuance proof.',

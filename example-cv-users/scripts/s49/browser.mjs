@@ -5,14 +5,15 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {strictLocalTls} from './local-tls.mjs';
 
-export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,safariDriver=process.env.S47_SAFARI_DRIVER}){
+export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,safariDriver=process.env.S47_SAFARI_DRIVER,
+  playwrightModule=process.env.S47_PLAYWRIGHT_MODULE}){
   assert.ok(kind==='chrome'||kind==='safari');
   assert.match(origin,/^https:\/\/(?:localhost|127[.]0[.]0[.]1):\d+$/);
   let close=()=>{};
   try{
     let native;
     if(kind==='chrome'){
-      const {chromium}=await import(pathToFileURL(process.env.S47_PLAYWRIGHT_MODULE).href);
+      const {chromium}=await import(pathToFileURL(playwrightModule).href);
       const browser=await chromium.launch({channel:'chrome'});
       close=()=>browser.close();
       const context=await browser.newContext({ignoreHTTPSErrors:!strictLocalTls,viewport:{width:1440,height:940},
