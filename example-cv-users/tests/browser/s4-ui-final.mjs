@@ -674,7 +674,13 @@ async function hotfix02History(){
   const next=nav+' button:nth-of-type(2)';
   const prev=nav+' button:nth-of-type(1)';
   const advance=()=>visibleClick(next+':not(:disabled)');
-  const page=n=>browser.ready('return document.querySelector(arguments[0]+" [role=status]")?.textContent==="Page "+arguments[1];',nav,n);
+  async function page(n){
+    try{await browser.ready('return document.querySelector(arguments[0]+" [role=status]")?.textContent==="Page "+arguments[1];',nav,n);}
+    catch(error){
+      const view=await browser.exec('return [location.pathname+location.search,document.querySelector(arguments[0])?.textContent,document.querySelector(".history-status")?.textContent];',nav);
+      throw Error('History page '+n+' did not render: '+JSON.stringify(view),{cause:error});
+    }
+  }
   const loaded=()=>browser.ready('return !!document.querySelector(".history-workspace [role=tabpanel] ol li");');
   const disabled=selector=>browser.exec('return !!document.querySelector(arguments[0])?.disabled;',selector);
   await page(1);
@@ -712,6 +718,7 @@ async function hotfix02History(){
   await page(1);
   await advance();
   await page(2);
+  await loaded();
   await visibleClick(prev);
   await page(1);
   await shot('history-versions-pager');
@@ -723,6 +730,7 @@ async function hotfix02History(){
   await page(1);
   await advance();
   await page(2);
+  await loaded();
   await shot('publication-history-pager');
   historyScenario.denied=true;
   await advance();
