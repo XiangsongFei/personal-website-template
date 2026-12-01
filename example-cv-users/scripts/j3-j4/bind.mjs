@@ -75,9 +75,12 @@ const futureAuthority={
   expectedC2:'J2_C1 FOUNDATION proves DB metadata only. J2_C2 remains NOT_RUN.',
   qualification:files?{
     beforeOpen:'Bind source run UUID, both Owners, Storage Worker, exact issued proof and generation on the local database.',
+    recoveryObservation:{source:'scripts/j4/catalog-recovery.mjs',sha256:sourcePins['scripts/j4/catalog-recovery.mjs']},
     restoredContent:'Existing native read still requires the original upload Session/Permit and committed command XIDs. New read authority is required on the restore cluster.',
   }:{
     source:'scripts/j3/text-window.mjs',sha256:sourcePins['scripts/j3/text-window.mjs'],rpc:textRpcSignatures,
+    runProgram:{source:'scripts/j3/program.mjs',sha256:sourcePins['scripts/j3/program.mjs']},
+    receiptObservation:{source:'scripts/j3/observe-receipts.mjs',sha256:sourcePins['scripts/j3/observe-receipts.mjs']},
     order:['closed schema-cache exposure','bound owner and grant probe','timed text window','close and revoke','drain services','clear sessions','independent observation'],
     beforeOpen:'Bind exact cluster fingerprint, two existing Owner/Site pairs, matching live sessions, Grant and issuance proof.',
   },
