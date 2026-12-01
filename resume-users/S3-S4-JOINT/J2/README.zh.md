@@ -1,6 +1,6 @@
 # J2 统一 SQL、前向升级与恢复准备
 
-Version 38 保持正式基线。J2-A 已完成首次真实本机联合闭态安装与独立退场。J2-B 前向升级、J2-C1 基础隔离恢复及 J2-C2 对应真实业务恢复仍为 `NOT_RUN`。Hosted Gate 2 保持 `HOSTED_GATE_2_NO_GO`，正式下载保持 `FORMAL_DOWNLOAD_BLOCKED`。J3-BUG-001 保持 P1 / BLOCKED。[J2-A 真实验收与逐项回执](REAL-ACCEPTANCE.zh.md)
+Version 38 保持正式基线。J2-A 已完成首次真实本机联合闭态安装与独立退场。J2-B 前向升级和 J2-C1 基础隔离恢复已通过。J2-C2 真实业务恢复仍为 `NOT_RUN`。Hosted Gate 2 保持 `HOSTED_GATE_2_NO_GO`，正式下载保持 `FORMAL_DOWNLOAD_BLOCKED`。J3-BUG-001 保持 P1 / BLOCKED。[J2-A 真实验收与逐项回执](REAL-ACCEPTANCE.zh.md) · [J2-B 真实验收](J2-B-REAL-ACCEPTANCE.zh.md) · [J2-C1 真实验收](J2-C1-REAL-ACCEPTANCE.zh.md) · [首批归档审批清单](ARCHIVE-CLEANUP-APPROVAL-01.zh.md)
 
 ## A 的安装顺序
 
@@ -44,13 +44,13 @@ Version 38 保持正式基线。J2-A 已完成首次真实本机联合闭态安�
 
 ## B 的前向升级
 
-`scripts/j2/legacy.mjs` 在专用合成旧数据目标上以闭态装载两套原 S3 revision 0 fixture。它固定站点、Owner mirror、双语记录 ID、原操作和摘要，并使用 PostgreSQL 原有的 `jsonb::text` 字节和 SHA-256 算法。在 M7 闭态下插入两站，S4.9 01 后以原初文件 schema 装载同 asset ID、不同站点的两组版本限定文件引用及审计。继续安装后保存两次独立读回结果，比对原账户、域名、locale、section、发布状态、完整建站回执、文件元数据、两项文件操作、审计和旧摘要编码。该文件夹具为 SQL 引用兼容性，实际 Storage 文件字节由 C2 覆盖。旧 M1–M7 和其日志保持冻结。B 当前状态为已准备原生候选、离线合同通过、真实前向批次 `NOT_RUN`。
+`scripts/j2/legacy.mjs` 在专用合成旧数据目标上以闭态装载两套原 S3 revision 0 fixture。它固定站点、Owner mirror、双语记录 ID、原操作和摘要，并使用 PostgreSQL 原有的 `jsonb::text` 字节和 SHA-256 算法。在 M7 闭态下插入两站，S4.9 01 后以原初文件 schema 装载同 asset ID、不同站点的两组版本限定文件引用及审计。继续安装后保存两次独立读回结果，比对原账户、域名、locale、section、发布状态、完整建站回执、文件元数据、两项文件操作、审计和旧摘要编码。该文件夹具为 SQL 引用兼容性，实际 Storage 文件字节由 C2 覆盖。旧 M1–M7 和其日志保持冻结。B 已获得 `J2_B_LEGACY_FORWARD_NATIVE_ACCEPTANCE_PASS`。[真实前向升级报告](J2-B-REAL-ACCEPTANCE.zh.md)
 
 失败时保留旧靶只读快照和精确摘要，停止推进并保留未确认回执。恢复从批准的旧资料或导出的备份建立新的专用靶。历史候选跨阶段拥有不同的安装入口，正式的增量迁移应由 B 的实测兼容性决定。
 
 ## C 的隔离恢复
 
-`scripts/j2/native-recovery.mjs` 先以 B 合成数据建立源靶，使用固定的 PostgreSQL 17.12 `pg_dump` 生成私有 custom-format 备份。独立关停源靶后，另建 A 空靶并检查其系统和数据库 OID 指纹不同；将校验后副本交给同版本 `pg_restore`，在同一事务内恢复并核对两站 revision 0、双语、Owner、历史文件引用、角色和闭态，保留终态及备份供核验。C1 同时限制备份 64 MiB，两个靶各独立使用安装、观测和退场预留，备份与恢复各一次。真实运行仍为 `NOT_RUN`。
+`scripts/j2/native-recovery.mjs` 先以 B 合成数据建立源靶，使用固定的 PostgreSQL 17.12 `pg_dump` 生成私有 custom-format 备份。独立关停源靶后，另建 A 空靶并检查其系统和数据库 OID 指纹不同；将校验后副本交给同版本 `pg_restore`，在同一事务内恢复并核对两站 revision 0、双语、Owner、历史文件引用、角色和闭态，保留终态及备份供核验。C1 同时限制备份 64 MiB，两个靶各独立使用安装、观测和退场预留，备份与恢复各一次。C1 已获得 `J2_C1_FOUNDATION_RECOVERY_NATIVE_ACCEPTANCE_PASS`。[真实基础恢复报告](J2-C1-REAL-ACCEPTANCE.zh.md)
 
 `scripts/j2/recovery.mjs` 提供 foundation 和 joint 两种合成数据。C2 另检查文件和版本字节、同租户引用、发布基座、Outbox 未决状态、已撤销分享及 AI 账本。后续须在批准的统一一致点同时恢复数据库和文件，逐件核验字节摘要、版本、租户和关系。恢复观察期间暂停消费者，Outbox 与 AI 的 UNKNOWN 原样留待原操作对账，分享不恢复可用凭据。C2 合成合同已通过，真实文件、发布、分享和 AI 恢复在 J3–J7 各自达到业务准入后分项验证。
 
