@@ -31,8 +31,9 @@ function WebsitePublication({scope,siteId}:{scope:string;siteId:string}){
   };
   return <div data-website-publication>
     <p role="status">{labels[status]}</p>
-    {read.state==='ready'&&read.data.verifiedOrigin&&
-      <p>{text('已验证公开地址','Verified public address')} <code>{read.data.verifiedOrigin}</code></p>}
+    {read.state==='ready'&&read.data.verifiedOrigin?
+      <p>{text('已验证公开地址','Verified public address')} <code>{read.data.verifiedOrigin}</code></p>:
+      <p>{text('暂无可展示的已验证公开地址。','No verified public address is available to display.')}</p>}
   </div>;
 }
 
@@ -45,31 +46,46 @@ export function WebsiteWorkspace({model,publicationScope}: {model: SiteViewModel
   return <div className="website-workspace">
     <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
     <section className="website-status" aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
-      <div className="website-status-heading"><h2 id="website-status-title">{siteStatusTitle(model, locale)}</h2><span className="website-state-label">{text('站点状态', 'Website status')}</span></div>
+      <h2 id="website-status-title">{text('网站状态', 'Website status')}</h2>
+      <p className="website-status-value">{siteStatusTitle(model, locale)}</p>
       <div role={['denied','revoked','unavailable'].includes(model.state) ? 'alert' : 'status'}>
         {model.state === 'loading' && <p>{text('正在确认你的网站信息，请稍候。', 'Checking your website information. Please wait.')}</p>}
         {model.state === 'empty' && <p>{text('当前账户还没有网站。你可以查看建站引导，真实创建尚未开放。', 'This account has no website yet. Explore the setup guide; real creation is not available.')}</p>}
-        {model.state === 'unavailable' && <p>{text('目前无法确认你是否已有网站。服务未接入或暂时故障，不等于没有网站。', 'We cannot confirm whether you already have a website. An unavailable service does not mean that no website exists.')}</p>}
-        {model.state === 'denied' && <p>{text('当前账户未获站点读取授权。不会展示站点资料，也不会将权限拒绝解释为没有网站。', 'This account is not authorized to read website information. Access denial is not treated as an empty account.')}</p>}
+        {model.state === 'unavailable' && <p>{text('目前无法确认当前账户是否已有网站。', 'We cannot confirm whether this account already has a website.')}</p>}
+        {model.state === 'denied' && <p>{text('当前账户未获站点读取授权。', 'This account is not authorized to read website information.')}</p>}
         {model.state === 'revoked' && <p>{text('站点业务资格已撤销。站点读取与创建保持关闭；账户与安全仍可使用。', 'Website eligibility has been revoked. Website reads and creation remain closed; account security is still available.')}</p>}
       </div>
       {model.state === 'ready' && model.sites.map(site => <div className="website-summary" key={site.siteId}>
         <h3>{site.name ?? text('网站名称暂不可用', 'Website name unavailable')}</h3>
         <dl><div><dt>Slug</dt><dd>{site.slug ?? text('暂不可用', 'Unavailable')}</dd></div><div><dt>{text('内容语言', 'Content language')}</dt><dd>{site.contentLanguage === 'zh' ? '中文' : site.contentLanguage === 'en' ? 'English' : text('暂不可用', 'Unavailable')}</dd></div></dl>
         <details><summary>{text('站点标识', 'Website identifier')}</summary><code>{site.siteId}</code></details>
-        {publicationScope?<WebsitePublication key={publicationScope} scope={publicationScope} siteId={site.siteId}/>:
-          <p>{text('当前无法确认真实发布状态。', 'The real publication status cannot be confirmed.')}</p>}
       </div>)}
-      {guideAvailable && !guide && <button ref={trigger} type="button" className="dashboard-action dashboard-action-primary" onClick={()=>setGuide(true)}>{text('查看首次建站引导', 'Explore the setup guide')}</button>}
-      {model.state === 'unavailable' && !guide && <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>location.reload()}>{text('重新读取状态', 'Reload status')}</button>}
+      {!guide && guideAvailable && <div className="website-status-actions">
+        <button ref={trigger} type="button" className="dashboard-action dashboard-action-primary" onClick={()=>setGuide(true)}>{text('查看首次建站引导', 'Explore the setup guide')}</button>
+        {model.state === 'unavailable' && <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>location.reload()}>{text('重新读取状态', 'Reload status')}</button>}
+      </div>}
     </section>
     {guide && guideAvailable && <WebsiteGuide onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
-    <section className="website-boundary">
-      <WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{text('预览与发布','Preview & publish')}</WorkspaceLink>
-      <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-text">{text('完整网站预览','Full website preview')} →</WorkspaceLink>
-      <h2>{text('公开地址与域名', 'Public address and domains')}</h2>
-      <p>{publicationScope?text('在「预览与发布」中检查发布内容。','Review publication in Preview & publish.'):
-        text('网站地址尚未配置。可在「预览与发布」中体验示例。', 'A website address has not been configured. Explore the example in Preview & publish.')}</p><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')} →</WorkspaceLink></section>
+    <section className="website-address" aria-labelledby="website-address-title">
+      <h2 id="website-address-title">{text('网站地址', 'Website addresses')}</h2>
+      <dl>
+        <div><dt>{text('平台默认地址','Platform address')}</dt><dd>{text('当前无法确认平台地址状态。','Platform address status cannot currently be verified.')}</dd></div>
+        <div><dt>{text('自定义域名','Custom domain')}</dt><dd>{text('当前无法确认自定义域名状态。','Custom domain status cannot currently be verified.')}</dd></div>
+        <div><dt>{text('平台域名服务','Domain service')}</dt><dd>{text('域名购买与配置服务待开放。','Domain purchases and setup will be available later.')}</dd></div>
+        {publicationScope && model.state==='ready' && <div><dt>{text('发布状态','Publication status')}</dt><dd>
+          {model.sites.map(site=><WebsitePublication key={publicationScope+site.siteId} scope={publicationScope} siteId={site.siteId}/>)}
+        </dd></div>}
+      </dl>
+    </section>
+    <section className="website-management" aria-labelledby="website-management-title">
+      <h2 id="website-management-title">{text('网站管理','Website management')}</h2>
+      <div className="website-status-actions">
+        <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-primary">{text('完整网站预览','Full website preview')}</WorkspaceLink>
+        <WorkspaceLink href="/dashboard/editor?preview=appearance" className="dashboard-action dashboard-action-secondary">{text('网站设置','Website settings')}</WorkspaceLink>
+        <WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{text('预览与发布','Preview & publish')}</WorkspaceLink>
+        <WorkspaceLink href="/account" className="dashboard-action dashboard-action-text">{text('账户与安全', 'Account & security')} →</WorkspaceLink>
+      </div>
+    </section>
   </div>;
 }
 
