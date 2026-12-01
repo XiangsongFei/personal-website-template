@@ -10,7 +10,7 @@ export type Asset={
 };
 export type Catalog={
   siteId:string; revision:number; files:Asset[]; references:Record<string,string>; projectIds:string[];
-  capabilities:{png:boolean;pdf:boolean};
+  capabilities:{png:boolean;pdf:boolean;reference?:boolean};
 };
 export type Receipt={requestId:string;state:'pending'|'ready'|'failed'|'unknown';assetId?:string;revision?:number};
 
@@ -53,7 +53,8 @@ export function parseCatalog(value:unknown):Catalog|undefined{
   if(!v||!assetId(v.siteId)||!natural(v.revision)||!Array.isArray(v.files)||v.files.length>maxFiles)return;
   if(!Array.isArray(v.projectIds)||v.projectIds.length>128||!v.projectIds.every(assetId)||new Set(v.projectIds).size!==v.projectIds.length)return;
   const caps=object(v.capabilities), refs=object(v.references);
-  if(!caps||typeof caps.png!=='boolean'||typeof caps.pdf!=='boolean'||!refs||Object.keys(refs).length>128)return;
+  if(!caps||typeof caps.png!=='boolean'||typeof caps.pdf!=='boolean'||
+    (caps.reference!==undefined&&typeof caps.reference!=='boolean')||!refs||Object.keys(refs).length>128)return;
   const files:Asset[]=[];
   const byId=new Map<string,Asset>();
   for(const item of v.files){
@@ -68,7 +69,7 @@ export function parseCatalog(value:unknown):Catalog|undefined{
     if(!kind||!asset||asset.kind!==kind||asset.state!=='ready'||kind==='image'&&!v.projectIds.includes(slot.slice(8)))return;
     references[slot]=asset.id;
   }
-  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{png:caps.png,pdf:caps.pdf}};
+  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{png:caps.png,pdf:caps.pdf,...(caps.reference===undefined?{}:{reference:caps.reference})}};
 }
 export function parseReceipt(value:unknown,requestId:string):Receipt|undefined{
   const v=object(value);

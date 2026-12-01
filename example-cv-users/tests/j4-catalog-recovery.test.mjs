@@ -154,7 +154,7 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
             CREATE TABLE site_private.s49_native_runs(id uuid,closed_at timestamptz,worker_uid uuid,worker_sid uuid,generation text);
             CREATE TABLE site_private.s49_run_owners(owner_sid uuid,grant_id uuid);
             CREATE TABLE site_private.s49_native_permits(id uuid,run_id uuid,site_id uuid,asset_id uuid,prepare_key uuid,revoked_at timestamptz);
-            CREATE TABLE site_private.s49_files(site_id uuid,asset_id uuid,object_version uuid,kind text,byte_size integer,sha256 text);
+            CREATE TABLE site_private.s49_files(site_id uuid,asset_id uuid,object_version uuid,kind text,byte_size integer,sha256 text,display_name text);
             CREATE TABLE site_private.s49_ready_files(site_id uuid,asset_id uuid,object_version uuid,native_version uuid,
               verifier_sha256 text,upload_request_id uuid);
             CREATE TABLE site_private.s49_file_operations(site_id uuid,asset_id uuid,request_id uuid,fingerprint text,kind text);
@@ -172,7 +172,7 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
             INSERT INTO site_private.s49_native_runs VALUES('${target.nativeRun}',now(),'${asset.registryOwner}',
               '${randomUUID()}','native-${localRun}');
             INSERT INTO site_private.s49_native_permits VALUES('${permit}','${target.nativeRun}','${asset.siteId}','${asset.assetId}','${asset.originalKey}',now());
-            INSERT INTO site_private.s49_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}','avatar',${asset.size},'${asset.sha256}');
+            INSERT INTO site_private.s49_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}','avatar',${asset.size},'${asset.sha256}','Restored avatar.png');
             INSERT INTO site_private.s49_ready_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}',
               '${asset.nativeVersion}','${asset.verifierSHA}','${asset.originalKey}');
             INSERT INTO site_private.s49_file_operations VALUES('${asset.siteId}','${asset.assetId}','${asset.originalKey}','${asset.intentSHA}','upload');
@@ -231,25 +231,42 @@ function verifyRestoredAccess({run,source,restore,owners,sql}){
   const storageSource=readFileSync(new URL('../supabase/candidates/s49/02-native-binding-review.sql',import.meta.url),'utf8');
   const liveAuth=storageSource.match(/CREATE FUNCTION site_private[.]s49_live_auth_session\(.*?(?=CREATE FUNCTION site_private[.]s49_native_lease_scope\()/s)?.[0];
   assert.ok(liveAuth,'J4_FIXTURE_S49_LIVE_SESSION_SQL');
+  const m7=readFileSync(new URL('../supabase/migrations/20261111045535_s3_private_service_identity.sql',import.meta.url),'utf8');
+  const internalAuth=m7.match(/CREATE OR REPLACE FUNCTION site_private[.]auth_source_identity\(.*?(?=CREATE OR REPLACE FUNCTION site_private[.]register_business_ticket\()/s)?.[0];
+  assert.ok(internalAuth,'J4_FIXTURE_INTERNAL_SESSION_SQL');
   sql(`
     CREATE ROLE postgres NOSUPERUSER BYPASSRLS;
     CREATE ROLE supabase_storage_admin LOGIN NOINHERIT;
     CREATE ROLE ecv_s49_scope_reader NOLOGIN NOINHERIT;
+    CREATE ROLE ecv_s49_owner_repository NOLOGIN NOINHERIT;
+    CREATE ROLE ecv_s3_internal_api_login LOGIN NOINHERIT;
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE anon NOLOGIN;
     CREATE ROLE authenticator NOLOGIN;
     CREATE ROLE service_role NOLOGIN;
-    GRANT authenticated TO supabase_storage_admin WITH INHERIT FALSE, SET TRUE;
+    GRANT authenticated TO supabase_storage_admin,ecv_s3_internal_api_login WITH INHERIT FALSE, SET TRUE;
+    CREATE SCHEMA site_api;
+    REVOKE ALL ON SCHEMA site_api FROM PUBLIC;
+    GRANT USAGE ON SCHEMA site_api TO authenticated,ecv_s49_owner_repository;
     CREATE SCHEMA s49_storage_gate AUTHORIZATION ecv_s49_scope_reader;
     REVOKE ALL ON SCHEMA s49_storage_gate FROM PUBLIC;
     GRANT USAGE ON SCHEMA s49_storage_gate,storage TO authenticated;
-    GRANT USAGE ON SCHEMA site_private,site_data TO ecv_s49_scope_reader;
+    GRANT USAGE ON SCHEMA site_private,site_data TO ecv_s49_scope_reader,ecv_s49_owner_repository;
     GRANT SELECT ON site_data.sites,site_data.site_members,site_data.site_publications,
       site_private.business_runtime,site_private.text_publication_runtime,site_private.business_session_grants,
       site_private.user_security_state,site_private.proof_generations,site_private.grant_proofs,
-      site_private.s49_files,site_private.s49_ready_files,site_private.s49_native_runs,site_private.s49_native_permits TO ecv_s49_scope_reader;
+      site_private.s49_files,site_private.s49_ready_files,site_private.s49_native_runs,site_private.s49_native_permits
+      TO ecv_s49_scope_reader,ecv_s49_owner_repository;
+    GRANT SELECT ON site_private.s49_file_revisions TO ecv_s49_owner_repository;
     GRANT USAGE ON SCHEMA auth TO postgres;
     GRANT SELECT ON auth.users,auth.sessions TO postgres;
+    ${internalAuth.replace('http://127.0.0.1:56321/auth/v1',issuer)}
+    ALTER FUNCTION site_private.auth_source_identity() OWNER TO postgres;
+    REVOKE ALL ON FUNCTION site_private.auth_source_identity() FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION site_private.auth_source_identity() TO ecv_s49_owner_repository;
+    CREATE FUNCTION site_private.s49_project_ids(uuid) RETURNS uuid[] LANGUAGE sql AS 'SELECT ARRAY[]::uuid[]';
+    REVOKE ALL ON FUNCTION site_private.s49_project_ids(uuid) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION site_private.s49_project_ids(uuid) TO ecv_s49_owner_repository;
     ${liveAuth}
     GRANT EXECUTE ON FUNCTION site_private.s49_live_auth_session(uuid,uuid) TO ecv_s49_scope_reader;
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
@@ -300,6 +317,17 @@ function verifyRestoredAccess({run,source,restore,owners,sql}){
     'J4_RESTORE_READ_INSTALL_SCOPE');
   sql(candidate.open);
   assert.equal(sql(makeRead()).trim(),'1');
+  const catalogSql=(options={})=>makeRead({sessionRole:'ecv_s3_internal_api_login',
+    relation:'SELECT site_api.j4_restored_catalog();',...options});
+  const ownCatalog=JSON.parse(sql(catalogSql()));
+  assert.deepEqual(ownCatalog.authority,{uid:owner.uid,sid:owner.sid,siteId:owner.siteId,grantId:owner.grantId});
+  assert.deepEqual(ownCatalog.catalog,{siteId:owner.siteId,projectIds:[],capabilities:{png:false,pdf:false,reference:false},
+    revision:2,references:{},files:[{id:file.assetId,name:'Restored avatar.png',state:'ready',kind:file.kind,size:file.size,sha256:file.sha256}]});
+  const otherCatalog=JSON.parse(sql(catalogSql({uid:wrong.uid,sid:wrong.sid})));
+  assert.equal(otherCatalog.catalog.siteId,wrong.siteId);
+  assert.deepEqual(otherCatalog.catalog.files,[]);
+  sqlExpect(catalogSql({sid:oldSid}),'BUSINESS_DENIED');
+  sqlExpect(catalogSql({sessionRole:'authenticated'}),'BUSINESS_DENIED');
   for(const args of [{uid:wrong.uid,sid:wrong.sid},{sid:oldSid},{id:'bad-trace'},{grant:randomUUID()},{path:nativePath.split('?')[0]},
     {path:nativePath.replace(file.nativeVersion,randomUUID())},{path:nativePath.replace(file.siteId,wrong.siteId)},
     {method:'POST'},{operation:'storage.object.signed_url'},{sessionRole:'authenticated'},{expires:deadline-1000},
@@ -312,6 +340,7 @@ function verifyRestoredAccess({run,source,restore,owners,sql}){
   sqlExpect(prepareJ4RestoreRead(input).close,'J4_RESTORE_READ_WRONG_WINDOW');
   const revoke=`UPDATE site_private.business_session_grants SET revoked_at=now() WHERE id='${owner.grantId}';`;
   assert.deepEqual(sql(makeRead()+revoke+makeRead()).trim().split('\n'),['1','0']);
+  sqlExpect(catalogSql(),'BUSINESS_DENIED');
   sql(`UPDATE site_private.business_session_grants SET revoked_at=NULL WHERE id='${owner.grantId}';`);
   assert.equal(sql(makeRead()).trim(),'1');
   sql("UPDATE j4_restore_read.tickets SET expires_at=now()-interval '1 second';");

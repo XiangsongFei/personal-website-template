@@ -8,6 +8,8 @@ import {j4RecoveryFence,verifyJ4CatalogRecovery} from './catalog-recovery.mjs';
 
 const bucket='users-site-assets-private';
 const signature='s49_storage_gate.allow_j4_restored(text,text,text,uuid,text)';
+const catalogSignature='site_api.j4_restored_catalog()';
+const readers='ecv_s49_scope_reader,ecv_s49_owner_repository';
 const roles='PUBLIC,anon,authenticated,authenticator,service_role';
 const markerFor=run=>run+'-restore';
 const sqlId=id=>{
@@ -93,11 +95,15 @@ DO $install$ BEGIN
     OR NOT EXISTS(SELECT FROM storage.buckets WHERE id=${literal(bucket)} AND NOT public AND versioning_status='ENABLED')
     OR NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read')
     OR NOT EXISTS(SELECT FROM pg_class WHERE oid='storage.objects'::regclass AND relrowsecurity)
-    OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='ecv_s49_scope_reader' AND NOT rolcanlogin
-      AND NOT rolsuper AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication)
-    OR EXISTS(SELECT FROM pg_auth_members WHERE roleid='ecv_s49_scope_reader'::regrole OR member='ecv_s49_scope_reader'::regrole)
-    OR has_column_privilege('ecv_s49_scope_reader','site_private.s49_asset_runtime','singleton','SELECT')
-    OR has_column_privilege('ecv_s49_scope_reader','site_private.s49_asset_runtime','enabled','SELECT')
+    OR (SELECT count(*) FROM pg_roles WHERE rolname IN ('ecv_s49_scope_reader','ecv_s49_owner_repository') AND NOT rolcanlogin
+      AND NOT rolsuper AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication)<>2
+    OR EXISTS(SELECT FROM pg_auth_members pm JOIN pg_roles r ON r.oid IN (pm.roleid,pm.member)
+      WHERE r.rolname IN ('ecv_s49_scope_reader','ecv_s49_owner_repository'))
+    OR EXISTS(SELECT FROM pg_roles r WHERE r.rolname IN ('ecv_s49_scope_reader','ecv_s49_owner_repository')
+      AND (has_column_privilege(r.oid,'site_private.s49_asset_runtime','singleton','SELECT')
+        OR has_column_privilege(r.oid,'site_private.s49_asset_runtime','enabled','SELECT')))
+    OR NOT has_schema_privilege('authenticated','site_api','USAGE')
+    OR EXISTS(SELECT FROM pg_proc p WHERE p.pronamespace='site_api'::regnamespace AND has_function_privilege('authenticated',p.oid,'EXECUTE'))
     OR (SELECT count(*) FROM (VALUES ${ownerRows}) a(uid,sid,site_id,grant_id,proof_id,generation)
         ${onlyBoundOwner('a','clock_timestamp()')}
         AND EXISTS(SELECT FROM auth.sessions ses JOIN auth.users au ON au.id=ses.user_id
@@ -112,7 +118,17 @@ END $install$;
 CREATE SCHEMA j4_restore_read AUTHORIZATION supabase_admin;
 COMMENT ON SCHEMA j4_restore_read IS ${literal(witness)};
 REVOKE ALL ON SCHEMA j4_restore_read FROM ${roles};
-GRANT USAGE ON SCHEMA j4_restore_read TO ecv_s49_scope_reader;
+GRANT USAGE ON SCHEMA j4_restore_read TO ${readers};
+CREATE TABLE j4_restore_read.owners(
+  uid uuid PRIMARY KEY,sid uuid NOT NULL UNIQUE,site_id uuid NOT NULL UNIQUE,
+  grant_id uuid NOT NULL,proof_id uuid NOT NULL,generation text NOT NULL);
+ALTER TABLE j4_restore_read.owners ENABLE ROW LEVEL SECURITY;
+ALTER TABLE j4_restore_read.owners FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON j4_restore_read.owners FROM ${roles};
+GRANT SELECT ON j4_restore_read.owners TO ecv_s49_owner_repository;
+CREATE POLICY j4_read_catalog_owners ON j4_restore_read.owners FOR SELECT TO ecv_s49_owner_repository USING
+  (session_user='ecv_s3_internal_api_login' AND current_setting('role',true)='authenticated');
+INSERT INTO j4_restore_read.owners VALUES ${ownerRows};
 CREATE TABLE j4_restore_read.tickets(
   ticket_id uuid PRIMARY KEY,site_id uuid NOT NULL,asset_id uuid NOT NULL,object_version uuid NOT NULL,
   native_version uuid NOT NULL,registry_id uuid NOT NULL,registry_owner uuid NOT NULL,
@@ -122,9 +138,11 @@ CREATE TABLE j4_restore_read.tickets(
 ALTER TABLE j4_restore_read.tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE j4_restore_read.tickets FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON j4_restore_read.tickets FROM ${roles};
-GRANT SELECT ON j4_restore_read.tickets TO ecv_s49_scope_reader;
+GRANT SELECT ON j4_restore_read.tickets TO ${readers};
 CREATE POLICY j4_read_ticket_inputs ON j4_restore_read.tickets FOR SELECT TO ecv_s49_scope_reader USING
   (session_user='supabase_storage_admin' AND current_setting('role',true)='authenticated');
+CREATE POLICY j4_read_catalog_tickets ON j4_restore_read.tickets FOR SELECT TO ecv_s49_owner_repository USING
+  (session_user='ecv_s3_internal_api_login' AND current_setting('role',true)='authenticated');
 INSERT INTO j4_restore_read.tickets VALUES ${rowSql};
 DO $objects$ BEGIN
   IF EXISTS(SELECT FROM j4_restore_read.tickets q WHERE NOT EXISTS(
@@ -137,9 +155,47 @@ DO $objects$ BEGIN
       AND obj.is_versioned AND NOT obj.is_delete_marker))
   THEN RAISE EXCEPTION 'J4_RESTORE_READ_RESTORED_OBJECT_DRIFT' USING ERRCODE='42501'; END IF;
 END $objects$;
-GRANT SELECT(singleton,enabled) ON site_private.s49_asset_runtime TO ecv_s49_scope_reader;
-CREATE POLICY j4_read_assets_closed ON site_private.s49_asset_runtime FOR SELECT TO ecv_s49_scope_reader USING
-  (session_user='supabase_storage_admin' AND current_setting('role',true)='authenticated');
+GRANT SELECT(singleton,enabled) ON site_private.s49_asset_runtime TO ${readers};
+CREATE POLICY j4_read_assets_closed ON site_private.s49_asset_runtime FOR SELECT TO ${readers} USING
+  (session_user IN ('supabase_storage_admin','ecv_s3_internal_api_login') AND current_setting('role',true)='authenticated');
+CREATE FUNCTION site_api.j4_restored_catalog() RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $catalog$
+DECLARE now_at timestamptz:=clock_timestamp(); who record; owner j4_restore_read.owners; projects uuid[]; files jsonb;
+BEGIN
+  IF session_user<>'ecv_s3_internal_api_login' OR current_setting('role',true) IS DISTINCT FROM 'authenticated'
+    OR current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+    OR current_setting('j1a.run',true) IS DISTINCT FROM ${marker}
+    OR now_at>=to_timestamp(${expiresAt}) OR NOT (${closed})
+    OR EXISTS(SELECT FROM site_private.s49_native_runs WHERE closed_at IS NULL)
+    OR EXISTS(SELECT FROM site_private.s49_native_permits WHERE revoked_at IS NULL)
+  THEN RAISE EXCEPTION 'BUSINESS_DENIED' USING ERRCODE='42501'; END IF;
+  SELECT * INTO STRICT who FROM site_private.auth_source_identity();
+  SELECT q.* INTO owner FROM j4_restore_read.owners q
+    ${onlyBoundOwner('q','now_at')} AND (q.uid,q.sid)=(who.uid,who.sid);
+  IF NOT FOUND THEN RAISE EXCEPTION 'BUSINESS_DENIED' USING ERRCODE='42501'; END IF;
+
+  projects:=site_private.s49_project_ids(owner.site_id);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',f.asset_id,'name',f.display_name,'state','ready',
+      'kind',f.kind,'size',f.byte_size,'sha256',f.sha256) ORDER BY f.asset_id),'[]'::jsonb) INTO files
+    FROM j4_restore_read.tickets q
+    JOIN site_private.s49_files f ON (f.site_id,f.asset_id,f.object_version,f.sha256)=(q.site_id,q.asset_id,q.object_version,q.file_sha)
+    JOIN site_private.s49_ready_files r ON (r.site_id,r.asset_id,r.object_version,r.native_version)=(f.site_id,f.asset_id,f.object_version,q.native_version)
+    WHERE (q.site_id,q.uid,q.sid)=(owner.site_id,owner.uid,owner.sid) AND q.expires_at>now_at;
+  IF jsonb_array_length(files)<>(SELECT count(*) FROM j4_restore_read.tickets WHERE site_id=owner.site_id)
+  THEN RAISE EXCEPTION 'J4_RESTORE_CATALOG_DRIFT' USING ERRCODE='PT503'; END IF;
+
+  RETURN jsonb_build_object('authority',jsonb_build_object('uid',owner.uid,'sid',owner.sid,'siteId',owner.site_id,'grantId',owner.grant_id),
+    'catalog',jsonb_build_object('siteId',owner.site_id,'files',files,'projectIds',projects,
+      'capabilities',jsonb_build_object('png',false,'pdf',false,'reference',false),
+      'revision',(SELECT coalesce(max(v.revision),0) FROM site_private.s49_file_revisions v WHERE v.site_id=owner.site_id),
+      'references',(SELECT coalesce(jsonb_object_agg(ref.slot,ref.asset_id),'{}'::jsonb)
+        FROM (SELECT DISTINCT ON (v.slot) v.slot,v.asset_id FROM site_private.s49_file_revisions v
+          WHERE v.site_id=owner.site_id ORDER BY v.slot,v.revision DESC) ref
+        WHERE ref.asset_id IS NOT NULL AND (ref.slot NOT LIKE 'project:%' OR substr(ref.slot,9)::uuid=ANY(projects)))));
+END $catalog$;
+ALTER FUNCTION ${catalogSignature} OWNER TO ecv_s49_owner_repository;
+REVOKE ALL ON FUNCTION ${catalogSignature} FROM ${roles};
+GRANT EXECUTE ON FUNCTION ${catalogSignature} TO authenticated;
 CREATE FUNCTION s49_storage_gate.allow_j4_restored(bucket text,path text,version text,registry uuid,owner_id text)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE now_at timestamptz:=clock_timestamp(); c jsonb; h jsonb; trace_id text; ticket text;
@@ -197,7 +253,7 @@ ${fence}
 SELECT pg_advisory_xact_lock(3304,9);
 DO $close$ DECLARE scope oid:=to_regnamespace('j4_restore_read'); BEGIN
   IF scope IS NULL THEN
-    IF to_regprocedure('${signature}') IS NOT NULL OR EXISTS(SELECT FROM pg_policy
+    IF to_regprocedure('${signature}') IS NOT NULL OR to_regprocedure('${catalogSignature}') IS NOT NULL OR EXISTS(SELECT FROM pg_policy
       WHERE polname IN ('j4_restored_native_read','j4_read_assets_closed'))
     THEN RAISE EXCEPTION 'J4_RESTORE_READ_CLEANUP_DRIFT' USING ERRCODE='42501'; END IF;
   ELSIF obj_description(scope,'pg_namespace') IS DISTINCT FROM ${literal(witness)}
@@ -208,9 +264,11 @@ DO $close$ DECLARE scope oid:=to_regnamespace('j4_restore_read'); BEGIN
   IF scope IS NULL THEN RETURN; END IF;
   DROP POLICY j4_restored_native_read ON storage.objects;
   DROP FUNCTION ${signature};
+  DROP FUNCTION ${catalogSignature};
   DROP POLICY j4_read_assets_closed ON site_private.s49_asset_runtime;
-  REVOKE SELECT(singleton,enabled) ON site_private.s49_asset_runtime FROM ecv_s49_scope_reader;
+  REVOKE SELECT(singleton,enabled) ON site_private.s49_asset_runtime FROM ${readers};
   DROP TABLE j4_restore_read.tickets;
+  DROP TABLE j4_restore_read.owners;
   DROP SCHEMA j4_restore_read;
 END $close$;
 COMMIT;`;
@@ -222,10 +280,11 @@ SELECT json_build_object(
   'activeGenerations',(SELECT count(*) FROM site_private.proof_generations WHERE revoked_at IS NULL),
   'ticketsRemoved',to_regnamespace('j4_restore_read') IS NULL,
   'policyRemoved',NOT EXISTS(SELECT FROM pg_policy WHERE polname IN ('j4_restored_native_read','j4_read_assets_closed')),
-  'functionRemoved',to_regprocedure('${signature}') IS NULL,
-  'runtimeAclRemoved',NOT has_column_privilege('ecv_s49_scope_reader','site_private.s49_asset_runtime','singleton','SELECT')
-    AND NOT has_column_privilege('ecv_s49_scope_reader','site_private.s49_asset_runtime','enabled','SELECT'));
+  'functionRemoved',to_regprocedure('${signature}') IS NULL AND to_regprocedure('${catalogSignature}') IS NULL,
+  'runtimeAclRemoved',NOT EXISTS(SELECT FROM pg_roles r WHERE r.rolname IN ('ecv_s49_scope_reader','ecv_s49_owner_repository')
+    AND (has_column_privilege(r.oid,'site_private.s49_asset_runtime','singleton','SELECT')
+      OR has_column_privilege(r.oid,'site_private.s49_asset_runtime','enabled','SELECT'))));
 ROLLBACK;`;
   const sqlSHA={open:sha256(open),close:sha256(close),observeClosed:sha256(observeClosed)};
-  return {sources,witness,open,close,observeClosed,sqlSHA,tickets,expiresAt};
+  return {sources,witness,open,close,observeClosed,sqlSHA,tickets,owners:actors,expiresAt};
 }

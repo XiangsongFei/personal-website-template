@@ -374,7 +374,7 @@ function RealAssetSlot({workspace,slot}:{workspace:RealWorkspace;slot:string}){
   if(!kind)return null;
   if(kind==='image'&&!workspace.catalog?.projectIds.includes(slot.slice(8)))return <p>{t('保存项目后可关联图片。','Save the project before attaching an image.')}</p>;
   const file=referencedAsset(workspace,slot);
-  const changing=!!workspace.pending;
+  const changing=!!workspace.pending||workspace.catalog?.capabilities.reference===false;
   const options=workspace.catalog?.files.filter(asset=>asset.state==='ready'&&asset.kind===kind)??[];
   return <section className="private-assets-slot" aria-label={labels[kind]}>
     <h3>{labels[kind]}</h3>

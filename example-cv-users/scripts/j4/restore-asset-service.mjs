@@ -6,10 +6,12 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {createNativeAssetStorage} from '../../lib/assets/native-storage.node.mjs';
 import {createStandaloneStorageObserver} from '../../lib/assets/standalone-observer.node.mjs';
 import {matchingLogEntries} from '../../lib/assets/local-jsonlog.node.mjs';
+import {filesPath,parseCatalog} from '../../lib/assets/contract.ts';
 import {ASSET_BUCKET} from '../../lib/business/asset-protocol.mjs';
 import {accountContext,createIdentityAdapter,withCredential} from '../../lib/business/identity.mjs';
 import {BusinessError,deny,uuid} from '../../lib/business/protocol.mjs';
 import {issuer} from '../j1-a/sql.mjs';
+import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
 
 const httpOrigin='https://users.assets.example.invalid';
 const nativeRole={sessionUser:'supabase_storage_admin',effectiveRole:'authenticated'};
@@ -49,10 +51,15 @@ export function createJ4RestoreAssetService({binding,window,auth,publishableKey,
 
   const storageOrigin='http://127.0.0.1:'+port;
   const identity=createIdentityAdapter({issuer,auth,clock:()=>Math.floor(now()/1000)});
+  const catalogSocket=join(root,'rest.sock');
+  const socketIdentity=assertSocketIdentity(catalogSocket);
+  const principals=new Map(window.owners.map(owner=>[owner.uid,owner]));
+  assert.equal(principals.size,2,'J4_RESTORE_SERVICE_OWNERS');
   const byAsset=new Map(window.tickets.map(ticket=>[ticket.file.assetId,ticket]));
   assert.equal(byAsset.size,window.tickets.length,'J4_RESTORE_SERVICE_ASSET_KEYS');
   const traces=new Map();
   const lifetime=new AbortController();
+  let catalogs=0;
 
   async function readDatabaseWitness(context){
     const {requestId,operation,objectKey,nativeVersion,leaseId,signal}=context;
@@ -108,17 +115,46 @@ export function createJ4RestoreAssetService({binding,window,auth,publishableKey,
     },
   });
 
+  async function readCatalog(owner,handle,signal){
+    catalogs++;
+    try{
+      assertSocketIdentity(catalogSocket,socketIdentity);
+      take({rpc:1});
+      const reply=await withCredential(handle,token=>unixRpc(catalogSocket,'j4_restored_catalog',{},token,'site_api',signal));
+      signal.throwIfAborted();
+      if([401,403].includes(reply.status))deny();
+      if(reply.status!==200)unavailable();
+      const {authority,catalog:raw}=reply.body??{};
+      const catalog=parseCatalog(raw);
+      if(!catalog||catalog.siteId!==owner.siteId||catalog.capabilities.png||catalog.capabilities.pdf||
+        catalog.capabilities.reference!==false||['uid','sid','siteId','grantId'].some(key=>authority?.[key]!==owner[key]))unavailable();
+      const bound=window.tickets.filter(ticket=>ticket.file.siteId===owner.siteId);
+      if(catalog.files.length!==bound.length||catalog.files.some(row=>{
+        const file=byAsset.get(row.id)?.file;
+        return !file||file.siteId!==owner.siteId||row.kind!==file.kind||row.state!=='ready'||
+          row.sha256!==file.sha256||row.size!==file.size;
+      }))unavailable();
+      return Response.json(catalog,{headers:noStore});
+    }finally{catalogs--;}
+  }
+
   async function handle(request){
     try{
       take({binding:1});
       const url=new URL(request.url);
       const id=url.pathname.match(nativeRoute)?.[1];
-      if(url.origin!==httpOrigin||url.search||request.method!=='GET'||!uuid(id)||request.headers.has('cookie'))closed();
+      const list=url.pathname===filesPath;
+      if(url.origin!==httpOrigin||url.search||request.method!=='GET'||!list&&!uuid(id)||request.headers.has('cookie'))closed();
       if(lifetime.signal.aborted||now()/1000>=window.expiresAt)closed();
       const token=request.headers.get('authorization')?.match(bearer)?.[1];
       if(!token)deny('IDENTITY_REQUIRED',401);
       const handle=await identity.verifyAccount(token);
       const {uid,session_id:sid}=accountContext(handle);
+      const owner=principals.get(uid);
+      if(owner?.sid!==sid)closed();
+      const signal=AbortSignal.any([request.signal,lifetime.signal]);
+      signal.throwIfAborted();
+      if(list)return await readCatalog(owner,handle,signal);
       const ticket=byAsset.get(id);
       if(!ticket||ticket.owner.uid!==uid||ticket.owner.sid!==sid)closed();
       const requestId=randomUUID();
@@ -126,7 +162,6 @@ export function createJ4RestoreAssetService({binding,window,auth,publishableKey,
       traces.set(requestId,ticket);
       try{
         const actor={uid,sid,siteId:ticket.owner.siteId,handle};
-        const signal=AbortSignal.any([request.signal,lifetime.signal]);
         const bytes=await transport.readReady(actor,{...file,id,readTraceId:requestId},signal);
         signal.throwIfAborted();
         record({requestId,siteId:file.siteId,assetId:id,nativeVersion:file.nativeVersion,size:file.size,
@@ -139,5 +174,5 @@ export function createJ4RestoreAssetService({binding,window,auth,publishableKey,
     }
   }
 
-  return {handle,close(){lifetime.abort();},pending:()=>traces.size};
+  return {handle,close(){lifetime.abort();},pending:()=>traces.size+catalogs};
 }
