@@ -10,7 +10,7 @@ import {EducationEditor} from './education-editor';
 import {ExperienceEditor} from './experience-editor';
 import {AssetNotice,AssetSlot,FileExperienceControls,useAssetWorkspace} from './private-assets';
 import {experienceProjectIds} from '../../lib/assets/local-experience';
-import {ProjectsEditor} from './projects-editor';
+import {ProjectsEditor,type ProjectMethodPair} from './projects-editor';
 import {SkillsEditor} from './skills-editor';
 import {AwardsEditor} from './awards-editor';
 import {ContactEditor} from './contact-editor';
@@ -118,6 +118,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [wide, setWide] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<EditFeedback>();
+  const [methodPairs,setMethodPairs] = useState<{scope:string|undefined;pairs:ReadonlyMap<string,readonly ProjectMethodPair[]>}>();
   const mode = wide ? 'split' : choice;
   const {scope, draft, update: setDraft, undo, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady, persistence, textPersistence, aiSnapshot, aiBaseline, applyAi} = useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
   const publicationOpen=previewPanel==='publication';
@@ -292,6 +293,11 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
                 onChange={experience => setDraft(current => ({...current, experience}))}/> :
             module === 'projects' ?
               <ProjectsEditor assets={assets} rows={draft.projects} contentLocale={locale}
+                pairs={methodPairs&&methodPairs.scope===scope?methodPairs.pairs:new Map()}
+                addPair={(project,pair)=>setMethodPairs(previous=>{
+                  const pairs=new Map(previous?.scope===scope?previous?.pairs:undefined);
+                  return {scope,pairs:pairs.set(project,[...(pairs.get(project)??[]),pair])};
+                })}
                 onChange={projects => setDraft(current => ({...current, projects}))}/> :
             module === 'skills' ?
               <SkillsEditor rows={draft.skills} contentLocale={locale}
@@ -358,7 +364,7 @@ function ProfileFields({profile, onChange}: {profile: LocalDraft['profile']; onC
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const localized = (key: keyof typeof profileLocalized) => {
     const [zh, en, limit] = profileLocalized[key];
-    return <PairedField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={language => profile.translations[language][key]} stacked={key==='avatarLabel'}
+    return <PairedField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={language => profile.translations[language][key]}
       onChange={(language, value) => onChange({...profile, translations: {
         ...profile.translations, [language]: {...profile.translations[language], [key]: value},
       }})}/>;

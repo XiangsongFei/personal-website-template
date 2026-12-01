@@ -8,17 +8,12 @@
 .s412-ai-mode{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-block:1px solid #e1e9e3;padding:9px 0}
 .s412-ai-source{font-size:.82rem}
 .s412-ai-source strong{color:#355e47}
-.s412-ai-task summary,.s412-ai-settings summary{color:#365d48;cursor:pointer}
-.s412-ai-settings,.s412-ai-scenario{position:relative;flex:none}
-.s412-ai-settings summary{white-space:nowrap}
-.s412-ai-settings > summary,.s412-ai-scenario > summary{box-sizing:border-box;padding:8px 10px;min-height:36px;border:1px solid #dce6de;border-radius:5px;line-height:1.25;font-size:.84rem}
-.s412-ai-settings[open] > summary,.s412-ai-scenario[open] > summary{border-color:#9fb9a7}
-.s412-ai-settings > section,.s412-ai-scenario > label{
-  box-sizing:border-box;position:absolute;z-index:4;inset-inline-end:0;inset-block-start:calc(100% + 5px);
-  width:min(285px,calc(100vw - 40px));padding:12px;background:#fff;border:1px solid #dce6de;border-radius:6px;
-}
-.s412-ai-scenario > label{width:min(195px,calc(100vw - 40px))}
-.s412-ai-settings:not([open]) > section,.s412-ai-scenario:not([open]) > label,.s412-ai-extra:not([open]) > .s412-ai-extra-fields{display:none}
+.s412-ai-task summary{color:#365d48;cursor:pointer}
+.s412-ai-settings,.s412-ai-scenario{flex:none}
+.s412-ai-menus{display:flex;flex:none;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.s412-ai-settings .media-action-panel,.s412-ai-scenario .media-action-panel{padding:12px}
+.s412-ai-settings .media-action-panel{inline-size:min(300px,calc(100vw - 24px))}
+.s412-ai-extra:not([open]) > .s412-ai-extra-fields{display:none}
 .s412-ai-choices,.s412-ai-controls,.s412-ai-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .s412-ai-choices{gap:20px;border-bottom:1px solid #dae5de}
 .s412-ai-choices button{
@@ -28,8 +23,22 @@
 .s412-ai-choices button[aria-pressed=true]{color:#254e39;border-color:#47765b;font-weight:600}
 .s412-ai-choices button:disabled{cursor:default}
 .s412-ai-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;align-items:start}
+.s412-ai-task:not([data-editor-task]) :is(.s412-ai-submit,.s412-ai-result-actions){padding-block:4px}
+.s412-ai-guidance{display:grid;gap:6px;margin-block-start:3px}
+.s412-ai-extra-area,.s412-ai-output{display:grid;gap:4px;align-content:start;min-width:0}
+@media(min-width:781px){
+  .s412-ai-task:not([data-editor-task]) .s412-ai-columns:has(.s412-ai-result){
+    grid-template-rows:auto auto auto;row-gap:6px;
+  }
+  .s412-ai-task:not([data-editor-task]) .s412-ai-columns:has(.s412-ai-result) > :is(.s412-ai-inputs,.s412-ai-result){
+    grid-row:1 / span 3;
+    grid-template-rows:subgrid;
+    row-gap:inherit;
+  }
+  .s412-ai-task:not([data-editor-task]) .s412-ai-columns:has(.s412-ai-result) :is(.s412-ai-submit,.s412-ai-result-actions){grid-row:2}
+}
 .s412-ai-task[data-editor-task] .s412-ai-columns{grid-template-columns:minmax(0,1fr);row-gap:14px}
-.s412-ai-inputs{display:grid;gap:12px;min-width:0}
+.s412-ai-inputs,.s412-ai-input-body{display:grid;gap:8px;min-width:0}
 .s412-ai-controls{align-items:end}
 .s412-ai-target{margin:0;overflow-wrap:anywhere}
 .s412-ai-task label{display:grid;gap:4px;font-weight:600;min-width:0}
@@ -77,7 +86,7 @@
 @media(max-width:520px){
   .s412-ai-extra-fields{grid-template-columns:minmax(0,1fr)}
   .s412-ai-mode{flex-wrap:wrap}
-  .s412-ai-scenario{margin-inline-start:auto}
+  .s412-ai-menus{margin-inline-start:auto}
   .s412-ai-choices{gap:12px}
 }
 @media(pointer:coarse){
@@ -89,7 +98,8 @@
 .s412-ai-comparison .s412-ai-original p+strong{display:block;margin-top:8px}
 @media(max-width:650px){.s412-ai-comparison{grid-template-columns:minmax(0,1fr)}}
 
-.translation-settings { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.translation-settings { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:12px; }
+.translation-confirm { grid-column:1 / -1;display:grid;gap:8px;border-block-start:1px solid #dce6de;padding-block-start:8px; }
 .translation-settings p { color:#516057; font-size:0.84rem; margin:4px 0 0; }
 .translation-switch { border:1px solid #a8b6ad; border-radius:20px; width:38px; height:23px; background:#eaf0ec; cursor:pointer; padding:2px; flex:none; display:flex; align-items:center; }
 .translation-switch > span { border:1px solid #9eada3; border-radius:50%; background:#fff; width:16px; height:16px; }

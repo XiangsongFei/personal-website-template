@@ -47,7 +47,7 @@ export function SiteTextEditor({draft, onChange,fileControlsAvailable=false}: {
       <h3 id="editor-site-pdf">{text('简历 PDF', 'Resume PDF')}</h3>
       {!fileControlsAvailable&&<p className="editor-note editor-section-note">{text('PDF 上传、引用和下载尚未开放。此处只编辑按钮文字。',
         'PDF upload, referencing and download are unavailable. This field edits the button label.')}</p>}
-      <FieldMatrix>{field('portfolioLabel', text('简历 PDF 按钮文字', 'Resume PDF button label'))}</FieldMatrix>
+      <FieldMatrix>{field('portfolioLabel', text('PDF 按钮文字', 'PDF button label'))}</FieldMatrix>
     </section>
     <section aria-labelledby="editor-site-footer">
       <h3 id="editor-site-footer">{text('页脚', 'Footer')}</h3>

@@ -1,12 +1,14 @@
 'use client';
 
 import {createContext,useCallback,useContext,useEffect,useId,useRef,type ReactNode} from 'react';
+import {watchAccountSession} from '../../lib/account/session-change';
 
 const MenuFocus=createContext<(()=>void)|undefined>(undefined);
 export const useMediaMenuFocus=()=>useContext(MenuFocus);
 
-export function MediaMenu({label,accessibleLabel,children,compact=false}:{
-  label:string;accessibleLabel?:string;compact?:boolean;
+export function MediaMenu({label,accessibleLabel,children,compact=false,keepControlsOpen=false,triggerAttributes}:{
+  label:string;accessibleLabel?:string;compact?:boolean;keepControlsOpen?:boolean;
+  triggerAttributes?:{id?:string;'data-edit-field'?:string;'data-edit-item'?:string;'data-edit-locale'?:string};
   children:ReactNode;
 }){
   const id=useId(),trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null);
@@ -24,7 +26,7 @@ export function MediaMenu({label,accessibleLabel,children,compact=false}:{
       const upwards=below<menu.height&&above>below;
       const height=Math.max(1,upwards?above:below);
       const left=Math.max(8,Math.min(button.right-menu.width,window.innerWidth-menu.width-8));
-      if(menu.height>height)popover!.style.maxHeight=height+'px';
+      if(keepControlsOpen||menu.height>height)popover!.style.maxHeight=height+'px';
       const actualHeight=Math.min(menu.height,height);
       const top=upwards?anchorTop-6-actualHeight:anchorBottom+6;
       popover!.style.left=left+'px';
@@ -34,6 +36,15 @@ export function MediaMenu({label,accessibleLabel,children,compact=false}:{
     function detach(){
       window.removeEventListener('resize',place);
       window.removeEventListener('scroll',place,true);
+    }
+    function keyboard(event:KeyboardEvent) {
+      if(event.key!=='Escape'||!popover!.matches(':popover-open'))return;
+      const focused=document.activeElement;
+      if(focused!==target&&!popover!.contains(focused))return;
+      event.preventDefault();
+      event.stopPropagation();
+      popover!.hidePopover();
+      target!.focus({preventScroll:true});
     }
     function toggle(){
       if(popover!.matches(':popover-open')){
@@ -48,19 +59,28 @@ export function MediaMenu({label,accessibleLabel,children,compact=false}:{
       }
     }
     popover.addEventListener('toggle',toggle);
-    return ()=>{popover.removeEventListener('toggle',toggle);detach();};
-  },[]);
+    if(keepControlsOpen)window.addEventListener('keydown',keyboard,true);
+    const unwatch=keepControlsOpen ? watchAccountSession(()=>{
+      if(popover.matches(':popover-open'))popover.hidePopover();
+    },true) : undefined;
+    return ()=>{
+      popover.removeEventListener('toggle',toggle);
+      window.removeEventListener('keydown',keyboard,true);
+      detach();
+      unwatch?.();
+    };
+  },[keepControlsOpen]);
   const focus=useCallback(()=>trigger.current?.focus(),[]);
   function close(){
     if(panel.current?.matches(':popover-open')){panel.current.hidePopover();focus();}
   }
   return <div className="media-action-menu">
     <button className={'media-button media-menu-trigger'+(compact?' media-menu-link':'')} ref={trigger}
-      type="button" aria-label={accessibleLabel} popoverTarget={id}>{label}</button>
+      type="button" aria-label={accessibleLabel} popoverTarget={id} {...triggerAttributes}>{label}</button>
     {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Dismiss after the native controls handle activation. */}
     <div id={id} ref={panel} className="media-action-panel" popover="auto" role="group" aria-label={accessibleLabel??label}
-      onClick={event=>{if(event.target instanceof Element&&event.currentTarget.contains(event.target)&&event.target.closest('button,a'))close();}}
-      onChange={event=>{if(event.target instanceof HTMLSelectElement&&event.currentTarget.contains(event.target))close();}}>
+      onClick={event=>{if(!keepControlsOpen&&event.target instanceof Element&&event.currentTarget.contains(event.target)&&event.target.closest('button,a'))close();}}
+      onChange={event=>{if(!keepControlsOpen&&event.target instanceof HTMLSelectElement&&event.currentTarget.contains(event.target))close();}}>
       <MenuFocus.Provider value={focus}>{children}</MenuFocus.Provider>
     </div>
   </div>;

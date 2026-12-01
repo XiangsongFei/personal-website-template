@@ -6,7 +6,7 @@ import {
   editTranslation, newEducation, type EducationCategory, type EducationDraft, type EducationText,
 } from '../../lib/editor/records';
 import type {ContentLocale} from '../../lib/editor/draft';
-import {RecordSelect, RepeatableEditor} from './repeatable-editor';
+import {RecordChoice, RepeatableEditor} from './repeatable-editor';
 import {FieldMatrix, PairedField} from './paired-field';
 import {useUiLocale} from './ui-locale';
 
@@ -28,26 +28,22 @@ export function EducationEditor({rows, contentLocale, onChange}: {
       function change(language: ContentLocale, field: keyof EducationText, value: string) {
         update({...row, translations: editTranslation(row.translations, language, {[field]: value})});
       }
-      const field = (key: keyof EducationText, label: string, layout?: 'stacked' | 'multiline') => <PairedField identity={{item: row.clientId, field: key}} label={label}
+      const field = (key: keyof EducationText, label: string, layout?: 'multiline') => <PairedField identity={{item: row.clientId, field: key}} label={label}
         value={language => row.translations[language]?.[key] ?? ''}
-        stacked={layout==='stacked'} multiline={layout==='multiline'} onChange={(language, value) => change(language, key, value)}/>;
+        multiline={layout==='multiline'} onChange={(language, value) => change(language, key, value)}/>;
 
       return <>
         <div className="editor-fields record-field-grid">
-          <RecordSelect label={text('教育类别', 'Education category')} identity={{item: row.clientId, field: 'category'}} id={categoryId} value={category ?? ''} onChange={event => {
-              const choice = event.target.value as EducationCategory | '';
-              update(changeEducationCategory(row, choice || null));
-            }}>
-              <option value="">{educationCategoryLabel(null, locale)}</option>
-              {educationCategories.map(choice => <option key={choice} value={choice}>{educationCategoryLabel(choice, locale)}</option>)}
-            </RecordSelect>
+          <RecordChoice label={text('教育类别', 'Education category')} identity={{item: row.clientId, field: 'category'}} id={categoryId} value={category ?? ''}
+            options={[[ '',educationCategoryLabel(null,locale)],...educationCategories.map(choice=>[choice,educationCategoryLabel(choice,locale)] as const)]}
+            onChange={choice=>update(changeEducationCategory(row,choice ? choice as EducationCategory : null))}/>
           <FieldMatrix>
             {category === 'custom' && field('customCategoryLabel', text('自定义类别名称', 'Custom category name'))}
-            {field('title', text('学校 / 机构', 'School / Institution'), 'stacked')}
-            {field('program', text('专业 / 项目', 'Major / Program'), 'stacked')}
+            {field('title', text('学校 / 机构', 'School / Institution'))}
+            {field('program', text('专业 / 项目', 'Major / Program'))}
             {field('period', text('时间范围', 'Period'))}
             {field('grade', text('成绩或 GPA', 'Grade or GPA'))}
-            {category === 'summerSchool' && field('courseTitle', text('课程名称', 'Course title'), 'stacked')}
+            {category === 'summerSchool' && field('courseTitle', text('课程名称', 'Course title'))}
           </FieldMatrix>
         </div>
         {category === 'summerSchool' && field('courseDescription', text('课程描述', 'Course description'), 'multiline')}

@@ -7,6 +7,7 @@ import {createShareToken,ownerSharePath,recipientSharePath,shareCatalog,shareCom
   shareReceipt,shareStatus,tokenDigest,type ShareAsset,type ShareCommand,type ShareExpiry,type ShareLookup,type ShareRecord} from '../../lib/pdf-share/contract';
 import {renderSampleMedia,sampleMedia} from '../../lib/history/sample-media';
 import {FileDialog,useFileDialog} from './local-file-dialog';
+import {MediaMenu} from './media-menu';
 import {formatShareTime,saveSharePdf,ShareViewerHeading} from './pdf-share-recipient';
 import {PdfPreviewDialog} from './local-pdf-preview';
 import {ShareCreateDialog} from './pdf-share-form';
@@ -337,17 +338,17 @@ export function PdfShareOwner({scope,example,requestedAsset}:{scope:string;examp
         <div className="pdf-share-record"><span className="pdf-share-file-icon"><DashboardIcon kind="resume"/></span>
           <div className="pdf-share-file"><strong>{item.name}</strong>
             <small>{item.language==='zh'?t('中文 PDF','Chinese PDF'):t('英文 PDF','English PDF')}{item.memo&&' · '+item.memo}</small>
-            <details className="pdf-share-details"><summary>{t('详情','Details')}</summary>
-              <small>{t('创建时间','Created')} · <time dateTime={item.createdAt}>{date(item.createdAt)}</time></small>
-              {!example&&<small>{t('固定文件版本','Pinned version')} · <code>{item.version}</code></small>}
-              {state==='active'&&!link&&<small>{t('原链接仅在创建后临时可用。','The original link is only available temporarily after creation.')}</small>}
-            </details>
+            <small>{t('创建','Created')} · <time dateTime={item.createdAt}>{date(item.createdAt)}</time></small>
+            {state==='active'&&!link&&<small>{t('原链接仅在创建后临时可用。','The original link is only available temporarily after creation.')}</small>}
           </div>
         </div>
         <div className="pdf-share-record-status"><span className="pdf-share-state" data-state={state}>{labels[state]}</span>
           <small>{t('失效','Expires')} · <time dateTime={item.expiresAt}>{date(item.expiresAt)}</time></small>
         </div>
         <div className="pdf-share-actions pdf-share-record-actions">
+          {!example&&<MediaMenu compact label={t('文件版本','File version')} accessibleLabel={t('文件版本','File version')+' · '+item.name}>
+            <code className="pdf-share-pinned-version">{item.version}</code>
+          </MediaMenu>}
           {(example||link||state!=='active')&&<button type="button" className="media-button" onClick={event=>openPreview(item,event)}>
             {t('接收方预览','Recipient preview')}</button>}
           {link&&<><button type="button" className="media-button" onClick={()=>void copyLink(item)}>{t('复制链接','Copy link')}</button>

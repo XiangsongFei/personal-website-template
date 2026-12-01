@@ -8,6 +8,7 @@ import {moveRecord, removeRecord, type OrderedDraftRecord} from '../../lib/edito
 import {useUiLocale} from './ui-locale';
 import {DashboardIcon} from './dashboard';
 import {ConfirmDraftDeletion} from './confirm-draft-deletion';
+import {MediaMenu} from './media-menu';
 
 function singleLine(value: string) {
   return value.replace(/[\r\n]+/g, ' ');
@@ -29,8 +30,9 @@ export function RecordField({label, accessibleLabel, value, onChange, multiline 
   const feedback = useFieldFeedback(identity, language, sharedTranslations);
   const descriptions = [error || hint || count ? feedbackId : undefined, feedback.reminderId, describedBy].filter(Boolean);
   const limit = maxLength ?? (multiline ? 20_000 : 500);
+  const placeholder = inlineTranslation?.ghost ?? feedback.placeholder;
   const props = {
-    id, value, lang, 'aria-label': accessibleLabel, maxLength: limit, placeholder: inlineTranslation?.ghost??feedback.placeholder,
+    id, value, lang, 'aria-label': accessibleLabel, maxLength: limit, placeholder,
     'data-translation-ghost':inlineTranslation?.ghost?true:undefined,
     onCompositionStart:inlineTranslation?.start,
     onCompositionEnd:inlineTranslation?((event:React.CompositionEvent<HTMLInputElement|HTMLTextAreaElement>)=>inlineTranslation.end(event.currentTarget.value)):undefined,
@@ -98,7 +100,7 @@ export function RecordField({label, accessibleLabel, value, onChange, multiline 
         foldedEmailPaste.current = false;
         onChange((normalize ? value.replace(/\s/g, '') : value).slice(0, limit));
       }}/> :
-      <div className="editor-grow" data-value={value}>
+      <div className="editor-grow" data-value={value || placeholder}>
         <textarea {...props} rows={1} aria-multiline={multiline} autoComplete="off"
           onPaste={multiline ? undefined : pasteSingleLine}
           onKeyDown={event => {
@@ -132,6 +134,22 @@ export function RecordSelect({label, identity, ...props}: {
   return <div className="editor-field" data-text-kind="short" data-shared-row data-field-modified={feedback.modified || undefined}>
     <div className="editor-field-label"><label htmlFor={props.id}>{label}</label></div>
     <select {...props} data-edit-field={'shared:' + identity.field} data-edit-item={identity.item} data-edit-locale="shared"/>
+  </div>;
+}
+
+export function RecordChoice({id,label,identity,value,options,onChange}:{
+  id:string;label:string;identity:FieldKey;value:string;
+  options:readonly (readonly [string,string])[];onChange:(value:string)=>void;
+}) {
+  const feedback = useFieldFeedback(identity, 'shared');
+  const selected = options.find(([key])=>key===value)?.[1] ?? label;
+  return <div className="editor-field editor-record-choice" data-text-kind="short" data-shared-row data-field-modified={feedback.modified || undefined}>
+    <div className="editor-field-label"><label htmlFor={id}>{label}</label></div>
+    <MediaMenu label={selected} accessibleLabel={label+' · '+selected}
+      triggerAttributes={{id,'data-edit-field':'shared:'+identity.field,'data-edit-item':identity.item,'data-edit-locale':'shared'}}>
+      {options.map(([key,option])=><button key={key} type="button" className="media-button" data-record-option={key} aria-pressed={key===value}
+        onClick={()=>onChange(key)}>{option}</button>)}
+    </MediaMenu>
   </div>;
 }
 
