@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lstatSync, realpathSync, writeFileSync } from 'node:fs';
+import { lstatSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { app, checkedFile, inspect, privateRoot, sha256 } from './inputs.mjs';
 import { createMeter, flows, limits, totalHttp } from './plan.mjs';
@@ -58,7 +58,13 @@ async function main() {
   assert.ok(Number.isFinite(expiry) && expiry > Date.now() && expiry <= Date.now() + 3_600_000, 'J1_A_APPROVAL_WINDOW');
 
   const path = join(privateRoot, authorization.run + '.json');
-  const receipt = { mode: 'LOCAL_REAL', scope: binding.scope, run: authorization.run, bindingSHA, approvalSHA, cases: [] };
+  const receipt = { mode: 'LOCAL_REAL', scope: binding.scope, run: authorization.run, bindingSHA, approvalSHA,
+    controllerPid: process.pid, startedAt: new Date().toISOString(), outcome: 'IN_PROGRESS', cases: [] };
+  const persist = () => {
+    const next = path + '.next';
+    writeFileSync(next, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    renameSync(next, path);
+  };
   writeFileSync(path, JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
   const { nativeIo, syntheticPeople } = await import('./native.mjs');
   const { executeScope } = await import('./workflow.mjs');
@@ -70,7 +76,7 @@ async function main() {
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
   try {
-    const io = nativeIo({ run: authorization.run, inputs, meter, people, makeWorker: runtime, receipt, interrupted: () => interrupted });
+    const io = nativeIo({ run: authorization.run, inputs, meter, people, makeWorker: runtime, receipt, persist, interrupted: () => interrupted });
     const result = await executeScope(io, meter, people, (id, http, code) => receipt.cases.push({ id, http, code }));
     Object.assign(receipt, result, { counts: meter.snapshot() });
     receipt.outcome = !result.closure ? 'CLEANUP_UNVERIFIED' : result.probesPassed && !interrupted
@@ -79,7 +85,7 @@ async function main() {
   } finally {
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
-    writeFileSync(path, JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
+    persist();
   }
 }
 main().catch(error => {

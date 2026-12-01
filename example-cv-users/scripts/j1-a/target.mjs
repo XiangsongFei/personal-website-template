@@ -151,7 +151,9 @@ export function unixRpc(socketPath, name, args, token, profile = 'site_api') {
 export const authCatalog = `SELECT json_build_object(
  'users',(SELECT count(*) FROM auth.users),'sessions',(SELECT count(*) FROM auth.sessions),
  'refresh',(SELECT count(*) FROM auth.refresh_tokens WHERE NOT revoked),
+ 'refreshRows',(SELECT count(*) FROM auth.refresh_tokens),
  'tcpClients',(SELECT count(*) FROM pg_stat_activity WHERE client_addr IS NOT NULL),
+ 'fixtureLogins',(SELECT count(*) FROM pg_roles WHERE rolname IN ('postgres','supabase_auth_admin') AND rolcanlogin),
  'otherClients',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`;
 
 export function listedUsers(emails) {

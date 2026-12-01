@@ -28,7 +28,7 @@ const flow = {
   'delete-a': ['close', { delete: 1 }],
   'delete-b': ['close', { delete: 1 }],
 };
-for (const [phase, hops] of Object.values(flow)) Object.freeze(hops);
+for (const [, hops] of Object.values(flow)) Object.freeze(hops);
 export const flows = Object.freeze(Object.fromEntries(
   Object.entries(flow).map(([id, [phase, hops]]) => [id, Object.freeze({ phase, hops })]),
 ));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID, sign, verify } from 'node:crypto';
 import { existsSync, unlinkSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
-import { sha256 } from './inputs.mjs';
+import { freeGiB, sha256 } from './inputs.mjs';
 import { authAcl, authLogin, apiLogin, bootstrap, catalog, closeTransport, issuer, localBridge,
   openReadTransport, project, readFunctions } from './sql.mjs';
 import { authCatalog, child, dbTarget, freePort, listedUsers, portClosed, stopChild, unixRpc, waitForRest } from './target.mjs';
@@ -40,7 +40,7 @@ function identityFromToken(token, pair, person) {
   return p.session_id;
 }
 
-export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, interrupted }) {
+export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, persist, interrupted }) {
   const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const kid = 'j1-a-' + randomBytes(8).toString('hex');
   const jwk = { ...pair.privateKey.export({ format: 'jwk' }), kid, alg: 'ES256', use: 'sig', key_ops: ['sign'] };
@@ -66,6 +66,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, inte
   }
   function noStop() {
     assert.ok(!interrupted(), 'J1_A_INTERRUPTED');
+    assert.ok(freeGiB('/private/tmp') >= 6, 'J1_A_DISK_STOP');
   }
   function workerStep(id, path, { method = 'GET', person, body, headers = {} } = {}) {
     return meter.step(id, async hop => {
@@ -132,8 +133,10 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, inte
     async setup() {
       noStop();
       receipt.targetRoot = target.root;
+      persist();
       receipt.dbFingerprint = target.start();
       pinned = true;
+      persist();
       target.query('BEGIN;\n' + bootstrap + '\nCOMMIT;');
       authPort = await freePort();
       authBase = 'http://127.0.0.1:' + authPort;
@@ -156,6 +159,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, inte
         if (index === 0) target.query('GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;');
         if (index === 2) target.query('GRANT SELECT ON site_private.business_runtime TO postgres;');
         receipt.lastInstalled = entry.name;
+        persist();
       }
       // First inspect complete closed ACLs; temporary access is read-only and scope-limited.
       target.query(closeTransport);
@@ -281,12 +285,24 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, inte
         assert.ok(r.status === 200 || r.status === 204, 'J1_A_AUTH_DELETE_UNCONFIRMED');
       });
     },
-    async stopAuth() { await stopChild(auth); },
+    async stopAuth() {
+      await stopChild(auth);
+      if (pinned) target.query(`DO $close$
+BEGIN
+ IF EXISTS (SELECT FROM pg_roles WHERE rolname='supabase_auth_admin') THEN
+  ALTER ROLE supabase_auth_admin NOLOGIN;
+ END IF;
+ IF EXISTS (SELECT FROM pg_roles WHERE rolname='postgres') THEN
+  ALTER ROLE postgres NOLOGIN;
+ END IF;
+END
+$close$;`);
+    },
     verifyClosed() {
       if (installed) receipt.finalCatalog = verifyCatalog(false);
       if (migrated) {
         const counts = target.observe(authCatalog);
-        assert.deepEqual(Object.values(counts), [0, 0, 0, 0, 0], 'J1_A_FINAL_CONNECTION_OR_IDENTITY');
+        assert.deepEqual(Object.values(counts), [0, 0, 0, 0, 0, 0, 0], 'J1_A_FINAL_CONNECTION_OR_IDENTITY');
         receipt.finalCounts = counts;
       }
     },
