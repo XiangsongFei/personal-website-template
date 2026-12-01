@@ -53,9 +53,7 @@ async function login(account='a'){
         if(response.ok)location.assign('/dashboard');
       },()=>{document.documentElement.dataset.fixtureLogin='failed';});`,'user-'+account+'@example.invalid',TEST_PASSWORD);
     await browser.ready('return location.pathname==="/dashboard"||!!document.documentElement.dataset.fixtureLogin;');
-    if(await browser.exec('return location.pathname!=="/dashboard";')){
-      assert.equal(await browser.exec('return document.documentElement.dataset.fixtureLogin;'),'200');
-    }
+    assert.equal(await browser.exec('return location.pathname==="/dashboard"?"200":document.documentElement.dataset.fixtureLogin;'),'200');
     await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-main h1")?.getClientRects().length;');
     return;
   }
@@ -564,6 +562,21 @@ async function hotfix02Editor(){
   await visibleClick(project);
   await browser.ready('return document.querySelector(".editor-preview [data-site-section=projects] [data-preview-entry] [data-preview-value=title]")?.textContent==="Programmatic fixture edit";');
   await shot('localized-preview-record');
+  await add();
+  const second='.editor-pane .record-list > li:nth-child(2) [data-edit-field=title][data-edit-locale=en]';
+  await visibleClick(second);
+  await input(second,'Second record by UUID');
+  const secondId=await browser.exec('return document.querySelector(arguments[0]).dataset.editItem;',second);
+  assert.notEqual(secondId,item);
+  await browser.ready(`const record=[...document.querySelectorAll('.editor-preview [data-site-section=projects] [data-preview-entry]')].find(e=>e.dataset.previewEntry===arguments[0]);
+    const text=record?.querySelector('[data-preview-value=title] [data-preview-edit-feedback=active]');
+    return text?.textContent==='Second record by UUID';`,secondId);
+  await shot('preview-second-project-identity');
+  await input(title('en'),'');
+  await browser.ready('return document.querySelector(".editor-heading h1")?.textContent==="Projects";');
+  await visibleClick(copy+' button:first-child');
+  await browser.ready('return document.querySelector(".editor-heading h1")?.textContent==="Persisted project heading";');
+  assert.equal(authority.editor.writes,1);
 
   await navigate('/dashboard','.dashboard-overview-intro');
   await browser.ready('return document.querySelector(arguments[0]+" h3")?.textContent==="Persisted project heading";',shortcut);
