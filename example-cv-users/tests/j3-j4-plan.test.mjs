@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {acceptancePlan,counters,createAcceptanceMeter} from '../scripts/j3-j4/plan.mjs';
+
+for(const id of ['J3','J4']){
+  test(id+' budgets count every downstream hop and isolate cleanup',()=>{
+    const plan=acceptancePlan(id);
+    const meter=createAcceptanceMeter(id);
+    for(const phase of ['normal','reserve']){
+      if(phase==='reserve')meter.freeze();
+      for(const {cost} of plan[phase])
+        meter.take(Object.fromEntries(counters.filter(key=>cost[key]!==0).map(key=>[key,cost[key]])));
+      const expected=phase==='normal'?plan.business:plan.safety;
+      assert.deepEqual(meter.snapshot()[phase],expected);
+      assert.throws(()=>meter.take({worker:1}),/JOINT_ACCEPTANCE_COUNTER/);
+    }
+    assert.throws(()=>meter.take({nativeWrites:1}),/JOINT_ACCEPTANCE_COUNTER/);
+    assert.throws(()=>meter.take({storage:-1}),/JOINT_ACCEPTANCE_COUNTER/);
+    assert.equal(plan.caps.protectedHttp,plan.business.protectedHttp+plan.safety.protectedHttp);
+    assert.equal(plan.cloudUSD,0);
+  });
+}
+test('text preview includes both collection rounds and all underlying RPCs',()=>{
+  const plan=acceptancePlan('J3');
+  const preview=plan.normal.find(group=>group.id==='preview-session');
+  assert.equal(preview.calls.savedPreview,4);
+  assert.ok(preview.cost.rpc >= 4*2*(2+1+9));
+  assert.equal(plan.caps.storage,0);
+  assert.equal(plan.caps.backups,0);
+});
+test('file recovery may dispatch once per archive operation and uses a separate generation',()=>{
+  const plan=acceptancePlan('J4');
+  assert.equal(plan.caps.backups,1);
+  assert.equal(plan.caps.restores,1);
+  assert.equal(plan.caps.generations,2);
+  assert.equal(plan.safety.nativeCreates,0);
+  assert.equal(plan.safety.nativeWrites,0);
+});

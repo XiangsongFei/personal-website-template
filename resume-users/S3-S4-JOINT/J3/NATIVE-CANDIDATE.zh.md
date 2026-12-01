@@ -1,0 +1,26 @@
+# J3 十模块显式文本保存与私人预览候选
+
+盘点入口为 `example-cv-users/scripts/j3-j4/bind.mjs --inspect J3 <run-id> <playwright-module> <worker-directory>`。候选绑定源码 HEAD、Worker 全工件、运行依赖、基础 SQL 及派生基础、工具版本、合成身份、专用目录／端口和预算。正式执行为 `NOT_RUN`。
+
+## 继承与新增真实验证
+
+继承 S4.7 原生持久化、CAS、原键、回执、Skills 和多浏览器证据，以及 S4.8 私人已保存预览与草稿、固定发布示例隔离证据。本轮输入修复影响 React 事件与本地预览焦点。持久化、权限服务和业务 SQL 沿用原合同，J1/J2 原回执和工件绑定保留。
+
+| 顺序 | 业务断言 |
+| --- | --- |
+| 闭态 | PostgreSQL 17.12、GoTrue 2.198.0、PostgREST 16.6、实际 Workers 和两款浏览器在本机专用环境。核对实际集群、监听、schema cache、闭态和公开拒绝。Storage 1.98.0 作为联合版本基线，J3 不启动 Storage。 |
+| 身份和建站 | 两位合成 Owner，经真实 GoTrue 登录与短 Grant；真实注册证明、建站 RPC 及建站原键。核对首次进入编辑器、Owner mirror、两站归属及 revision 0。 |
+| 十模块 | Profile、Introduction、Education、Experience、Projects、Skills、Awards、Contact、Links、Website Text。双方各显式保存中英文，核对 Worker 与原生请求、revision、数据库摘要。重复列表加删、稳定 UUID、排序。填写示例不进入持久数据。 |
+| 并发与原键 | 两个标签页重叠，陈旧 CAS 拒绝、独立模块脏状态与保存中编辑保留。真实重复 POST、丢回执、原 UID、SID、site、section、request ID、摘要、base revision 对账。未知时冻结新写，保持原键。 |
+| 预览和身份切换 | Chrome 与 Safari 对照实时草稿、双轮私人已保存源、固定合成发布快照及其 revision。两轮期间变化或者部分失败安全拒绝。刷新、重新登录、换号、匿名、跨租户和旧 Session 隔离。发布、Outbox、文件、分享与 AI 闭态。 |
+| 退场 | 收回 Grant、短代次、临时角色、Session、刷新令牌；测试过期、错绑工作区与急停。独立验证拒绝无数据库副作用及进程、socket、监听退场。 |
+
+Projects 的方法按项目和语种保存独立 UUID，现有数据库 DTO 没有跨语种关联键。按位置猜测会将旧单语记录误配。下一步需定义版本化配对键、旧行兼容和回放规则。现有编辑器内配对参与回归。主题及字体目前是按账户隔离的工作区内存设置，文本、预览和发布 DTO 未定义持久外观。二者均需独立设计读写、历史和恢复归属，再按变化定向补验 J2-B/C1。本轮未新增业务 SQL。
+
+## 预算与执行准入
+
+无文件路径采用现有非批量调用。每个普通读取最多 1 Worker、2 Auth、2 binding、2 RPC，Introduction 保存计入最坏 4 个 RPC，保存及原键包含站点归属。完整私人预览两轮合计 24 个 RPC，另计资格 HEAD 和 Auth。正常/启动 **1,863**、独立退场／对账 **212**、总上限 **2,075** 次保护请求。各层 HTTP、SQL、原键、两层写入、登录、Grant、自动请求及时间窗口的上限联动，见 manifest 的 scenario。
+
+盘点已冻结。历史 S4.7/S4.8 执行入口绑定原阶段。当前联合运行入口须补齐最小资格开关、分层计量接入及故障退场预演。候选已绑定闭态本机 transport 派生 SQL 及其出典，获得执行绑定和独立批准。真实持久保存、物理键盘和实际 macOS 输入法仍待验；J3 完整 PASS 尚未授予。
+
+[诊断与人工验证](EDITOR-INPUT.zh.md) · [S4.7 真实补验](../../S4/S4.7/BATCH-C2-R02-USER-ACCEPTANCE-READY.md) · [S4.8 真实预览](../../S4/S4.8/BATCH-D-R02-ACCEPTANCE.md)

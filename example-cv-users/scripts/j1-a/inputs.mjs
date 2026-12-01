@@ -121,7 +121,7 @@ export function freeGiB(path) {
   const { bsize, bavail } = statfsSync(path);
   return bsize * bavail / 1024 ** 3;
 }
-export function inspect(config) {
+export function inspect(config, { workerDirectory = join(app, 'dist') } = {}) {
   assert.equal(process.platform, 'darwin');
   assert.equal(process.arch, 'arm64');
   assert.equal(process.versions.node, '24.22.1');
@@ -131,7 +131,9 @@ export function inspect(config) {
   assert.equal(git(['merge-base', baseline, head]), baseline);
   assert.equal(git(['status', '--porcelain', '--untracked-files=normal']), '', 'J1_A_WORKTREE_DIRTY');
   const sql = loadSql(config.text);
-  const files = Object.fromEntries(tree(join(app, 'dist')));
+  assert.ok(isAbsolute(workerDirectory) && realpathSync(workerDirectory) === workerDirectory
+    && lstatSync(workerDirectory).isDirectory(), 'J1_A_BUILD_DIRECTORY');
+  const files = Object.fromEntries(tree(workerDirectory));
   assert.ok(files['server/index.js'] && Object.keys(files).some(name => name.startsWith('client/')));
   const packages = Object.fromEntries(['wrangler','miniflare','@cloudflare/workerd-darwin-arm64'].map(name => [
     name, JSON.parse(readFileSync(join(app, 'node_modules', name, 'package.json'))).version,

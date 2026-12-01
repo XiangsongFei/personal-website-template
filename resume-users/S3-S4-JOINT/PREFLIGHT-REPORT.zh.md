@@ -1,27 +1,26 @@
 # S3 + S4 联合验收准备
 
-正式基线为 Version 38。本地准备、离线验证与独立审查和各真实运行的审批分开记录。J2-A 已完成首次真实闭态安装，J1-B 已完成首次真实身份、建站与基础资格验收。J2-B 和 J2-C 仍待真实验收。Hosted Gate 2 仍为 `HOSTED_GATE_2_NO_GO`，正式下载仍为 `FORMAL_DOWNLOAD_BLOCKED`。
+正式基线为 Version 38。本地准备、离线验证与独立审查和各真实运行的审批分开记录。J2-A 已完成首次真实闭态安装，J1-B 已完成首次真实身份、建站与基础资格验收。J2-B 已完成旧库前向升级，J2-C1 已完成基础恢复。J2-C2 完整业务恢复仍待真实验收。Hosted Gate 2 仍为 `HOSTED_GATE_2_NO_GO`，正式下载仍为 `FORMAL_DOWNLOAD_BLOCKED`。
 
 | 批次 | 已准备的候选和证据 | 实际状态 |
 | --- | --- | --- |
 | J1-A | 原运行 `j1-a-411b44ca619df16a`、源码 `dc69f78`、报告 `fa26783`，九项闭态探针及独立退场，HTTP 33/90、US$0 | `J1_A_CLOSED_NATIVE_ACCEPTANCE_PASS`，本轮未重跑 |
 | J1-B | 独立绑定、15 项矩阵、两账号四 Session、Registered Proof、实际站点与 Grant RPC、原键对账与退场程序 | `J1_B_IDENTITY_SITE_GRANT_NATIVE_ACCEPTANCE_PASS`。[15 项结果与独立退场](J1/J1-B-REAL-ACCEPTANCE.zh.md) |
 | J2-A | 29 份不可变 SQL、三次同库改名、Stock Storage、14 项闭态目录检查、独立退场 | `J2_A_JOINT_CLOSED_NATIVE_ACCEPTANCE_PASS`。 [运行与逐项回执](J2/REAL-ACCEPTANCE.zh.md) |
-| J2-B | 两站原 S3 revision 0、Owner mirror、前置 S4.9 文件和历史引用、原始摘要前后比较 | 合成流程离线，真实前向运行 `NOT_RUN` |
-| J2-C1 | 固定工具及两套靶的基础恢复候选，预置备份摘要、恢复权限和终态观察 | 离线备份校验，原生隔离恢复 `NOT_RUN` |
+| J2-B | 两站原 S3 revision 0、Owner mirror、前置 S4.9 文件和历史引用、原始摘要前后比较 | [B_LEGACY_FORWARD_PASS_CLEANED](J2/J2-B-REAL-ACCEPTANCE.zh.md) |
+| J2-C1 | 固定工具及两套靶的基础恢复候选，预置备份摘要、恢复权限和终态观察 | [C1_FOUNDATION_RECOVERY_PASS](J2/J2-C1-REAL-ACCEPTANCE.zh.md) |
+| J3 | [输入诊断、测试和人工复验](J3/EDITOR-INPUT.zh.md) · [十模块文本和私人预览候选](J3/NATIVE-CANDIDATE.zh.md) | 本地修复，真实业务 `NOT_RUN` |
+| J4 | [私有文件和隔离字节恢复候选](J4/NATIVE-CANDIDATE.zh.md) | 定向合成恢复通过，真实业务 `NOT_RUN` |
+| 交付批次 I | [冻结候选与交付清单](BATCH-I-DELIVERY.zh.md) | 待审批 |
 | J2-C2 | 文本、文件、历史、发布、Outbox、分享和 AI 账本的合成一致性夹具；真实目录一致点和业务覆盖随 J3–J7 | 联合合成合同离线验证，真实恢复 `NOT_RUN` |
 
-J1-A 的原批准源码、摘要和历史回执保持绑定。复审发现的执行源码与 Worker 工件时间差、Miniflare 间接依赖、超时后仍在运行的请求以及入口状态冲突均已逐项修改，针对 A 的独立复审在提交 `13868ad` 返回无可执行项。联合新增候选继续使用独立审查对应的运行源码。S3.3、S3.4 的已接受证据通过 J1-B 索引复用，原 STOP、UNKNOWN、BLOCKED 和历史 NOT VERIFIED 仍保留。[J1-A 原回执与结论](J1/REAL-ACCEPTANCE.zh.md) · [J1-B 矩阵和批准范围](J1/J1-B-PREFLIGHT.zh.md) · [J2 SQL 与恢复计划](J2/README.zh.md) · [J2-B 和 J2-C1 下一轮审批候选](J2/NEXT-APPROVAL.zh.md)
+J1-A 的原批准源码、摘要和历史回执保持绑定。复审发现的执行源码与 Worker 工件时间差、Miniflare 间接依赖、超时后仍在运行的请求以及入口状态冲突均已逐项修改，针对 A 的独立复审在提交 `13868ad` 返回无可执行项。联合新增候选继续使用独立审查对应的运行源码。S3.3、S3.4 的已接受证据通过 J1-B 索引复用，原 STOP、UNKNOWN、BLOCKED 和历史 NOT VERIFIED 仍保留。[J1-A 原回执与结论](J1/REAL-ACCEPTANCE.zh.md) · [J1-B 矩阵和批准范围](J1/J1-B-PREFLIGHT.zh.md) · [J2 SQL 与恢复计划](J2/README.zh.md) · [J2-B 和 J2-C1 历史审批候选](J2/NEXT-APPROVAL.zh.md)
 
 ## J3 核心文本编辑阻断
 
-| 编号 | 优先级 | 状态 | 影响范围及观察 |
-| --- | --- | --- | --- |
-| J3-BUG-001 | P1 | BLOCKED | 用户在 Version 38 观察到带横线的普通文本输入区域可以点击，但无法正常输入。完整文本编辑及对应生产业务验收待验证。根因未确定，生产门禁关闭只是需要隔离验证的条件 |
+Version 38 的 J3-BUG-001 为生产 P1，根因是预览焦点在输入捕获阶段导致受控组件还原旧值。候选改在冒泡阶段更新预览焦点。Chrome 与原生 Safari 的可信键盘和草稿回归均通过。实际 macOS 中文输入法、Safari 系统剪贴板及真实保存待完成。[记录及集中人工步骤](J3/EDITOR-INPUT.zh.md)
 
-在获批的 J3 本地开发中，检查输入组件的 `readOnly` / `disabled`、受控 `value`、`onChange`、键盘、焦点、IME 组合输入、AI 翻译建议、跨模块草稿与业务资格边界。按最小范围复现、修复、回归、独立审查、逻辑提交。保留业务门禁和资格检查。修复纳入 J3 正式批次，经 Push、PR、Required CI、官方 Codex Code Review、获批的 Normal Merge Commit 与 Cloudflare 零流量版本交付。
-
-Chrome 和原生 Safari 都须记录真实键盘输入、粘贴和中文输入法组合输入。验收覆盖全部适用普通文本区域、中英文独立编辑、草稿、实时预览、撤销、未保存状态、Version 38 文案归属及独立保存、真实数据库显式保存及刷新回读、AI 翻译建议不中断输入、换号和跨租户隔离，并验证业务门关闭时本地编辑按原合同可用。程序化填表和合成事件可作为辅助。取得两种浏览器的真实证据之前，保持 P1 / BLOCKED 和对应生产验收未授予。非阻断性 UI 问题继续延期。
+J2-C1 两份 877,375 字节备份的原件及 staging 均保持原地。已复制到 FileVault 保护的 Git 忽略私有 J2 证据目录，重新核验 SHA-256 `b83754c509546c952a7f1bd4ddfd77dfd3ccb704f13c489e7df3af0b9aa8dbab` 及访问权限。两套历史目标继续停机。
 
 ## 历史归档
 

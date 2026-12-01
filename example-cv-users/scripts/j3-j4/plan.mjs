@@ -1,0 +1,119 @@
+// Inspect-only acceptance contract. A protected hop is counted at every
+// dispatch, including failed responses and internal service bindings.
+const hops = ['worker','auth','binding','rpc','storage'];
+export const counters = [...hops,'sql','workerWrites','nativeWrites','keyReads','logins','grants','permits',
+  'generations','nativeCreates','nativeReads','backups','restores'];
+const matrix = {
+  session: {worker:1,auth:4,logins:1},
+  dashboard: {worker:1,auth:3},
+  accountFixture: {auth:1},
+  firstSite: {rpc:2,sql:1,nativeWrites:1,keyReads:1},
+  baseGrant: {auth:1,rpc:1,sql:1,grants:1,nativeWrites:1},
+  textRead: {worker:1,auth:2,binding:2,rpc:2},
+  introductionSave: {worker:1,auth:2,binding:4,rpc:4,workerWrites:1,nativeWrites:1},
+  textSave: {worker:1,auth:2,binding:2,rpc:2,workerWrites:1,nativeWrites:1},
+  originalTextRead: {worker:1,auth:2,binding:3,rpc:3,keyReads:1},
+  savedPreview: {worker:1,auth:2,binding:24,rpc:24},
+  batchedSavedPreview: {worker:1,auth:2,binding:2,rpc:2},
+  previewQualification: {worker:1,auth:2,binding:1,rpc:1},
+  closedRequest: {worker:1,auth:2,binding:2,rpc:2},
+  fileCatalog: {worker:1,auth:2,binding:1,rpc:2},
+  fileContent: {worker:1,auth:2,binding:1,rpc:4,storage:1,sql:1,nativeReads:1},
+  fileUpload: {worker:1,auth:2,binding:1,rpc:3,storage:2,sql:4,workerWrites:1,nativeWrites:4,permits:1,nativeCreates:1,nativeReads:1},
+  fileReference: {worker:1,auth:2,binding:1,rpc:2,workerWrites:1,nativeWrites:1},
+  fileOriginalRead: {worker:1,auth:2,binding:1,rpc:2,keyReads:1},
+  nativeDeny: {auth:1,rpc:1,storage:1,sql:1,nativeReads:1},
+  overwriteDeny: {storage:1,sql:1,nativeCreates:1},
+};
+function empty() { return Object.fromEntries(counters.map(key=>[key,0])); }
+function metrics(values) { return {...values,protectedHttp:hops.reduce((total,key)=>total+values[key],0)}; }
+function sum(groups) {
+  const totals=empty();
+  for(const group of groups) for(const key of counters) totals[key]+=group.cost[key];
+  return metrics(totals);
+}
+function group(id, description, calls, additional = {}) {
+  const cost=empty();
+  for(const [route,maximum] of Object.entries(calls)) {
+    for(const [counter,amount] of Object.entries(matrix[route])) cost[counter]+=amount*maximum;
+  }
+  for(const [counter,amount] of Object.entries(additional)) cost[counter]+=amount;
+  return {id,description,calls,additional,cost:metrics(cost)};
+}
+const text = {
+  normal: [
+    group('foundation','One closed foundation and transport preflight, two synthetic Owners, site creation with original keys, four browser Sessions and scoped Grants.',
+      {accountFixture:2,session:4,firstSite:2,baseGrant:4,closedRequest:10},{auth:10,rpc:12,sql:22,generations:1}),
+    group('ten-modules','Alice and Bob explicitly save the ten bilingual modules. Repeatable sections include stable IDs, add, delete and reorder.',
+      {dashboard:24,textRead:36,introductionSave:2,textSave:18},{sql:12}),
+    group('concurrency','Tabs overlap and preserve dirty sections. Test stale CAS, changed draft while saving, exact idempotent replay, lost reply and original-key reconciliation.',
+      {dashboard:12,textRead:16,introductionSave:3,textSave:6,originalTextRead:8},{sql:12}),
+    group('preview-session','Separate local draft, full saved private preview and the pinned synthetic published source. Refresh, re-login and switch Accounts.',
+      {dashboard:12,textRead:22,savedPreview:4,previewQualification:8,closedRequest:6},{sql:8}),
+    group('eligibility','Wrong scope, different tenant, anonymous, revocation and Session expiry. Confirm closed paths and independent no-write side effects.',
+      {dashboard:4,textRead:8,closedRequest:18},{auth:8,rpc:8,sql:14}),
+    group('browser-headroom','Bounded auto refresh, browser variance and extra readonly page checks.',
+      {dashboard:18,textRead:20,previewQualification:4}),
+  ],
+  reserve: [
+    group('exact-key-reconcile','Stop new dispatch; query original UID/SID/site/key/digest/basis only.',
+      {originalTextRead:12},{sql:12}),
+    group('independent-close','Close text and business gates; revoke temporary permissions, Grants, generation and Sessions; check closed state and stop all processes.',
+      {closedRequest:12},{auth:12,rpc:8,sql:22}),
+  ],
+};
+const files = {
+  normal: [
+    group('foundation','Closed J2 foundation compatibility and Storage versions. Two Owners and one separate Worker identity.',
+      {accountFixture:3,session:4,firstSite:2,baseGrant:4,closedRequest:12},{auth:14,rpc:24,sql:36,storage:12,generations:1}),
+    group('file-lifecycle','PNG avatar and project image; named zh/en static PDFs. Replace avatar and Chinese PDF, unlink current refs; retain historic bytes.',
+      {dashboard:16,fileCatalog:22,fileUpload:6,fileContent:24,fileReference:14,fileOriginalRead:6},{sql:12}),
+    group('formats-and-races','MIME/extension mismatch, oversized and corrupted content at parser; exact replay, stale reference CAS, reused or cross-bound Permit, create-only refusal.',
+      {fileCatalog:8,fileReference:4,fileOriginalRead:6,closedRequest:12,nativeDeny:12,overwriteDeny:1},{worker:12,auth:24,binding:12,sql:12}),
+    group('preview-and-security','Pinned project UUIDs, tabs and file-reference reloads, warm cache, two independent Owners, anonymous, wrong path/version, revocation and Session expiry.',
+      {dashboard:12,textRead:6,textSave:2,fileCatalog:18,fileContent:18,closedRequest:10,previewQualification:8,batchedSavedPreview:3,nativeDeny:10},{sql:10}),
+    group('byte-recovery','Closed source DB and object inventory. Restore into different local target, use new qualified identity, verify PNG/PDF byte/version/read and old credential denial.',
+      {dashboard:6,session:2,baseGrant:2,fileCatalog:6,fileContent:8,nativeDeny:4},
+      {auth:10,rpc:12,sql:28,storage:10,backups:1,restores:1,generations:1}),
+    group('browser-headroom','Bounded automatic asset/preview reloads, without another write or bootstrap.',
+      {dashboard:12,fileCatalog:12,fileContent:8,textRead:6,previewQualification:4}),
+  ],
+  reserve: [
+    group('exact-key-reconcile','Freeze writes, reconcile upload and reference using distinct original keys; independent object/version/receipt readback.',
+      {fileOriginalRead:12,fileCatalog:6,nativeDeny:6,originalTextRead:4},{sql:14}),
+    group('independent-close','Close both targets and all grants, permits, leases, Sessions, roles, sockets, listeners and object store connections.',
+      {closedRequest:16},{auth:16,rpc:12,sql:28,storage:8}),
+  ],
+};
+export function acceptancePlan(profile) {
+  const {normal,reserve}=profile==='J3'?text:profile==='J4'?files:{};
+  if(!normal)throw Error('JOINT_PREVIEW_PROFILE');
+  const business=sum(normal), safety=sum(reserve);
+  const caps=metrics(Object.fromEntries(counters.map(key=>[key,business[key]+safety[key]])));
+  return {normal,reserve,business,safety,caps,windows:profile==='J3'?
+    {setupMinutes:15,businessMinutes:30,independentCloseMinutes:15}:
+    {setupMinutes:15,businessMinutes:30,sourceCloseMinutes:15,restoreMinutes:20,restoreCloseMinutes:15},
+  productionWrites:0,externalCalls:0,cloudUSD:0,automaticRetries:0,oneShot:true};
+}
+
+
+export function createAcceptanceMeter(profile) {
+  const plan=acceptancePlan(profile);
+  let phase='normal';
+  const used={normal:empty(),reserve:empty()};
+  return {
+    take(vector) {
+      const limit=phase==='normal'?plan.business:plan.safety;
+      const next={...used[phase]};
+      for(const [key,size] of Object.entries(vector)){
+        if(!Object.hasOwn(next,key)||!Number.isSafeInteger(size)||size<1||next[key]+size>limit[key])
+          throw Error('JOINT_ACCEPTANCE_COUNTER '+key);
+        next[key]+=size;
+      }
+      if(metrics(next).protectedHttp>limit.protectedHttp)throw Error('JOINT_ACCEPTANCE_HTTP');
+      used[phase]=next;
+    },
+    freeze() { phase='reserve'; },
+    snapshot() { return {phase,normal:metrics(used.normal),reserve:metrics(used.reserve)}; },
+  };
+}

@@ -1,0 +1,35 @@
+# J4 私有文件、原生 Storage 与隔离字节恢复候选
+
+盘点入口为 `example-cv-users/scripts/j3-j4/bind.mjs --inspect J4 <run-id> <playwright-module> <worker-directory>`。J4 使用独立运行 ID、源码、Worker、工具版本、SQL、专用目录、socket、端口、合成身份及预算。正式 Storage 和 Hosted 运行均为 `NOT_RUN`。
+
+## 实际文件合同
+
+| 对象 | Version 38 浏览器本地文件体验 | 当前真实 Storage 候选 |
+| --- | --- | --- |
+| 头像／项目图片 | PNG、JPEG/JPG、静态 WebP、静态 HEIC/HEIF。单张最多 10 MiB、8,192 单边、2,400 万像素；缩略图另有限额 | **仅 PNG，最多 65,536 字节**。验证 MIME、完整格式、长度、SHA-256、指定原生版本、Verifier 和 Seal |
+| 中／英文 PDF | 各自选择，静态 PDF 最多 20 MiB、20 页；本地文件目录最大 64 件、累计 100 MiB | **静态 PDF，最多 5 MiB**。双语分别固定版本，拒绝损坏、加密及含禁止内容的 PDF |
+| JPEG、WebP、HEIC/HEIF | 浏览器本地可选，格式处理失败显示明确错误 | 真实选择器与入口均不允许。扩展原生格式须一起更新 Worker、SQL/元数据、对象路径、Verifier、回读及历史绑定 |
+| 删除 | 本机文件和引用独立处理 | 测移除当前引用及历史保全；物理删除、公开附件、签名链接闭态 |
+
+离线资产前缀帮助函数包含 JPEG 和 WebP，但实际私有上传和指定版本验证使用原生合同的共同 MIME 映射。本轮保持格式与上限。
+
+## 继承和差额
+
+继承 S3.5/S4.9 已通过且适用的 PNG、项目 UUID、中文及英文 PDF、引用替换、CAS、原键、原生回读和 Chrome/Safari 证据。r09 的项目图及私人预览联合证据仍绑定原工件。J3 改动仅影响输入事件，Storage、Verifier、业务 SQL 均沿用原合同。S3.5/S3.8 严格 Hosted 归因尚缺，`HOSTED_GATE_2_NO_GO` 和 `FORMAL_DOWNLOAD_BLOCKED` 保留。
+
+## 真实候选顺序
+
+1. 在全新本机目标安装冻结联合 29 份 SQL。使用 PostgreSQL 17.12、GoTrue 2.198.0、PostgREST 16.6、Stock Storage 1.98.0 文件后端和实际 Users Worker。开闸前核对身份、闭态角色、schema cache、两位 Owner 和单独 Storage Worker 资格。
+2. 以头像 PNG、项目 PNG、中／英文静态 PDF 开始。分别记录上传／引用原键、Permit、原生版本和 Seal。通过 create-only、独立指定版本回读和 SHA-256 验证真实字节。校验 MIME、大小、损坏输入及不支持格式均无成功副作用。
+3. 替换头像和中文 PDF，随后移除当前引用。验证旧版本未物理删除，历史版本保持。两标签页核对 CAS、暖缓存、错绑工作区、旧 JWT、撤权、过期、跨租户、匿名、Permit 重用、错误路径和版本。项目文本实际修改与关联图片以稳定 UUID 匹配；实读私人预览核对文字及文件版本一致。
+4. 出现 UNKNOWN 则冻结新写。按对应原操作、UID/SID、site、原键、摘要和原生版本对账，独立核对对象及持久回执。零自动重派。
+5. 源端闭态及无在途操作后记录一致点。最多一次 64 MiB PostgreSQL custom dump，另有一份最多 32 MiB 的合成 Storage 文件版本清单与字节集。源靶独立关闭后建立不同指纹恢复靶。校验 staging，单事务恢复。仅用新发放最小资格执行指定原生版本回读，验证原 MIME、长度、SHA-256、历史引用及旧凭据拒绝。独立确认双靶安全关闭。
+6. Chrome 和原生 Safari 保留头像、项目图、双语 PDF 与相关预览的实际请求证据和截图。人工文件选择只使用合成文件和本机入口。
+
+## 预算和准入
+
+六次合法上传用于四件初始文件、头像与中文 PDF 替换。另预留一次对应覆盖拒绝的原生尝试。准备、claim、原生 GET/POST、Verifier 授权与 Seal SQL、回执与拒绝按实际层计量。私人预览采用 S4.9 批量私有读取，两轮和资格 HEAD 分开计算。正常/启动 **2,011**、独立退场/对账 **310**、总上限 **2,321** 次保护请求。其余 SQL、原键、两层写入、登录、Grant、Permit、代次及双靶时间窗口见 manifest。
+
+盘点已冻结。原 S4.9 正式执行入口仅支持其历史项目标签。本地对 Stock Storage 1.98.0 的真实 `TenantLocation` 与 `FileBackend` 模块执行纯合成 PNG 复制与回读，验证目录、版本、字节及 MIME，并核对错误版本拒绝。该测试只使用专用目录及文件模块。联合执行前需补齐新入口的资格绑定、恢复后资格与故障退场预演。J2-C2 完整业务恢复仍为 `NOT_RUN`，它另需历史、发布、分享、Outbox 与 AI 各阶段的统一一致点与恢复证据。
+
+[S4.9 真实 Storage 报告](../../S4/S4.9/ISOLATED-ACCEPTANCE.zh.md) · [J2-C1 基础恢复](../J2/J2-C1-REAL-ACCEPTANCE.zh.md) · [J3 候选](../J3/NATIVE-CANDIDATE.zh.md)

@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync,realpathSync} from 'node:fs';
+import {join} from 'node:path';
+import {app,checkedFile,freeGiB,inspect,privateRoot,safeEnv,sha256} from '../j1-a/inputs.mjs';
+import {issuer,project} from '../j1-a/sql.mjs';
+import {closedTransport} from './closed-transport.mjs';
+import {loadInstallPlan} from '../j2/install-plan.mjs';
+import {recoveryTools} from '../j2/native-recovery.mjs';
+import {stockStorageInputs} from '../j2/stock-storage.mjs';
+import {candidatePins,privateJson} from '../shared/joint-local-candidate.mjs';
+import {acceptancePlan} from './plan.mjs';
+
+const [mode,profile,run,playwright,workerDirectory]=process.argv.slice(2);
+assert.ok(mode==='--inspect'&&process.argv.length===7&&['J3','J4'].includes(profile),'JOINT_ACCEPTANCE_INSPECT_ONLY');
+const files=profile==='J4';
+assert.match(run,new RegExp('^'+profile.toLowerCase()+'-[a-f0-9]{16}$'),'JOINT_ACCEPTANCE_RUN');
+const directory=join(app,'.runtime/s3-s4-joint/J2');
+const config=privateJson(join(directory,'inputs-recovery.json'),directory);
+assert.equal(config.text,join(privateRoot,'01-text-publication.sql'));
+assert.equal(config.outbox,join(directory,'02-text-outbox.sql'));
+const native=inspect(config,{workerDirectory});
+const plan=loadInstallPlan(config);
+assert.equal(plan.sha256,'232e19b07b54138eda7547cbbbe6323e6586f80a6309a99c3237dc623aa932b5');
+const sql=files?plan.manifest.entries:plan.manifest.entries.slice(0,12);
+assert.equal(files?29:12,sql.length);
+const scenario=acceptancePlan(profile);
+const ports=files?{worker:19441,auth:19442,storage:19443,safari:19444,postgresSocket:55474}:
+  {worker:19341,auth:19342,safari:19343,postgresSocket:55473};
+function target(label){
+  const root='/private/tmp/ecv-'+run+(label==='source'?'':'-restore');
+  assert.equal(existsSync(root),false,'JOINT_ACCEPTANCE_TARGET_EXISTS');
+  return {root,postgresData:join(root,'pg'),unixSocketDirectory:join(root,'pgsock'),
+    postgrestSocket:join(root,'rest.sock'),storageData:files?join(root,'objects'):undefined,
+    host:'127.0.0.1',ports,pgTcpListen:false};
+}
+const startup=files?10:8;
+assert.ok(freeGiB(app)>=startup&&freeGiB('/private/tmp')>=startup,'JOINT_ACCEPTANCE_DISK_FLOOR');
+const targets=files?{source:target('source'),restore:target('restore'),
+  backup:{root:'/private/tmp/ecv-'+run+'-backup',objects:'/private/tmp/ecv-'+run+'-backup/objects'}}:{source:target('source') };
+if(files)assert.equal(existsSync(targets.backup.root),false,'JOINT_ACCEPTANCE_BACKUP_EXISTS');
+const browser = {playwright:{path:realpathSync(playwright),sha256:sha256(checkedFile(realpathSync(playwright)))},
+  chrome:{path:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',version:execFileSync(
+    '/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString','/Applications/Google Chrome.app/Contents/Info.plist'],
+    {encoding:'utf8',env:safeEnv,timeout:5000}).trim()},
+  safari:{path:'/usr/bin/safaridriver',version:execFileSync('/usr/bin/safaridriver',['--version'],
+    {encoding:'utf8',env:safeEnv,timeout:5000}).trim()}};
+const scriptPins=candidatePins(['scripts/j4','scripts/j3-j4','scripts/j1-a','scripts/j1-b','scripts/j2','scripts/s47','scripts/s48','scripts/s49',
+  'tests/browser/j3-editor-keys.mjs']);
+const futureAuthority={
+  authIssuer:issuer,project,
+  identities:['alice','bob',...(files?['delegated-storage-worker']:[])].map(name=>({name,email:run+'-'+name+'@example.invalid'})),
+  sessions:'Issue short-lived local GoTrue tokens; bind exact UID, SID, Owner, site, role and Grant in private pre-open witness; no external Auth.',
+  grants:'Business only, exact site and session; no history, publish, PDF share, Outbox or AI.',
+  expectedC2:'J2_C1 FOUNDATION proves DB metadata only. J2_C2 remains NOT_RUN.',
+  permissionChanges:'Bind actual activation SQL after independent review before execution, outside this inspect-only candidate.',
+};
+const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BYTE-RESTORE':'J3-OWNER-TEXT-AND-PRIVATE-PREVIEW',
+  sourceHead:native.binding.head,main:native.binding.baseline,worker:{...native.binding.worker,directory:workerDirectory},workerFiles:native.workerFiles,
+  workerRuntime:native.binding.workerRuntime,lockfile:native.binding.lockfile,tools:native.binding.tools,browser,
+  sql:{installationPlan:plan.sha256,entries:sql,executionOrder:sql.map(entry=>entry.id),m7:plan.manifest.originalM7,
+    selectedSql:sha256(JSON.stringify(sql)),transportPatch:closedTransport(native.sql.entries,run,targets.source.unixSocketDirectory)},
+  ...(files?{storage:{...stockStorageInputs(config.storageSource).binding,environment:{TENANT_ID:run,GLOBAL_S3_BUCKET:run,
+      TUS_USE_FILE_VERSION_SEPARATOR:'false',STORAGE_BACKEND:'file'}},backupTools:recoveryTools(native.binding.tools.psql)}:
+    {storage:{version:'1.98.0',disposition:'BASELINE_ONLY_NO_STORAGE_PROCESS'}}),
+  scriptPins,targets,authority:futureAuthority,scenario,disk:{startupGiB:startup,operatingGiB:6},
+  approval:{fields:['authorization','scope','bindingSHA','run','expiresAt'],authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
+  readiness:'INSPECT_ONLY_PENDING_EXECUTION_PREFLIGHT'};
+const result={binding,bindingSHA:sha256(JSON.stringify(binding)),realRun:'NOT_RUN'};
+process.stdout.write(JSON.stringify(result,null,2)+'\n');
