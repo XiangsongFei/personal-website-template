@@ -62,6 +62,7 @@ const futureAuthority={
       assetService:'scripts/j4/restore-asset-service.mjs',assetServiceSHA256:sourcePins['scripts/j4/restore-asset-service.mjs'],
       nativeStorage:'lib/assets/native-storage.node.mjs',nativeStorageSHA256:sourcePins['lib/assets/native-storage.node.mjs'],
       bytesSource:'scripts/j4/file-backup.mjs',bytesSHA256:sourcePins['scripts/j4/file-backup.mjs'],
+      databaseTarget:'scripts/j1-a/target.mjs',databaseTargetSHA256:sourcePins['scripts/j1-a/target.mjs'],
       target:'restore only',windowSeconds:120,authority:'Fresh exact Owner/SID/Grant/proof/generation; matched catalog and byte witness; versioned Stock Storage GET only.'},
     restoredContent:'Old upload Session, Permit and source XIDs stay historical. The restored Owner must satisfy a newly issued and independently closed read authority.',
   }:{

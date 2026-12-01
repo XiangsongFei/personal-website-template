@@ -28,20 +28,22 @@ export async function portClosed(port) {
 }
 
 export function dbTarget(run, tools, meter) {
-  assert.match(run, /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/);
+  const fileAcceptance = /^j4-[0-9a-f]{16}(?:-restore)?$/.test(run);
+  assert.ok(fileAcceptance || /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/.test(run), 'JOINT_TARGET_RUN');
   const textAcceptance = run.startsWith('j3-');
-  const jointMigration = /^j2-[ab]-/.test(run);
+  const dedicated = textAcceptance || fileAcceptance;
+  const jointMigration = /^j2-[ab]-/.test(run) || fileAcceptance;
   const prefix = '/private/tmp/ecv-' + run.slice(0, 4).replace('-', '') + '-';
-  const root = textAcceptance ? '/private/tmp/ecv-' + run : mkdtempSync(prefix);
-  const socket = textAcceptance ? join(root, 'pgsock') : root;
-  if (textAcceptance) {
+  const root = dedicated ? '/private/tmp/ecv-' + run : mkdtempSync(prefix);
+  const socket = dedicated ? join(root, 'pgsock') : root;
+  if (dedicated) {
     mkdirSync(root, { mode: 0o700 });
     mkdirSync(socket, { mode: 0o700 });
   }
   assert.equal(lstatSync(root).mode & 0o777, 0o700);
   const data = join(root, 'pg');
   const restSocket = join(root, 'rest.sock');
-  const port = textAcceptance ? 55473 : 55471;
+  const port = fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
   let mayBeStarted = false;
   function execute(tool, args, { input, env = {}, timeout = 30_000, maxBuffer } = {}) {
     // Do not copy DB stderr or child environment into a receipt.
@@ -81,15 +83,25 @@ export function dbTarget(run, tools, meter) {
     recoveryCommand(tool, database, extra) {
       assert.ok(mayBeStarted && jointMigration && database === 'ecv_s49_r02' &&
         ['pg_dump', 'pg_restore'].includes(tool) && Object.hasOwn(tools, tool), 'J2_RECOVERY_SCOPE');
-      return execute(tool, ['--no-password', '--host=' + root, '--port=' + port, '--username=supabase_admin',
+      if (fileAcceptance) {
+        const restore = run.endsWith('-restore');
+        assert.equal(tool, restore ? 'pg_restore' : 'pg_dump', 'J4_RECOVERY_COMMAND');
+        const exact = restore ? ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', join(root, 'restore.dump')]
+          : ['--format=custom', '--file=' + join(root, 'foundation.dump')];
+        assert.deepEqual(extra, exact, 'J4_RECOVERY_ARGUMENTS');
+      }
+      return execute(tool, ['--no-password', '--host=' + socket, '--port=' + port, '--username=supabase_admin',
         '--dbname=' + database, ...extra], { timeout: 45_000 });
     },
     start() {
       execute('initdb', ['-D', data, '-U', 'supabase_admin', '--auth-local=trust', '--auth-host=reject',
         '--no-locale', '--encoding=UTF8']);
       mayBeStarted = true;
+      const storageLogging = fileAcceptance
+        ? ' -c logging_collector=on -c log_destination=jsonlog -c log_directory=log -c log_file_mode=0600'
+        : '';
       execute('pg_ctl', ['-D', data, '-l', join(root, 'postgres.log'), '-o',
-        `-c listen_addresses='' -k ${socket} -p ${port} -c unix_socket_permissions=0700 -c j1a.run=${run}`,
+        `-c listen_addresses='' -k ${socket} -p ${port} -c unix_socket_permissions=0700 -c j1a.run=${run}${storageLogging}`,
         '-t', '15', '-w', 'start']);
       const pin = observe(`
 SELECT json_build_object('run',current_setting('j1a.run'),'socket',current_setting('unix_socket_directories'),

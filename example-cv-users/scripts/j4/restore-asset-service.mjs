@@ -6,7 +6,6 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {createNativeAssetStorage} from '../../lib/assets/native-storage.node.mjs';
 import {createStandaloneStorageObserver} from '../../lib/assets/standalone-observer.node.mjs';
 import {matchingLogEntries} from '../../lib/assets/local-jsonlog.node.mjs';
-import {filesPath} from '../../lib/assets/contract.ts';
 import {ASSET_BUCKET} from '../../lib/business/asset-protocol.mjs';
 import {accountContext,createIdentityAdapter,withCredential} from '../../lib/business/identity.mjs';
 import {BusinessError,deny,uuid} from '../../lib/business/protocol.mjs';

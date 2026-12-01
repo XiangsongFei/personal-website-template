@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {backupShape,recoveryTools,stageVerifiedBackup} from '../scripts/j2/native-recovery.mjs';
 import {test} from 'node:test';
 import {readJ4RecoveryCatalog,verifyJ4CatalogRecovery} from '../scripts/j4/catalog-recovery.mjs';
 import {prepareJ4RestoreRead} from '../scripts/j4/restore-read.mjs';
@@ -94,110 +95,134 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
   {skip:process.platform!=='darwin'||!nativeConfig,timeout:60_000},async()=>{
     const {execFileSync}=await import('node:child_process');
     const {randomBytes}=await import('node:crypto');
-    const {existsSync,mkdirSync,rmSync}=await import('node:fs');
+    const {existsSync,lstatSync,mkdirSync,rmSync,writeFileSync}=await import('node:fs');
     const {join}=await import('node:path');
     const {nativeBinaries,safeEnv}=await import('../scripts/j1-a/inputs.mjs');
-    const tools=nativeBinaries(JSON.parse(readFileSync(nativeConfig)).tools);
+    const {dbTarget}=await import('../scripts/j1-a/target.mjs');
+    const native=nativeBinaries(JSON.parse(readFileSync(nativeConfig)).tools);
+    const tools={...native,...recoveryTools(native.psql)};
     const localRun='j4-'+randomBytes(8).toString('hex');
+    const archiveRoot='/private/tmp/ecv-'+localRun+'-backup';
+    mkdirSync(archiveRoot,{mode:0o700});
+    const archive=join(archiveRoot,'foundation.dump');
+    let archiveReceipt;
     const asset=rows[0],historyKey=history[0].requestId,removedKey=history[1].requestId;
     const owners=sites.map(id=>ownerFor(localRun,id));
-    function readCatalog(label,xid,before){
+    function readCatalog(label,before){
       const marker=localRun+(label==='source'?'':'-restore');
-      const root='/private/tmp/ecv-'+marker;
-      mkdirSync(root,{mode:0o700});
-      const pg=join(root,'pg'),socket=join(root,'pgsock');
-      const call=(key,args,input)=>execFileSync(tools[key].path,args,{
-        cwd:root,env:safeEnv,input,encoding:'utf8',timeout:12000,stdio:['pipe','pipe','pipe'],
-      });
-      const sql=(input,db='ecv_s49_r02')=>call('psql',['-XqAtw','-v','ON_ERROR_STOP=1',
-        '-h',socket,'-p','55474','-d',db,'-U','supabase_admin'],input);
+      const targetDb=dbTarget(marker,tools,{sql(){}});
+      const {root,data:pg,socket}=targetDb;
+      assert.equal(root,'/private/tmp/ecv-'+marker);
+      assert.equal(targetDb.port,55474);
+      assert.throws(()=>dbTarget(marker,tools,{sql(){}}),{code:'EEXIST'});
+      const sql=(input,db='ecv_s49_r02')=>targetDb.queryDatabase(db,input);
       try{
-        mkdirSync(socket,{mode:0o700});
-        call('initdb',['-D',pg,'-U','supabase_admin','--auth-local=trust','--auth-host=reject','--no-locale']);
-        call('pg_ctl',['-D',pg,'-l',join(root,'postgres.log'),'-o',
-          `-c listen_addresses='' -k ${socket} -p 55474 -c unix_socket_permissions=0700 -c j1a.run=${marker}`,'-w','start']);
+        targetDb.start();
+        const log=sql("SELECT pg_current_logfile('jsonlog');",'postgres').trim();
+        assert.match(log,/^log\/postgresql-[0-9_-]+[.]json$/);
+        assert.equal(lstatSync(join(pg,log)).mode&0o777,0o600);
         sql('CREATE DATABASE ecv_s49_r02;','postgres');
-        sql(`
-          CREATE SCHEMA auth; CREATE SCHEMA storage; CREATE SCHEMA site_private; CREATE SCHEMA site_data;
-          CREATE TABLE auth.sessions(id uuid,user_id uuid,not_after timestamptz); CREATE TABLE auth.refresh_tokens(id uuid);
-          CREATE TABLE auth.users(id uuid,email_confirmed_at timestamptz,is_anonymous boolean,banned_until timestamptz);
-          CREATE TABLE site_private.business_session_grants(id uuid,auth_user_id uuid,auth_session_id uuid,security_epoch bigint,
-            purpose text,issued_at timestamptz,last_renewed_at timestamptz,expires_at timestamptz,absolute_expires_at timestamptz,
-            issuer_version text,revoked_at timestamptz,reason text);
-          CREATE TABLE site_private.proof_generations(key_id text,not_before timestamptz,verify_until timestamptz,revoked_at timestamptz);
-          CREATE TABLE site_private.user_security_state(auth_user_id uuid,security_epoch bigint,business_enabled boolean,
-            security_hold boolean,hold_reason text);
-          CREATE TABLE site_private.grant_proofs(proof_id uuid,auth_user_id uuid,auth_session_id uuid,security_epoch bigint,
-            key_id text,project_ref text,action text,consumed_at timestamptz,grant_result jsonb);
-          CREATE TABLE site_data.sites(id uuid,owner_auth_user_id uuid,status text,deleted_at timestamptz);
-          CREATE TABLE site_data.site_members(site_id uuid,auth_user_id uuid,role text,state text);
-          CREATE TABLE site_data.site_publications(site_id uuid,state text);
-          ${owners.map(owner=>`INSERT INTO site_data.sites VALUES ('${owner.siteId}','${owner.uid}','active',NULL);
-            INSERT INTO site_data.site_members VALUES ('${owner.siteId}','${owner.uid}','owner','active');
-            INSERT INTO site_data.site_publications VALUES ('${owner.siteId}','unpublished');`).join('\n')}
-          CREATE TABLE site_private.business_runtime AS SELECT true AS singleton,false AS enabled,false AS proof_verifier_ready,
-            '${project}'::text AS project_ref,'${issuer}'::text AS auth_issuer;
-          CREATE TABLE site_private.text_publication_runtime AS SELECT true AS singleton,false AS write_enabled,
-            false AS public_read_enabled,false AS outbox_enabled;
-          CREATE TABLE site_private.s49_asset_runtime AS SELECT true AS singleton,false AS enabled;
-          CREATE TABLE site_private.s49_native_runs(id uuid,closed_at timestamptz,worker_uid uuid,worker_sid uuid,generation text);
-          CREATE TABLE site_private.s49_run_owners(owner_sid uuid,grant_id uuid);
-          CREATE TABLE site_private.s49_native_permits(id uuid,run_id uuid,site_id uuid,asset_id uuid,prepare_key uuid,revoked_at timestamptz);
-          CREATE TABLE site_private.s49_files(site_id uuid,asset_id uuid,object_version uuid,kind text,byte_size integer,sha256 text);
-          CREATE TABLE site_private.s49_ready_files(site_id uuid,asset_id uuid,object_version uuid,native_version uuid,
-            verifier_sha256 text,upload_request_id uuid);
-          CREATE TABLE site_private.s49_file_operations(site_id uuid,asset_id uuid,request_id uuid,fingerprint text,kind text);
-          CREATE TABLE site_private.s49_file_receipts(site_id uuid,asset_id uuid,request_id uuid,state text,revision bigint);
-          CREATE TABLE site_private.s49_file_revisions(site_id uuid,asset_id uuid,request_id uuid,slot text,revision bigint);
-          CREATE TABLE site_private.s49_file_audit(site_id uuid,request_id uuid,revision bigint);
-          CREATE TABLE site_private.s49_native_creations(permit_id uuid,native_version uuid,registry_xid xid8);
-          CREATE TABLE storage.buckets(id text,public boolean,versioning_status text);
-          CREATE TABLE storage.objects(id uuid,bucket_id text,name text,version text,owner_id text,
-            is_versioned boolean DEFAULT true,is_delete_marker boolean DEFAULT false);
-          INSERT INTO storage.buckets VALUES('users-site-assets-private',false,'ENABLED');
-        `);
-        const permit=randomUUID();
-        sql(`BEGIN;
-          INSERT INTO site_private.s49_native_runs VALUES('${target.nativeRun}',now(),'${asset.registryOwner}',
-            '${randomUUID()}','native-${localRun}');
-          INSERT INTO site_private.s49_native_permits VALUES('${permit}','${target.nativeRun}','${asset.siteId}','${asset.assetId}','${asset.originalKey}',now());
-          INSERT INTO site_private.s49_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}','avatar',${asset.size},'${asset.sha256}');
-          INSERT INTO site_private.s49_ready_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}',
-            '${asset.nativeVersion}','${asset.verifierSHA}','${asset.originalKey}');
-          INSERT INTO site_private.s49_file_operations VALUES('${asset.siteId}','${asset.assetId}','${asset.originalKey}','${asset.intentSHA}','upload');
-          INSERT INTO site_private.s49_file_receipts VALUES('${asset.siteId}','${asset.assetId}','${asset.originalKey}','ready',NULL),
-            ('${asset.siteId}','${asset.assetId}','${historyKey}','ready',1),('${asset.siteId}',NULL,'${removedKey}','ready',2);
-          INSERT INTO site_private.s49_file_revisions VALUES('${asset.siteId}','${asset.assetId}','${historyKey}','avatar',1),
-            ('${asset.siteId}',NULL,'${removedKey}','avatar',2);
-          INSERT INTO site_private.s49_file_audit VALUES('${asset.siteId}','${historyKey}',1),('${asset.siteId}','${removedKey}',2);
-          INSERT INTO site_private.s49_native_creations VALUES('${permit}','${asset.nativeVersion}',${xid?("'"+xid+"'::xid8"):'pg_current_xact_id()'});
-          INSERT INTO storage.objects VALUES('${asset.registryId}','users-site-assets-private',
-            '${asset.siteId}/${asset.assetId}/${asset.objectVersion}.png','${asset.nativeVersion}','${asset.registryOwner}');
-          COMMIT;`);
+        assert.throws(()=>targetDb.recoveryCommand('pg_dump','ecv_s49_r02',['--host=invalid']),/J4_RECOVERY_/);
+        if(label==='restore'){
+          const staged=join(root,'restore.dump');
+          stageVerifiedBackup(archive,archiveReceipt,staged);
+          targetDb.recoveryCommand('pg_restore','ecv_s49_r02',['--single-transaction','--exit-on-error','--clean','--if-exists',staged]);
+        }else{
+          sql(`
+            CREATE SCHEMA auth; CREATE SCHEMA storage; CREATE SCHEMA site_private; CREATE SCHEMA site_data;
+            CREATE TABLE auth.sessions(id uuid,user_id uuid,not_after timestamptz); CREATE TABLE auth.refresh_tokens(id uuid);
+            CREATE TABLE auth.users(id uuid,email_confirmed_at timestamptz,is_anonymous boolean,banned_until timestamptz);
+            CREATE TABLE site_private.business_session_grants(id uuid,auth_user_id uuid,auth_session_id uuid,security_epoch bigint,
+              purpose text,issued_at timestamptz,last_renewed_at timestamptz,expires_at timestamptz,absolute_expires_at timestamptz,
+              issuer_version text,revoked_at timestamptz,reason text);
+            CREATE TABLE site_private.proof_generations(key_id text,not_before timestamptz,verify_until timestamptz,revoked_at timestamptz);
+            CREATE TABLE site_private.user_security_state(auth_user_id uuid,security_epoch bigint,business_enabled boolean,
+              security_hold boolean,hold_reason text);
+            CREATE TABLE site_private.grant_proofs(proof_id uuid,auth_user_id uuid,auth_session_id uuid,security_epoch bigint,
+              key_id text,project_ref text,action text,consumed_at timestamptz,grant_result jsonb);
+            CREATE TABLE site_data.sites(id uuid,owner_auth_user_id uuid,status text,deleted_at timestamptz);
+            CREATE TABLE site_data.site_members(site_id uuid,auth_user_id uuid,role text,state text);
+            CREATE TABLE site_data.site_publications(site_id uuid,state text);
+            ${owners.map(owner=>`INSERT INTO site_data.sites VALUES ('${owner.siteId}','${owner.uid}','active',NULL);
+              INSERT INTO site_data.site_members VALUES ('${owner.siteId}','${owner.uid}','owner','active');
+              INSERT INTO site_data.site_publications VALUES ('${owner.siteId}','unpublished');`).join('\n')}
+            CREATE TABLE site_private.business_runtime AS SELECT true AS singleton,false AS enabled,false AS proof_verifier_ready,
+              '${project}'::text AS project_ref,'${issuer}'::text AS auth_issuer;
+            CREATE TABLE site_private.text_publication_runtime AS SELECT true AS singleton,false AS write_enabled,
+              false AS public_read_enabled,false AS outbox_enabled;
+            CREATE TABLE site_private.s49_asset_runtime AS SELECT true AS singleton,false AS enabled;
+            CREATE TABLE site_private.s49_native_runs(id uuid,closed_at timestamptz,worker_uid uuid,worker_sid uuid,generation text);
+            CREATE TABLE site_private.s49_run_owners(owner_sid uuid,grant_id uuid);
+            CREATE TABLE site_private.s49_native_permits(id uuid,run_id uuid,site_id uuid,asset_id uuid,prepare_key uuid,revoked_at timestamptz);
+            CREATE TABLE site_private.s49_files(site_id uuid,asset_id uuid,object_version uuid,kind text,byte_size integer,sha256 text);
+            CREATE TABLE site_private.s49_ready_files(site_id uuid,asset_id uuid,object_version uuid,native_version uuid,
+              verifier_sha256 text,upload_request_id uuid);
+            CREATE TABLE site_private.s49_file_operations(site_id uuid,asset_id uuid,request_id uuid,fingerprint text,kind text);
+            CREATE TABLE site_private.s49_file_receipts(site_id uuid,asset_id uuid,request_id uuid,state text,revision bigint);
+            CREATE TABLE site_private.s49_file_revisions(site_id uuid,asset_id uuid,request_id uuid,slot text,revision bigint);
+            CREATE TABLE site_private.s49_file_audit(site_id uuid,request_id uuid,revision bigint);
+            CREATE TABLE site_private.s49_native_creations(permit_id uuid,native_version uuid,registry_xid xid8);
+            CREATE TABLE storage.buckets(id text,public boolean,versioning_status text);
+            CREATE TABLE storage.objects(id uuid,bucket_id text,name text,version text,owner_id text,
+              is_versioned boolean DEFAULT true,is_delete_marker boolean DEFAULT false);
+            INSERT INTO storage.buckets VALUES('users-site-assets-private',false,'ENABLED');
+          `);
+          const permit=randomUUID();
+          sql(`BEGIN;
+            INSERT INTO site_private.s49_native_runs VALUES('${target.nativeRun}',now(),'${asset.registryOwner}',
+              '${randomUUID()}','native-${localRun}');
+            INSERT INTO site_private.s49_native_permits VALUES('${permit}','${target.nativeRun}','${asset.siteId}','${asset.assetId}','${asset.originalKey}',now());
+            INSERT INTO site_private.s49_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}','avatar',${asset.size},'${asset.sha256}');
+            INSERT INTO site_private.s49_ready_files VALUES('${asset.siteId}','${asset.assetId}','${asset.objectVersion}',
+              '${asset.nativeVersion}','${asset.verifierSHA}','${asset.originalKey}');
+            INSERT INTO site_private.s49_file_operations VALUES('${asset.siteId}','${asset.assetId}','${asset.originalKey}','${asset.intentSHA}','upload');
+            INSERT INTO site_private.s49_file_receipts VALUES('${asset.siteId}','${asset.assetId}','${asset.originalKey}','ready',NULL),
+              ('${asset.siteId}','${asset.assetId}','${historyKey}','ready',1),('${asset.siteId}',NULL,'${removedKey}','ready',2);
+            INSERT INTO site_private.s49_file_revisions VALUES('${asset.siteId}','${asset.assetId}','${historyKey}','avatar',1),
+              ('${asset.siteId}',NULL,'${removedKey}','avatar',2);
+            INSERT INTO site_private.s49_file_audit VALUES('${asset.siteId}','${historyKey}',1),('${asset.siteId}','${removedKey}',2);
+            INSERT INTO site_private.s49_native_creations VALUES('${permit}','${asset.nativeVersion}',pg_current_xact_id());
+            INSERT INTO storage.objects VALUES('${asset.registryId}','users-site-assets-private',
+              '${asset.siteId}/${asset.assetId}/${asset.objectVersion}.png','${asset.nativeVersion}','${asset.registryOwner}');
+            COMMIT;`);
+        }
         const identity=sql(`SELECT encode(sha256(convert_to(system_identifier::text||'/'||
           (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system();`).trim();
         const query=readJ4RecoveryCatalog({...target,run:localRun,label,identity});
         const catalog=JSON.parse(sql(query));
         const held=randomUUID();
         sql(`INSERT INTO auth.sessions VALUES('${held}');`);
-        assert.throws(()=>sql(query),error=>String(error.stderr).includes('J4_CATALOG_NOT_CLOSED'));
+        assert.throws(()=>sql(query),/J1_A_NATIVE_PSQL/);
         sql(`DELETE FROM auth.sessions WHERE id='${held}';`);
-        if(label==='restore'){
-          verifyRestoredAccess({run:localRun,source:before,restore:catalog,owners,sql});
+        if(label==='source'){
+          const backup=join(root,'foundation.dump');
+          writeFileSync(backup,'',{flag:'wx',mode:0o600});
+          targetDb.recoveryCommand('pg_dump','ecv_s49_r02',['--format=custom','--file='+backup]);
+          archiveReceipt=backupShape(backup);
+          stageVerifiedBackup(backup,archiveReceipt,archive);
+          assert.deepEqual(JSON.parse(sql(query)),catalog);
+        }else{
+          const checkedSql=input=>execFileSync(tools.psql.path,['-XqAtw','-v','ON_ERROR_STOP=1','-h',socket,
+            '-p',String(targetDb.port),'-d','ecv_s49_r02','-U','supabase_admin'],{
+            cwd:root,env:safeEnv,input,encoding:'utf8',timeout:12000,stdio:['pipe','pipe','pipe'],
+          });
+          verifyRestoredAccess({run:localRun,source:before,restore:catalog,owners,sql:checkedSql});
         }
         return catalog;
       }finally{
-        if(existsSync(join(pg,'postmaster.pid')))call('pg_ctl',['-D',pg,'-m','fast','-w','stop']);
+        targetDb.stop();
         assert.ok(!existsSync(join(pg,'postmaster.pid'))&&!existsSync(join(socket,'.s.PGSQL.55474')));
-        rmSync(root,{recursive:true});
+        targetDb.remove();
       }
     }
-    const before=readCatalog('source');
-    assert.equal(before.rows.length,1);
-    assert.equal(before.rows[0].sourceCommit,true);
-    const after=readCatalog('restore',before.rows[0].registryXid,before);
-    assert.equal(after.rows[0].sourceCommit,null);
-    assert.equal(verifyJ4CatalogRecovery(localRun,before,after)[0].nativeVersion,asset.nativeVersion);
+    try{
+      const before=readCatalog('source');
+      assert.equal(before.rows.length,1);
+      assert.equal(before.rows[0].sourceCommit,true);
+      const after=readCatalog('restore',before);
+      assert.equal(after.rows[0].sourceCommit,null);
+      assert.equal(verifyJ4CatalogRecovery(localRun,before,after)[0].nativeVersion,asset.nativeVersion);
+    }finally{rmSync(archiveRoot,{recursive:true});}
   });
 
 function verifyRestoredAccess({run,source,restore,owners,sql}){
