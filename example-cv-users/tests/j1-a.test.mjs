@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadSql, replaceOnce, sha256, stageWorkerArtifact } from '../scripts/j1-a/inputs.mjs';
+import { loadSql, miniflareDependencyFiles, replaceOnce, sha256, stageWorkerArtifact } from '../scripts/j1-a/inputs.mjs';
 import { boundedDispatch } from '../scripts/j1-a/native.mjs';
 import { createMeter, flows, limits, totalHttp } from '../scripts/j1-a/plan.mjs';
 import { catalog, closeTransport, localBridge, openReadTransport } from '../scripts/j1-a/sql.mjs';
@@ -178,6 +178,26 @@ test('only verified Worker bytes enter the private runtime directory', () => {
     assert.equal(readFileSync(join(destination, 'server/index.js'), 'utf8'), original);
     assert.equal(existsSync(join(destination, 'unapproved.js')), false);
     assert.throws(() => stageWorkerArtifact(source, join(root, 'changed'), pins), /J1_A_FILE_DIGEST/);
+  } finally { rmSync(root, { recursive: true }); }
+});
+
+test('resolved Miniflare dependency bytes enter the binding even when the installed package version stays the same', () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'j1-a-modules-unit-'));
+  try {
+    const add = (path, value) => {
+      const absolute = join(root, path);
+      mkdirSync(join(absolute, '..'), { recursive: true });
+      writeFileSync(absolute, value);
+    };
+    const miniflare = 'node_modules/miniflare';
+    const nested = miniflare + '/node_modules/test-dependency';
+    add(miniflare + '/package.json', JSON.stringify({ name: 'miniflare', version: '1.0.0', dependencies: { 'test-dependency': '1.0.0' } }));
+    add(nested + '/package.json', JSON.stringify({ name: 'test-dependency', version: '1.0.0' }));
+    add(nested + '/index.js', 'approved executable');
+    const initial = miniflareDependencyFiles(root);
+    assert.equal(initial[nested + '/index.js'], sha256('approved executable'));
+    add(nested + '/index.js', 'substituted executable');
+    assert.notEqual(miniflareDependencyFiles(root)[nested + '/index.js'], initial[nested + '/index.js']);
   } finally { rmSync(root, { recursive: true }); }
 });
 

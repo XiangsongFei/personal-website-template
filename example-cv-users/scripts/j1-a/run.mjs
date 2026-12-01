@@ -54,10 +54,9 @@ async function executionModules(pins) {
   try {
     const native = await import('./native.mjs');
     const workflow = await import('./workflow.mjs');
-    const worker = await import('../../tests/runtime.mjs');
-    for (const path of ['./native.mjs', './target.mjs', './workflow.mjs', '../../tests/runtime.mjs'])
+    for (const path of ['./native.mjs', './target.mjs', './workflow.mjs'])
       assert.ok(loaded.has(new URL(path, import.meta.url).href), 'J1_A_MODULE_NOT_VERIFIED');
-    return { ...native, ...workflow, runtime: worker.runtime };
+    return { ...native, ...workflow };
   } finally {
     hooks.deregister();
   }
@@ -84,7 +83,7 @@ async function main() {
   const expiry = Date.parse(authorization.expiresAt);
   assert.ok(Number.isFinite(expiry) && expiry > Date.now() && expiry <= Date.now() + 3_600_000, 'J1_A_APPROVAL_WINDOW');
 
-  const { nativeIo, syntheticPeople, executeScope, runtime } = await executionModules(inputs.executionModules);
+  const { nativeIo, syntheticPeople, executeScope } = await executionModules(inputs.executionModules);
   const path = join(privateRoot, authorization.run + '.json');
   const receipt = { mode: 'LOCAL_REAL', scope: binding.scope, run: authorization.run, bindingSHA, approvalSHA,
     controllerPid: process.pid, startedAt: new Date().toISOString(), outcome: 'IN_PROGRESS', cases: [] };
@@ -101,7 +100,7 @@ async function main() {
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
   try {
-    const io = nativeIo({ run: authorization.run, inputs, meter, people, makeWorker: runtime, receipt, persist, interrupted: () => interrupted });
+    const io = nativeIo({ run: authorization.run, inputs, meter, people, receipt, persist, interrupted: () => interrupted });
     const result = await executeScope(io, meter, people, (id, http, code) => receipt.cases.push({ id, http, code }));
     Object.assign(receipt, result, { counts: meter.snapshot() });
     receipt.outcome = !result.closure ? 'CLEANUP_UNVERIFIED' : result.probesPassed && !interrupted

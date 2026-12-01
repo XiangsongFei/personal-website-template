@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID, sign, verify } from 'node:crypto';
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, unlinkSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { app, checkedFile, freeGiB, sha256, stageWorkerArtifact } from './inputs.mjs';
+import { pathToFileURL } from 'node:url';
+import { app, freeGiB, sha256, stageWorkerArtifact } from './inputs.mjs';
 import { authAcl, authLogin, apiLogin, bootstrap, catalog, closeTransport, issuer, localBridge,
   openReadTransport, project, readFunctions } from './sql.mjs';
 import { assertListenerOwner, assertSocketIdentity, authCatalog, child, dbTarget, freePort, listedUsers, portClosed, stopChild, unixRpc, waitForRest } from './target.mjs';
@@ -56,13 +58,13 @@ function identityFromToken(token, pair, person) {
   return p.session_id;
 }
 
-export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, persist, interrupted }) {
+export function nativeIo({ run, inputs, meter, people, receipt, persist, interrupted }) {
   const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const kid = 'j1-a-' + randomBytes(8).toString('hex');
   const jwk = { ...pair.privateKey.export({ format: 'jwk' }), kid, alg: 'ES256', use: 'sig', key_ops: ['sign'] };
   const target = dbTarget(run, inputs.binding.tools, meter);
   let pinned = false, migrated = false, installed = false, auth, rest, restIdentity, worker, authPort, workerPort, origin, authBase, active, last;
-  let workerDisposal;
+  let workerDisposal, workerResolution;
   function admin() {
     const header = encode({ alg: 'ES256', kid, typ: 'JWT' });
     const claims = encode({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 60 });
@@ -177,8 +179,18 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       receipt.targetRoot = target.root;
       persist();
       const workerDirectory = stageWorkerArtifact(join(app, 'dist'), join(target.root, 'worker-dist'), inputs.workerFiles);
-      const workerdPath = join(target.root, 'workerd');
-      writeFileSync(workerdPath, checkedFile(inputs.workerdPath, inputs.binding.workerd), { flag: 'wx', mode: 0o500 });
+      const runtimeDirectory = stageWorkerArtifact(app, join(target.root, 'worker-runtime'), inputs.workerRuntimeFiles,
+        [inputs.workerdRelative]);
+      const runtimePrefix = pathToFileURL(runtimeDirectory + '/').href;
+      workerResolution = registerHooks({
+        resolve(specifier, context, next) {
+          const resolved = next(specifier, context);
+          if (context.parentURL?.startsWith(runtimePrefix))
+            assert.ok(resolved.url.startsWith(runtimePrefix) || resolved.url.startsWith('node:'), 'J1_A_RUNTIME_IMPORT_ESCAPE');
+          return resolved;
+        },
+      });
+      const { runtime: makeWorker } = await import(pathToFileURL(join(runtimeDirectory, inputs.runtimeModule)).href);
       receipt.dbFingerprint = target.start();
       pinned = true;
       persist();
@@ -246,7 +258,7 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       origin = 'http://127.0.0.1:8795';
       // This process is dedicated to the approved runner. Miniflare retains
       // these private paths for startup and static asset reads.
-      process.env.MINIFLARE_WORKERD_PATH = workerdPath;
+      process.env.MINIFLARE_WORKERD_PATH = join(runtimeDirectory, inputs.workerdRelative);
       worker = makeWorker({
         host: '127.0.0.1', port: 0,
         bindings: {
@@ -327,7 +339,10 @@ export function nativeIo({ run, inputs, meter, people, makeWorker, receipt, pers
       }
       person.cookie = undefined;
     },
-    async stopWorker() { if (worker) await within(disposeWorker(), 8000, 'J1_A_WORKER_SURVIVED'); },
+    async stopWorker() {
+      try { if (worker) await within(disposeWorker(), 8000, 'J1_A_WORKER_SURVIVED'); }
+      finally { workerResolution?.deregister(); }
+    },
     findCleanupIdentities() {
       if (!migrated) return;
       const rows = target.observe(listedUsers(people.map(person => person.email)));

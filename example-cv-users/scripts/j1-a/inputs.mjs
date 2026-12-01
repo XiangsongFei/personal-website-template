@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statfsSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, isAbsolute, join, relative as pathRelative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const app = realpathSync(new URL('../../', import.meta.url));
@@ -68,24 +69,51 @@ function binaries(paths) {
     return [kind, { path, sha256: digest, version }];
   }));
 }
-function tree(directory, path = '') {
+function tree(directory, path = '', excludeNestedModules = false) {
   return readdirSync(join(directory, path)).sort().flatMap(name => {
+    if (excludeNestedModules && name === 'node_modules') return [];
     const relative = path ? path + '/' + name : name;
     const full = join(directory, relative);
     const entry = lstatSync(full);
-    if (entry.isDirectory()) return tree(directory, relative);
+    if (entry.isDirectory()) return tree(directory, relative, excludeNestedModules);
     assert.ok(entry.isFile(), 'J1_A_BUILD_FILE_TYPE');
     return [[relative, sha256(readFileSync(full))]];
   });
 }
-export function stageWorkerArtifact(source, destination, files) {
+export function miniflareDependencyFiles(root = app) {
+  const dependencyRoot = join(root, 'node_modules');
+  const packages = new Set();
+  const files = [];
+  function add(name, directory, optional = false) {
+    assert.match(name, /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i, 'J1_A_PACKAGE_NAME');
+    const candidates = createRequire(join(directory, 'package.json')).resolve.paths(name) ?? [];
+    const location = candidates.filter(path => path === dependencyRoot || path.startsWith(dependencyRoot + sep))
+      .map(path => join(path, name)).find(path => existsSync(join(path, 'package.json')));
+    if (!location && optional) return;
+    assert.ok(location && realpathSync(location) === location, 'J1_A_PACKAGE_LOCATION');
+    if (packages.has(location)) return;
+    packages.add(location);
+    const pkg = JSON.parse(checkedFile(join(location, 'package.json')));
+    assert.equal(pkg.name, name, 'J1_A_PACKAGE_IDENTITY');
+    const relative = pathRelative(root, location);
+    files.push(...tree(location, '', true).map(([path, digest]) => [join(relative, path), digest]));
+    const dependencies = { ...pkg.peerDependencies, ...pkg.dependencies, ...pkg.optionalDependencies };
+    for (const dependency of Object.keys(dependencies).sort()) {
+      add(dependency, location, Object.hasOwn(pkg.optionalDependencies ?? {}, dependency)
+        || (!Object.hasOwn(pkg.dependencies ?? {}, dependency) && pkg.peerDependenciesMeta?.[dependency]?.optional));
+    }
+  }
+  add('miniflare', root);
+  return Object.fromEntries(files.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+}
+export function stageWorkerArtifact(source, destination, files, executables = []) {
   mkdirSync(destination, { mode: 0o700 });
   for (const [relative, digest] of Object.entries(files)) {
     assert.ok(relative.split('/').every(part => part && !['.', '..'].includes(part)), 'J1_A_BUILD_PATH');
     const bytes = checkedFile(join(source, relative), digest);
     const target = join(destination, relative);
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-    writeFileSync(target, bytes, { flag: 'wx', mode: 0o400 });
+    writeFileSync(target, bytes, { flag: 'wx', mode: executables.includes(relative) ? 0o500 : 0o400 });
   }
   return destination;
 }
@@ -112,12 +140,14 @@ export function inspect(config) {
   const scripts = Object.fromEntries(tree(join(app, 'scripts/j1-a')));
   const runtimeModule = 'tests/runtime.mjs';
   const runtimeDigest = sha256(checkedFile(join(app, runtimeModule)));
-  const executionModules = Object.fromEntries([
-    ...Object.entries(scripts).map(([path, digest]) => ['scripts/j1-a/' + path, digest]),
-    [runtimeModule, runtimeDigest],
-  ].map(([path, digest]) => [pathToFileURL(join(app, path)).href, digest]));
+  const executionModules = Object.fromEntries(Object.entries(scripts)
+    .map(([path, digest]) => [pathToFileURL(join(app, 'scripts/j1-a', path)).href, digest]));
+  const dependencies = miniflareDependencyFiles();
+  const workerdRelative = pathRelative(app, workerd);
+  assert.equal(dependencies[workerdRelative], sha256(checkedFile(workerd)), 'J1_A_WORKERD_DEPENDENCY');
   return {
-    sql, executionModules, workerFiles: files, workerdPath: workerd,
+    sql, executionModules, workerFiles: files, workerdRelative, runtimeModule,
+    workerRuntimeFiles: { ...dependencies, [runtimeModule]: runtimeDigest },
     binding: {
       baseline, head, sql: sql.entries.map(({name, sha256}) => ({name, sha256})),
       originalM7: sql.originalM7, text: config.text,
@@ -125,6 +155,7 @@ export function inspect(config) {
       packages, workerd: sha256(checkedFile(workerd)), lockfile: sha256(readFileSync(join(app, 'package-lock.json'))),
       worker: { files: Object.keys(files).length, entry: files['server/index.js'], sha256: sha256(JSON.stringify(files)) },
       scripts: sha256(JSON.stringify(scripts)), runtimeModule: { path: runtimeModule, sha256: runtimeDigest },
+      workerRuntime: { files: Object.keys(dependencies).length, sha256: sha256(JSON.stringify(dependencies)) },
     },
   };
 }
