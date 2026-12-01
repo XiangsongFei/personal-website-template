@@ -80,6 +80,9 @@ test('J4 restore authority binds compared catalog, bytes, fresh grant generation
   assert.equal(candidate.tickets.filter(ticket=>ticket.file.mime==='application/pdf').length,2);
   assert.ok(candidate.tickets.every(ticket=>ticket.file.siteId===ticket.owner.siteId));
   assert.match(candidate.open,/FOR SELECT TO authenticated/);
+  assert.match(candidate.open,/ALTER POLICY s49_native_read ON storage[.]objects TO ecv_s49_scope_reader/);
+  assert.match(candidate.close,/ALTER POLICY s49_native_read ON storage[.]objects TO authenticated/);
+  assert.doesNotMatch(candidate.open,/GRANT EXECUTE ON FUNCTION s49_storage_gate[.]allow_object/);
   assert.doesNotMatch(candidate.open,/pg_xact_status|GRANT (?:INSERT|UPDATE|DELETE)|DISABLE ROW LEVEL SECURITY/);
   assert.match(candidate.close,/J4_RESTORE_READ_WRONG_WINDOW/);
   assert.throws(()=>prepareJ4RestoreRead({...input,bytes:{...input.bytes,sha256:'0'.repeat(64)}}),/BYTE_WITNESS/);
@@ -359,5 +362,5 @@ function verifyRestoredAccess({run,source,restore,owners,sql}){
   sql(candidate.close);
   assert.equal(sql(makeRead()).trim(),'0');
   assert.deepEqual(JSON.parse(sql(candidate.observeClosed)),{writeGatesClosed:true,activeGrants:0,activeGenerations:0,
-    ticketsRemoved:true,policyRemoved:true,functionRemoved:true,runtimeAclRemoved:true});
+    ticketsRemoved:true,policyRemoved:true,legacyPolicyRestored:true,functionRemoved:true,runtimeAclRemoved:true});
 }

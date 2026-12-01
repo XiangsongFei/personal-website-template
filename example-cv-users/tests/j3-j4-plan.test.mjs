@@ -65,3 +65,23 @@ test('closed source can admit its single backup without reopening writes or spen
   assert.throws(()=>files.take({workerWrites:1}),/JOINT_ACCEPTANCE_COUNTER workerWrites/);
   assert.deepEqual([files.snapshot().phase,files.snapshot().normal.backups,files.snapshot().reserve.backups],['reserve',1,0]);
 });
+
+test('restore admits only its own budget after a closed source backup',()=>{
+  const meter=createAcceptanceMeter('J4');
+  assert.throws(meter.startRestore,/JOINT_ACCEPTANCE_RESTORE_PHASE/);
+  meter.freeze();
+  assert.throws(meter.startRestore,/JOINT_ACCEPTANCE_RESTORE_PHASE/);
+  meter.takeClosedBackup();
+  const restore=meter.startRestore();
+  assert.throws(meter.startRestore,/JOINT_ACCEPTANCE_RESTORE_PHASE/);
+  assert.throws(()=>restore.take({nativeCreates:1}),/JOINT_RESTORE_COUNTER nativeCreates/);
+  assert.throws(()=>restore.take({backups:1}),/JOINT_RESTORE_COUNTER backups/);
+  restore.take({restores:1,logins:2,grants:2,generations:1});
+  assert.throws(()=>restore.take({restores:1}),/JOINT_RESTORE_COUNTER restores/);
+  restore.freeze();
+  restore.take({sql:1,safetyMutations:1});
+  assert.throws(()=>restore.take({logins:1}),/JOINT_RESTORE_COUNTER logins/);
+  assert.equal(meter.snapshot().phase,'reserve');
+  assert.equal(meter.snapshot().normal.restores,1);
+  assert.equal(meter.snapshot().reserve.safetyMutations,1);
+});

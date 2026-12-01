@@ -93,7 +93,9 @@ DO $install$ BEGIN
     OR EXISTS(SELECT FROM site_private.proof_generations WHERE revoked_at IS NULL AND key_id<>${epoch})
     OR (SELECT count(*) FROM storage.buckets)<>1
     OR NOT EXISTS(SELECT FROM storage.buckets WHERE id=${literal(bucket)} AND NOT public AND versioning_status='ENABLED')
-    OR NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read')
+    OR NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read'
+      AND polcmd='r' AND polpermissive AND polroles=ARRAY['authenticated'::regrole::oid])
+    OR coalesce(has_function_privilege('authenticated',to_regprocedure('s49_storage_gate.allow_object(text,text,text,boolean)'),'EXECUTE'),false)
     OR NOT EXISTS(SELECT FROM pg_class WHERE oid='storage.objects'::regclass AND relrowsecurity)
     OR (SELECT count(*) FROM pg_roles WHERE rolname IN ('ecv_s49_scope_reader','ecv_s49_owner_repository') AND NOT rolcanlogin
       AND NOT rolsuper AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication)<>2
@@ -245,6 +247,9 @@ END $fn$;
 ALTER FUNCTION ${signature} OWNER TO ecv_s49_scope_reader;
 REVOKE ALL ON FUNCTION ${signature} FROM ${roles};
 GRANT EXECUTE ON FUNCTION ${signature} TO authenticated;
+-- PostgreSQL checks EXECUTE for every applicable policy. The retired source
+-- policy must stay inert without restoring its revoked function permission.
+ALTER POLICY s49_native_read ON storage.objects TO ecv_s49_scope_reader;
 CREATE POLICY j4_restored_native_read ON storage.objects FOR SELECT TO authenticated
   USING (is_versioned AND NOT is_delete_marker AND s49_storage_gate.allow_j4_restored(bucket_id,name,version,id,owner_id));
 COMMIT;`;
@@ -262,7 +267,11 @@ DO $close$ DECLARE scope oid:=to_regnamespace('j4_restore_read'); BEGIN
     WHERE id IN (${grantIds}) AND issuer_version='r3-ticket-v1:'||${epoch} AND revoked_at IS NULL;
   UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE key_id=${epoch} AND revoked_at IS NULL;
   IF scope IS NULL THEN RETURN; END IF;
+  IF NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read'
+    AND polcmd='r' AND polpermissive AND polroles=ARRAY['ecv_s49_scope_reader'::regrole::oid])
+  THEN RAISE EXCEPTION 'J4_RESTORE_READ_LEGACY_POLICY_DRIFT' USING ERRCODE='42501'; END IF;
   DROP POLICY j4_restored_native_read ON storage.objects;
+  ALTER POLICY s49_native_read ON storage.objects TO authenticated;
   DROP FUNCTION ${signature};
   DROP FUNCTION ${catalogSignature};
   DROP POLICY j4_read_assets_closed ON site_private.s49_asset_runtime;
@@ -280,6 +289,9 @@ SELECT json_build_object(
   'activeGenerations',(SELECT count(*) FROM site_private.proof_generations WHERE revoked_at IS NULL),
   'ticketsRemoved',to_regnamespace('j4_restore_read') IS NULL,
   'policyRemoved',NOT EXISTS(SELECT FROM pg_policy WHERE polname IN ('j4_restored_native_read','j4_read_assets_closed')),
+  'legacyPolicyRestored',EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read'
+    AND polcmd='r' AND polpermissive AND polroles=ARRAY['authenticated'::regrole::oid])
+    AND NOT coalesce(has_function_privilege('authenticated',to_regprocedure('s49_storage_gate.allow_object(text,text,text,boolean)'),'EXECUTE'),false),
   'functionRemoved',to_regprocedure('${signature}') IS NULL AND to_regprocedure('${catalogSignature}') IS NULL,
   'runtimeAclRemoved',NOT EXISTS(SELECT FROM pg_roles r WHERE r.rolname IN ('ecv_s49_scope_reader','ecv_s49_owner_repository')
     AND (has_column_privilege(r.oid,'site_private.s49_asset_runtime','singleton','SELECT')

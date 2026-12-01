@@ -306,7 +306,7 @@ test(nativeStorage?'J4 restored Worker reads pinned Stock Storage bytes with rea
       if(window){
         const closed=JSON.parse(sql(target,window.observeClosed));
         assert.deepEqual(closed,{writeGatesClosed:true,activeGrants:0,activeGenerations:0,ticketsRemoved:true,
-          policyRemoved:true,functionRemoved:true,runtimeAclRemoved:true});
+          policyRemoved:true,legacyPolicyRestored:true,functionRemoved:true,runtimeAclRemoved:true});
       }
       let storageClose;
       if(stockRuntime){

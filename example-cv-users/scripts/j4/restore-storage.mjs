@@ -7,7 +7,7 @@ import {sha256} from '../j1-a/inputs.mjs';
 import {literal} from '../j1-a/sql.mjs';
 import {assertListenerOwner,portClosed,stopChild} from '../j1-a/target.mjs';
 import {stockMigrationEnv,storageLogin,storageRole} from '../j2/native.mjs';
-import {stageStockStorage} from '../j2/stock-storage.mjs';
+import {stageStockStorage,verifyStagedStockStorage} from '../j2/stock-storage.mjs';
 import {startS49Child} from '../s49/native-services.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
 
@@ -117,7 +117,7 @@ function snapshot(value,loginOpen){
   return {migrations,ledger,registry,log};
 }
 
-export function createJ4RestoreStorage({run,identity,target,stock,jwks,take,signal}){
+export function createJ4RestoreStorage({run,identity,target,stock,jwks,take,signal,preparedStage}){
   const root='/private/tmp/ecv-'+run+'-restore';
   const storageLog=join(root,'storage.log');
   const backend=join(root,'objects');
@@ -150,7 +150,9 @@ export function createJ4RestoreStorage({run,identity,target,stock,jwks,take,sign
       assert.ok(!closed&&!ownedLogin&&!server&&await portClosed(port),'J4_RESTORE_STORAGE_START');
       signal?.throwIfAborted();
       before=snapshot(JSON.parse(sql(observe)),false);
-      const stage=stageStockStorage(stock,join(root,'stock-storage'));
+      const destination=join(root,'stock-storage');
+      const stage=preparedStage?verifyStagedStockStorage(stock,destination):stageStockStorage(stock,destination);
+      if(preparedStage)assert.deepEqual(stage,preparedStage,'J4_RESTORE_STORAGE_STAGE_BINDING');
       signal?.throwIfAborted();
       ownedLogin=true;
       sql(open);

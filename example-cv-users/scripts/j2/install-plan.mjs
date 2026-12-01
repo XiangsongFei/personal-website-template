@@ -77,13 +77,14 @@ export function loadInstallPlan({ text = join(privateRoot, '01-text-publication.
 
 // The driver owns an isolated cluster and meters its operations. This function
 // deliberately has no CLI or ambient database connection.
-export async function applyInstallPlan(plan, driver, { legacy = false, j4Source = false } = {}) {
-  assert.ok(!j4Source||!legacy,'J4_FOUNDATION_PROFILE');
+export async function applyInstallPlan(plan, driver, { legacy = false, j4Target } = {}) {
+  assert.ok(j4Target===undefined||!legacy&&['source','restore'].includes(j4Target),'J4_FOUNDATION_PROFILE');
   let database = 'postgres';
   const initial = await driver.pin(database);
   assert.equal(initial.database, database);
   assert.match(initial.identity, /^[a-f0-9]{64}$/);
-  const pattern=j4Source?/^j4-[0-9a-f]{16}$/:legacy?/^j2-b-[0-9a-f]{16}$/:/^j2-a-[0-9a-f]{16}$/;
+  const pattern={source:/^j4-[0-9a-f]{16}$/,restore:/^j4-[0-9a-f]{16}-restore$/}[j4Target]??
+    (legacy?/^j2-b-[0-9a-f]{16}$/:/^j2-a-[0-9a-f]{16}$/);
   assert.match(initial.run,pattern,'J2_RUN_PROFILE');
   assert.equal(initial.local, true);
   const completed = new Set();

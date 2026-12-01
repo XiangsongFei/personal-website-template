@@ -89,6 +89,8 @@ const files = {
       {fileCatalog:8,fileReference:4,fileOriginalRead:6,closedRequest:12,nativeDeny:12,overwriteDeny:1},{worker:12,auth:24,binding:12,sql:12}),
     group('preview-and-security','Pinned project UUIDs, tabs and file-reference reloads, warm cache, two independent Owners, anonymous, wrong path/version, revocation and Session expiry.',
       {dashboard:12,textRead:6,textSave:2,fileCatalog:18,fileContent:18,closedRequest:10,previewQualification:8,batchedSavedPreview:3,nativeDeny:10},{sql:10}),
+    group('closed-restore-install','Provision the frozen foundation and global roles on the independent restore target.',
+      {},j4ClosedFoundationBudget.normal),
     group('byte-recovery','Closed archive and byte inventory. Restore a different cluster, issue two new Owner Sessions and Grants, and pin each Storage GET to the restored version.',
       {dashboard:12,session:2,baseGrant:2,fileCatalog:16,fileContent:24,nativeDeny:8},
       {worker:320,auth:10,rpc:12,sql:30,storage:10,backups:1,restores:1,generations:1}),
@@ -102,7 +104,11 @@ const files = {
       {},j4SourceQualificationBudget.reserve),
     group('exact-key-reconcile','Freeze writes, reconcile upload and reference using distinct original keys; independent object/version/receipt readback.',
       {fileOriginalRead:12,fileCatalog:6,nativeDeny:6,originalTextRead:4},{sql:14}),
-    group('independent-close','Close both targets and all grants, permits, leases, Sessions, roles, sockets, listeners and object store connections.',
+    group('closed-restore-install-stop','Close the independently provisioned restore foundation.',
+      {},j4ClosedFoundationBudget.close),
+    group('restore-runtime-stop','Drain active reads; revoke temporary grants, generation, Storage role, Sessions and sockets.',
+      {closedRequest:6},{auth:4,rpc:4,sql:18,storage:2,safetyMutations:10}),
+    group('independent-close','Close all source grants, permits, leases, Sessions, roles, sockets, listeners and object store connections.',
       {closedRequest:16},{auth:16,rpc:12,sql:28,storage:8,safetyMutations:20}),
   ],
 };
@@ -133,8 +139,33 @@ export function createAcceptanceMeter(profile) {
     if(metrics(next).protectedHttp>limit.protectedHttp)throw Error('JOINT_ACCEPTANCE_HTTP');
     used[selected]=next;
   }
+  let restoreStarted=false;
   return {
     take(vector){charge(phase,vector);},
+    startRestore(){
+      if(profile!=='J4'||phase!=='reserve'||used.normal.backups!==1||restoreStarted)
+        throw Error('JOINT_ACCEPTANCE_RESTORE_PHASE');
+      restoreStarted=true;
+      let stage='normal';
+      const limits={normal:sum(files.normal.filter(group=>['closed-restore-install','byte-recovery'].includes(group.id))),
+        reserve:sum(files.reserve.filter(group=>['closed-restore-install-stop','restore-runtime-stop'].includes(group.id)))};
+      limits.normal.backups=0;
+      const counts={normal:empty(),reserve:empty()};
+      return {
+        take(vector){
+          const next={...counts[stage]};
+          for(const [key,size] of Object.entries(vector)){
+            if(!Object.hasOwn(next,key)||!Number.isSafeInteger(size)||size<1||next[key]+size>limits[stage][key])
+              throw Error('JOINT_RESTORE_COUNTER '+key);
+            next[key]+=size;
+          }
+          charge(stage,vector);
+          counts[stage]=next;
+        },
+        freeze(){stage='reserve';},
+        snapshot(){return {normal:metrics(counts.normal),reserve:metrics(counts.reserve)};},
+      };
+    },
     freeze() { phase='reserve'; },
     takeClosedBackup(){
       if(profile!=='J4'||phase!=='reserve')throw Error('JOINT_ACCEPTANCE_BACKUP_PHASE');

@@ -6,17 +6,21 @@ import {nativeBinaries} from '../scripts/j1-a/inputs.mjs';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {createJ4SourceFiles} from '../scripts/j4/source-files.mjs';
 import {archiveClosedJ4Source} from '../scripts/j4/source-archive.mjs';
+import {restoreClosedJ4Archive} from '../scripts/j4/restore-archive.mjs';
+import {readJ4RecoveryCatalog} from '../scripts/j4/catalog-recovery.mjs';
 import {recoveryTools} from '../scripts/j2/native-recovery.mjs';
 import {verifyJ4SourceFiles} from './fixtures/j4-source-files.mjs';
+import {verifyRestoredSourceReads} from './fixtures/j4-restored-source-files.mjs';
 import {issuer} from '../scripts/j1-a/sql.mjs';
 import {portClosed} from '../scripts/j1-a/target.mjs';
 import {stockStorageInputs} from '../scripts/j2/stock-storage.mjs';
 import {createAcceptanceMeter} from '../scripts/j3-j4/plan.mjs';
-import {createJ4SourceFoundation} from '../scripts/j4/source-foundation.mjs';
+import {createJ4Foundation} from '../scripts/j4/source-foundation.mjs';
 import {createJ4SourceQualification,j4SourceQualificationSql,observeJ4SourceOriginalKeys} from '../scripts/j4/source-qualification.mjs';
 import {runtime} from './runtime.mjs';
 
-const sourceFileRun=process.env.J4_TEST_SOURCE_FILES==='1';
+const restoreRun=process.env.J4_TEST_SOURCE_RESTORE==='1';
+const sourceFileRun=restoreRun||process.env.J4_TEST_SOURCE_FILES==='1';
 const requested=sourceFileRun||process.env.J4_TEST_SOURCE_QUALIFICATION==='1';
 const configPath=process.env.J3_TEST_PG_TOOLS;
 const artifact=process.env.J3_REHEARSAL_DIST;
@@ -39,9 +43,10 @@ test('J4 source bootstrap exposes only creation and issuance on the pinned close
   assert.doesNotMatch(read,/\b(?:UPDATE|DELETE|INSERT|GRANT|ALTER)\b/);
 });
 
-test(sourceFileRun?'J4 native source seals six file versions and preserves their independent receipts':
+test(restoreRun?'J4 restores the catalog, bytes and history from the same native upload run':
+  sourceFileRun?'J4 native source seals six file versions and preserves their independent receipts':
   'J4 native source creates two scoped sites and grants through live Worker, GoTrue and PostgREST',
-  {skip:!requested||process.platform!=='darwin',timeout:150000},async testCase=>{
+  {skip:!requested||process.platform!=='darwin',timeout:restoreRun?280000:150000},async testCase=>{
     assert.ok(configPath&&artifact,'J4_SOURCE_QUALIFICATION_TEST_INPUTS');
     const config=JSON.parse(readFileSync(configPath,'utf8'));
     const native=nativeBinaries(config.tools);
@@ -53,8 +58,8 @@ test(sourceFileRun?'J4 native source seals six file versions and preserves their
     const siteKeys={alice:randomUUID(),bob:randomUUID()};
     const evidence={};
     if(journal)writeFileSync(journal,'',{flag:'wx',mode:0o600});
-    const foundation=createJ4SourceFoundation({run,config,inputs:{binding:{tools}},stock,take:meter.take,save(){}});
-    let authority,worker,installed,complete,files,verifiedFiles,retired=false,filesClosed=false;
+    const foundation=createJ4Foundation({run,config,inputs:{binding:{tools}},stock,take:meter.take,save(){}});
+    let authority,worker,installed,complete,files,verifiedFiles,restoreOwners,archive,archiveReady=false,retired=false,filesClosed=false;
     const credentials=new Map();
     function persist(change){
       if(journal)appendFileSync(journal,JSON.stringify(change)+'\n',{flag:'a',flush:true});
@@ -96,6 +101,7 @@ test(sourceFileRun?'J4 native source seals six file versions and preserves their
         }
       }
       complete=await authority.qualify(runId);
+      if(restoreRun)restoreOwners=complete.owners.map(owner=>({...accounts[owner.slot],siteId:owner.siteId,sourceSid:owner.sid}));
       assert.deepEqual(complete.owners.map(owner=>owner.siteRequest),[siteKeys.alice,siteKeys.bob]);
       assert.equal(complete.owners[0].uid,accounts.alice.uid);
       assert.equal(complete.owners[1].uid,accounts.bob.uid);
@@ -140,30 +146,67 @@ test(sourceFileRun?'J4 native source seals six file versions and preserves their
           assert.equal(closure.storageServiceAccess,false);
           assert.equal(closure.rpcs,0);
           if(verifiedFiles){
-            const archive=await archiveClosedJ4Source({run,foundation:installed,nativeRun:runId,
+            archive=await archiveClosedJ4Source({run,foundation:installed,nativeRun:runId,
               sites:complete.owners.map(owner=>owner.siteId),meter});
-            try{
-              const {source:catalog,proof}=archive;
-              assert.equal(catalog.rows.length,verifiedFiles.uploads.length);
-              for(const file of verifiedFiles.uploads){
-                const archived=catalog.rows.find(row=>row.assetId===file.assetId);
-                assert.ok(archived?.sourceCommit);
-                for(const field of ['nativeVersion','sha256','kind','originalKey'])assert.equal(archived[field],file[field]);
-              }
-              assert.deepEqual(catalog.history,verifiedFiles.history);
-              persist({sourceRecoveryCatalog:catalog,sourceArchive:proof});
-            }finally{archive.dispose();}
+            const {source:catalog,proof}=archive;
+            assert.equal(catalog.rows.length,verifiedFiles.uploads.length);
+            for(const file of verifiedFiles.uploads){
+              const archived=catalog.rows.find(row=>row.assetId===file.assetId);
+              assert.ok(archived?.sourceCommit);
+              for(const field of ['nativeVersion','sha256','kind','originalKey'])assert.equal(archived[field],file[field]);
+            }
+            assert.deepEqual(catalog.history,verifiedFiles.history);
+            persist({sourceRecoveryCatalog:catalog,sourceArchive:proof});
+            archiveReady=true;
           }
         }
       }finally{
-        const stop=await foundation.close(Boolean(installed)&&(!authority||retired)&&(!files||filesClosed));
-        assert.equal(stop.verified,true);
-        const used=meter.snapshot();
-        testCase.diagnostic(JSON.stringify({qualification:complete?'COMMITTED_ORIGINAL_KEYS':'STOP',...evidence,
-          consumed:used,stopped:stop.verified}));
+        let stop;
+        try{
+          stop=await foundation.close(Boolean(installed)&&(!authority||retired)&&(!files||filesClosed));
+          assert.equal(stop.verified,true);
+          if(restoreRun&&archiveReady){
+            await verifyRestoredArchive({run,archive,runId,owners:restoreOwners,oldToken:complete.ownerTokens[0],
+              config,tools,stock,meter:meter.startRestore(),persist});
+          }
+        }finally{
+          try{archive?.dispose();}
+          finally{
+            testCase.diagnostic(JSON.stringify({qualification:complete?'COMMITTED_ORIGINAL_KEYS':'STOP',...evidence,
+              consumed:meter.snapshot(),stopped:stop?.verified===true}));
+          }
+        }
       }
     }
     assert.equal(existsSync(installed.target.root),false);
     assert.ok(await portClosed(19442));
     assert.ok(await portClosed(19443));
   });
+
+async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,tools,stock,meter,persist}){
+  const foundation=createJ4Foundation({run,label:'restore',config,inputs:{binding:{tools}},stock,take:meter.take,save(){}});
+  let bound,verified=false;
+  try{
+    bound=await foundation.install();
+    const sites=owners.map(owner=>owner.siteId);
+    const {restored,files}=await restoreClosedJ4Archive({run,foundation:bound,archive,nativeRun:runId,
+      sites,take:meter.take,persist});
+    assert.deepEqual(restored.history,archive.source.history);
+    assert.deepEqual(files,archive.files);
+    persist({restoredCatalog:restored,restoredBytes:{count:files.manifest.length,sha256:files.sha256}});
+    await verifyRestoredSourceReads({run,foundation:bound,source:archive.source,restored,files,owners,oldToken,
+      tools,stock,artifact,meter,persist});
+    meter.take({sql:1});
+    const after=JSON.parse(bound.target.queryDatabase(bound.database,readJ4RecoveryCatalog({run,label:'restore',
+      identity:bound.identity,nativeRun:runId,sites})));
+    assert.deepEqual(after,restored,'J4_RESTORED_RUNTIME_CHANGED_FILE_STATE');
+    persist({restoredCatalogUnchanged:true});
+    verified=true;
+  }finally{
+    meter.freeze();
+    const closed=await foundation.close(verified);
+    persist({restoreClosed:{...closed,budget:meter.snapshot()}});
+    assert.ok(closed.verified,'J4_RESTORE_FOUNDATION_CLEANUP');
+  }
+  assert.equal(existsSync(bound.target.root),false);
+}

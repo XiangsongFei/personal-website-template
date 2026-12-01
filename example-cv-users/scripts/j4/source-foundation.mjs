@@ -13,13 +13,15 @@ export const j4ClosedFoundationBudget=Object.freeze({
 
 // This builder performs only the empty, closed foundation. It uses no Auth
 // listener, business authorization, Worker RPC, or native object request.
-export function createJ4SourceFoundation({run,config,inputs,stock,take,save,interrupted=()=>false}){
+export function createJ4Foundation({run,config,inputs,stock,take,save,label='source',interrupted=()=>false}){
   assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_FOUNDATION_RUN');
+  assert.ok(['source','restore'].includes(label),'J4_FOUNDATION_LABEL');
+  const marker=label==='restore'?run+'-restore':run;
   assert.ok(!interrupted()&&freeGiB('/private/tmp')>=10,'J4_FOUNDATION_START_DISK');
   const plan=loadInstallPlan(config);
   assert.equal(plan.sha256,j4InstallSHA,'J4_FOUNDATION_PLAN_DIGEST');
   assert.equal(plan.entries.length,29,'J4_FOUNDATION_INSTALL_COUNT');
-  const driver=nativeInstallDriver({run,inputs,stock,save,interrupted,j4Source:true,takeJ4:take});
+  const driver=nativeInstallDriver({run:marker,inputs,stock,save,interrupted,j4Target:label,takeJ4:take});
   let started=false;
   let closed=false;
   return {
@@ -27,8 +29,8 @@ export function createJ4SourceFoundation({run,config,inputs,stock,take,save,inte
       assert.ok(!started&&!closed,'J4_FOUNDATION_ALREADY_STARTED');
       started=true;
       driver.start();
-      const applied=await applyInstallPlan(plan,driver,{j4Source:true});
-      const witness=driver.closedSource();
+      const applied=await applyInstallPlan(plan,driver,{j4Target:label});
+      const witness=driver.closedFoundation();
       assert.equal(applied.database,witness.database);
       assert.equal(applied.database,'ecv_s49_r02');
       return {...witness,completed:applied.completed};

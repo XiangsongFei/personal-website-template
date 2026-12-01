@@ -7,7 +7,7 @@ import {nativeBinaries} from '../scripts/j1-a/inputs.mjs';
 import {portClosed} from '../scripts/j1-a/target.mjs';
 import {stockStorageInputs} from '../scripts/j2/stock-storage.mjs';
 import {acceptancePlan,createAcceptanceMeter} from '../scripts/j3-j4/plan.mjs';
-import {createJ4SourceFoundation,j4ClosedFoundationBudget} from '../scripts/j4/source-foundation.mjs';
+import {createJ4Foundation,j4ClosedFoundationBudget} from '../scripts/j4/source-foundation.mjs';
 
 const configPath=process.env.J3_TEST_PG_TOOLS;
 const requested=process.env.J4_TEST_CLOSED_FOUNDATION==='1';
@@ -34,7 +34,7 @@ test('J4 source installs frozen foundation and shuts down native services with e
     const inputs={binding:{tools:nativeBinaries(config.tools)}};
     const stock=stockStorageInputs(config.storageSource);
     let receipt={},completed;
-    const driver=createJ4SourceFoundation({run,config,inputs,stock,take:meter.take,
+    const driver=createJ4Foundation({run,config,inputs,stock,take:meter.take,
       save:change=>{receipt={...receipt,...change};}});
     try{
       completed=await driver.install();
