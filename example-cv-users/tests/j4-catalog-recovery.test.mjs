@@ -247,13 +247,14 @@ function verifyRestoredAccess({run,source,restore,owners,sql}){
   const input=recoveryReadInput({run,source,restore,owners,expiresAt:deadline});
   const candidate=prepareJ4RestoreRead(input);
   const [ticket]=candidate.tickets;
-  const {owner,file,objectKey,trace}=ticket;
+  const {owner,file,objectKey,ticketId}=ticket;
+  const trace=randomUUID();
   const wrong=owners.find(row=>row.uid!==owner.uid);
   const sqlExpect=(sqlText,code)=>assert.throws(()=>sql(sqlText),error=>String(error.stderr).includes(code));
   const nativePath=ticket.path;
   assert.equal(nativePath,'/object/authenticated/users-site-assets-private/'+objectKey+'?versionId='+file.nativeVersion);
   const selector='SELECT count(*) FROM storage.objects;';
-  const makeRead=({uid=owner.uid,sid=owner.sid,id=trace,path=nativePath,method='GET',operation='storage.object.get_authenticated',
+  const makeRead=({uid=owner.uid,sid=owner.sid,id=trace,grant=ticketId,path=nativePath,method='GET',operation='storage.object.get_authenticated',
     relation=selector,sessionRole='supabase_storage_admin',expires=deadline,isolation='read committed'}={})=>{
     const claims=JSON.stringify({sub:uid,session_id:sid,exp:expires,iss:issuer,aud:'authenticated',role:'authenticated',
       is_anonymous:false,amr:[{method:'password'}]});
@@ -261,7 +262,7 @@ function verifyRestoredAccess({run,source,restore,owners,sql}){
     SET SESSION AUTHORIZATION ${sessionRole};
     SET LOCAL ROLE authenticated;
     SET LOCAL request.jwt.claims TO ${literal(claims)};
-    SET LOCAL request.headers TO ${literal(JSON.stringify({'sb-request-id':id}))};
+    SET LOCAL request.headers TO ${literal(JSON.stringify({'sb-request-id':id,'x-ecv-restore-ticket':grant}))};
     SET LOCAL request.path TO ${literal(path)};
     SET LOCAL request.method TO ${literal(method)};
     SET LOCAL storage.operation TO ${literal(operation)};
@@ -274,7 +275,7 @@ function verifyRestoredAccess({run,source,restore,owners,sql}){
     'J4_RESTORE_READ_INSTALL_SCOPE');
   sql(candidate.open);
   assert.equal(sql(makeRead()).trim(),'1');
-  for(const args of [{uid:wrong.uid,sid:wrong.sid},{sid:oldSid},{id:randomUUID()},{path:nativePath.split('?')[0]},
+  for(const args of [{uid:wrong.uid,sid:wrong.sid},{sid:oldSid},{id:'bad-trace'},{grant:randomUUID()},{path:nativePath.split('?')[0]},
     {path:nativePath.replace(file.nativeVersion,randomUUID())},{path:nativePath.replace(file.siteId,wrong.siteId)},
     {method:'POST'},{operation:'storage.object.signed_url'},{sessionRole:'authenticated'},{expires:deadline-1000},
     {isolation:'repeatable read'}]){

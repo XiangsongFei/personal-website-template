@@ -59,6 +59,8 @@ const futureAuthority={
     beforeOpen:'Bind source run UUID, both Owners, Storage Worker, exact issued proof and generation on the local database.',
     recoveryObservation:{source:'scripts/j4/catalog-recovery.mjs',sha256:sourcePins['scripts/j4/catalog-recovery.mjs']},
     recoveryRead:{source:'scripts/j4/restore-read.mjs',sha256:sourcePins['scripts/j4/restore-read.mjs'],
+      assetService:'scripts/j4/restore-asset-service.mjs',assetServiceSHA256:sourcePins['scripts/j4/restore-asset-service.mjs'],
+      nativeStorage:'lib/assets/native-storage.node.mjs',nativeStorageSHA256:sourcePins['lib/assets/native-storage.node.mjs'],
       bytesSource:'scripts/j4/file-backup.mjs',bytesSHA256:sourcePins['scripts/j4/file-backup.mjs'],
       target:'restore only',windowSeconds:120,authority:'Fresh exact Owner/SID/Grant/proof/generation; matched catalog and byte witness; versioned Stock Storage GET only.'},
     restoredContent:'Old upload Session, Permit and source XIDs stay historical. The restored Owner must satisfy a newly issued and independently closed read authority.',

@@ -64,12 +64,12 @@ export function prepareJ4RestoreRead({run,source,restore,bytes,owners,expiresAt}
     const owner=actors.find(actor=>actor.siteId===file.siteId);
     assert.ok(owner&&prior,'J4_RESTORE_READ_SCOPE');
     const objectKey=assetObjectKey({site_id:file.siteId,asset_id:file.assetId,object_version:file.objectVersion,mime_type:file.mime});
-    const trace=randomUUID();
+    const ticketId=randomUUID();
     const path='/object/authenticated/'+bucket+'/'+objectKey+'?versionId='+file.nativeVersion;
-    return {file,owner,objectKey,path,trace,registry:prior.registryId,registryOwner:prior.registryOwner};
+    return {file,owner,objectKey,path,ticketId,registry:prior.registryId,registryOwner:prior.registryOwner};
   });
-  const rowSql=tickets.map(({file,owner,objectKey,trace,registry,registryOwner})=>'('+[
-    trace,file.siteId,file.assetId,file.objectVersion,file.nativeVersion,registry,registryOwner,
+  const rowSql=tickets.map(({file,owner,objectKey,ticketId,registry,registryOwner})=>'('+[
+    ticketId,file.siteId,file.assetId,file.objectVersion,file.nativeVersion,registry,registryOwner,
     owner.uid,owner.sid,owner.grantId,owner.proofId].map(sqlId).concat(literal(generation),literal(objectKey),
       literal(file.sha256),'to_timestamp('+expiresAt+')').join(',')+')').join(',\n');
   const fence=j4RecoveryFence({run,label:'restore',identity:restore.cluster});
@@ -114,7 +114,7 @@ COMMENT ON SCHEMA j4_restore_read IS ${literal(witness)};
 REVOKE ALL ON SCHEMA j4_restore_read FROM ${roles};
 GRANT USAGE ON SCHEMA j4_restore_read TO ecv_s49_scope_reader;
 CREATE TABLE j4_restore_read.tickets(
-  trace uuid PRIMARY KEY,site_id uuid NOT NULL,asset_id uuid NOT NULL,object_version uuid NOT NULL,
+  ticket_id uuid PRIMARY KEY,site_id uuid NOT NULL,asset_id uuid NOT NULL,object_version uuid NOT NULL,
   native_version uuid NOT NULL,registry_id uuid NOT NULL,registry_owner uuid NOT NULL,
   uid uuid NOT NULL,sid uuid NOT NULL,grant_id uuid NOT NULL,proof_id uuid NOT NULL,generation text NOT NULL,
   object_key text NOT NULL,file_sha text NOT NULL CHECK(file_sha~'^[0-9a-f]{64}$'),expires_at timestamptz NOT NULL,
@@ -142,7 +142,7 @@ CREATE POLICY j4_read_assets_closed ON site_private.s49_asset_runtime FOR SELECT
   (session_user='supabase_storage_admin' AND current_setting('role',true)='authenticated');
 CREATE FUNCTION s49_storage_gate.allow_j4_restored(bucket text,path text,version text,registry uuid,owner_id text)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
-DECLARE now_at timestamptz:=clock_timestamp(); c jsonb; h jsonb; trace_id text;
+DECLARE now_at timestamptz:=clock_timestamp(); c jsonb; h jsonb; trace_id text; ticket text;
 BEGIN
   IF session_user<>'supabase_storage_admin' OR current_setting('role',true) IS DISTINCT FROM 'authenticated'
     OR current_database()<>'ecv_s49_r02' OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
@@ -159,10 +159,12 @@ BEGIN
   c:=nullif(current_setting('request.jwt.claims',true),'')::jsonb;
   h:=nullif(current_setting('request.headers',true),'')::jsonb;
   trace_id:=h->>'sb-request-id';
+  ticket:=h->>'x-ecv-restore-ticket';
   IF c->>'iss' IS DISTINCT FROM ${literal(issuer)} OR c->>'role' IS DISTINCT FROM 'authenticated'
     OR c->>'aud' IS DISTINCT FROM 'authenticated' OR c->'is_anonymous' IS DISTINCT FROM 'false'::jsonb
     OR jsonb_typeof(c->'amr') IS DISTINCT FROM 'array' OR coalesce(c->>'exp','')!~'^[0-9]{1,12}$'
     OR coalesce(trace_id,'')!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    OR coalesce(ticket,'')!~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   THEN RETURN false; END IF;
   IF (c->>'exp')::bigint<=extract(epoch FROM now_at)
     OR NOT EXISTS(SELECT FROM jsonb_array_elements(c->'amr') a WHERE a->>'method'='password')
@@ -173,12 +175,14 @@ BEGIN
     JOIN site_private.s49_ready_files r ON (r.site_id,r.asset_id,r.object_version,r.native_version)=
       (f.site_id,f.asset_id,f.object_version,q.native_version)
     ${onlyBoundOwner('q','now_at')}
-      AND q.trace=trace_id::uuid AND q.expires_at>now_at
+      AND q.ticket_id=ticket::uuid AND q.expires_at>now_at
       AND (q.uid::text,q.sid::text)=(c->>'sub',c->>'session_id')
       AND (q.object_key,q.native_version::text,q.registry_id,q.registry_owner::text)=(path,version,registry,owner_id)
       AND site_private.s49_live_auth_session(q.uid,q.sid))
   THEN RETURN false; END IF;
-  RAISE LOG 'J4_RESTORED_NATIVE_READ %',json_build_object('trace',trace_id,'version',version,'role',current_setting('role'));
+  RAISE LOG 'J4_RESTORED_NATIVE_READ %',json_build_object(
+    'trace',trace_id,'scope',${literal(witness)},'bucket',bucket,'key',path,'version',version,'registry',registry,
+    'uid',c->>'sub','sid',c->>'session_id','sessionUser',session_user,'effectiveRole',current_setting('role'));
   RETURN true;
 EXCEPTION WHEN invalid_text_representation THEN RETURN false;
 END $fn$;
@@ -222,5 +226,6 @@ SELECT json_build_object(
   'runtimeAclRemoved',NOT has_column_privilege('ecv_s49_scope_reader','site_private.s49_asset_runtime','singleton','SELECT')
     AND NOT has_column_privilege('ecv_s49_scope_reader','site_private.s49_asset_runtime','enabled','SELECT'));
 ROLLBACK;`;
-  return {sources,witness,open,close,observeClosed,tickets,expiresAt};
+  const sqlSHA={open:sha256(open),close:sha256(close),observeClosed:sha256(observeClosed)};
+  return {sources,witness,open,close,observeClosed,sqlSHA,tickets,expiresAt};
 }
