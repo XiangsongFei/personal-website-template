@@ -12,7 +12,7 @@ import {emptyLinks} from '../../lib/editor/site-links.ts';
 
 const kind=process.argv[2],evidence=resolve(process.argv[3]),stage=process.argv[4]??'baseline';
 assert.ok(['chrome','safari'].includes(kind));
-assert.ok(['baseline','overview','editor'].includes(stage));
+assert.ok(['baseline','overview','editor','tools'].includes(stage));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s4-ui-final-browser-'));
 const referenceOrigin='https://admin.example-cv.com';
@@ -46,6 +46,15 @@ async function input(selector,value){
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element),'value').set.call(element,arguments[1]);
     element.dispatchEvent(new Event('input',{bubbles:true}));
     if(element instanceof HTMLSelectElement) element.dispatchEvent(new Event('change',{bubbles:true}));`,selector,value);
+}
+async function buttonText(selector,label){
+  await browser.ready(`const target=[...document.querySelectorAll(arguments[0])].find(b=>
+    b.textContent.trim()===arguments[1]&&b.getClientRects().length&&!b.disabled);
+    if(!target)return false;
+    document.querySelector('[data-ui-final-target]')?.removeAttribute('data-ui-final-target');
+    target.setAttribute('data-ui-final-target','');
+    return true;`,selector,label);
+  await browser.native.pointerClick('[data-ui-final-target]');
 }
 async function editorSection(section,selector='.editor-pane'){
   await navigate('/dashboard/editor#'+section,selector);
@@ -173,6 +182,99 @@ async function editLayout(){
   await shot('links-390');
   assert.deepEqual(transitions,['projects','links']);
 }
+async function checkTools(){
+  await browser.native.pointerClick('.ui-locale-switch button:nth-of-type(2)');
+  await navigate('/dashboard/ai','.s412-ai');
+  const left='.s412-ai-main-field textarea';
+  const right='.s412-ai-result textarea';
+  const alignment=`const [a,b]=[arguments[0],arguments[1]].map(s=>document.querySelector(s).getBoundingClientRect());
+    return {top:a.top-b.top,height:a.height-b.height};`;
+  for(const mode of ['Refine','Generate','Translate']){
+    await buttonText('.s412-ai-choices button',mode);
+    await browser.ready('return !!document.querySelector(".s412-ai-empty p");');
+    const empty=await browser.exec(alignment,left,'.s412-ai-empty p');
+    assert.ok(Math.abs(empty.top)<1&&Math.abs(empty.height)<1,JSON.stringify({mode,empty}));
+    if(mode==='Generate'){
+      await browser.native.pointerClick('.s412-ai-extra summary');
+      assert.equal(await browser.exec('return document.querySelectorAll(".s412-ai-extra-fields textarea").length;'),4);
+      assert.ok(Math.abs((await browser.exec(alignment,left,'.s412-ai-empty p')).top)<1);
+      await shot('ai-generate-facts');
+      await browser.native.pointerClick('.s412-ai-extra summary');
+    }
+    await buttonText('.s412-ai-actions button','Review suggestion');
+    await browser.ready('return !!document.querySelector(".s412-ai-result textarea")?.value;');
+    const ready=await browser.exec(alignment,left,right);
+    assert.ok(Math.abs(ready.top)<1&&Math.abs(ready.height)<1,JSON.stringify({mode,ready}));
+    await shot('ai-'+mode.toLowerCase());
+  }
+  await browser.native.viewport({width:390,height:844});
+  await browser.ready('return innerWidth<500;');
+  assert.equal(await browser.exec('return document.documentElement.scrollWidth<=innerWidth;'),true);
+  assert.ok((await browser.exec(alignment,left,right)).top<0);
+  await shot('ai-390');
+  await browser.native.viewport({width:1440,height:900});
+  await editorSection('introduction','.editor-introduction .editor-ai summary');
+  const intro='.editor-introduction textarea[data-edit-locale=en]';
+  await input(intro,'Existing English text for review. '.repeat(85));
+  await browser.native.pointerClick('.editor-introduction .editor-ai summary');
+  await buttonText('.editor-ai-options button','Translate to English');
+  const dialog='.s412-ai-dialog[open]';
+  await browser.ready('return !!document.querySelector(".s412-ai-task[data-editor-stage=input]");');
+  assert.equal(await browser.exec('return !!document.querySelector(".s412-ai-result");'),false);
+  await shot('ai-dialog-input');
+  await buttonText(dialog+' button','Review suggestion');
+  await browser.ready('return !!document.querySelector(".s412-ai-task[data-editor-stage=result]");');
+  assert.equal(await browser.exec('return !!document.querySelector(".s412-ai-dialog .s412-ai-inputs");'),false);
+  assert.equal(await browser.exec('return document.querySelector(".s412-ai-comparison").textContent.includes("Existing English text");'),true);
+  await shot('ai-dialog-result');
+  await browser.native.viewport({width:390,height:480});
+  await browser.ready('return innerWidth<500;');
+  const scrolled=await browser.exec(`const box=document.querySelector('.s412-ai-dialog');
+    const body=box.querySelector('.s412-ai-body'),heading=box.querySelector('header'),footer=box.querySelector('footer');
+    const before=[heading.getBoundingClientRect().top,footer.getBoundingClientRect().bottom];
+    body.scrollTop=body.scrollHeight;
+    return {before,after:[heading.getBoundingClientRect().top,footer.getBoundingClientRect().bottom],scroll:body.scrollTop,height:innerHeight};`);
+  assert.deepEqual(scrolled.before,scrolled.after);
+  assert.ok(scrolled.scroll>0&&scrolled.before[0]>=0&&scrolled.before[1]<=scrolled.height,JSON.stringify(scrolled));
+  await shot('ai-dialog-result-390');
+  await buttonText(dialog+' button','Back to input');
+  await browser.ready('return !!document.querySelector(".s412-ai-task[data-editor-stage=input]");');
+  await browser.native.escape();
+  await browser.ready('return document.activeElement.matches(".editor-introduction .editor-ai summary");');
+  await browser.native.viewport({width:1440,height:900});
+  await navigate('/dashboard/history','.history-filters');
+  const dateTrigger='.history-filter-menu .media-menu-trigger[aria-label="Date (UTC)"]';
+  await browser.ready('return !!document.querySelector(arguments[0]);',dateTrigger);
+  await browser.native.pointerClick(dateTrigger);
+  await buttonText('.media-action-panel button','Custom range');
+  const from='.history-date-range label:first-of-type input';
+  const through='.history-date-range label:last-of-type input';
+  await input(from,'2026-06-19');
+  await input(through,'2026-06-18');
+  await browser.ready('return document.querySelector(".history-filter-actions button[type=submit]")?.disabled===true;');
+  await input(through,'2026-06-19');
+  await browser.ready('return document.querySelector(".history-filter-actions button[type=submit]")?.disabled===false;');
+  for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+    await browser.native.viewport(viewport);
+    const fields=await browser.exec(alignment,from,through);
+    assert.deepEqual(fields,{top:0,height:0});
+    assert.equal(await browser.exec('return document.documentElement.scrollWidth<=innerWidth;'),true);
+    await shot('history-dates-'+viewport.width);
+  }
+  await browser.native.viewport({width:1440,height:900});
+  await navigate('/dashboard/editor?preview=publication','.publication-workspace');
+  for(const mode of ['unpublished','published','pending-update','withdrawn']){
+    await browser.native.pointerClick('[data-publication-scenario="'+mode+'"]');
+    await browser.ready('return document.querySelector(arguments[0]).getAttribute("aria-pressed")==="true";','[data-publication-scenario="'+mode+'"]');
+    const style=await browser.exec(`const item=document.querySelector('.publication-scenario[aria-pressed="true"]');
+      return {background:getComputedStyle(item).backgroundColor,groupBorder:getComputedStyle(item.parentElement).borderTopWidth,
+        itemBorder:getComputedStyle(item).borderTopColor};`);
+    assert.deepEqual(style,{background:'rgb(234, 241, 236)',groupBorder:'0px',itemBorder:'rgba(0, 0, 0, 0)'});
+    await shot('publication-'+mode);
+  }
+  assert.equal(authority.editor.writes,0);
+  assert.equal(authority.events.length,0);
+}
 try {
   if(kind==='safari'){
     driverPort=await freeLocalPort();
@@ -200,6 +302,8 @@ try {
   await login();
   if(stage==='editor'){
     await editLayout();
+  }else if(stage==='tools'){
+    await checkTools();
   }else{
   for(const [name,path,selector] of [
     ['overview','/dashboard','.dashboard-intro h1'],

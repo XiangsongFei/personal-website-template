@@ -24,8 +24,8 @@ export function useFileDialog(){
   return {open,show,close};
 }
 
-export function FileDialog({title,close,children,className=''}:{
-  title:string;close:()=>void;children:ReactNode;className?:string;
+export function FileDialog({title,close,children,className='',headingAction}:{
+  title:string;close:()=>void;children:ReactNode;className?:string;headingAction?:ReactNode;
 }){
   const id=useId(),dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
@@ -36,7 +36,7 @@ export function FileDialog({title,close,children,className=''}:{
   },[]);
   return createPortal(<dialog ref={dialog} className={'media-file-dialog '+className}
     aria-labelledby={id} onCancel={event=>{event.preventDefault();close();}}>
-    <h3 id={id}>{title}</h3>
+    {headingAction?<header><h3 id={id}>{title}</h3>{headingAction}</header>:<h3 id={id}>{title}</h3>}
     {children}
   </dialog>,document.body);
 }

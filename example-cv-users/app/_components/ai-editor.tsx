@@ -59,12 +59,13 @@ export function EditorAiActions({location,label}:{location:DraftLocation;label:s
           setAction({mode,source,before:current,basis,editSequence:context.editSequence(),binding:aiDraftTarget(location,basis)});
         }}>{name}</button>)}</span>
     </details>
-    {action&&<FileDialog title={label+' · '+t('AI 助手','AI assistant')} close={close} className="s412-ai-dialog">
+    {action&&<FileDialog title={choices.find(([mode])=>mode===action.mode&&mode!=='translate')?.[2] ??
+      t('双向翻译','Translate')} close={close} className="s412-ai-dialog"
+      headingAction={<button type="button" className="media-button media-button-subtle" onClick={close}>{t('关闭','Close')}</button>}>
       {access==='mock'&&!action.binding?<p role="status">{t('请先加载已保存的本站记录。新记录需先保存后才能发送。','Load a saved record first. New records need to be saved before submitting.')}</p>:
         <AiTask initialMode={action.mode} initialSource={action.source} initialSection={location.section} binding={action.binding}
-          editor={{before:action.before,field:location.field??'description',apply:(target,suggestion)=>
+          editor={{before:action.before,field:location.field??'description',label,apply:(target,suggestion)=>
             context.adopt(action.basis,action.editSequence,latest=>adoptAiDraft(latest,location,action.before,target,suggestion),location.section)}}/>}
-      <div className="s412-ai-actions"><button type="button" className="media-button" onClick={close}>{t('关闭','Close')}</button></div>
     </FileDialog>}
   </span>;
 }

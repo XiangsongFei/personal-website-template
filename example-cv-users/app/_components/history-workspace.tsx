@@ -422,10 +422,16 @@ export function HistoryWorkspace({source,scope,publishing=false,publicationTab}:
         <FilterMenu title={t('日期 (UTC)','Date (UTC)')} value={dateFilter} onChange={value=>setDateFilter(value as DateFilter)}
           options={[['all',t('全部日期','All dates')],['week',t('最近 7 天','Last 7 days')],['month',t('最近 30 天','Last 30 days')],
             ['custom',t('自定义日期','Custom range')]]}/>
-        {dateFilter==='custom'&&(['from','through'] as const).map(key=><label className="history-date" key={key}>
-          {key==='from'?t('起始日期 (UTC)','From (UTC)'):t('结束日期 (UTC)','Through (UTC)')}
-          <input type="date" value={filters[key]} onChange={event=>setFilter(key,event.target.value)}/>
-        </label>)}
+        {dateFilter==='custom'&&<fieldset className="history-date-range">
+          <legend className="dashboard-visually-hidden">{t('自定义日期范围 (UTC)','Custom date range (UTC)')}</legend>
+          <label className="history-date">{t('起始日期 (UTC)','From (UTC)')}
+            <input type="date" value={filters.from} onChange={event=>setFilter('from',event.target.value)}/>
+          </label>
+          <span aria-hidden="true">–</span>
+          <label className="history-date">{t('结束日期 (UTC)','Through (UTC)')}
+            <input type="date" value={filters.through} onChange={event=>setFilter('through',event.target.value)}/>
+          </label>
+        </fieldset>}
         <div className="history-filter-actions">
           <button type="submit" className="dashboard-action dashboard-action-primary" disabled={dateConflict}>{t('应用筛选','Apply filters')}</button>
           <button type="button" className="dashboard-action" onClick={resetFilters}>{t('重置','Reset')}</button>
