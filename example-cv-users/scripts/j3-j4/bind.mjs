@@ -16,6 +16,7 @@ import {privateJson} from '../shared/joint-local-candidate.mjs';
 import {acceptancePlan} from './plan.mjs';
 import {j4InstallSHA,j4ClosedFoundationBudget} from '../j4/source-foundation.mjs';
 import {restoreBucketRole} from '../j4/restore-storage.mjs';
+import {j4SourceQualificationBudget} from '../j4/source-qualification.mjs';
 
 const [mode,profile,run,playwright]=process.argv.slice(2);
 assert.ok(mode==='--inspect'&&process.argv.length===6&&['J3','J4'].includes(profile),'JOINT_ACCEPTANCE_INSPECT_ONLY');
@@ -63,6 +64,11 @@ const futureAuthority={
       installer:'scripts/j2/native.mjs',installerSHA256:sourcePins['scripts/j2/native.mjs'],
       installPlan:j4InstallSHA,entries:29,budget:j4ClosedFoundationBudget,
       admit:'Empty closed PostgreSQL and Stock Storage schema only. No application account, site, Grant, bucket or native object.'},
+    setupSiteKeys:{alice:randomUUID(),bob:randomUUID()},sourceRunId:randomUUID(),
+    sourceIdentity:{source:'scripts/j4/source-qualification.mjs',sha256:sourcePins['scripts/j4/source-qualification.mjs'],
+      rpc:['site_api.create_site(jsonb)','site_api.apply_business_grant(jsonb)'],registrar:'ecv_s3_registration_login',
+      budget:j4SourceQualificationBudget,postgrestFunctions:28,bootstrapSeconds:110,grantSeconds:1560,originals:'Persist exact UID, SID, creation key and proof ID before protected dispatch.',
+      closure:'Retire exact RPC permissions, restore function bodies, revoke grants and clear native sessions.'},
     recoveryObservation:{source:'scripts/j4/catalog-recovery.mjs',sha256:sourcePins['scripts/j4/catalog-recovery.mjs']},
     recoveryRead:{source:'scripts/j4/restore-read.mjs',sha256:sourcePins['scripts/j4/restore-read.mjs'],
       identityTransport:'scripts/j4/restore-identity.mjs',identityTransportSHA256:sourcePins['scripts/j4/restore-identity.mjs'],
@@ -106,7 +112,7 @@ const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BY
       TUS_USE_FILE_VERSION_SEPARATOR:'false',STORAGE_BACKEND:'file'}},backupTools:recoveryTools(native.binding.tools.psql)}:
     {storage:{version:'1.98.0',disposition:'BASELINE_ONLY_NO_STORAGE_PROCESS'}}),
   sourcePins,targets,authority:futureAuthority,scenario,disk:{startupGiB:startup,operatingGiB:6},
-  approval:{fields:['authorization','scope','bindingSHA','run','expiresAt',...(files?[]:['siteKeys'])],authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
+  approval:{fields:['authorization','scope','bindingSHA','run','expiresAt','siteKeys'],authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
   readiness:'INSPECT_ONLY_PENDING_EXECUTION_PREFLIGHT'};
 const result={binding,bindingSHA:sha256(JSON.stringify(binding)),realRun:'NOT_RUN'};
 process.stdout.write(JSON.stringify(result,null,2)+'\n');

@@ -98,7 +98,7 @@ export function dbTarget(run, tools, meter) {
         '--no-locale', '--encoding=UTF8']);
       mayBeStarted = true;
       const storageLogging = fileAcceptance
-        ? ' -c logging_collector=on -c log_destination=jsonlog -c log_directory=log -c log_file_mode=0600'
+        ? ' -c logging_collector=on -c log_destination=jsonlog -c log_directory=log -c log_file_mode=0600 -c log_connections=on'
         : '';
       execute('pg_ctl', ['-D', data, '-l', join(root, 'postgres.log'), '-o',
         `-c listen_addresses='' -k ${socket} -p ${port} -c unix_socket_permissions=0700 -c j1a.run=${run}${storageLogging}`,

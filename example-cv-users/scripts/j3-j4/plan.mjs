@@ -1,4 +1,5 @@
 import {j4ClosedFoundationBudget} from '../j4/source-foundation.mjs';
+import {j4SourceQualificationBudget} from '../j4/source-qualification.mjs';
 
 // Inspect-only acceptance contract. A protected hop is counted at every
 // dispatch, including failed responses and internal service bindings.
@@ -97,6 +98,8 @@ const files = {
   reserve: [
     group('closed-source-install-stop','Revoke fixture login roles and stop the independently owned source.',
       {},j4ClosedFoundationBudget.close),
+    group('source-qualification-stop','Read the original site and proof keys, retire the source identity services and clear their credentials.',
+      {},j4SourceQualificationBudget.reserve),
     group('exact-key-reconcile','Freeze writes, reconcile upload and reference using distinct original keys; independent object/version/receipt readback.',
       {fileOriginalRead:12,fileCatalog:6,nativeDeny:6,originalTextRead:4},{sql:14}),
     group('independent-close','Close both targets and all grants, permits, leases, Sessions, roles, sockets, listeners and object store connections.',
