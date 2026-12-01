@@ -6,7 +6,7 @@ const filePage='/dashboard/files';
 const image=(name)=>'.private-assets-workspace img[alt="'+name+'"]';
 const loaded=(browser,name)=>browser.ready('const img=document.querySelector(arguments[0]);return Boolean(img?.complete&&img.naturalWidth>0);',image(name));
 
-function installCookies(browser,actor){
+export function installCookies(browser,actor){
   return browser.native.setCookies(actor.headers.cookie.split('; ').map(pair=>{
     const index=pair.indexOf('=');
     return {name:pair.slice(0,index),value:pair.slice(index+1),domain:'localhost',path:'/',secure:true,httpOnly:true,sameSite:'Lax'};

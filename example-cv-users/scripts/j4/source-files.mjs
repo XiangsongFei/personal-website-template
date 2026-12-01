@@ -11,6 +11,7 @@ import {startS49Child} from '../s49/native-services.mjs';
 import {createS49RunControl} from '../s49/run-control.mjs';
 import {createWriteJournal} from '../s49/write-journal.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
+import {createJ4SourceText} from './source-text.mjs';
 
 const database='ecv_s49_r02';
 const port=19443;
@@ -42,7 +43,7 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
   assert.match(qualification.workerToken,/^[\w-]+[.][\w-]+[.][\w-]+$/);
   const safeKey=Object.fromEntries(['kid','kty','crv','alg','use','x','y'].map(key=>[key,publicKey[key]]));
   const fence=j4RecoveryFence({run,label:'source',identity});
-  let phase='closed',stock,stockLoginAttempt=false,control,assetHandler,started=false,closing=false;
+  let phase='closed',stock,stockLoginAttempt=false,control,assetHandler,text,started=false,closing=false;
   const pending=new Set(),originals=new Set(),cleanupTasks=[];
   const reserve=()=>{freeze();};
   const sql=input=>{
@@ -120,15 +121,19 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
   }
   const closed=()=>Response.json({code:'BUSINESS_DENIED'},{status:403,headers:{'Cache-Control':'private, no-store'}});
   return {
-    async open({beforeNativeCreate}={}){
+    async open({beforeNativeCreate,privateText=false}={}){
       assert.ok(!started&&!closing,'J4_SOURCE_FILES_ALREADY_USED');
       started=true;
       control=createS49RunControl({sql,readOnly,countObservation:observation,j4Target:{run,identity}});
+      if(privateText){
+        text=createJ4SourceText({qualification,take,record,readOnly,isActive:()=>phase==='active'});
+        await text.verifyClosedRpc();
+      }
       record('bucket',control.prepareBucket());
       await startStorage();
       bindPrivateFiles({stack:{label:run,endpoint,sql,database:target.data,output:root,pgSocket:target.socket,
         socketPath:target.restSocket,source:stage.cwd,cleanupTasks},
-      budget,auth,qualification,workerToken:qualification.workerToken,j4Run:run,assertListener,beforeNativeCreate,
+      budget,auth,qualification,workerToken:qualification.workerToken,j4Run:run,assertListener,beforeNativeCreate,batchedReads:privateText,
       usersWorker:{bindAssets(handler){assetHandler=handler;}},
       observeWrite(details){
         const result=journal.observeWrite(details);
@@ -137,15 +142,33 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
       },
       observeOwnerRpc:value=>diagnostics.rpc.push(value),recordNativeHttp:value=>diagnostics.nativeHttp.push(value),
       observeNativeWitness:value=>diagnostics.nativeWitness.push(value)});
-      const bounds=control.open({runId,worker:qualification.worker,owners:qualification.owners,generation:qualification.generation});
+      const bounds=control.open({runId,worker:qualification.worker,owners:qualification.owners,generation:qualification.generation,privateText});
       phase='active';
       record('window',bounds);
       return bounds;
+    },
+    async handleText(request){
+      if(!text||phase==='closed')return closed();
+      const task=text.handle(request);
+      pending.add(task);
+      try{return await task;}
+      finally{pending.delete(task);}
+    },
+    stopForUnconfirmedProject(key){
+      if(text?.waiting()?.requestId!==key)return false;
+      phase='reconcile';
+      reserve();
+      return true;
+    },
+    confirmProject(key){
+      assert.ok(text,'J4_TEXT_BRIDGE_MISSING');
+      return text.confirm(key);
     },
     async handle(request){
       const url=new URL(request.url);
       const key=url.pathname.match(originalPath)?.[1];
       if(url.origin!==privateOrigin||url.search||request.headers.has('cookie')||!assetHandler||
+        (request.method==='POST'&&text?.waiting())||
         (phase!=='active'&&!(phase==='reconcile'&&request.method==='GET'&&originals.has(key))))return closed();
       take({binding:1});
       const task=assetHandler(request);
@@ -153,6 +176,7 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
       try{return await task;}
       finally{pending.delete(task);}
     },
+    witnessedReads(){return diagnostics.nativeWitness.filter(row=>row.operation==='read'&&row.allowed);},
     beginCase(){journal.beginCase();},
     async reconcile(error){
       assert.equal(phase,'active','J4_SOURCE_FILE_RECONCILIATION_PHASE');
@@ -189,6 +213,7 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
       });
       await finish('storage-listener',async()=>assert.ok(await portClosed(port)));
       record('fileNativeTraffic',diagnostics);
+      if(text)record('privateTextTraffic',text.diagnostics());
       assert.deepEqual(failed,[],'J4_SOURCE_FILE_RETIREMENT');
     },
     verifyClosed(){
@@ -201,6 +226,14 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
         'stockLoginClosed',(SELECT NOT rolcanlogin FROM pg_roles WHERE rolname=${literal(storageLogin)}),
         'workers',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`));
       assert.deepEqual(residue,{sessions:0,refreshTokens:0,stockLoginClosed:true,workers:0});
+      if(text){
+        observation();
+        const textClosed=JSON.parse(readOnly(`SELECT json_build_object('windows',(SELECT count(*) FROM s49_text_bridge.windows),
+          'contexts',(SELECT count(*) FROM s49_text_bridge.contexts),'execute',has_function_privilege('authenticated',
+          'site_api.s49_private_text(text,jsonb)','EXECUTE'));`));
+        assert.deepEqual(textClosed,{windows:0,contexts:0,execute:false});
+        record('privateTextClosed',textClosed);
+      }
       const proof={...closed,...residue};
       record('fileSourceClosed',proof);
       return proof;

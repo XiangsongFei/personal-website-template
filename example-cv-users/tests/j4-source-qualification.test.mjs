@@ -10,6 +10,10 @@ import {restoreClosedJ4Archive} from '../scripts/j4/restore-archive.mjs';
 import {readJ4RecoveryCatalog} from '../scripts/j4/catalog-recovery.mjs';
 import {recoveryTools} from '../scripts/j2/native-recovery.mjs';
 import {verifyJ4SourceFiles} from './fixtures/j4-source-files.mjs';
+import {verifyJ4SourcePreviewBrowser} from './fixtures/j4-source-preview.mjs';
+import {withJ3Browser} from '../scripts/j3/browser-flow.mjs';
+import {openS49UsersWorker} from '../scripts/s49/users-worker.mjs';
+import {savedPreviewPath} from '../lib/editor/saved-preview.ts';
 import {verifyRestoredSourceReads} from './fixtures/j4-restored-source-files.mjs';
 import {issuer} from '../scripts/j1-a/sql.mjs';
 import {portClosed} from '../scripts/j1-a/target.mjs';
@@ -21,7 +25,8 @@ import {createJ4SourceQualification,j4SourceQualificationSql,observeJ4SourceOrig
 import {runtime} from './runtime.mjs';
 
 const restoreRun=process.env.J4_TEST_SOURCE_RESTORE==='1';
-const sourceFileRun=restoreRun||process.env.J4_TEST_SOURCE_FILES==='1';
+const privateText=process.env.J4_TEST_SOURCE_PREVIEW==='1';
+const sourceFileRun=restoreRun||privateText||process.env.J4_TEST_SOURCE_FILES==='1';
 const requested=sourceFileRun||process.env.J4_TEST_SOURCE_QUALIFICATION==='1';
 const configPath=process.env.J3_TEST_PG_TOOLS;
 const artifact=process.env.J3_REHEARSAL_DIST;
@@ -30,7 +35,7 @@ const browserEvidence=process.env.J4_TEST_RESTORE_BROWSER_EVIDENCE;
 
 function browserConfig(){
   if(!browserEvidence)return;
-  assert.ok(restoreRun&&process.env.J4_TEST_RESTORE_PLAYWRIGHT,'J4_SAME_SOURCE_BROWSER_BINDING');
+  assert.ok((restoreRun||privateText)&&process.env.J4_TEST_RESTORE_PLAYWRIGHT,'J4_SAME_SOURCE_BROWSER_BINDING');
   const dir=lstatSync(browserEvidence);
   assert.ok(dir.isDirectory()&&dir.uid===process.getuid()&&!(dir.mode&0o077)&&realpathSync(browserEvidence)===browserEvidence,
     'J4_SAME_SOURCE_PRIVATE_BROWSER_EVIDENCE');
@@ -72,7 +77,7 @@ test(restoreRun?'J4 restores the catalog, bytes and history from the same native
     const evidence={};
     if(journal)writeFileSync(journal,'',{flag:'wx',mode:0o600});
     const foundation=createJ4Foundation({run,config,inputs:{binding:{tools}},stock,take:meter.take,save(){}});
-    let authority,worker,installed,complete,files,verifiedFiles,restoreOwners,archive,archiveReady=false,retired=false,filesClosed=false;
+    let authority,worker,gateway,installed,complete,files,verifiedFiles,restoreOwners,archive,archiveReady=false,retired=false,filesClosed=false;
     const credentials=new Map();
     function persist(change){
       if(journal)appendFileSync(journal,JSON.stringify(change)+'\n',{flag:'a',flush:true});
@@ -89,10 +94,14 @@ test(restoreRun?'J4 restores the catalog, bytes and history from the same native
         USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',USERS_SUPABASE_URL:new URL(issuer).origin,
         USERS_PUBLISHABLE_KEY:auth.publishableKey,USERS_APP_ORIGIN:origin,USERS_CURRENT_PASSWORD_POLICY:'ON',
         ...(sourceFileRun?{USERS_PRIVATE_ASSETS_MODE:'candidate'}:{}),
+        ...(privateText?{USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic',
+          USERS_RESUME_TEXT_PREVIEW_MODE:'batched-private'}:{}),
       },outboundService:request=>auth.fromWorker(request),
-      ...(sourceFileRun?{serviceBindings:{USERS_PRIVATE_ASSETS:request=>files?.handle(request)??new Response(null,{status:403})}}:{})},artifact);
+      ...(sourceFileRun?{serviceBindings:{USERS_PRIVATE_ASSETS:request=>files?.handle(request)??new Response(null,{status:403}),
+        ...(privateText?{USERS_INTRODUCTION_RPC:request=>files?.handleText(request)??new Response(null,{status:403}),
+          USERS_RESUME_TEXT_RPC:request=>files?.handleText(request)??new Response(null,{status:403})}:{})}}:{})},artifact);
       const dispatch=(path,options={})=>{
-        const write=options.method==='POST'&&/^\/api\/files\/(upload|reference)$/.test(path);
+        const write=options.method==='POST'&&/^\/api\/(files\/(upload|reference)|sites\/resume-text\/save)$/.test(path);
         meter.take({worker:1,...(write?{workerWrites:1}:{})});
         return worker.dispatchFetch(origin+path,{redirect:'manual',...options});
       };
@@ -141,14 +150,42 @@ test(restoreRun?'J4 restores the catalog, bytes and history from the same native
             assert.ok(owner,'J4_SOURCE_FILE_ACTOR');
             return credentials.get(owner.slot);
           }});
-        verifiedFiles=await verifyJ4SourceFiles({files,dispatch,credentials,foundation:installed,run,complete,evidence,meter,persist});
+        const onSavedPreview=privateText&&browser?async model=>{
+          const previewHttp=[];
+          assert.ok(await portClosed(19441),'J4_SOURCE_PREVIEW_BROWSER_PORT');
+          gateway=await openS49UsersWorker({root:installed.target.root,auth,listenPort:19441,makeRuntime:()=>worker,
+            budget:{http(){}},recordHttp(){},
+            async dispatch({url,method},forward){
+              assert.ok(['GET','HEAD'].includes(method),'J4_SOURCE_PREVIEW_BROWSER_NO_WRITES');
+              meter.take({worker:1});
+              const res=await forward();
+              if(url.pathname===savedPreviewPath)previewHttp.push({method,status:res.status,cache:res.headers.get('cache-control')});
+              return res;
+            }});
+          for(const kind of ['chrome','safari']){
+            const start=files.witnessedReads().length,httpStart=previewHttp.length;
+            const proof=await withJ3Browser({kind,origin:gateway.origin,evidence:browser.evidence,root:installed.target.root,
+              tools:browser.tools,port:19444},client=>verifyJ4SourcePreviewBrowser({browser:client,
+              actor:{headers:credentials.get('alice')},...model}));
+            const native=files.witnessedReads().slice(start).filter(row=>row.objectKey.includes('/'+model.assetId+'/'));
+            assert.ok(native.length>=2&&native.every(row=>row.nativeVersion===model.version),'J4_SOURCE_PREVIEW_BROWSER_VERSION');
+            const http=previewHttp.slice(httpStart);
+            assert.deepEqual(http,[{method:'GET',status:200,cache:'private, no-store'},{method:'HEAD',status:200,cache:'private, no-store'}]);
+            persist({sourcePreviewBrowser:{kind,...proof,http,native:native.map(({nativeVersion,requestId})=>({nativeVersion,requestId}))}});
+          }
+        }:undefined;
+        verifiedFiles=await verifyJ4SourceFiles({files,dispatch,credentials,foundation:installed,run,complete,evidence,meter,persist,
+          privateText,onSavedPreview});
       }
     }finally{
       meter.freeze();
       try{
         try{await files?.close();}
         finally{
-          try{await worker?.dispose();}
+          try{
+            if(gateway)assert.ok(await gateway.close(),'J4_SOURCE_PREVIEW_BROWSER_GATEWAY_CLOSED');
+            else await worker?.dispose();
+          }
           finally{
             if(authority){await authority.close();retired=true;}
           }

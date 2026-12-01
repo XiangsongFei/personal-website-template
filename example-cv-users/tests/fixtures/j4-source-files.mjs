@@ -7,8 +7,9 @@ import {j4RecoveryFence} from '../../scripts/j4/catalog-recovery.mjs';
 import {prepareProjectFixtures} from '../../scripts/s49/project-image.mjs';
 import {originalWriteObservationSql} from '../../scripts/s49/write-journal.mjs';
 import {fixturePdf,fixturePng,fixtureReplacementPng} from './private-assets.mjs';
+import {prepareJ4SourceProjects} from './j4-source-preview.mjs';
 
-export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation,run,complete,evidence,meter,persist}){
+export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation,run,complete,evidence,meter,persist,privateText=false,onSavedPreview}){
   const {target,identity,database}=foundation;
   const alice=credentials.get('alice'),bob=credentials.get('bob');
   const [owner]=complete.owners;
@@ -18,7 +19,7 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     meter.take({sql:1});
     return target.queryDatabase(database,`${readOnly?'BEGIN READ ONLY':'BEGIN'};\n${fence}\n${input}\n${readOnly?'ROLLBACK':'COMMIT'};`).trim();
   }
-  const [aliceProject,bobProject]=prepareProjectFixtures(input=>sql(input,false),complete.owners);
+  const seed=privateText?undefined:prepareProjectFixtures(input=>sql(input,false),complete.owners);
   const documents=await Promise.all(['J4 Chinese CV V1','J4 English CV V1','J4 Chinese CV V2'].map(title=>fixturePdf(false,title)));
   const cases=[
     ['avatar','avatar-v1.png',fixturePng],
@@ -30,7 +31,7 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
   ];
   const uploads=[],history=[];
   let active;
-  await files.open({async beforeNativeCreate({actor,asset,lease}){
+  await files.open({privateText,async beforeNativeCreate({actor,asset,lease}){
     const {requestId,sha256:checksum}=active;
     assert.equal(asset.requestId,requestId);
     assert.equal(asset.sha256,checksum);
@@ -110,6 +111,8 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     history.push(row);
   }
   try{
+    const text=privateText?await prepareJ4SourceProjects({files,dispatch,credentials,owners:complete.owners,persist}):undefined;
+    const [aliceProject,bobProject]=seed??[text.aliceProject,text.bobProject];
     const project='project:'+aliceProject.project;
     const slots=['avatar',project,'pdf-zh','pdf-en','avatar','pdf-zh'];
     const ids=[];
@@ -117,6 +120,7 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
       const assetId=await upload(kind,name,bytes);
       ids.push(assetId);
       await reference(slots[index],assetId);
+      if(text&&kind==='image')await text.preview({projectImage:uploads.at(-1),expectedRevision:1});
     }
     assert.equal(new Set(uploads.map(row=>row.nativeVersion)).size,cases.length);
     assert.equal(new Set(uploads.map(row=>row.permitId)).size,cases.length);
@@ -138,6 +142,11 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     await content(ids[0],'image/png',cases[0][2]);
     await content(ids[2],'application/pdf',cases[2][2]);
     await content(ids[3],'application/pdf',cases[3][2]);
+    if(text){
+      await text.revise();
+      const model=await text.preview({projectImage:uploads[1],expectedRevision:2});
+      await onSavedPreview?.(model);
+    }
     // Final command simulates loss of acknowledgment. Reserve permits the original receipt only.
     const removed=await requestReference('avatar',null,history.length);
     assert.equal(removed.response.status,200);
