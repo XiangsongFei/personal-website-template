@@ -186,7 +186,6 @@ async page => {
   await undo();
 
   await section('links', '#contact');
-  await editor.locator('.link-display-toggle').click();
   for (const [fieldName, marker, previewField, label, home] of [
     ['githubLabel', 'github', 'githubLabel', '代码主页', 'https://github.com/'],
     ['linkedInLabel', 'linkedin-action', 'linkedInButtonLabel', '职业主页', 'https://www.linkedin.com/'],

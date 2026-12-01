@@ -570,10 +570,6 @@ async function fullScope(){
     if(section==='contact'){
       for(const part of ['focus','status'])await clickVisible('section[aria-labelledby=editor-contact-'+part+'] .record-add');
     }
-    if(section==='links'){
-      await browser.ready('return !!document.querySelector(".link-display-toggle");');
-      await clickVisible('.link-display-toggle');
-    }
     const category=async label=>{
       await clickVisible('.editor-pane .editor-record-choice .media-menu-trigger');
       await button(label,'.editor-record-choice .media-action-panel:popover-open');
@@ -582,7 +578,14 @@ async function fullScope(){
     if(section==='skills')await category('Custom');
     for(const name of Object.keys(translationFields[section])){
       if(section==='education'&&name==='customCategoryLabel')await category('Custom');
-      await fullField(section,name);
+      const placement=section==='profile'&&['contactFocusHeading','contactStatusHeading'].includes(name)?'contact':
+        section==='site-text'?({
+          educationLabel:'education',experienceLabel:'experience',projectHeading:'projects',skillsLabel:'skills',
+          honorsLabel:'awards',kaggleLabel:'projects',updatedAtLabel:'profile',
+        })[name]??section:section;
+      if(placement!==section)await selectFullSection(placement);
+      try{await fullField(section,name);}
+      finally{if(placement!==section)await selectFullSection(section);}
     }
     console.log('PASS both directions',section);
   }
