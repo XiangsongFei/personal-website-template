@@ -45,7 +45,7 @@ function group(id, description, calls, additional = {}) {
   return {id,description,calls,additional,cost:metrics(cost)};
 }
 export const j3BrowserLimits=Object.freeze({
-  asset:192,workspace:10,'login-page':6,text:40,preview:2,'preview-head':2,login:1,logout:1,
+  asset:240,workspace:12,'login-page':6,text:60,preview:2,'preview-head':2,login:1,logout:1,save:2,
 });
 const perBrowser=j3BrowserLimits;
 const text = {
@@ -56,6 +56,8 @@ const text = {
       {dashboard:24,textRead:38,introductionSave:2,textSave:23,savedPreview:2},{sql:12}),
     group('concurrency','Tabs overlap and preserve dirty sections. Test stale CAS, changed draft while saving, exact idempotent replay, lost reply and original-key reconciliation.',
       {dashboard:12,textRead:16,introductionSave:3,textSave:6,originalTextRead:8},{sql:12}),
+    group('browser-save','Trusted save clicks, continued typing during a held reply and a stale Chrome tab. Exact input, outcome and original receipt.',
+      {textSave:3,originalTextRead:2,textRead:4},{sql:4}),
     group('preview-session','Separate local draft and full saved private preview. Refresh, log out, switch Owners, bind new Sessions and reject old scope.',
       {dashboard:2*(perBrowser.workspace+perBrowser['login-page'])+2,textRead:2*perBrowser.text+8,
         savedPreview:2*perBrowser.preview,previewQualification:2*perBrowser['preview-head'],closedRequest:6},

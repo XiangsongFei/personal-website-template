@@ -124,9 +124,9 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
       }
       const requestInit={method:incoming.method,headers,redirect:'manual',
         ...(!['GET','HEAD'].includes(incoming.method)?{body:Readable.toWeb(incoming),duplex:'half'}:{})};
-      const forward=()=>mf.dispatchFetch(url.toString(),requestInit);
+      const forward=body=>mf.dispatchFetch(url.toString(),body===undefined?requestInit:{...requestInit,body});
       stage='dispatch';
-      const response=await (dispatch?dispatch({url,method:incoming.method},forward):forward());
+      const response=await (dispatch?dispatch({url,method:incoming.method,headers,body:requestInit.body},forward):forward());
       stage='response';
       if(label)recordHttp({layer:'worker',route:label,status:response.status,
         ...(recipient?{recipient:true,accountCookie:headers.has('cookie')}:{}),

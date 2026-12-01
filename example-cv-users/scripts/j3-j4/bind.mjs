@@ -65,6 +65,8 @@ const futureAuthority={
     setupSiteKeys:{alice:randomUUID(),bob:randomUUID()},
     runProgram:{source:'scripts/j3/program.mjs',sha256:sourcePins['scripts/j3/program.mjs']},
     browserFlow:{source:'scripts/j3/browser-flow.mjs',sha256:sourcePins['scripts/j3/browser-flow.mjs']},
+    browserWrites:{source:'scripts/j3/browser-writes.mjs',sha256:sourcePins['scripts/j3/browser-writes.mjs'],
+      commands:'One successful profile form save per Owner, one stale Chrome tab on Alice. Capture original request before dispatch and verify independent receipt.'},
     browserSessions:'Two prepared Owner Sessions, then one browser form login per Owner. Confirm native logout before removing stale Grant; mint only a scoped replacement for a new bound SID.',
     receiptObservation:{source:'scripts/j3/observe-receipts.mjs',sha256:sourcePins['scripts/j3/observe-receipts.mjs']},
     order:['closed schema-cache exposure','bound owner and grant probe','timed text window','close and revoke','drain services','clear sessions','independent observation'],

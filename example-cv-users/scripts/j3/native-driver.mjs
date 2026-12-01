@@ -17,6 +17,7 @@ import {validateResult,uuid} from '../../lib/business/protocol.mjs';
 import {introductionPath,workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
 import {resumeTextPath,textCommand,textCommandDigest} from '../../lib/editor/resume-text.ts';
 import {j3BrowserRoute,j3SessionCookie,verifyJ3BrowserFlow,withJ3Browser} from './browser-flow.mjs';
+import {createJ3BrowserWrites} from './browser-writes.mjs';
 import {verifyJ3Concurrency} from './concurrency.mjs';
 import {verifyJ3Closure} from './program.mjs';
 import {observeJ3Receipts,verifyJ3Receipts} from './observe-receipts.mjs';
@@ -91,6 +92,7 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
   let inFlight=0,installationComplete=false,stopAllowed=false;
   const bootstrapWrites=[];
   let persistedKeys;
+  const browserSaved=[];
   const created={};
   function hop(charge){return (...kinds)=>chargeNative(charge,kinds);}
   const authorization=()=>{
@@ -123,11 +125,13 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       ...(body?{'Content-Type':'application/json',Origin:origin}:{}),
     },...(body?{body:JSON.stringify(body)}:{})}));
   }
-  async function browserDispatch({url,method},forward){
+  async function browserDispatch(request,forward){
+    const {url,method}=request;
     const frame=browserFrame;
     assert.ok(frame&&url.origin===origin,'J3_NATIVE_BROWSER_WINDOW');
     const label=j3BrowserRoute(url,method);
     try{
+      assert.ok(!frame.writes.failure(),'J3_NATIVE_BROWSER_WRITE_FREEZE');
       frame.charge({worker:1});
       frame.requests++;
       assert.ok(label&&Object.hasOwn(j3BrowserLimits,label),'J3_NATIVE_BROWSER_ROUTE');
@@ -135,7 +139,8 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       frame.counts[label]=count;
       assert.ok(count<=j3BrowserLimits[label],'J3_NATIVE_BROWSER_REQUEST_LIMIT_'+label);
       assert.ok(label!=='login'||frame.nextLogin,'J3_NATIVE_BROWSER_LOGIN_SLOT');
-      const res=await withDispatch(frame.charge,label==='login'?frame.nextLogin:false,forward);
+      const res=await withDispatch(frame.charge,label==='login'?frame.nextLogin:false,()=>
+        label==='save'?frame.writes.dispatch(request,forward):forward());
       if(label!=='asset')frame.routes.push({label,path:url.pathname,method,status:res.status,
         noStore:/\bno-store\b/.test(res.headers.get('cache-control')??'')});
       return res;
@@ -282,7 +287,7 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       return verifyJ3Concurrency({actor:members[0],freeze,record,
         transport:(...args)=>textRequest(charge,...args),observe:metadata=>observeReceipts(charge,metadata)});
     },
-    async verifyBrowserAndPreview(charge,members){
+    async verifyBrowserAndPreview(charge,members,freeze,record){
       const evidence=join(dirname(workerRoot),'browser-evidence');
       mkdirSync(evidence,{mode:0o700});
       const profile=resumeTextPath+'/profile';
@@ -297,13 +302,21 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
       const replacements=[];
       for(const [index,kind] of ['chrome','safari'].entries()){
         const member=members[index],other=members[1-index];
-        const frame={charge,requests:0,clientClosed:0,counts:{},routes:[]};
+        const writes=createJ3BrowserWrites({origin,actor:member,baseline:baseline[index],dualTab:kind==='chrome',
+          charge,freeze,record,observe:identities=>observeReceipts(charge,identities),
+          lookup:(path,key)=>textRequest(charge,'originalTextRead',member,path,key)});
+        const frame={charge,writes,requests:0,clientClosed:0,counts:{},routes:[]};
         browserFrame=frame;
         try{
           const result=await withJ3Browser({kind,origin,evidence,tools:binding.browser,
             port:target.ports.safari,root:native.text.root},async browser=>{
             const passed=await verifyJ3BrowserFlow({browser,origin,initialCookie:member.cookie,
-              first:nameOf(baseline[index]),second:nameOf(baseline[1-index]),
+              first:nameOf(baseline[index]),second:nameOf(baseline[1-index]),writes,
+              onSave({receipt,attempts}){
+                browserSaved.push(receipt);
+                baseline[index]=writes.snapshot;
+                mark({browserWrites:{kind,attempts}});
+              },
               async checkUnchanged(){
                 assert.deepEqual(await textRequest(charge,'textRead',member,profile),{status:200,value:baseline[index]});
               },
@@ -355,7 +368,7 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
           mark({browser:{kind,...result,requests:frame.requests,clientClosed:frame.clientClosed,counts:frame.counts,routes:frame.routes}});
         }catch(error){
           mark({browser:{kind,passed:false,requests:frame.requests,clientClosed:frame.clientClosed,counts:frame.counts,routes:frame.routes,error:error?.name??'Error'}});
-          throw error;
+          throw writes.failure()??error;
         }finally{browserFrame=undefined;}
       }
       members.splice(0,members.length,...replacements);
@@ -392,7 +405,8 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
         }
       }
       assert.deepEqual(observeReceipts(charge,requests.map(row=>row.key)),{committed:[],outbox:0,published:0});
-      return verifyJ3Receipts(persistedKeys,observeReceipts(charge,persistedKeys));
+      return verifyJ3Receipts(persistedKeys,observeReceipts(charge,persistedKeys))&&
+        verifyJ3Receipts(browserSaved,observeReceipts(charge,browserSaved));
     },
     async closeAuthority(charge){
       native.text.beginClose();

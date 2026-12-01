@@ -5,6 +5,20 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {strictLocalTls} from './local-tls.mjs';
 
+function waitForBrowser(exec){
+  return async(script,...args)=>{
+    for(let i=0;i<100;i++){
+      try{
+        if(await exec(script,...args))return;
+      }catch(error){
+        if(!/Execution context was destroyed|document was unloaded/i.test(error.message))throw error;
+      }
+      await wait(100);
+    }
+    throw Error('BROWSER_EXPECTATION_FAILED '+script);
+  };
+}
+
 export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,safariDriver=process.env.S47_SAFARI_DRIVER,
   playwrightModule=process.env.S47_PLAYWRIGHT_MODULE}){
   assert.ok(kind==='chrome'||kind==='safari');
@@ -110,8 +124,11 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
           const other=await context.newPage();
           try{await other.goto(origin+path);}
           catch(error){await other.close();throw error;}
+          const exec=(script,...args)=>other.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")");
           return {
-            exec:(script,...args)=>other.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
+            exec,ready:waitForBrowser(exec),
+            pressKey:key=>other.keyboard.press(key),
+            typeKeys:text=>other.keyboard.type(text),
             screenshot:name=>evidence?other.screenshot({path:join(evidence,kind+'-'+name+'.png'),animations:'disabled'}):undefined,
             waitFor:selector=>other.locator(selector).waitFor(),
             click:selector=>other.locator(selector).click(),
@@ -273,17 +290,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
       };
     }
     const exec=(script,...args)=>native.execute(script,args);
-    const ready=async(script,...args)=>{
-      for(let i=0;i<100;i++){
-        try{
-          if(await exec(script,...args))return;
-        }catch(error){
-          if(!/Execution context was destroyed|document was unloaded/i.test(error.message))throw error;
-        }
-        await wait(100);
-      }
-      throw Error('BROWSER_EXPECTATION_FAILED '+script);
-    };
+    const ready=waitForBrowser(exec);
     const click=selector=>exec('document.querySelector(arguments[0]).click()',selector);
     const fill=(selector,value)=>exec(`
       const input=document.querySelector(arguments[0]);

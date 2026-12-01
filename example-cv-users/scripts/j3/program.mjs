@@ -55,7 +55,7 @@ export async function runJ3Program(driver,{monotonic=()=>performance.now(),wall=
     }));
     assert.equal(await step('independent-persistence-readback',()=>driver.verifyPersisted(charge,persisted)),true);
     assert.equal(await step('concurrent-stale-and-exact-replay',()=>driver.verifyConcurrency(charge,owners,freeze,record)),true);
-    assert.equal(await step('browser-private-preview-and-relogin',()=>driver.verifyBrowserAndPreview(charge,owners)),true);
+    assert.equal(await step('browser-private-preview-and-relogin',()=>driver.verifyBrowserAndPreview(charge,owners,freeze,record)),true);
     assert.equal(await step('revocation-and-expiry',()=>driver.verifyRevocation(charge,owners,freeze,record)),true);
   }catch(error){
     failure={step:activeStep,status:error?.status==='UNKNOWN'?'UNKNOWN':'STOP'};

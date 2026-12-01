@@ -27,6 +27,7 @@ export function j3BrowserRoute(url,method){
     if(url.search)return;
     if(path==='/api/account/login')return 'login';
     if(path==='/api/account/logout')return 'logout';
+    if(path===resumeTextPath+'/save')return 'save';
     return;
   }
   if(!['GET','HEAD'].includes(method))return;
@@ -87,6 +88,93 @@ async function click(browser,selector){
   await browser.native.clickAt(x,y);
 }
 
+const saveButton='.editor-pane .editor-save';
+const undoButton='.editor-pane button:has(+ .editor-save)';
+const introField='.editor-pane [data-edit-field="introduction"][data-edit-locale="en"]';
+const nav=section=>'.dashboard-sidebar a[href="#'+section+'"]';
+const unsaved=section=>nav(section)+' [data-unsaved-dot]';
+
+async function trustedText(browser,field,value){
+  await click(browser,field);
+  await browser.exec(`const field=document.querySelector(arguments[0]);window.j3TrustedInput=false;
+    field.addEventListener('input',event=>{window.j3TrustedInput=event.isTrusted;},{once:true});`,field);
+  await browser.native.pressKey('Meta+a');
+  await browser.native.typeKeys(value);
+  await shown(browser,field,value,'value');
+  assert.equal(await browser.exec('return window.j3TrustedInput;'),true,'J3_BROWSER_TRUSTED_INPUT');
+}
+
+function saveMessage(browser,zh,en){
+  return browser.ready(`const messages=[...document.querySelectorAll('.editor-change-summary [role="status"]')];
+    return messages.some(message=>message.textContent===arguments[0]||message.textContent===arguments[1]);`,zh,en);
+}
+
+function dirty(browser,section,expected=true){
+  return browser.ready('return Boolean(document.querySelector(arguments[0]))===arguments[1];',unsaved(section),expected);
+}
+
+async function exerciseBrowserSave(browser,writes,first){
+  const field=nameField('en');
+  const secondary=await browser.native.openTab?.(editor+'#profile');
+  try{
+    if(secondary)await shown(secondary,field,first.en,'value');
+    await click(browser,nav('introduction'));
+    await browser.ready('return Boolean(document.querySelector(arguments[0])?.value);',introField);
+    const intro=await browser.exec('return document.querySelector(arguments[0]).value;',introField);
+    const localIntro='J3 independent introduction';
+    await trustedText(browser,introField,localIntro);
+    await dirty(browser,'introduction');
+
+    await click(browser,nav('profile'));
+    await shown(browser,field,first.en,'value');
+    await trustedText(browser,field,writes.accepted);
+    await click(browser,saveButton);
+    try{
+      await writes.waitForFirst();
+      await saveMessage(browser,'正在核对保存回执。','Confirming the save receipt.');
+      await trustedText(browser,field,writes.newer);
+      if(secondary){
+        await secondary.click(field);
+        await secondary.pressKey('Meta+a');
+        await secondary.typeKeys(writes.stale);
+        await shown(secondary,field,writes.stale,'value');
+        await dirty(secondary,'profile');
+      }
+    }finally{writes.releaseFirst();}
+    await saveMessage(browser,'已保存草稿。','Draft saved.');
+    await shown(browser,field,writes.newer,'value');
+    await dirty(browser,'profile');
+    await dirty(browser,'introduction');
+    await browser.screenshot('j3-edit-during-save');
+
+    if(secondary){
+      // The product reserves one pending key per section in localStorage.
+      // Wait for the primary tab to settle its key, then submit the second
+      // tab's unchanged basis through the real form.
+      await secondary.click(saveButton);
+      await saveMessage(secondary,'另一个会话已更新草稿。请保留当前修改，再读取最新版本。',
+        'Another session updated the draft. Keep a copy of your edits before reloading.');
+      await shown(secondary,field,writes.stale,'value');
+      await dirty(secondary,'profile');
+      await secondary.screenshot('j3-stale-tab');
+    }
+    const proof=await writes.verify();
+    await click(browser,nav('introduction'));
+    await shown(browser,introField,localIntro,'value');
+    await click(browser,undoButton);
+    await shown(browser,introField,intro,'value');
+    await dirty(browser,'introduction',false);
+    await click(browser,nav('profile'));
+    await shown(browser,field,writes.newer,'value');
+    await click(browser,undoButton);
+    const updated={...first,en:writes.accepted};
+    await shown(browser,field,updated.en,'value');
+    await dirty(browser,'profile',false);
+    await loadProfile(browser,updated,{reload:true});
+    return {updated,proof};
+  }finally{await secondary?.close();}
+}
+
 async function logout(browser){
   await browser.native.navigate('/account');
   const selector='.account-security .account-settings-row:last-child button';
@@ -96,19 +184,18 @@ async function logout(browser){
 
 // Execute the same UI flow against either the prepared native admission or the
 // Worker fixture. Qualification and acknowledgement are owned by the caller.
-export async function verifyJ3BrowserFlow({browser,origin,initialCookie,first,second,login,confirmLogout,checkUnchanged}){
+export async function verifyJ3BrowserFlow({browser,origin,initialCookie,first,second,login,confirmLogout,checkUnchanged,writes,onSave}){
   await installCookies(browser,initialCookie,origin);
   await loadProfile(browser,first);
   await loadProfile(browser,first,{reload:true});
+  if(writes){
+    const {updated,proof}=await exerciseBrowserSave(browser,writes,first);
+    onSave(proof);
+    first=updated;
+  }
   const draft=first.en+' J3 draft';
   const field=nameField('en');
-  await click(browser,field);
-  await browser.exec(`const field=document.querySelector(arguments[0]);window.j3TrustedInput=false;
-    field.addEventListener('input',event=>{window.j3TrustedInput=event.isTrusted;},{once:true});`,field);
-  await browser.native.pressKey('Meta+a');
-  await browser.native.typeKeys(draft);
-  await shown(browser,field,draft,'value');
-  assert.equal(await browser.exec('return window.j3TrustedInput;'),true,'J3_BROWSER_TRUSTED_INPUT');
+  await trustedText(browser,field,draft);
 
   await click(browser,'.dashboard-header .dashboard-preview-button');
   await select(browser,language,'en');

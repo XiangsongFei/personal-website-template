@@ -36,6 +36,11 @@ test('text preview includes both collection rounds and all underlying RPCs',()=>
   assert.equal(preview.additional.worker,2*j3BrowserLimits.asset);
   assert.equal(plan.caps.logins,4);
   assert.equal(plan.caps.grants,4);
+  const browserSave=plan.normal.find(group=>group.id==='browser-save');
+  assert.equal(browserSave.cost.workerWrites,3);
+  assert.equal(browserSave.cost.nativeWrites,3);
+  assert.equal(browserSave.cost.keyReads,2);
+  assert.ok(plan.safety.keyReads>=browserSave.cost.workerWrites);
   assert.equal(plan.caps.storage,0);
   assert.equal(plan.caps.backups,0);
 });
