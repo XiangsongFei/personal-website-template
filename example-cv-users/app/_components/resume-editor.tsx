@@ -58,18 +58,32 @@ function EditorPanel({children, subNavigation, mode, module, dirtyModules, title
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const body = useRef<HTMLDivElement>(null);
+  const pointerField = useRef<HTMLElement|null>(null);
+  const tabbing = useRef(false);
   const names = dirtyModules.map(key => titles[key]);
   const separator = locale === 'zh' ? '、' : ', ';
   const concise = names.slice(0, 3).join(separator);
   const remaining = names.length > 3 ? text('，共 ' + names.length + ' 个栏目', ' (' + names.length + ' sections)') : '';
   const summary = names.length ? text('未保存：', 'Unsaved: ') + concise + remaining : text('暂无修改', 'No changes');
-  const revealField = (event: {target: EventTarget}) => {
-    if (!(event.target instanceof HTMLElement)) return;
+  const revealField = (event: {target: EventTarget;nativeEvent: Event}) => {
+    if (!(event.target instanceof HTMLElement) || !event.nativeEvent.isTrusted) return;
     const {editField: field, editLocale: locale, editItem: item} = event.target.dataset;
     if (field && (locale === 'zh' || locale === 'en' || locale === 'shared')) {
-      setFocused({module: !item && field === sectionTitleField(module) ? 'site-text' : module, field, locale, item});
+      const owner=event.target.closest<HTMLElement>('[data-edit-owner]')?.dataset.editOwner;
+      setFocused({module:owner==='site-text'||owner==='profile'?owner:module, field, locale, item});
     }
   };
+  useEffect(()=>{
+    let frame=0;
+    function onKey(event:KeyboardEvent) {
+      if(event.key!=='Tab'||!event.isTrusted)return;
+      tabbing.current=true;
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>{tabbing.current=false;});
+    }
+    document.addEventListener('keydown',onKey,true);
+    return ()=>{document.removeEventListener('keydown',onKey,true);cancelAnimationFrame(frame);};
+  },[]);
   useLayoutEffect(() => { if (body.current) body.current.scrollTop = 0; }, [module]);
   return <section className="editor-pane" data-mode={mode} aria-label={text('内容编辑', 'Edit content')}>
     <DraftDeletionScope key={module} actions={<>
@@ -83,14 +97,23 @@ function EditorPanel({children, subNavigation, mode, module, dirtyModules, title
         </details>}
       </div>
       <div className="editor-action-buttons">
-        <button className="dashboard-action dashboard-action-text" type="button" onClick={cancel} disabled={!canUndo}>{text('撤销修改', 'Undo changes')}</button>
+        <button className="dashboard-action dashboard-action-text" type="button" onClick={cancel} disabled={!canUndo}>{module==='site-text'?text('撤销全部网站文案','Undo all website copy'):
+          module==='profile'?text('撤销全部个人资料','Undo all profile fields'):text('撤销修改', 'Undo changes')}</button>
         <button type="button" className="editor-save dashboard-action dashboard-action-secondary"
           disabled={!saveAction?.enabled} onClick={saveAction?.run}>{saveAction?.label ?? text('保存草稿', 'Save draft')}</button>
       </div>
     </>}>
       {subNavigation}
-      <div className="editor-pane-body" ref={body}><div className="editor-form-grid" onFocusCapture={revealField}
-        onClickCapture={revealField} onChange={revealField} onBlurCapture={event => {
+      <div className="editor-pane-body" ref={body}><div className="editor-form-grid"
+        onPointerDownCapture={event=>{
+          const target=event.target;
+          if(!(target instanceof HTMLElement))return;
+          const control=target.closest<HTMLElement>('[data-edit-field]')??target.closest('label')?.control??null;
+          pointerField.current=control;
+          requestAnimationFrame(()=>{if(pointerField.current===control)pointerField.current=null;});
+        }}
+        onFocusCapture={event=>{if(tabbing.current||event.target===pointerField.current)revealField(event);}}
+        onClickCapture={revealField} onInputCapture={revealField} onBlurCapture={event => {
         if (event.target.dataset.editField) setFocused();
       }}>{children}</div></div>
     </DraftDeletionScope>
@@ -117,10 +140,17 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [choice, setMode] = useState<Exclude<WorkspaceMode, 'split'>>('edit');
   const [wide, setWide] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState<EditFeedback>();
+  const [focus, setFocus] = useState<{page:EditorModule;field:EditFeedback}>();
+  function setFocused(field?:EditFeedback) {
+    setFocus(field?{page:module,field}:undefined);
+    if(field&&field.locale!=='shared')setPreviewLocale(field.locale);
+  }
+  const focused=focus?.page===module?focus.field:undefined;
   const [methodPairs,setMethodPairs] = useState<{scope:string|undefined;pairs:ReadonlyMap<string,readonly ProjectMethodPair[]>}>();
   const mode = wide ? 'split' : choice;
-  const {scope, draft, update: setDraft, undo, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady, persistence, textPersistence, aiSnapshot, aiBaseline, applyAi} = useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
+  const {scope, draft, update: setDraft, undo, ownerDirty, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady,
+    profileCopyFields, profileCopyPersistence, siteTextPersistence, persistence, textPersistence, aiSnapshot, aiBaseline, applyAi} =
+    useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
   const publicationOpen=previewPanel==='publication';
   const allowExample=publicationExample&&!publicationCandidate;
   const publication=usePublicationCandidate(scope??'',publicationOpen,!!scope&&publicationCandidate);
@@ -166,37 +196,77 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     ready: undefined,
   }[outcome ?? readiness ?? 'loading']) : undefined;
   const usesText = resumeTextEnabled && isTextSection(module);
-  const textState=textPersistence.state;
-  const textReady=!!textState?.snapshot;
-  const textAction=usesText ? {
-    label:textState?.pending ? text('核对保存结果','Check save status') :
-      textReady ? text('保存草稿','Save draft') : text('重新读取','Retry read'),
-    run:()=>void (async()=>{
-      if(textReady)await textPersistence.save();
-      else await textPersistence.refresh();
-      if(assets?.mode==='real'&&module==='projects')await assets.refresh();
-    })(),
-    enabled:textReady ? textState?.phase!=='saving' && textState?.phase!=='conflict' &&
-      (!!textState?.pending||textPersistence.dirty) :
-      ['failure','renewal'].includes(textState?.phase??'loading'),
-  } : undefined;
-  const textMessage=usesText ? ({
-    loading:text('正在读取草稿。','Reading your draft.'),
-    failure:text('暂时无法读取草稿。','Your draft could not be read.'),
-    'no-site':text('此账户没有可编辑的网站。','This account has no editable website.'),
-    renewal:text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then retry.'),
-    denied:text('当前权限无法访问此草稿。','Your current permissions do not allow access to this draft.'),
-    saving:text('正在核对保存回执。','Confirming the save receipt.'),
-    unknown:text('保存结果待核对。','The save is unconfirmed.'),
-    conflict:text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。','Another session updated the draft. Keep a copy of your edits before reloading.'),
-    invalid:text('提交内容无效或超过限制。','The submission is invalid or exceeds its limits.'),
-    saved:text('已保存草稿。','Draft saved.'),
-    ready:undefined,
-  }[textState?.phase??'loading']) : undefined;
+  const textReady = !!textPersistence.state?.snapshot;
+  function textControls(worker:typeof textPersistence, section:EditorModule) {
+    const state=worker.state, ready=!!state?.snapshot;
+    const saveLabel=section==='site-text'?text('保存全部网站文案','Save all website copy'):
+      section==='profile'?text('保存全部个人资料','Save all profile fields'):text('保存草稿','Save draft');
+    const action={
+      label:state?.pending ? text('核对保存结果','Check save status') : ready ? saveLabel : text('重新读取','Retry read'),
+      run:()=>void (async()=>{
+        if(ready)await worker.save();
+        else await worker.refresh();
+        if(assets?.mode==='real'&&section==='projects')await assets.refresh();
+      })(),
+      enabled:ready ? state?.phase!=='saving' && state?.phase!=='conflict' && (!!state?.pending||worker.dirty) :
+        ['failure','renewal'].includes(state?.phase??'loading'),
+    };
+    const message={
+      loading:text('正在读取草稿。','Reading your draft.'),
+      failure:text('暂时无法读取草稿。','Your draft could not be read.'),
+      'no-site':text('此账户没有可编辑的网站。','This account has no editable website.'),
+      renewal:text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then retry.'),
+      denied:text('当前权限无法访问此草稿。','Your current permissions do not allow access to this draft.'),
+      saving:text('正在核对保存回执。','Confirming the save receipt.'),
+      unknown:text('保存结果待核对。','The save is unconfirmed.'),
+      conflict:text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。','Another session updated the draft. Keep a copy of your edits before reloading.'),
+      invalid:text('提交内容无效或超过限制。','The submission is invalid or exceeds its limits.'),
+      saved:text('已保存草稿。','Draft saved.'),
+      ready:undefined,
+    }[state?.phase??'loading'];
+    return {action,message};
+  }
+  const textControl = usesText ? textControls(textPersistence,module) : undefined;
+  const actionsFor = (owner:'site-text'|'profile')=>{
+    const site=owner==='site-text';
+    const control=resumeTextEnabled?textControls(site?siteTextPersistence:profileCopyPersistence,owner):undefined;
+    const description=site?text('保存或撤销全部网站文案，包含其他页面的同组修改。',
+      'Save or undo all website copy, including changes in this group on other pages.'):
+      text('保存或撤销全部个人资料，包含此处的两个标题。',
+        'Save or undo all profile fields, including these two headings.');
+    return <div className="editor-copy-actions" data-copy-actions={owner}>
+      {resumeTextEnabled&&<p className="editor-note">{description}</p>}
+      {control?.message&&<p className="editor-note" role="status">{control.message}</p>}
+      <div className="editor-action-buttons">
+        <button type="button" className="dashboard-action dashboard-action-text" disabled={!ownerDirty(owner)}
+          onClick={()=>undo(owner)}>{site?text('撤销全部网站文案','Undo all website copy'):text('撤销全部个人资料','Undo all profile fields')}</button>
+        {control&&<button type="button" className="dashboard-action dashboard-action-secondary" disabled={!control.action.enabled}
+          onClick={control.action.run}>{control.action.label}</button>}
+      </div>
+    </div>;
+  };
   const preview=useMemo(()=>resumePreviewSource({kind:'local',draft,guides:guideOverrides,showExamples},previewLocale)!.preview,
     [draft,guideOverrides,showExamples,previewLocale]);
   const heading = sectionTitleField(module);
-  const updateSiteText = (siteText: SiteTextDraft) => setDraft(current => ({...current, 'site-text': siteText}));
+  const updateSiteText = (siteText: SiteTextDraft) => setDraft(current => ({...current, 'site-text': siteText}),false,'site-text');
+  const contactCopy=(field:'contactFocusHeading'|'contactStatusHeading')=>
+    <FieldFeedbackContext.Provider value={profileCopyFields}>
+      <fieldset className="editor-owned-controls" data-edit-owner="profile" disabled={resumeTextEnabled&&!profileCopyPersistence.state?.snapshot}>
+        <FieldMatrix>
+          <ProfileCopyField field={field} profile={draft.profile} onChange={(language,value)=>setDraft(current=>({...current,
+            profile:{...current.profile,translations:{...current.profile.translations,
+              [language]:{...current.profile.translations[language],[field]:value}}},
+          }),false,'profile')}/>
+        </FieldMatrix>
+      </fieldset>
+    </FieldFeedbackContext.Provider>;
+  const footerCopy=module==='profile'&&<FieldFeedbackContext.Provider value={siteTextFields}>
+    <fieldset className="editor-owned-controls" data-edit-owner="site-text" disabled={!siteTextReady}>
+      <FieldMatrix><SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="updatedAtLabel" label={text('更新时间标签','Updated-at label')}/></FieldMatrix>
+      <p className="editor-note">{text('实际更新时间由发布服务确认。','The publication service sets the update timestamp.')}</p>
+    </fieldset>
+    {actionsFor('site-text')}
+  </FieldFeedbackContext.Provider>;
   const contactArea = module === 'contact' || module === 'links' || module === 'site-text';
   const activeSection = contactArea ? 'contact' : module;
   const custom = customSectionTitle(draft, activeSection, locale);
@@ -258,23 +328,24 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
         <AiEditorContext.Provider value={{draft,module,baseline:aiBaseline,editSequence:aiSnapshot,adopt:applyAi}}>
         <FieldFeedbackContext.Provider value={fields}>
           <EditorPanel mode={mode} module={module} dirtyModules={dirtyModules} titles={titles} setFocused={setFocused}
-            saveAction={textAction??saveAction} saveMessage={textMessage??saveMessage}
+            saveAction={textControl?.action??saveAction} saveMessage={textControl?.message??saveMessage}
             hasCustomNames={dirtyModules.some(key => customSectionTitle(draft, key, locale))}
-            canUndo={dirtyModules.includes(module) || !!guideOverrides[module]} cancel={undo}
+            canUndo={ownerDirty(module) || !!guideOverrides[module]} cancel={()=>undo()}
             subNavigation={contactArea && <div className="editor-contact-areas">
               <EditorModeSwitcher options={[
                 ['contact', text('联系栏', 'Contact')], ['links', text('公开链接', 'Public links')], ['site-text', text('网站文字', 'Site text')],
               ]} selected={module} dirty={dirtyModules} select={selectEditorSection} label={text('联系与链接区域', 'Contact and links areas')}/>
             </div>}>
-            <TextEditGate disabled={usesText&&!textReady}>
             {heading && <FieldFeedbackContext.Provider value={siteTextFields}>
-              <fieldset className="editor-fields" disabled={!siteTextReady}>
+              <fieldset className="editor-fields" data-edit-owner="site-text" disabled={!siteTextReady}>
                 <legend>{text('栏目标题', 'Section title')}</legend>
                 <FieldMatrix>
                   <SiteTextField draft={draft['site-text']} onChange={updateSiteText} field={heading} label={text('栏目标题', 'Section title')}/>
+                  {module==='projects'&&<SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="kaggleLabel"
+                    label={text('全站项目链接文字','Site-wide project link label')}/>}
                 </FieldMatrix>
-                {resumeTextEnabled && <p className="editor-note">{text('在「网站文字」中保存栏目标题。','Save section titles in Site text.')}</p>}
               </fieldset>
+              {actionsFor('site-text')}
             </FieldFeedbackContext.Provider>}
             {['profile','projects','site-text'].includes(module)&&<>
               {fileExperience&&!privateAssets&&<FileExperienceControls scope={scope}/>}
@@ -284,8 +355,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             {assets&&module==='site-text'&&<div className={assets.mode==='experience'?'media-resumes-editor':'private-assets-grid'}>
               <AssetSlot workspace={assets} slot="pdf-zh"/><AssetSlot workspace={assets} slot="pdf-en"/>
             </div>}
-            {module === 'profile' ? <ProfileFields profile={draft.profile}
-              onChange={profile => setDraft(current => ({...current, profile}))}/> : module === 'education' ?
+            {module === 'profile' ? <ProfileFields profile={draft.profile} disabled={usesText&&!textReady} footerCopy={footerCopy}
+              onChange={profile => setDraft(current => ({...current, profile}))}/> : module==='contact' ?
+              <ContactEditor draft={draft.contact} contentLocale={locale} disabled={usesText&&!textReady}
+                focusHeading={contactCopy('contactFocusHeading')} statusHeading={contactCopy('contactStatusHeading')} profileActions={actionsFor('profile')}
+                onChange={contact => setDraft(current => ({...current, contact}))}/> :
+              <TextEditGate disabled={usesText&&!textReady}>{module === 'education' ?
               <EducationEditor rows={draft.education} contentLocale={locale}
                 onChange={education => setDraft(current => ({...current, education}))}/> :
             module === 'experience' ?
@@ -305,9 +380,6 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             module === 'awards' ?
               <AwardsEditor rows={draft.awards} contentLocale={locale}
                 onChange={awards => setDraft(current => ({...current, awards}))}/> :
-            module === 'contact' ?
-              <ContactEditor draft={draft.contact} contentLocale={locale}
-                onChange={contact => setDraft(current => ({...current, contact}))}/> :
             module === 'links' ?
               <SiteLinksEditor draft={draft.links}
                 onChange={links => setDraft(current => ({...current, links}))}/> :
@@ -321,7 +393,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
                   error={value => validIntroduction(value) ? undefined : text('内容含无效字符或超过长度上限。',
                     'The introduction contains invalid characters or exceeds the length limit.')}/>
               </div>}
-            </TextEditGate>
+            </TextEditGate>}
           </EditorPanel>
         </FieldFeedbackContext.Provider>
         </AiEditorContext.Provider>
@@ -333,7 +405,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               {showExamples ? text('隐藏示例', 'Hide examples') : text('显示示例', 'Show examples')}
             </button>
           </div>
-          <FullSitePreview assets={assets} modified={modified} focused={focused?.module === module || (focused?.module === 'site-text' && focused.field === heading) ? focused : undefined}
+          <FullSitePreview assets={assets} modified={modified} focused={focused}
             preview={preview} showExamples={showExamples}
             locale={previewLocale} module={module === 'links' ? 'profile' : activeSection} onLocaleChange={setPreviewLocale}/>
         </section>
@@ -359,16 +431,25 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   </DashboardShell>;
 }
 
-function ProfileFields({profile, onChange}: {profile: LocalDraft['profile']; onChange: (profile: LocalDraft['profile']) => void}) {
+function ProfileCopyField({field,profile,onChange}:{
+  field:keyof typeof profileLocalized;profile:LocalDraft['profile'];onChange:(language:ContentLocale,value:string)=>void;
+}) {
+  const {locale}=useUiLocale();
+  const [zh,en,limit]=profileLocalized[field];
+  const label=field==='emailActionLabel'?(locale==='zh'?'首页邮件入口文字':'Homepage email button label'):locale==='zh'?zh:en;
+  return <PairedField section="profile" identity={{field}} label={label} maxLength={limit}
+    value={language=>profile.translations[language][field]} onChange={onChange}/>;
+}
+
+function ProfileFields({profile, onChange, disabled, footerCopy}: {
+  profile: LocalDraft['profile']; onChange: (profile: LocalDraft['profile']) => void; disabled:boolean; footerCopy:ReactNode;
+}) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
-  const localized = (key: keyof typeof profileLocalized) => {
-    const [zh, en, limit] = profileLocalized[key];
-    return <PairedField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={language => profile.translations[language][key]}
-      onChange={(language, value) => onChange({...profile, translations: {
-        ...profile.translations, [language]: {...profile.translations[language], [key]: value},
-      }})}/>;
-  };
+  const localized = (field:keyof typeof profileLocalized) =>
+    <ProfileCopyField field={field} profile={profile} onChange={(language,value)=>onChange({...profile,translations:{
+      ...profile.translations,[language]:{...profile.translations[language],[field]:value},
+    }})}/>;
   const shared = (key: keyof typeof profileShared) => {
     const [zh, en, limit] = profileShared[key];
     return <RecordField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={profile.shared[key]} sharedRow
@@ -376,7 +457,7 @@ function ProfileFields({profile, onChange}: {profile: LocalDraft['profile']; onC
       onChange={value => onChange({...profile, shared: {...profile.shared, [key]: value}})}/>;
   };
   return <>
-    <fieldset className="editor-fields profile-group">
+    <fieldset className="editor-fields profile-group" disabled={disabled}>
       <legend>{text('基本资料', 'Personal details')}</legend>
       <FieldMatrix>
         {localized('name')}
@@ -385,20 +466,21 @@ function ProfileFields({profile, onChange}: {profile: LocalDraft['profile']; onC
       {shared('avatarInitials')}
       {shared('graduationValue')}
     </fieldset>
-    <fieldset className="editor-fields profile-group">
+    <fieldset className="editor-fields profile-group" disabled={disabled}>
       <legend>{text('网站文案', 'Website copy')}</legend>
       <FieldMatrix>
         {localized('navAboutLabel')}
         {localized('graduationLabel')}
         {localized('emailActionLabel')}
-        {localized('contactFocusHeading')}
-        {localized('contactStatusHeading')}
       </FieldMatrix>
     </fieldset>
-    <fieldset className="editor-fields profile-group">
-      <legend>{text('页脚', 'Footer')}</legend>
-      {shared('footerName')}
-      {shared('copyright')}
-    </fieldset>
+    <section className="editor-fields profile-group" aria-labelledby="profile-footer-title">
+      <h3 id="profile-footer-title">{text('页脚','Footer')}</h3>
+      <fieldset className="editor-owned-controls" disabled={disabled}>
+        {shared('footerName')}
+        {shared('copyright')}
+      </fieldset>
+      {footerCopy}
+    </section>
   </>;
 }

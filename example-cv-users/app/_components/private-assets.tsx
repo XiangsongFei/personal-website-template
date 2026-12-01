@@ -14,7 +14,6 @@ import {readWorkspaceSnapshot,useWorkspaceSnapshot} from './workspace-draft';
 import {LocalPdfPreviewButton} from './local-pdf-preview';
 import {LocalImagePreviewButton} from './local-image-preview';
 import {MediaMenu} from './media-menu';
-import {sampleShareAssets} from '../../lib/pdf-share/examples';
 import {WorkspaceLink} from './workspace-link';
 import {FileConfirmation,FileDialog,useFileDialog} from './local-file-dialog';
 import {isLocalPdf,localFileAccept,localFileFitsSlot,localStorageLimit,type LocalFileFailure,type LocalFileKind} from '../../lib/assets/local-file-contract';
@@ -420,8 +419,10 @@ function RealFilesWorkspace({workspace,share}:{workspace?:RealWorkspace;share:bo
           {ready:t('可用','Ready'),pending:t('待验证','Awaiting verification'),failed:t('失败','Failed')}[asset.state]}</span>
         <span>{Object.values(workspace.catalog?.references??{}).includes(asset.id)?t('已被当前草稿引用','Referenced by current draft'):t('未被当前草稿引用','No current draft reference')}</span>
         {asset.state==='ready'&&workspace.scope&&(isPdf(asset.kind)
-          ?<div className="media-directory-actions"><PrivatePdfDownload scope={workspace.scope} asset={asset} label={t('私有下载','Private download')}/>
-            {share&&<ShareFileLink id={asset.id} name={asset.name}/>}</div>
+          ?<div className="media-directory-actions">
+            {share&&<ShareFileLink id={asset.id} name={asset.name}/>}
+            <PrivatePdfDownload scope={workspace.scope} asset={asset} label={t('私有下载','Private download')}/>
+          </div>
           :<div>
             <button type="button" className="dashboard-action" aria-expanded={inspecting===asset.id}
               aria-label={t('查看图片','View image')+' '+asset.name}
@@ -578,9 +579,9 @@ function LocalAssetSlot({workspace,slot,initials,heading}:{
   </section>;
 }
 
-function ShareFileLink({id,name,example=false}:{id:string;name:string;example?:boolean}){
+function ShareFileLink({id,name}:{id:string;name:string}){
   const {t}=useAssetCopy();
-  const label=example?t('分享示例','Share sample'):t('分享','Share');
+  const label=t('分享','Share');
   return <WorkspaceLink className="media-button" href={'/dashboard/shares?asset='+id} aria-label={label+' · '+name}>{label}</WorkspaceLink>;
 }
 
@@ -657,6 +658,9 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
             </div>
             <span className="media-use">{positions.length?positions.join(' · '):t('未引用','Unused')}</span>
             <div className="media-directory-actions">
+              {isLocalPdf(file.kind)&&<button type="button" className="media-button" disabled aria-describedby="local-pdf-share-state">
+                {t('分享','Share')}
+              </button>}
               {isLocalPdf(file.kind)?<LocalPdfPreviewButton id={file.id} name={file.name} lifetime={workspace.lifetime} download={download}/>:
                 <LocalImagePreviewButton asset={file} lifetime={workspace.lifetime} label={t('查看','View')} download={download}/>}
               {download}
@@ -691,16 +695,7 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
             </li>;
           })}</ul>
         </section>}
-        {files.some(file=>isLocalPdf(file.kind))&&<p className="media-empty">{t('本地 PDF 保留在此浏览器。正式分享须等上传和验证服务开放后才能使用。','Local PDFs stay in this browser. Sharing them requires the online upload and verification service.')}</p>}
-        {filter!=='images'&&<section aria-labelledby="share-sample-files">
-          <h3 id="share-sample-files">{t('分享示例文件','Sharing samples')}</h3>
-          <ul className="private-assets-list media-file-list">{sampleShareAssets.map(file=><li key={file.id}>
-            <div className="media-directory-file media-file-copy"><strong>{file.name}</strong>
-              <small>{file.language==='zh'?t('中文 PDF','Chinese PDF'):t('英文 PDF','English PDF')}</small></div>
-            <span className="media-use">{t('合成文件','Sample file')}</span>
-            <div className="media-directory-actions"><ShareFileLink id={file.id} name={file.name} example/></div>
-          </li>)}</ul>
-        </section>}
+        {files.some(file=>isLocalPdf(file.kind))&&<p className="media-empty" id="local-pdf-share-state">{t('本地 PDF 保留在此浏览器。正式分享须等上传和验证服务开放后才能使用。','Local PDFs stay in this browser. Sharing them requires the online upload and verification service.')}</p>}
       </section>
     </>}
     <footer className="media-licenses"><a href={decoderNotices} download="heif-decoder-licenses.txt">

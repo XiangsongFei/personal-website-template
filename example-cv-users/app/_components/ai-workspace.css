@@ -64,6 +64,7 @@
 .s412-ai-task .s412-ai-column-title{font-family:inherit;font-size:inherit;font-weight:600;line-height:20px;margin:0}
 .s412-ai-result h3{font-size:.88rem}
 .s412-ai-result ul{padding-inline-start:18px}
+.s412-ai-review-details{max-inline-size:min(32rem,75vw);padding-inline-start:20px;white-space:normal;overflow-wrap:anywhere}
 .s412-ai-task :is(.s412-ai-main-field,.s412-ai-result) textarea,
 .s412-ai-empty p{min-block-size:8rem}
 .s412-ai-empty p{display:grid;place-items:center;padding:10px;border:1px solid #cbd8cd;border-radius:5px;box-sizing:border-box;text-align:center;font-size:.85rem}

@@ -309,7 +309,6 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     const owner = viewport.current;
     if (!owner) return;
     // A hidden single-column pane has no layout. Position it once it opens.
-    if (fieldReveal.current) fieldReveal.current.handled = true;
     if (position(module,0,true)) return;
     const observer = new ResizeObserver(() => {
       if (position(module,0,true)) observer.disconnect();
@@ -384,8 +383,9 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     if (request.handled || !owner.clientHeight || (focused.locale !== 'shared' && focused.locale !== locale)) return;
     syncCanvasFrames(owner);
     const matches = Array.from(previewFieldNodes(owner, focused));
+    const contactHeading=focused.module==='profile'&&['contactFocusHeading','contactStatusHeading'].includes(focused.field);
     if (!contactExpanded && (matches.some(node => node.closest('.public-contact-extension[hidden]')) ||
-      (focused.module === 'contact' && focused.item))) {
+      (focused.module === 'contact' && focused.item)||contactHeading)) {
       setContactOverride({module, expanded: true});
       return;
     }
@@ -409,9 +409,19 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     } else if (!request.fallback) {
       request.fallback = true;
       const headingSection = Object.entries(sectionTitleFields).find(([, key]) => key === focused.field)?.[0] as PreviewSection | undefined;
-      const targetSection = headingSection ?? (focused.module === 'links' || focused.module === 'site-text' ? 'contact' : focused.module);
+      const targetSection = headingSection ?? (contactHeading?'contact':
+        focused.module==='site-text'&&focused.field==='kaggleLabel'?'projects':
+        focused.module==='site-text'&&focused.field==='portfolioLabel'?'profile':
+        focused.module==='links'||focused.module==='site-text'?'contact':focused.module);
       const section = owner.querySelector<HTMLElement>(`[data-site-section="${targetSection}"]`);
-      const row = focused.item && section?.querySelector<HTMLElement>(`[data-preview-entry="${CSS.escape(focused.item)}"]`);
+      let row:HTMLElement|null|undefined;
+      if(focused.item) {
+        if(focused.module==='contact'){
+          const [group,...id]=focused.item.split(':');
+          const marker=group==='focus'?'data-preview-focus':'data-preview-status';
+          row=section?.querySelector<HTMLElement>(`[${marker}="${CSS.escape(id.join(':'))}"]`);
+        }else row=section?.querySelector<HTMLElement>(`[data-preview-entry="${CSS.escape(focused.item)}"]`);
+      }
       const target = row || section;
       if (target && !inView(target)) {
         followSection.current = false;

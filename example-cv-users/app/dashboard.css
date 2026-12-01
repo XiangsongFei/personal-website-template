@@ -16,10 +16,13 @@
 html[data-workspace-verifying] .dashboard { visibility: hidden; }
 .dashboard a{text-decoration:none;color:inherit}
 .dashboard :focus-visible{outline:2px solid var(--dashboard-brand-dark);outline-offset:3px}
-.dashboard[data-input-modality=pointer] :is(.dashboard-nav-item[href], .dashboard-nav-group summary, .resume-editor .dashboard-action):focus-visible {
-  outline: none;
+@media (forced-colors: none) {
+  html[data-dashboard-input-modality=pointer] :is(.dashboard, .media-file-dialog, .site-preview-dialog)
+    :is(a, button, summary, select, [tabindex="-1"]):focus-visible {
+    outline-color: transparent;
+  }
 }
-.dashboard :is(.dashboard-nav-item[href], .link-display-toggle):focus-visible {
+.dashboard .dashboard-nav-item[href]:focus-visible {
   border-radius: var(--dashboard-radius);
   outline-offset: -2px;
 }
@@ -111,6 +114,7 @@ html[data-workspace-verifying] .dashboard { visibility: hidden; }
 .dashboard-shortcuts a:hover { background: var(--dashboard-brand-light); }
 .dashboard-shortcuts a:active { background: #e0ece3; }
 .dashboard-shortcuts a:focus-visible { outline-offset: -2px; }
+.dashboard-shortcuts h3 { overflow-wrap: anywhere; }
 .dashboard-account { border-block-end: 0; }
 @media(max-width:600px){
   .dashboard-overview-intro .dashboard-action{--action-height:44px}

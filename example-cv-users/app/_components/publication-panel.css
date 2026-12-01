@@ -94,7 +94,6 @@
 .publication-facts dd { margin: 0; }
 .publication-confirm { display: flex; align-items: center; gap: .6rem; min-height: 44px; margin-block-end: .45rem; }
 .publication-confirm input { flex: none; width: 16px; height: 16px; accent-color: #285842; }
-.dashboard[data-input-modality=pointer] :is(.publication-workspace, .publication-review) :focus-visible { outline: none; }
 @media (max-width: 600px) {
   .publication-workspace-heading { padding-block-end: .9rem; }
   .publication-details { grid-template-columns: minmax(0, 1fr); }
