@@ -83,7 +83,8 @@ try{
     ['links','shared:github'],['site-text','portfolioLabel'],
   ];
   async function exerciseRenderedFields(section,inventoryKey=section){
-    const controls=await browser.exec(`return [...document.querySelectorAll('.editor-pane :is(input,textarea)[data-edit-field]')]
+    const controls=await browser.exec(`document.querySelectorAll('[data-j3-coverage]').forEach(e=>e.removeAttribute('data-j3-coverage'));
+      return [...document.querySelectorAll('.editor-pane :is(input,textarea)[data-edit-field]')]
       .filter(e=>e.getClientRects().length&&!e.matches(':disabled')&&!e.readOnly&&e.type!=='file')
       .map((e,index)=>{
         e.dataset.j3Coverage=String(index);
@@ -93,7 +94,18 @@ try{
     assert.deepEqual(inventory,fieldInventory[inventoryKey],inventoryKey);
     for(const checklist of controls){
       const selector='[data-j3-coverage="'+checklist.index+'"]';
-      await click(selector);
+      const fieldLabel=inventoryKey+'/'+checklist.field+'/'+checklist.locale;
+      // Adding a record can shift the real click target while the pane settles.
+      // Verify actual focus before issuing any keystrokes.
+      const readFocus=()=>browser.exec(`const active=document.activeElement,target=document.querySelector(arguments[0]);
+        return {focused:!!target&&active===target,field:active?.dataset.editField??null,tag:active?.tagName};`,selector);
+      let focus;
+      for(let attempt=0;attempt<3;attempt++){
+        await click(selector);
+        focus=await readFocus();
+        if(focus.focused)break;
+      }
+      assert.equal(focus.focused,true,fieldLabel+' focus '+JSON.stringify(focus));
       await browser.native.pressKey('Meta+a');
       await browser.native.typeKeys('Q');
       const value=await browser.exec('const e=document.querySelector(arguments[0]);return [e?.value,e===document.activeElement];',selector);
