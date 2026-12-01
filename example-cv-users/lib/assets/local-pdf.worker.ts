@@ -1,7 +1,7 @@
 import {isLocalPdfRejection,localPdfLimit} from './local-file-contract.ts';
 import {validateStaticPdf} from './static-pdf.mjs';
 
-const invalid=(reason?:string):never=>{throw new Error('pdf-'+(reason??'invalid'));};
+function invalid(reason?:string):never {throw new Error('pdf-'+(reason??'invalid'));}
 
 // Scan the static PDF syntax before pdf-lib recurses into object dictionaries.
 // The library then independently checks the parsed objects and page tree.
