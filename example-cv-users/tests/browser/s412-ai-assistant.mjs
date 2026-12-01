@@ -653,13 +653,13 @@ try{
     await includes('.s412-ai-result [role="status"]','Copied');
     await browser.screenshot('workspace-en');
     await narrow();await browser.screenshot('workspace-en-narrow');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await field('.s412-ai-scenario select','quota');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await button('Review suggestion','.s412-ai');await includes('.s412-ai [role="alert"]','quota');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await field('.s412-ai-scenario select','unavailable');
-    await clickVisible('.s412-ai-scenario summary');
+    await clickVisible('.s412-ai-scenario .media-menu-trigger');
     await button('Review suggestion','.s412-ai');await includes('.s412-ai [role="alert"]','unavailable');
     mark('English workspace, narrow layout and quota state');
     await browser.native.viewport({width:1440,height:940});
