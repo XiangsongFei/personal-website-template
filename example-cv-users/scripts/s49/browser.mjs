@@ -48,6 +48,15 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         info:browser.version(),
         escape:()=>page.keyboard.press('Escape'),
         tab:()=>page.keyboard.press('Tab'),
+        typeKeys:text=>page.keyboard.type(text),
+        async composeText(preedit,text){
+          const session=await context.newCDPSession(page);
+          try{
+            await session.send('Input.imeSetComposition',{text:preedit,selectionStart:preedit.length,selectionEnd:preedit.length});
+            await session.send('Input.insertText',{text});
+          }finally{await session.detach();}
+        },
+        pressKey:key=>page.keyboard.press(key),
         shiftTab:()=>page.keyboard.press('Shift+Tab'),
         arrowDown:()=>page.keyboard.press('ArrowDown'),
         scrollKey:()=>page.keyboard.press('PageDown'),
@@ -166,6 +175,12 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
       }
       await wire(session+'/window/rect','POST',{width:1440,height:940,x:0,y:0});
       const element=async selector=>(await wire(session+'/element','POST',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf'];
+      const sendKeys=(values,chord=false)=>{
+        const actions=chord
+          ? [...values.map(value=>({type:'keyDown',value})),...values.toReversed().map(value=>({type:'keyUp',value}))]
+          : values.flatMap(value=>[{type:'keyDown',value},{type:'keyUp',value}]);
+        return wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions}]});
+      };
       native={
         snapshotNetwork:snapshot,
         navigate:async path=>{await snapshot();return wire(session+'/url','POST',{url:origin+path});},
@@ -185,6 +200,12 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         escape:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE00C'},{type:'keyUp',value:'\uE00C'},
         ]}]}),
+        typeKeys:text=>sendKeys([...text]),
+        pressKey:key=>{
+          const keys={ArrowLeft:'\uE012',ArrowRight:'\uE014',Backspace:'\uE003',Delete:'\uE017',Enter:'\uE007',
+            Meta:'\uE03D',Shift:'\uE008',Control:'\uE009'};
+          return sendKeys(key.split('+').map(part=>keys[part]??part),true);
+        },
         tab:()=>wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions:[
           {type:'keyDown',value:'\uE004'},{type:'keyUp',value:'\uE004'},
         ]}]}),

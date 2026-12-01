@@ -104,6 +104,7 @@ function EditorPanel({children, subNavigation, mode, module, dirtyModules, title
       </div>
     </>}>
       {subNavigation}
+      {/* Input bubbles so preview focus cannot reset the control before React processes its edit. */}
       <div className="editor-pane-body" ref={body}><div className="editor-form-grid"
         onPointerDownCapture={event=>{
           const target=event.target;
@@ -113,7 +114,7 @@ function EditorPanel({children, subNavigation, mode, module, dirtyModules, title
           requestAnimationFrame(()=>{if(pointerField.current===control)pointerField.current=null;});
         }}
         onFocusCapture={event=>{if(tabbing.current||event.target===pointerField.current)revealField(event);}}
-        onClickCapture={revealField} onInputCapture={revealField} onBlurCapture={event => {
+        onClickCapture={revealField} onInput={revealField} onBlurCapture={event => {
         if (event.target.dataset.editField) setFocused();
       }}>{children}</div></div>
     </DraftDeletionScope>
