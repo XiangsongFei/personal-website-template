@@ -4,9 +4,9 @@
 
 ## 观察范围
 
-每次新建 psql 连接使用独占 Unix socket、固定管理观察者、REPEATABLE READ READ ONLY 和固定搜索路径。事务内核对数据库名、运行 ID、socket、连接身份、可访问性、并发客户端及集群与数据库指纹。集群指纹和连接身份作为独立证据。逻辑快照只使用名称、签名和稳定对象键，按稳定次序保存，附 SHA-256、对象计数和差异清单。目录内容不收集存储密码、密钥或 Token。
+每次新建 psql 连接使用独占 Unix socket、固定管理观察者、REPEATABLE READ READ ONLY 和固定搜索路径。事务内核对数据库名、运行 ID、socket、连接身份、只读状态、并发客户端及集群与数据库指纹。集群指纹和连接身份作为独立证据。逻辑快照只使用名称、签名和稳定对象键，按稳定次序保存，附 SHA-256、对象计数和差异清单。目录内容不收集存储密码、密钥或 Token。
 
-纳入所有非系统 schema；离线参考共 10 个，分别为 `auth`、`extensions`、`public`、`s49_bootstrap`、`s49_storage_gate`、`s49_text_bridge`、`site_api`、`site_data`、`site_private`、`storage`。对额外业务 schema 同样取证，差异会触发停止。排除 `pg_catalog`、`information_schema`、TOAST 和临时 schema 自身对象，保留范围内对象指向这些对象的依赖。数据库备份范围为隔离数据库整库，目录观察单元以当前数据库为界。角色、角色成员及其属性由同一观察连接独立读取。
+纳入所有非系统 schema；离线参考共 10 个，分别为 `auth`、`extensions`、`public`、`s49_bootstrap`、`s49_storage_gate`、`s49_text_bridge`、`site_api`、`site_data`、`site_private`、`storage`。对额外业务 schema 同样取证，差异会触发停止。排除 `pg_catalog`、`information_schema`、TOAST 和临时 schema 自身对象，保留范围内对象指向这些对象的依赖。数据库备份范围为隔离数据库整库，目录观察单元以当前数据库为界。角色、角色成员、参数权限及表空间授权由同一观察连接独立读取。额外核对事件触发器、逻辑发布及其 schema/表/列/过滤条件，确认没有订阅、复制槽、FDW、外部服务器、映射或外部表。这些超出冻结范围的对象只记录拒绝原因，避免读取连接串、认证选项及其他凭据。
 
 | 检查 | 规范快照证据 |
 | --- | --- |
@@ -22,7 +22,7 @@
 
 PostgreSQL 用默认 ACL 表示的同一组授权规范成相同内容。显式空 ACL、授权者和转授权变化保留。CHECK 和 RLS 使用 PostgreSQL 自身的规范输出，消除转储后同一 AND 表达式的冗余括号。不会按字符串忽略谓词或权限变化。离线恢复对照在不同物理 OID 下复验了上述规则，并用 `setval(..., 23, false)` 核对精确的序列值及调用位。
 
-## J2-B exact 前向升级
+## J2-B 前向升级差异
 
 前七份 SQL、GoTrue 迁移、本地 Auth 桥接和两站旧数据形成基线。后续 22 份 SQL 分别比对。另观察 Stock Storage、临时传输撤权、旧文件元数据夹具及登录关闭。合计 27 个检查点。每一步绑定 SQL 或原生输入及其摘要，保存变化对象、前后值/定义摘要、原因和全部差异摘要。只有前值、后值和精确差异均与离线参考匹配才继续。兼容关闭态、两站 revision 0、Owner mirror、双语稳定键、旧建站回执、审计、旧摘要编码和版本限定 PDF 历史元数据仍使用原独立数据验证。旧文件表要等首份 S4.9 SQL 创建，文件夹具写入必须保持目录零变化。
 

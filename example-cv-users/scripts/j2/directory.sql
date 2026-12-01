@@ -48,6 +48,20 @@ WITH identity AS MATERIALIZED (
   FROM pg_trigger t JOIN relations r ON r.oid=t.tgrelid
 ), rules AS MATERIALIZED (
   SELECT w.*, r.stable_key || to_jsonb(w.rulename) AS stable_key FROM pg_rewrite w JOIN relations r ON r.oid=w.ev_class
+), event_triggers AS MATERIALIZED (
+  SELECT e.* FROM pg_event_trigger e, database_row
+), publications AS MATERIALIZED (
+  SELECT p.* FROM pg_publication p, database_row
+), publication_tables AS MATERIALIZED (
+  SELECT m.*, p.pubname, n.nspname, c.relname FROM pg_publication_rel m
+  JOIN publications p ON p.oid=m.prpubid JOIN pg_class c ON c.oid=m.prrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+), publication_schemas AS MATERIALIZED (
+  SELECT m.*, p.pubname, n.nspname FROM pg_publication_namespace m
+  JOIN publications p ON p.oid=m.pnpubid JOIN pg_namespace n ON n.oid=m.pnnspid
+), parameter_grants AS MATERIALIZED (
+  SELECT p.parname,p.paracl FROM pg_parameter_acl p, database_row
+), tablespaces AS MATERIALIZED (
+  SELECT t.spcname,t.oid,t.spcowner,t.spcacl,t.spcoptions FROM pg_tablespace t, database_row
 ), addresses(classid,objid,objsubid) AS (
   SELECT 'pg_namespace'::regclass, oid, 0 FROM schemas UNION ALL
   SELECT 'pg_class'::regclass, oid, 0 FROM relations UNION ALL
@@ -58,6 +72,10 @@ WITH identity AS MATERIALIZED (
   SELECT 'pg_trigger'::regclass, oid, 0 FROM triggers WHERE NOT tgisinternal OR tgconstraint=0 UNION ALL
   SELECT 'pg_policy'::regclass, oid, 0 FROM policies UNION ALL
   SELECT 'pg_rewrite'::regclass, oid, 0 FROM rules UNION ALL
+  SELECT 'pg_event_trigger'::regclass, oid, 0 FROM event_triggers UNION ALL
+  SELECT 'pg_publication'::regclass, oid, 0 FROM publications UNION ALL
+  SELECT 'pg_publication_rel'::regclass, oid, 0 FROM publication_tables UNION ALL
+  SELECT 'pg_publication_namespace'::regclass, oid, 0 FROM publication_schemas UNION ALL
   SELECT 'pg_default_acl'::regclass, oid, 0 FROM defaults UNION ALL
   SELECT 'pg_attrdef'::regclass, d.oid, 0 FROM pg_attrdef d JOIN columns c ON (d.adrelid,d.adnum)=(c.attrelid,c.attnum)
 ), acl_base(kind,stable_key,acl) AS (
@@ -69,7 +87,9 @@ WITH identity AS MATERIALIZED (
   SELECT 'column',stable_key,attacl FROM columns UNION ALL
   SELECT 'routine',stable_key,coalesce(proacl,acldefault('f',proowner)) FROM routines UNION ALL
   SELECT 'type',stable_key,coalesce(typacl,acldefault('T',typowner)) FROM types UNION ALL
-  SELECT 'default',stable_key,defaclacl FROM defaults
+  SELECT 'default',stable_key,defaclacl FROM defaults UNION ALL
+  SELECT 'parameter',jsonb_build_array(parname),paracl FROM parameter_grants UNION ALL
+  SELECT 'tablespace',jsonb_build_array(spcname),coalesce(spcacl,acldefault('t',spcowner)) FROM tablespaces
 ), acl_rows AS (
   SELECT kind,stable_key,
     coalesce(jsonb_agg(jsonb_build_array(pg_get_userbyid(a.grantor),
@@ -99,6 +119,11 @@ WITH identity AS MATERIALIZED (
   UNION ALL SELECT 'database','[]'::jsonb,r.rolname,p,has_database_privilege(r.oid,d.oid,p)
     FROM database_row d CROSS JOIN roles r CROSS JOIN unnest(ARRAY['CONNECT','CREATE','TEMPORARY','CONNECT WITH GRANT OPTION',
       'CREATE WITH GRANT OPTION','TEMPORARY WITH GRANT OPTION']) p
+  UNION ALL SELECT 'parameter',jsonb_build_array(c.parname),r.rolname,p,has_parameter_privilege(r.oid,c.parname,p)
+    FROM parameter_grants c CROSS JOIN roles r CROSS JOIN unnest(ARRAY['SET','ALTER SYSTEM',
+      'SET WITH GRANT OPTION','ALTER SYSTEM WITH GRANT OPTION']) p
+  UNION ALL SELECT 'tablespace',jsonb_build_array(c.spcname),r.rolname,p,has_tablespace_privilege(r.oid,c.oid,p)
+    FROM tablespaces c CROSS JOIN roles r CROSS JOIN unnest(ARRAY['CREATE','CREATE WITH GRANT OPTION']) p
   UNION ALL SELECT 'role',jsonb_build_array(n.rolname),r.rolname,p,pg_has_role(r.oid,n.oid,p)
     FROM roles n CROSS JOIN roles r CROSS JOIN unnest(ARRAY['MEMBER','USAGE','SET','MEMBER WITH ADMIN OPTION']) p
 ), effective_roles AS (
@@ -108,6 +133,23 @@ WITH identity AS MATERIALIZED (
   SELECT 'database','[]'::jsonb,jsonb_build_object('owner',pg_get_userbyid(datdba),'allowConnections',datallowconn,
     'limit',datconnlimit,'encoding',pg_encoding_to_char(encoding),'collation',datcollate,'ctype',datctype,
     'localeProvider',datlocprovider,'locale',datlocale) FROM database_row
+  UNION ALL SELECT 'authorityGuard','[]'::jsonb,jsonb_build_object(
+    'subscriptions',(SELECT count(*) FROM pg_subscription), 'replicationSlots',(SELECT count(*) FROM pg_replication_slots),
+    'foreignWrappers',(SELECT count(*) FROM pg_foreign_data_wrapper), 'foreignServers',(SELECT count(*) FROM pg_foreign_server),
+    'userMappings',(SELECT count(*) FROM pg_user_mapping), 'foreignTables',(SELECT count(*) FROM pg_foreign_table))
+    FROM database_row
+  UNION ALL SELECT 'tablespace',jsonb_build_array(spcname),jsonb_build_object(
+    'owner',pg_get_userbyid(spcowner),'options',(SELECT jsonb_agg(o ORDER BY o COLLATE "C") FROM unnest(spcoptions) o)) FROM tablespaces
+  UNION ALL SELECT 'eventTrigger',jsonb_build_array(evtname),jsonb_build_object('owner',pg_get_userbyid(evtowner),
+    'event',evtevent,'enabled',evtenabled,'function',evtfoid::regprocedure::text,
+    'tags',(SELECT jsonb_agg(tag ORDER BY tag COLLATE "C") FROM unnest(evttags) tag)) FROM event_triggers
+  UNION ALL SELECT 'publication',jsonb_build_array(pubname),jsonb_build_object('owner',pg_get_userbyid(pubowner),
+    'allTables',puballtables,'insert',pubinsert,'update',pubupdate,'delete',pubdelete,'truncate',pubtruncate,'viaRoot',pubviaroot) FROM publications
+  UNION ALL SELECT 'publicationTable',jsonb_build_array(pubname,nspname,relname),jsonb_build_object(
+    'columns',(SELECT jsonb_agg(a.attname ORDER BY col.position)
+      FROM unnest(p.prattrs) WITH ORDINALITY col(attnum,position) JOIN pg_attribute a ON a.attrelid=p.prrelid AND a.attnum=col.attnum),
+    'filterSha',encode(sha256(convert_to(pg_get_expr(prqual,prrelid,true),'UTF8')),'hex')) FROM publication_tables p
+  UNION ALL SELECT 'publicationSchema',jsonb_build_array(pubname,nspname),'true'::jsonb FROM publication_schemas
   UNION ALL SELECT 'schema',jsonb_build_array(nspname),to_jsonb(pg_get_userbyid(nspowner)) FROM schemas
   UNION ALL SELECT 'role',jsonb_build_array(rolname),to_jsonb(r)-'oid'-'rolname' FROM roles r
   UNION ALL SELECT 'membership',jsonb_build_array(granted.rolname,member.rolname,grantor.rolname),

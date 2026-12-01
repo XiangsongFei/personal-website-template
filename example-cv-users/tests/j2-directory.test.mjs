@@ -22,6 +22,10 @@ const catalog = [
   ['membership', ['a', 'b', 'postgres'], [false, true, true]],
   ['policy', ['public', 'a', 'p'], { usingSha: 'a' }],
   ['sequence', ['public', 'seq'], { start: '1' }],
+  ['authorityGuard', [], { subscriptions: 0, replicationSlots: 0, foreignWrappers: 0, foreignServers: 0, userMappings: 0, foreignTables: 0 }],
+  ['eventTrigger', ['ddl_event'], { enabled: 'O' }],
+  ['publication', ['history'], { update: false }],
+  ['acl', ['parameter', 'session_replication_role'], [['postgres','reader','SET',false]]],
 ];
 const snapshot = (rows = catalog, pin = witness) => normalizeDirectory({ rows, witness: pin }, pin);
 
@@ -30,6 +34,7 @@ for (const [label, index, variant] of [
   ['constraint missing', 5, undefined], ['constraint attributes', 5, { deferrable: false }],
   ['ownership', 3, { owner: 'reader' }], ['FORCE RLS', 3, { forceRls: false }],
   ['column ACL', 6, []], ['default ACL', 7, []], ['membership', 8, [false,false,true]], ['RLS policy', 9, { usingSha: 'b' }],
+  ['event trigger enablement', 12, { enabled: 'A' }], ['publication permission', 13, { update: true }], ['parameter ACL', 14, []],
 ]) {
   test('directory detects ' + label, () => {
     const changed = structuredClone(catalog);
@@ -73,6 +78,11 @@ test('approved transition binds every change and captures evidence of unexpected
   invalid('legacy-baseline');
   assert.throws(() => invalid('sql-01'), /J2_DIRECTORY_TRANSITION/);
   assert.equal(evidence['upgrade-01-diff'].changes.length, 2);
+});
+test('unknown subscriptions or foreign authorities are rejected without exposing connection metadata', () => {
+  const rows = structuredClone(catalog);
+  rows.find(row => row[0] === 'authorityGuard')[2].subscriptions = 1;
+  assert.throws(() => snapshot(rows), /J2_DIRECTORY_OUT_OF_SCOPE_AUTHORITY/);
 });
 test('global role shape comparison includes roles and ACLs outside a database archive', () => {
   const before = globalDirectory(snapshot());

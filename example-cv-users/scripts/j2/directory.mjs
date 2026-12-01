@@ -44,6 +44,11 @@ export function readDirectory(output, expected, sequences) {
 export function normalizeDirectory(result, expected) {
   assert.deepEqual(result.witness, expected, 'J2_DIRECTORY_TARGET');
   assert.ok(Array.isArray(result.rows) && result.rows.length, 'J2_DIRECTORY_EMPTY');
+  const guards = result.rows.filter(row => row[0] === 'authorityGuard');
+  assert.equal(guards.length, 1, 'J2_DIRECTORY_AUTHORITY_GUARD');
+  assert.deepEqual(guards[0][2], {
+    subscriptions: 0, replicationSlots: 0, foreignWrappers: 0, foreignServers: 0, userMappings: 0, foreignTables: 0,
+  }, 'J2_DIRECTORY_OUT_OF_SCOPE_AUTHORITY');
   const rows = new Map();
   const counts = {};
   const schemas = [];
@@ -76,8 +81,8 @@ export function directoryDiff(before, after) {
 }
 
 export function globalDirectory(directory) {
-  return { rows: directory.rows.filter(([kind, key]) => ['database', 'role', 'membership', 'roleSetting'].includes(kind)
-    || (['acl', 'effective'].includes(kind) && ['database', 'role'].includes(key[0]))) };
+  return { rows: directory.rows.filter(([kind, key]) => ['database', 'role', 'membership', 'roleSetting', 'tablespace', 'authorityGuard'].includes(kind)
+    || (['acl', 'effective'].includes(kind) && ['database', 'role', 'parameter', 'tablespace'].includes(key[0]))) };
 }
 
 export function transitionEvidence(step, before, after) {

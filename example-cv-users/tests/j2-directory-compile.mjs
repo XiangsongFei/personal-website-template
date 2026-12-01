@@ -115,9 +115,27 @@ try {
       ['--single-transaction','--exit-on-error','--clean','--if-exists',backup]);
     const after = restore.observe(true);
     const diff = directoryDiff(before, after);
-    console.log(JSON.stringify({ before: before.sha256, after: after.sha256, diff,
-      scope: before.schemas, counts: before.counts, fixtureAllocatedBytes: { source: diskBytes(source.target), restore: diskBytes(restore.target) } }, null, 2));
     assert.equal(diff.length, 0, 'OFFLINE_DIRECTORY_RESTORE_PARITY');
+    const fixtureAllocatedBytes = { source: diskBytes(source.target), restore: diskBytes(restore.target) };
+    restore.query(`CREATE FUNCTION public.directory_event_fixture() RETURNS event_trigger LANGUAGE plpgsql AS $fn$ BEGIN END; $fn$;
+      CREATE EVENT TRIGGER directory_event_fixture ON ddl_command_end EXECUTE FUNCTION public.directory_event_fixture();
+      ALTER EVENT TRIGGER directory_event_fixture DISABLE;
+      CREATE PUBLICATION directory_table_fixture FOR TABLE site_data.sites (id) WHERE (id IS NOT NULL);
+      CREATE PUBLICATION directory_schema_fixture FOR TABLES IN SCHEMA site_private;
+      GRANT SET ON PARAMETER session_replication_role TO authenticated;`);
+    const drift = directoryDiff(after, restore.observe(true));
+    const expectedAuthority = {
+      eventTrigger: drift.some(({ kind, key, after }) => kind === 'eventTrigger' && key[0] === 'directory_event_fixture' && after[0].enabled === 'D'),
+      publication: drift.some(({ kind, key }) => kind === 'publication' && key[0] === 'directory_table_fixture'),
+      publicationTable: drift.some(({ kind, key, after }) => kind === 'publicationTable' && key[0] === 'directory_table_fixture'
+        && after[0]?.filterSha && after[0].columns.join() === 'id'),
+      publicationSchema: drift.some(({ kind, key }) => kind === 'publicationSchema' && key.join() === 'directory_schema_fixture,site_private'),
+      parameterAcl: drift.some(({ kind, key, after }) => kind === 'acl' && key.join() === 'parameter,session_replication_role'
+        && after[0].some(([, grantee, privilege]) => grantee === 'authenticated' && privilege === 'SET')),
+    };
+    assert.ok(Object.values(expectedAuthority).every(Boolean), 'OFFLINE_DIRECTORY_AUTHORITY_DRIFT');
+    console.log(JSON.stringify({ before: before.sha256, after: after.sha256, diff, scope: before.schemas,
+      counts: before.counts, fixtureAllocatedBytes, expectedAuthority }, null, 2));
   }
 } finally {
   for (const entry of [restore, source]) {
