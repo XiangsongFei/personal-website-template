@@ -14,6 +14,8 @@ import {recoveryTools} from '../j2/native-recovery.mjs';
 import {stockStorageInputs} from '../j2/stock-storage.mjs';
 import {privateJson} from '../shared/joint-local-candidate.mjs';
 import {acceptancePlan} from './plan.mjs';
+import {j4InstallSHA,j4ClosedFoundationBudget} from '../j4/source-foundation.mjs';
+import {restoreBucketRole} from '../j4/restore-storage.mjs';
 
 const [mode,profile,run,playwright]=process.argv.slice(2);
 assert.ok(mode==='--inspect'&&process.argv.length===6&&['J3','J4'].includes(profile),'JOINT_ACCEPTANCE_INSPECT_ONLY');
@@ -24,7 +26,7 @@ const config=privateJson(join(directory,'inputs-recovery.json'),directory);
 assert.equal(config.text,join(privateRoot,'01-text-publication.sql'));
 assert.equal(config.outbox,join(directory,'02-text-outbox.sql'));
 const plan=loadInstallPlan(config);
-assert.equal(plan.sha256,'232e19b07b54138eda7547cbbbe6323e6586f80a6309a99c3237dc623aa932b5');
+assert.equal(plan.sha256,j4InstallSHA);
 const sql=files?plan.manifest.entries:plan.manifest.entries.slice(0,12);
 assert.equal(files?29:12,sql.length);
 const scenario=acceptancePlan(profile);
@@ -57,12 +59,18 @@ const futureAuthority={
   expectedC2:'J2_C1 FOUNDATION proves DB metadata only. J2_C2 remains NOT_RUN.',
   qualification:files?{
     beforeOpen:'Bind source run UUID, both Owners, Storage Worker, exact issued proof and generation on the local database.',
+    closedSource:{source:'scripts/j4/source-foundation.mjs',sha256:sourcePins['scripts/j4/source-foundation.mjs'],
+      installer:'scripts/j2/native.mjs',installerSHA256:sourcePins['scripts/j2/native.mjs'],
+      installPlan:j4InstallSHA,entries:29,budget:j4ClosedFoundationBudget,
+      admit:'Empty closed PostgreSQL and Stock Storage schema only. No application account, site, Grant, bucket or native object.'},
     recoveryObservation:{source:'scripts/j4/catalog-recovery.mjs',sha256:sourcePins['scripts/j4/catalog-recovery.mjs']},
     recoveryRead:{source:'scripts/j4/restore-read.mjs',sha256:sourcePins['scripts/j4/restore-read.mjs'],
       identityTransport:'scripts/j4/restore-identity.mjs',identityTransportSHA256:sourcePins['scripts/j4/restore-identity.mjs'],
       authRole:'supabase_auth_admin',postgrestRole:'ecv_s3_internal_api_login',
       stockTransport:'scripts/j4/restore-storage.mjs',stockTransportSHA256:sourcePins['scripts/j4/restore-storage.mjs'],
-      stockLogin:'supabase_storage_admin',stockServiceRole:'ecv_s49_storage_service',
+      stockLogin:'supabase_storage_admin',stockServiceRole:restoreBucketRole,
+      historicalStorageService:'ecv_s49_storage_service stays revoked in restore',
+      bucketAcl:'One private versioned bucket; SELECT id, public, versioning_status only; temporary role and policy removed on close.',
       nativeRehearsal:'tests/j4-restore-identity.test.mjs',nativeRehearsalSHA256:sourcePins['tests/j4-restore-identity.test.mjs'],
       identityCloseOrder:['drain file requests','close restore read window','stop Stock Storage','stop GoTrue and PostgREST','disable login roles','clear sessions','observe closure'],
       assetService:'scripts/j4/restore-asset-service.mjs',assetServiceSHA256:sourcePins['scripts/j4/restore-asset-service.mjs'],

@@ -13,9 +13,12 @@ import {j4RecoveryFence} from './catalog-recovery.mjs';
 
 const database='ecv_s49_r02';
 const port=19443;
+export const restoreBucketRole='ecv_j4_restore_bucket_reader';
+const bucketPolicy='j4_restore_bucket_select';
 
 export function j4RestoreStorageSql({run,identity}){
   const fence=j4RecoveryFence({run,label:'restore',identity});
+  const witness=literal(sha256(JSON.stringify({run,identity,role:restoreBucketRole})));
   const transaction=body=>'BEGIN;\n'+fence+'\n'+body+'\nCOMMIT;';
   const closed=`
     EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready)
@@ -35,7 +38,21 @@ export function j4RestoreStorageSql({run,identity}){
       FROM storage.objects o),
     'bucketVersioned',(SELECT count(*)=1 AND bool_and(id='users-site-assets-private' AND NOT public AND versioning_status='ENABLED')
       FROM storage.buckets),
-    'objectsProtected',(SELECT relrowsecurity FROM pg_class WHERE oid='storage.objects'::regclass),
+    'storageProtected',(SELECT count(*)=2 AND bool_and(relrowsecurity) FROM pg_class
+      WHERE oid IN ('storage.buckets'::regclass,'storage.objects'::regclass)),
+    'oldStorageServiceUsable',pg_has_role(${literal(storageLogin)},${literal(storageRole)},'SET'),
+    'restoreRole',EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(restoreBucketRole)}),
+    'restoreRoleScope',EXISTS(SELECT FROM pg_roles r WHERE r.rolname=${literal(restoreBucketRole)}
+      AND NOT r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolinherit
+      AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication
+      AND pg_has_role(${literal(storageLogin)},r.oid,'SET') AND NOT pg_has_role('authenticated',r.oid,'SET')
+      AND (SELECT count(*) FROM pg_auth_members m WHERE m.roleid=r.oid OR m.member=r.oid)=1
+      AND has_column_privilege(r.oid,'storage.buckets','id','SELECT')
+      AND NOT has_any_column_privilege(r.oid,'storage.objects','SELECT,INSERT,UPDATE')
+      AND NOT has_table_privilege(r.oid,'storage.objects','DELETE,TRUNCATE')
+      AND NOT has_any_column_privilege(r.oid,'storage.buckets','INSERT,UPDATE')
+      AND NOT has_table_privilege(r.oid,'storage.buckets','DELETE,TRUNCATE')),
+    'restorePolicy',EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.buckets'::regclass AND polname=${literal(bucketPolicy)}),
     'loginOpen',(SELECT rolcanlogin FROM pg_roles WHERE rolname=${literal(storageLogin)}),
     'tcpClients',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND client_addr IS NOT NULL),
     'storageClients',(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename=${literal(storageLogin)}),
@@ -44,25 +61,55 @@ export function j4RestoreStorageSql({run,identity}){
     open:transaction(`DO $storage$ BEGIN
       IF NOT (${closed}) OR NOT (${roleConstrained(storageLogin)}) OR NOT (${roleConstrained(storageRole)})
         OR EXISTS(SELECT FROM pg_roles WHERE rolname IN (${literal(storageLogin)},${literal(storageRole)}) AND rolcanlogin)
-        OR NOT pg_has_role(${literal(storageLogin)},${literal(storageRole)},'SET')
+        OR pg_has_role(${literal(storageLogin)},${literal(storageRole)},'SET')
         OR pg_has_role('authenticated',${literal(storageRole)},'SET')
+        OR EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(restoreBucketRole)})
+        OR EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.buckets'::regclass AND polname=${literal(bucketPolicy)})
         OR (SELECT count(*) FROM storage.buckets)<>1
         OR NOT EXISTS(SELECT FROM storage.buckets WHERE id='users-site-assets-private' AND NOT public AND versioning_status='ENABLED')
         OR NOT EXISTS(SELECT FROM storage.migrations)
-        OR NOT EXISTS(SELECT FROM pg_class WHERE oid='storage.objects'::regclass AND relrowsecurity)
+        OR (SELECT count(*) FROM pg_class WHERE relrowsecurity
+          AND oid IN ('storage.buckets'::regclass,'storage.objects'::regclass))<>2
         OR EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
           AND (client_addr IS NOT NULL OR usename=${literal(storageLogin)}))
       THEN RAISE EXCEPTION 'J4_RESTORE_STORAGE_NOT_CLOSED' USING ERRCODE='42501'; END IF;
     END $storage$;
+    CREATE ROLE ${restoreBucketRole} NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
+    COMMENT ON ROLE ${restoreBucketRole} IS ${witness};
+    GRANT ${restoreBucketRole} TO ${storageLogin} WITH INHERIT FALSE,SET TRUE;
+    GRANT USAGE ON SCHEMA storage TO ${restoreBucketRole};
+    GRANT SELECT(id,public,versioning_status) ON storage.buckets TO ${restoreBucketRole};
+    CREATE POLICY ${bucketPolicy} ON storage.buckets FOR SELECT TO ${restoreBucketRole}
+      USING(id='users-site-assets-private' AND NOT public AND versioning_status='ENABLED'
+        AND session_user=${literal(storageLogin)} AND current_setting('role',true)=${literal(restoreBucketRole)}
+        AND current_setting('j1a.run',true)=${literal(run+'-restore')});
     ALTER ROLE ${storageLogin} LOGIN PASSWORD NULL;`),
-    close:transaction(`ALTER ROLE ${storageLogin} NOLOGIN PASSWORD NULL;`),
+    close:transaction(`
+      ALTER ROLE ${storageLogin} NOLOGIN PASSWORD NULL;
+      DO $close$ DECLARE role_id oid:=(SELECT oid FROM pg_roles WHERE rolname=${literal(restoreBucketRole)});
+      BEGIN
+        IF role_id IS NULL THEN
+          IF EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.buckets'::regclass AND polname=${literal(bucketPolicy)})
+          THEN RAISE EXCEPTION 'J4_RESTORE_STORAGE_POLICY_DRIFT' USING ERRCODE='42501'; END IF;
+          RETURN;
+        END IF;
+        IF shobj_description(role_id,'pg_authid') IS DISTINCT FROM ${witness}
+        THEN RAISE EXCEPTION 'J4_RESTORE_STORAGE_WRONG_ROLE' USING ERRCODE='42501'; END IF;
+        DROP POLICY ${bucketPolicy} ON storage.buckets;
+        REVOKE SELECT(id,public,versioning_status) ON storage.buckets FROM ${restoreBucketRole};
+        REVOKE USAGE ON SCHEMA storage FROM ${restoreBucketRole};
+        REVOKE ${restoreBucketRole} FROM ${storageLogin};
+        DROP ROLE ${restoreBucketRole};
+      END $close$;`),
     observe:'BEGIN READ ONLY;\n'+fence+'\n'+catalog+'\nROLLBACK;',
   };
 }
 
 function snapshot(value,loginOpen){
-  const {closed,migrations,ledger,registry,bucketVersioned,objectsProtected,tcpClients,log}=value;
-  assert.ok(closed&&bucketVersioned&&objectsProtected&&tcpClients===0&&value.loginOpen===loginOpen
+  const {closed,migrations,ledger,registry,bucketVersioned,storageProtected,oldStorageServiceUsable,tcpClients,log}=value;
+  assert.ok(closed&&bucketVersioned&&storageProtected&&!oldStorageServiceUsable&&tcpClients===0
+    &&value.loginOpen===loginOpen&&value.restoreRole===loginOpen&&value.restoreRoleScope===loginOpen
+    &&value.restorePolicy===loginOpen
     &&Number.isSafeInteger(migrations)&&migrations>0,'J4_RESTORE_STORAGE_CATALOG');
   assert.match(ledger,/^[a-f0-9]{64}$/,'J4_RESTORE_STORAGE_LEDGER');
   assert.match(registry,/^[a-f0-9]{64}$/,'J4_RESTORE_STORAGE_REGISTRY');
@@ -109,7 +156,7 @@ export function createJ4RestoreStorage({run,identity,target,stock,jwks,take,sign
       sql(open);
       server=startS49Child(stage.node,[stage.entry],{cwd:stage.cwd,path:storageLog,env:{
         PATH:'/usr/bin:/bin',...stockMigrationEnv(target,database,run,port),
-        TUS_USE_FILE_VERSION_SEPARATOR:'false',JWT_JWKS:JSON.stringify(safeJwks),
+        TUS_USE_FILE_VERSION_SEPARATOR:'false',JWT_JWKS:JSON.stringify(safeJwks),DB_SERVICE_ROLE:restoreBucketRole,
       }});
       await once(server,'spawn');
       let healthy=false;
@@ -143,7 +190,8 @@ export function createJ4RestoreStorage({run,identity,target,stock,jwks,take,sign
       const observed=JSON.parse(sql(observe));
       assert.deepEqual(snapshot(observed,false),before,'J4_RESTORE_STORAGE_STOP_DRIFT');
       assert.equal(observed.storageClients,0,'J4_RESTORE_STORAGE_CLIENTS_SURVIVED');
-      return {exited:true,listenerClosed:true,loginClosed:true,storageClients:0,registryUnchanged:true,migrationsUnchanged:true};
+      return {exited:true,listenerClosed:true,loginClosed:true,bucketRoleRemoved:true,storageClients:0,
+        registryUnchanged:true,migrationsUnchanged:true};
     },
   };
 }

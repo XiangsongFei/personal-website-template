@@ -1,3 +1,5 @@
+import {j4ClosedFoundationBudget} from '../j4/source-foundation.mjs';
+
 // Inspect-only acceptance contract. A protected hop is counted at every
 // dispatch, including failed responses and internal service bindings.
 const hops = ['worker','auth','binding','rpc','storage'];
@@ -76,7 +78,9 @@ const text = {
 };
 const files = {
   normal: [
-    group('foundation','Closed J2 foundation compatibility and Storage versions. Two Owners and one separate Worker identity.',
+    group('closed-source-install','Bind and install all frozen foundation entries. Observe closed catalogs and Stock Storage readiness.',
+      {},j4ClosedFoundationBudget.normal),
+    group('foundation','Two Owners and one separate Worker identity on the closed source foundation.',
       {accountFixture:3,session:4,firstSite:2,baseGrant:4,closedRequest:12},{auth:14,rpc:24,sql:36,storage:12,generations:1}),
     group('file-lifecycle','PNG avatar and project image; named zh/en static PDFs. Replace avatar and Chinese PDF, unlink current refs; retain historic bytes.',
       {dashboard:16,fileCatalog:22,fileUpload:6,fileContent:24,fileReference:14,fileOriginalRead:6},{sql:12}),
@@ -91,6 +95,8 @@ const files = {
       {dashboard:12,fileCatalog:12,fileContent:8,textRead:6,previewQualification:4}),
   ],
   reserve: [
+    group('closed-source-install-stop','Revoke fixture login roles and stop the independently owned source.',
+      {},j4ClosedFoundationBudget.close),
     group('exact-key-reconcile','Freeze writes, reconcile upload and reference using distinct original keys; independent object/version/receipt readback.',
       {fileOriginalRead:12,fileCatalog:6,nativeDeny:6,originalTextRead:4},{sql:14}),
     group('independent-close','Close both targets and all grants, permits, leases, Sessions, roles, sockets, listeners and object store connections.',

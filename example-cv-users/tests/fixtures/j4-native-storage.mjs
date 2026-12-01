@@ -180,6 +180,11 @@ export async function seedJ4NativeFiles({source,stock,run,owners}){
           jsonb_build_object('mimetype','${mime}','size',${file.size}));
       COMMIT;`);
   }
+  // Lay out a real post-close Storage catalog. No source bucket or object
+  // permissions remain for the historical source-service role.
+  sql(`REVOKE SELECT(id,public) ON storage.buckets FROM ${storageRole};
+    REVOKE USAGE ON SCHEMA storage FROM ${storageRole};
+    REVOKE ${storageRole} FROM ${storageLogin};`);
   return {nativeRun,files,sites:owners.map(owner=>owner.siteId)};
 }
 

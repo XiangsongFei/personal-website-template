@@ -10,7 +10,7 @@ import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {readJ4RecoveryCatalog,verifyJ4CatalogRecovery} from '../scripts/j4/catalog-recovery.mjs';
 import {copyStoppedFileBackend,observeRestoredFileBackend} from '../scripts/j4/file-backup.mjs';
 import {prepareJ4RestoreRead} from '../scripts/j4/restore-read.mjs';
-import {createJ4RestoreStorage} from '../scripts/j4/restore-storage.mjs';
+import {createJ4RestoreStorage,j4RestoreStorageSql,restoreBucketRole} from '../scripts/j4/restore-storage.mjs';
 import {createJ4RestoreAssetService} from '../scripts/j4/restore-asset-service.mjs';
 import {stockStorageInputs} from '../scripts/j2/stock-storage.mjs';
 import {nativeFixtureRoles,qualifyJ4FixtureOwners,seedJ4NativeFiles} from './fixtures/j4-native-storage.mjs';
@@ -18,7 +18,7 @@ import {runtime} from './runtime.mjs';
 import {openS49UsersWorker} from '../scripts/s49/users-worker.mjs';
 import {withJ3Browser} from '../scripts/j3/browser-flow.mjs';
 import {verifyJ4BrowserFiles} from './fixtures/j4-browser-files.mjs';
-import {authMigrationEnv} from '../scripts/j2/native.mjs';
+import {authMigrationEnv,storageLogin,storageRole} from '../scripts/j2/native.mjs';
 import {backupShape,recoveryTools,stageVerifiedBackup} from '../scripts/j2/native-recovery.mjs';
 import {createJ4RestoreIdentity,j4RestoreIdentitySql} from '../scripts/j4/restore-identity.mjs';
 
@@ -45,6 +45,16 @@ test('J4 identity teardown requires a closed restore proof and drains only the p
   assert.match(sql.openRest,/J4_RESTORE_CATALOG_NOT_QUALIFIED/);
   assert.match(sql.clearSessions,/J4_RESTORE_IDENTITY_NOT_DRAINED/);
   assert.match(sql.clearSessions,/DELETE FROM auth.refresh_tokens;\s+DELETE FROM auth.sessions/);
+});
+
+test('J4 restore Storage uses temporary bucket-only authorization after the source service is revoked',()=>{
+  const sql=j4RestoreStorageSql({run:'j4-'+'a'.repeat(16),identity:'b'.repeat(64)});
+  assert.match(sql.open,/OR pg_has_role\('supabase_storage_admin','ecv_s49_storage_service','SET'\)/);
+  assert.match(sql.open,new RegExp('CREATE ROLE '+restoreBucketRole+' NOLOGIN'));
+  assert.match(sql.open,/GRANT SELECT\(id,public,versioning_status\) ON storage[.]buckets/);
+  assert.doesNotMatch(sql.open,/GRANT (?:SELECT|UPDATE|INSERT|DELETE|ALL)[^;]+storage[.]objects/);
+  assert.match(sql.close,/J4_RESTORE_STORAGE_WRONG_ROLE/);
+  assert.match(sql.close,new RegExp('DROP ROLE '+restoreBucketRole));
 });
 
 test(nativeStorage?'J4 restored Worker reads pinned Stock Storage bytes with real GoTrue and PostgREST':
@@ -126,7 +136,7 @@ test(nativeStorage?'J4 restored Worker reads pinned Stock Storage bytes with rea
       stageVerifiedBackup(archive,shape,staged);
       target.recoveryCommand('pg_restore',database,['--single-transaction','--exit-on-error','--clean','--if-exists',staged]);
       sql(target,`ALTER ROLE ${authLogin} NOLOGIN NOCREATEROLE PASSWORD NULL;
-        ${stock?'ALTER ROLE supabase_storage_admin NOLOGIN PASSWORD NULL;':''}`);
+        ${stock?'ALTER ROLE '+storageLogin+' NOLOGIN PASSWORD NULL; REVOKE '+storageRole+' FROM '+storageLogin+';':''}`);
       const identity=sql(target,identify);
       const restored=before?catalogFor(target,'restore'):null;
       let restoredBytes;
@@ -298,11 +308,13 @@ test(nativeStorage?'J4 restored Worker reads pinned Stock Storage bytes with rea
         assert.deepEqual(closed,{writeGatesClosed:true,activeGrants:0,activeGenerations:0,ticketsRemoved:true,
           policyRemoved:true,functionRemoved:true,runtimeAclRemoved:true});
       }
+      let storageClose;
       if(stockRuntime){
-        const storageClose=await stockRuntime.close();
+        storageClose=await stockRuntime.close();
         stockRuntime=undefined;
         assert.ok(storageClose.registryUnchanged&&storageClose.migrationsUnchanged&&storageClose.listenerClosed);
         assert.equal(storageClose.storageClients,0);
+        assert.equal(storageClose.bucketRoleRemoved,true);
       }
       const receipt=await service.close();
       service=undefined;
@@ -311,13 +323,22 @@ test(nativeStorage?'J4 restored Worker reads pinned Stock Storage bytes with rea
       assert.equal(receipt.refreshTokens,0);
       assert.equal(receipt.clients,0);
       assert.ok(receipt.processesExited&&receipt.socketsClosed);
+      if(storageClose)t.diagnostic('Independent restored service closure: '+JSON.stringify({storage:storageClose,identity:receipt}));
       assert.equal(counts.logins,2);
       assert.equal(counts.safetyMutations,stock?3:2);
     }finally{
       try{
         adapter?.close();
-        try{if(gateway)await gateway.close();else await worker?.dispose();}
-        finally{try{cleanCatalog?.();}finally{try{await stockRuntime?.close();}finally{await service?.close();}}}
+        try{
+          if(gateway)await gateway.close();
+          else await worker?.dispose();
+        }finally{
+          try{cleanCatalog?.();}
+          finally{
+            try{await stockRuntime?.close();}
+            finally{await service?.close();}
+          }
+        }
       }
       finally{
         for(const target of targets.reverse()){
