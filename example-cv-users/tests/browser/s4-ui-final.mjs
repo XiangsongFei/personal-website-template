@@ -12,15 +12,16 @@ import {emptyLinks} from '../../lib/editor/site-links.ts';
 
 const kind=process.argv[2],evidence=resolve(process.argv[3]),stage=process.argv[4]??'baseline';
 assert.ok(['chrome','safari'].includes(kind));
-assert.ok(['baseline','overview','editor','tools','preview','regression'].includes(stage));
+assert.ok(['baseline','overview','editor','tools','preview','regression','hotfix-editor','hotfix-tools','hotfix-pdf'].includes(stage));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s4-ui-final-browser-'));
 const referenceOrigin='https://admin.example-cv.com';
 const screens=[];
 const firstUrl='https://example.invalid/first';
 const secondUrl='https://example.invalid/second';
+const legacyIds=['ba0e9e6f-ba22-4c7e-aaeb-9f85cc77a3e0','813fa3ed-5c2f-4c7f-98b6-67494f22e9ad','ec85ffa9-92d7-4a07-8630-d1507aa8808a'];
 let driver,driverPort,local,browser,authority;
-const isolated=stage==='editor';
+const isolated=stage==='editor'||stage==='hotfix-editor';
 async function shot(name){
   await browser.exec('return document.fonts.ready.then(()=>true);');
   await browser.screenshot(name);
@@ -33,6 +34,14 @@ async function navigate(path,selector){
 }
 async function login(account='a'){
   await navigate('/login','input[name=email]');
+  if(kind==='safari'&&stage.startsWith('hotfix-')){
+    await browser.exec(`void fetch('/api/account/login',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({email:arguments[0],password:arguments[1]})}).then(response=>{
+        if(response.ok)location.assign('/dashboard');
+      });`,'user-'+account+'@example.invalid',TEST_PASSWORD);
+    await browser.ready('return location.pathname==="/dashboard"&&!!document.querySelector(".dashboard-main h1")?.getClientRects().length;');
+    return;
+  }
   for (const [name,value] of [['email','user-'+account+'@example.invalid'],['password',TEST_PASSWORD]]){
     await browser.exec(`const element=document.querySelector('input[name='+arguments[0]+']');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(element,arguments[1]);
@@ -47,6 +56,10 @@ async function input(selector,value){
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element),'value').set.call(element,arguments[1]);
     element.dispatchEvent(new Event('input',{bubbles:true}));
     if(element instanceof HTMLSelectElement) element.dispatchEvent(new Event('change',{bubbles:true}));`,selector,value);
+}
+async function category(label) {
+  await visibleClick('.editor-pane .editor-record-choice .media-menu-trigger');
+  await buttonText('.editor-record-choice .media-action-panel:popover-open button',label);
 }
 async function uiLanguage(language){
   const selector='.ui-locale-switch button:nth-of-type('+(language==='zh'?1:2)+')';
@@ -91,19 +104,16 @@ async function editLayout(){
   await browser.ready('return document.querySelector(".ui-locale-switch button:nth-of-type(2)")?.getAttribute("aria-pressed")==="true";');
   await editorSection('education','.editor-records>.record-add');
   await add();
-  const category='select[data-edit-field="shared:category"]';
   const school='.editor-pane [data-edit-field="title"]';
-  await browser.ready('return !!document.querySelector(arguments[0]);',category);
-  const schooling=await browser.exec('return [...document.querySelector(arguments[0]).options].slice(1).map(o=>o.value);',category);
-  assert.deepEqual(schooling,['undergraduate','graduate','doctoral','summerSchool','custom']);
+  const schooling=['Undergraduate','Graduate','Doctoral','Summer School','Custom'];
   for(const choice of schooling){
-    await input(category,choice);
+    await category(choice);
     assert.deepEqual(await browser.exec(`return [...document.querySelectorAll(arguments[0])].map(e=>[e.value,e.getAttribute('aria-label')]);`,school),
       [['','School / Institution · 中文'],['','School / Institution · English']]);
-    if(choice==='summerSchool')assert.equal(await browser.exec('return document.querySelectorAll("[data-edit-field=courseTitle]").length;'),2);
-    if(choice==='custom')assert.equal(await browser.exec('return document.querySelectorAll("[data-edit-field=customCategoryLabel]").length;'),2);
+    if(choice==='Summer School')assert.equal(await browser.exec('return document.querySelectorAll("[data-edit-field=courseTitle]").length;'),2);
+    if(choice==='Custom')assert.equal(await browser.exec('return document.querySelectorAll("[data-edit-field=customCategoryLabel]").length;'),2);
   }
-  await input(category,'undergraduate');
+  await category('Undergraduate');
   const schoolMenu='.editor-pane [data-field="title"].editor-matrix-row .editor-ai-menu';
   await browser.exec('document.querySelector(arguments[0]).focus();',school+'[data-edit-locale=zh]');
   await visibleClick(schoolMenu+' summary');
@@ -114,14 +124,14 @@ async function editLayout(){
   await browser.native.pointerClick('.editor-pane .field-review summary');
   await browser.native.pointerClick('.editor-pane details.field-review[open] button');
   assert.equal(await browser.exec('return document.querySelectorAll(".editor-pane .field-review").length;'),0);
-  await input(school+'[data-edit-locale=en]','Example International Institute for Applied Sciences and Design');
+  await input(school+'[data-edit-locale=en]','Example International Institute for Applied Sciences and Design '.repeat(4));
   const rectangles=await browser.exec(`return Object.fromEntries(['title','program','period','grade'].map(name=>[name,
     [...document.querySelectorAll('[data-edit-field="'+name+'"]')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width];})]));`);
-  for(const name of ['title','program']){
+  for(const name of ['title']){
     const [zh,en]=rectangles[name];
     assert.ok(Math.abs(zh[0]-en[0])<1&&Math.abs(zh[2]-en[2])<1&&en[1]>zh[1],JSON.stringify(rectangles));
   }
-  for(const name of ['period','grade']){
+  for(const name of ['program','period','grade']){
     const [zh,en]=rectangles[name];
     assert.ok(zh[0]<en[0]&&Math.abs(zh[1]-en[1])<1,JSON.stringify(rectangles));
   }
@@ -255,9 +265,271 @@ async function checkSharedUrlClear(){
     await shot(section+'-cleared-url');
   }
 }
+async function hotfixEditor(){
+  await uiLanguage('en');
+  await editorSection('education','.editor-records>.record-add');
+  await add();
+  await category('Undergraduate');
+  const row='.editor-matrix-row[data-field=title]';
+  const targets=[row+' [data-edit-locale=zh]',row+' [data-edit-locale=en]'];
+  const layout=expected=>browser.ready('return document.querySelector(arguments[0]).dataset.pairLayout===arguments[1];',row+' .editor-pair-values',expected);
+  await input(targets[0],'学校');
+  await input(targets[1],'School');
+  await layout('matrix');
+  await shot('paired-short');
+  await browser.exec(`const el=document.querySelector(arguments[0]);
+    el.focus();el.setSelectionRange(1,1);window.hotfixField=el;
+    el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'合'}));`,targets[0]);
+  await input(targets[0],'可访问性与交互设计学院'.repeat(14));
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).dataset.pairLayout;',row+' .editor-pair-values'),'matrix');
+  await browser.exec(`const el=document.querySelector(arguments[0]);
+    el.setSelectionRange(2,2);
+    el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'合'}));`,targets[0]);
+  await layout('stacked');
+  assert.equal(await browser.exec(`const el=document.querySelector(arguments[0]);
+    return el===window.hotfixField&&document.activeElement===el&&el.selectionStart===2&&el.selectionEnd===2;`,targets[0]),true);
+  assert.deepEqual(await browser.exec(`const row=document.querySelector(arguments[0]);
+    return [...row.querySelectorAll('.editor-field-label')].map(e=>[e.textContent.trim(),getComputedStyle(e).clipPath]);`,row),[['中文','none'],['English','none']]);
+  assert.equal(await browser.exec('return !!document.querySelector(arguments[0]+" .editor-matrix-headings");',row),false);
+  await shot('stacked-long-chinese');
+  await input(targets[0],'学校');
+  await layout('matrix');
+  await input(targets[1],'The International School of Applied Design and Engineering '.repeat(10));
+  await layout('stacked');
+  await shot('stacked-long-english');
+  await input(targets[1],'School');
+  await layout('matrix');
+  const boundaries=await browser.exec(`const row=document.querySelector(arguments[0]),head=row.querySelector('.editor-matrix-headings');
+    const labels=[...row.querySelectorAll('.editor-field-label')];
+    const matrix=[...head.closest('.editor-field-matrix').children];
+    const visibleHead=field=>!!field.querySelector('.editor-matrix-headings')&&getComputedStyle(field.querySelector('.editor-matrix-headings')).display!=='none';
+    return {head:head?.textContent,hidden:labels.every(label=>getComputedStyle(label).clipPath==='inset(50%)'),
+      headingsMatch:matrix.every((item,i)=>visibleHead(item)===(item.hasAttribute('data-matrix-paired')&&!matrix[i-1]?.hasAttribute('data-matrix-paired')))};`,row);
+  assert.deepEqual(boundaries,{head:'中文English',hidden:true,headingsMatch:true});
+  await browser.native.viewport({width:390,height:844});
+  assert.equal(await browser.exec('return document.documentElement.scrollWidth<=innerWidth;'),true);
+  await shot('editor-fields-390');
+  await browser.native.viewport({width:1440,height:900});
+  await editorSection('projects','.record-list .record-title');
+  await visibleClick('.record-list .record-title');
+  await browser.ready('return document.querySelectorAll(".method-row[data-method-locale]").length===3;');
+  const project='.project-methods';
+  const currentLegacy=()=>browser.exec(`return [...document.querySelectorAll('.method-row[data-method-locale]')].map(e=>[e.dataset.methodId,e.dataset.methodLocale]);`);
+  const legacy=legacyIds.map((id,index)=>['local-'+id,index===2?'en':'zh']);
+  assert.deepEqual(await currentLegacy(),legacy);
+  await visibleClick(project+' .record-add');
+  await visibleClick(project+' .record-add');
+  const field=(index,lang)=>`.method-pair:nth-child(${index}) [data-edit-locale=${lang}]`;
+  for(const [i,zh,en] of [[1,'定向核对','Targeted verification'],[2,'样本测量','Sample measurement']]){
+    await input(field(i,'zh'),zh);await input(field(i,'en'),en);
+  }
+  const methods=()=>browser.exec(`return [...document.querySelectorAll('.method-pair')].map(e=>[...e.querySelectorAll('textarea')].map(t=>[t.dataset.editField,t.value]));`);
+  const before=await methods();
+  assert.equal(new Set(before.flat().map(([name])=>name.split(':').at(-1))).size,4);
+  await visibleClick('.method-pair:first-child .record-actions > button:nth-child(2)');
+  await browser.ready('return document.querySelector(".method-pair textarea")?.dataset.editField===arguments[0];',before[1][0][0]);
+  assert.deepEqual(await methods(),before.toReversed());
+  await shot('project-paired-and-legacy');
+  await visibleClick('.method-pair:first-child .record-delete');
+  await browser.ready('return !!document.querySelector(".editor-record-delete-dialog[open]");');
+  await shot('project-pair-delete-confirmation');
+  await buttonText('.editor-record-delete-dialog button','Cancel');
+  assert.equal((await methods()).length,2);
+  await visibleClick('.method-pair:first-child .record-delete');
+  await buttonText('.editor-record-delete-dialog button','Confirm deletion');
+  await browser.ready('return document.querySelectorAll(".method-pair").length===1;');
+  assert.deepEqual(await methods(),[before[0]]);
+  assert.deepEqual(await currentLegacy(),legacy);
+  await visibleClick('.editor-save');
+  await saved(1);
+  await browser.native.reload();
+  await browser.ready('return !!document.querySelector(".record-list .record-title");');
+  await visibleClick('.record-list .record-title');
+  assert.deepEqual(await methods(),[]);
+  const persisted=await currentLegacy();
+  assert.equal(persisted.length,5);
+  for(const [id,language] of legacy)assert.ok(persisted.some(row=>row[0]===id&&row[1]===language));
+  await shot('project-saved-no-inferred-pair');
+  await editorSection('skills','.editor-records>.record-add');
+  await add();
+  await category('Custom');
+  const skill='.editor-pair[data-field=items] [data-edit-locale=en]';
+  const size=()=>browser.exec(`const e=document.querySelector(arguments[0]),css=getComputedStyle(e);
+    return {height:e.clientHeight,scroll:e.scrollHeight,value:e.value,placeholder:e.placeholder,
+      rows:(e.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom))/parseFloat(css.lineHeight)};`,skill);
+  assert.ok((await size()).rows>=3.5);
+  const text='Line one.\nLine two.\nLine three.\nLine four.';
+  await input(skill,text);
+  assert.equal((await size()).value,text);
+  assert.ok((await size()).scroll<=(await size()).height+1);
+  await shot('skills-readable-multiline');
+  await input(skill,(text+'\n').repeat(22));
+  assert.ok((await size()).scroll>(await size()).height+40);
+  await editorSection('awards','.record-list .record-title');
+  await visibleClick('.record-list .record-title');
+  const year='.award-year [data-edit-field="shared:year"]';
+  await browser.ready('return document.querySelector(arguments[0])?.value==="";',year);
+  const loose='.award-year dd';
+  assert.deepEqual(await browser.exec('return [...document.querySelectorAll(arguments[0])].map(e=>e.firstChild.textContent);',loose),['2024 · 夏','2023–24']);
+  await shot('awards-legacy-years');
+  await input('.editor-pair[data-field=name] [data-edit-locale=en]','Independent edit');
+  await visibleClick('.editor-save');
+  await saved(2);
+  assert.equal(await browser.exec('return document.querySelectorAll(arguments[0]).length;',loose),2);
+  await input(year,'2026');
+  await visibleClick('.editor-save');
+  await saved(3);
+  await browser.native.reload();
+  await browser.ready('return !!document.querySelector(".record-list .record-title");');
+  await visibleClick('.record-list .record-title');
+  await browser.ready('return document.querySelector(arguments[0])?.value==="2026";',year);
+  assert.equal(await browser.exec('return document.querySelectorAll(arguments[0]).length;',loose),0);
+  await shot('awards-unified-year');
+  await editorSection('links','.editor-link-platform');
+  const link=await browser.exec(`const root=document.querySelector('.editor-link-platform:has(.editor-shared-url)'),input=root.querySelector('input'),
+    field=input.getBoundingClientRect(),card=root.getBoundingClientRect();return {field:field.right,card:card.right};`);
+  assert.ok(Math.abs(link.field-link.card)<=1,JSON.stringify(link));
+  await shot('linkedin-full-width');
+}
+
+async function hotfixMenus(){
+  const settings='.s412-ai-settings',scenario='.s412-ai-scenario';
+  const trigger=root=>root+' .media-menu-trigger';
+  const popup=root=>root+' .media-action-panel:popover-open';
+  await visibleClick(trigger(settings));
+  await browser.ready('return !!document.querySelector(arguments[0]);',popup(settings));
+  await visibleClick(settings+' [role=switch]');
+  await browser.ready('return document.querySelector(".translation-confirm")?.getClientRects().length>0;');
+  await buttonText('.translation-confirm button','Enable');
+  assert.equal(await browser.exec('return document.querySelector(".translation-switch").getAttribute("aria-checked");'),'true');
+  assert.equal(await browser.exec('return !!document.querySelector(arguments[0]);',popup(settings)),true);
+  await visibleClick(trigger(scenario));
+  await browser.ready('return !!document.querySelector(arguments[0])&&!document.querySelector(arguments[1]);',popup(scenario),popup(settings));
+  await input(scenario+' select','quota');
+  assert.equal(await browser.exec('return !!document.querySelector(arguments[0]);',popup(scenario)),true);
+  await shot('ai-options-open');
+  await input(scenario+' select','ready');
+  await browser.exec('document.querySelector(arguments[0]).focus();',scenario+' select');
+  await browser.native.escape();
+  await browser.ready('return !document.querySelector(arguments[0])&&document.activeElement.matches(arguments[1]);',popup(scenario),trigger(scenario));
+  await visibleClick(trigger(settings));
+  await visibleClick(trigger(settings));
+  assert.equal(await browser.exec('return !!document.querySelector(arguments[0]);',popup(settings)),false);
+  await visibleClick(trigger(settings));
+  await visibleClick('.s412-ai-choices button[aria-pressed=true]');
+  assert.equal(await browser.exec('return !!document.querySelector(arguments[0]);',popup(settings)),false);
+  await visibleClick(trigger(settings));
+  await browser.exec(`const channel=new BroadcastChannel('ecv-workspace-session');
+    channel.postMessage({type:'changed',source:'synthetic-account-change'});channel.close();`);
+  await browser.ready('return !document.querySelector(arguments[0]);',popup(settings));
+  await navigate('/dashboard/ai','.s412-ai');
+  await visibleClick(trigger(settings));
+  await visibleClick('.dashboard-sidebar a[href="/dashboard/history"]');
+  await browser.ready('return location.pathname==="/dashboard/history"&&!document.querySelector(".s412-ai-settings");');
+  await navigate('/dashboard/ai','.s412-ai');
+}
+async function hotfixPreviewAndShares(){
+  const split='.editor-preview .public-preview';
+  await navigate('/dashboard/editor#education',split);
+  const measurements=[];
+  const sections=['education','experience','projects','skills','awards','contact'];
+  const sidebar=section=>`.dashboard-sidebar a:is([href="#${section}"],[href="/dashboard/editor#${section}"])`;
+  for(const language of ['zh-CN','en']){
+    await browser.ready('return document.querySelector(arguments[0])?.lang===arguments[1];',split,language);
+    for(const section of sections) {
+      await visibleClick(sidebar(section));
+      measurements.push({path:'sidebar',section,language,...await previewCondition(split,section)});
+    }
+    for(const section of sections.slice(1)) {
+      await previewClick(split,section);
+      measurements.push({path:'preview',section,language,...await previewCondition(split,section)});
+    }
+    await visibleClick(split+' .public-nav-language');
+  }
+  await visibleClick(sidebar('projects'));
+  await visibleClick('.editor-records>.record-add');
+  const field='.editor-matrix-row[data-field=title] [data-edit-locale=zh]';
+  await visibleClick(field);
+  await input(field,'仅用于布局验收的项目');
+  await browser.ready('return !!document.querySelector(".editor-preview [data-preview-edit-feedback=active]");');
+  await shot('split-field-focus');
+  await visibleClick('.dashboard-header .dashboard-preview-button');
+  await browser.ready('return !!document.querySelector(arguments[0]);',previewPane);
+  measurements.push({path:'full-opening',section:'projects',...await previewCondition(previewPane,'projects')});
+  for(const language of ['zh-CN','en']){
+    await browser.ready('return document.querySelector(arguments[0])?.lang===arguments[1];',previewPane,language);
+    for(const section of ['experience','projects','skills','awards','contact']){
+      await previewClick(previewPane,section);
+      measurements.push({path:'full-navigation',section,language,...await previewCondition(previewPane,section)});
+    }
+    await visibleClick(previewPane+' .public-nav-language');
+  }
+  await shot('full-preview-alignment');
+  await browser.native.escape();
+  writeFileSync(join(evidence,kind+'-hotfix-geometry.json'),JSON.stringify(measurements,null,2)+'\n',{mode:0o600});
+  await navigate('/dashboard/shares','.pdf-share-owner');
+  const record='.pdf-share-list li';
+  assert.equal(await browser.exec('return document.querySelectorAll(arguments[0]+" details").length;',record),0);
+  assert.equal(await browser.exec('return document.querySelectorAll(arguments[0]+" time").length;',record),2);
+  await buttonText('.pdf-share-filters button','Expired1');
+  const styles=await browser.exec(`const selected=document.querySelector('.pdf-share-filters [aria-pressed=true]'),style=getComputedStyle(selected);
+    return {background:style.backgroundColor,border:style.borderColor};`);
+  assert.deepEqual(styles,{background:'rgb(234, 241, 236)',border:'rgba(0, 0, 0, 0)'});
+  await shot('sharing-compact');
+  await browser.native.viewport({width:390,height:844});
+  await uiLanguage('zh');
+  assert.equal(await browser.exec('return document.documentElement.scrollWidth<=innerWidth;'),true);
+  await shot('sharing-compact-390');
+}
+async function hotfixPdf(){
+  await uiLanguage('zh');
+  await navigate('/dashboard/files','.media-workspace');
+  const section='section[data-media-slot="pdf-zh"]';
+  await browser.ready('return !!document.querySelector(arguments[0]+" input[type=file]:not([disabled])");',section);
+  const pair=await browser.exec(`const field=document.querySelector(arguments[0]+' input[type=file]');
+    if(!field)return null;
+    field.setAttribute('data-hotfix-pdf','');
+    field.previousElementSibling.setAttribute('data-hotfix-chooser','');
+    return ['button[data-hotfix-chooser]','input[data-hotfix-pdf]'];`,section);
+  assert.ok(pair,'Local PDF chooser is missing');
+  assert.ok(process.env.S4_HOTFIX_LOCAL_PDF,'No approved diagnostic file path');
+  await browser.native.fileFromDisk(...pair,process.env.S4_HOTFIX_LOCAL_PDF);
+  await browser.ready('return !!document.querySelector(arguments[0]+\' button[aria-label^="查看 PDF"]\');',section);
+  await visibleClick(section+' button[aria-label^="查看 PDF"]');
+  await browser.ready('return document.querySelector(".local-pdf-page")?.textContent==="1 / 2" && !!document.querySelector(".local-pdf-dialog canvas")?.width;');
+  assert.equal(authority.editor.writes,0);
+  assert.equal(authority.events.length,0);
+  console.log(JSON.stringify({result:'PASS',browser:browser.native.info,source:'approved local diagnostic copy',pages:2,fileWrites:0,aiRequests:0,screenshots:0}));
+}
+async function hotfixOverview(){
+  for(const [width,language] of [[1440,'en'],[390,'zh']]){
+    await browser.native.viewport({width,height:900});
+    await navigate('/dashboard','.dashboard-overview-intro');
+    await uiLanguage(language);
+    const overview=await browser.exec(`const status=document.querySelector('.dashboard-overview-status');
+      const box=status.getBoundingClientRect(), row=status.querySelector('section').getBoundingClientRect();
+      return {count:status.children.length,full:Math.abs(box.width-row.width)<=1,
+        edit:!!document.querySelector('.dashboard-overview-intro a[href="/dashboard/editor#profile"]'),
+        tools:document.querySelectorAll('.dashboard-tool-shortcuts a').length,
+        overflow:document.documentElement.scrollWidth>innerWidth};`);
+    assert.deepEqual(overview,{count:1,full:true,edit:true,tools:6,overflow:false});
+    await shot('overview-'+width+'-'+language);
+    await navigate('/dashboard/website','.website-management');
+    const website=await browser.exec(`const controls=[...document.querySelectorAll('.website-management .dashboard-action-secondary')];
+      return {count:controls.length,styles:controls.map(item=>{const s=getComputedStyle(item);return [s.backgroundColor,s.borderTopColor];}),
+        rules:[...document.querySelectorAll('.website-address dl>div')].map(item=>getComputedStyle(item).borderBottomWidth)};`);
+    assert.equal(website.count,3);
+    assert.equal(website.styles[0][0],'rgb(255, 255, 255)');
+    assert.deepEqual(website.styles,Array.from({length:3},()=>website.styles[0]));
+    assert.ok(website.rules.every(value=>value==='0px'));
+    await shot('website-'+width+'-'+language);
+  }
+  await browser.native.viewport({width:1440,height:900});
+}
 async function checkTools(){
   await uiLanguage('en');
   await navigate('/dashboard/ai','.s412-ai');
+  if(stage==='hotfix-tools')await hotfixMenus();
   const left='.s412-ai-main-field textarea';
   const right='.s412-ai-result textarea';
   const alignment=`const [a,b]=[arguments[0],arguments[1]].map(s=>document.querySelector(s).getBoundingClientRect());
@@ -278,6 +550,11 @@ async function checkTools(){
     await browser.ready('return !!document.querySelector(".s412-ai-result textarea")?.value;');
     const ready=await browser.exec(alignment,left,right);
     assert.ok(Math.abs(ready.top)<1&&Math.abs(ready.height)<1,JSON.stringify({mode,ready}));
+    if(stage==='hotfix-tools'){
+      const actions=await browser.exec(alignment,'.s412-ai-submit button','.s412-ai-result-actions button');
+      assert.ok(Math.abs(actions.top)<1,JSON.stringify({mode,actions}));
+      assert.equal(await browser.exec('return document.querySelector(".s412-ai-change-notes")?.open??false;'),false);
+    }
     await shot('ai-'+mode.toLowerCase());
   }
   await browser.native.viewport({width:390,height:844});
@@ -322,6 +599,11 @@ async function checkTools(){
   await buttonText('.media-action-panel button','Custom range');
   const from='.history-date-range label:first-of-type input';
   const through='.history-date-range label:last-of-type input';
+  if(stage==='hotfix-tools'){
+    await shot('history-dates-empty');
+    await visibleClick(from);
+    await shot('history-dates-empty-focused');
+  }
   await input(from,'2026-06-19');
   await input(through,'2026-06-18');
   await browser.ready('return document.querySelector(".history-filter-actions button[type=submit]")?.disabled===true;');
@@ -333,6 +615,10 @@ async function checkTools(){
     assert.deepEqual(fields,{top:0,height:0});
     assert.equal(await browser.exec('return document.documentElement.scrollWidth<=innerWidth;'),true);
     await shot('history-dates-'+viewport.width);
+    if(stage==='hotfix-tools'&&viewport.width===1440){
+      await visibleClick(through);
+      await shot('history-dates-value-focused');
+    }
   }
   await browser.native.viewport({width:1440,height:900});
   await navigate('/dashboard/editor?preview=publication','.publication-workspace');
@@ -577,7 +863,8 @@ try {
       const origin=isolated?bindings.USERS_APP_ORIGIN:referenceOrigin;
       const textSeed=isolated?sites=>[...sites.values()].flatMap(({id,record},index)=>[
         {siteId:id,section:'projects',revision:1,content:{entries:[{id:record,position:0,translations:{
-          zh:{title:'合成项目',href:firstUrl},en:{title:'Synthetic project',...(index===0?{href:secondUrl}:{})}},methods:{zh:[],en:[]}}]}},
+          zh:{title:'合成项目',href:firstUrl},en:{title:'Synthetic project',...(index===0?{href:secondUrl}:{})}},methods:stage==='hotfix-editor'?{zh:[{id:legacyIds[0],position:0,value:'早期方法甲'},{id:legacyIds[1],position:1,value:'早期方法乙'}],en:[{id:legacyIds[2],position:0,value:'Independent legacy method'}]}:{zh:[],en:[]}}]}},
+        ...(stage==='hotfix-editor'?[{siteId:id,section:'awards',revision:1,content:{entries:[{id:crypto.randomUUID(),position:0,translations:{zh:{name:'合成奖项',year:'2024 · 夏'},en:{name:'Sample Award',year:'2023–24'}}}]}}]:[]),
         {siteId:id,section:'links',revision:1,content:{...emptyLinks,translations:{zh:{linkedInHref:firstUrl},
           ...(index===0?{en:{linkedInHref:secondUrl}}:{})}}},
       ]):undefined;
@@ -592,8 +879,16 @@ try {
   browser=await openS49Browser({kind,origin:local.origin,evidence,safariDriver:driverPort?'http://127.0.0.1:'+driverPort:undefined});
   await browser.native.viewport({width:1440,height:900});
   await login();
-  if(stage==='editor'){
+  if(stage==='hotfix-pdf'){
+    await hotfixPdf();
+  }else if(stage==='hotfix-editor'){
+    await hotfixEditor();
+  }else if(stage==='editor'){
     await editLayout();
+  }else if(stage==='hotfix-tools'){
+    await hotfixOverview();
+    await checkTools();
+    await hotfixPreviewAndShares();
   }else if(stage==='tools'){
     await checkTools();
   }else if(stage==='preview'){

@@ -258,9 +258,9 @@ async function translationSetting(browser,kind,enabled){
   await locale(browser,kind);
   const state=await browser.exec('return document.querySelector(arguments[0]).getAttribute("aria-checked")==="true";',scopeCheck);
   if(state!==enabled){
-    await click(browser,kind,'.s412-ai-settings summary');
+    await click(browser,kind,'.s412-ai-settings .media-menu-trigger');
     await click(browser,kind,scopeCheck);
-    if(enabled)await click(browser,kind,'dialog[open] .media-button-primary');
+    if(enabled)await click(browser,kind,'.translation-confirm .media-button-primary');
     await browser.ready('return document.querySelector(arguments[0])?.getAttribute("aria-checked")===String(arguments[1]);',scopeCheck,enabled);
   }
 }

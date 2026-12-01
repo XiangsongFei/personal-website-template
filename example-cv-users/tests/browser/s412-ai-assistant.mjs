@@ -483,9 +483,9 @@ async function settings(enabled){
   await browser.ready('return !!document.querySelector(arguments[0]);',selector);
   const selected=await browser.exec('return document.querySelector(arguments[0]).getAttribute("aria-checked")==="true";',selector);
   if(selected!==enabled){
-    if(!await browser.exec('return document.querySelector(".s412-ai-settings")?.open;'))await clickVisible('.s412-ai-settings summary');
+    if(!await browser.exec('return !!document.querySelector(".s412-ai-settings .media-action-panel:popover-open");'))await clickVisible('.s412-ai-settings .media-menu-trigger');
     await button('Smart translation','.translation-settings');
-    if(enabled)await button('Enable',dialog);
+    if(enabled)await button('Enable','.translation-confirm');
     await browser.ready('return document.querySelector(arguments[0]).getAttribute("aria-checked")===String(arguments[1]);',selector,enabled);
   }
 }
@@ -574,11 +574,14 @@ async function fullScope(){
       await browser.ready('return !!document.querySelector(".link-display-toggle");');
       await clickVisible('.link-display-toggle');
     }
-    const category='.editor-pane select[data-edit-field="shared:category"]';
-    if(section==='education')await field(category,'summerSchool');
-    if(section==='skills')await field(category,'custom');
+    const category=async label=>{
+      await clickVisible('.editor-pane .editor-record-choice .media-menu-trigger');
+      await button(label,'.editor-record-choice .media-action-panel:popover-open');
+    };
+    if(section==='education')await category('Summer School');
+    if(section==='skills')await category('Custom');
     for(const name of Object.keys(translationFields[section])){
-      if(section==='education'&&name==='customCategoryLabel')await field(category,'custom');
+      if(section==='education'&&name==='customCategoryLabel')await category('Custom');
       await fullField(section,name);
     }
     console.log('PASS both directions',section);
