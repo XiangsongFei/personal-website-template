@@ -203,8 +203,7 @@ export function TranslationSuggestion({control,language}:{
     <button type="button" className="inline-translation-chip" aria-label={label+(control.synthetic?' · '+t('合成示例','Synthetic example'):'')}
       aria-haspopup={filled||suggestion.notes?.length||suggestion.text.length>65?'dialog':undefined}
       onClick={event=>control.review(event.currentTarget,!filled&&suggestion.text.length>65)}>
-      <span>{filled?t('译文','Translation'):'Tab'}</span>
-      {control.synthetic&&<small>{t('示例','Sample')}</small>}
+      <span>{filled?t('译文','View'):'Tab'}</span>
     </button>
     {control.confirming&&<FileDialog title={filled?t('确认替换译文','Confirm translation replacement'):t('翻译建议','Suggested translation')} close={control.close} className="s412-ai-dialog">
       <div className="s412-ai-comparison">
