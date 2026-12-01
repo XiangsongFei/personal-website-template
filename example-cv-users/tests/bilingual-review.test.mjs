@@ -74,12 +74,13 @@ test('methods compare a whole language group and keep independent stable item fe
     {source: 'zh', pending: false});
 });
 
-test('clearing optional text restores a clean baseline without hiding a cleared preset title', () => {
+test('school edits compare actual school names independently of the category caption', () => {
   const row = changeEducationCategory(newEducation('id', 0), 'graduate');
   const base = {...emptyDraft, education: [row]};
   const draft = translations => ({...emptyDraft, education: [{...row, translations}]});
-  assert.equal(moduleIsDirty(draft({zh: {customCategoryLabel: '', title: '研究生教育'}}), 'education', base), false);
-  assert.equal(moduleIsDirty(draft({zh: {title: ''}}), 'education', base), true);
+  assert.equal(moduleIsDirty(draft({zh: {customCategoryLabel: '', title: '研究生教育'}}), 'education', base), true);
+  assert.equal(moduleIsDirty(draft({zh: {title: ''}}), 'education', base), false);
+  assert.equal(moduleIsDirty(draft({zh: {title: ''}}), 'education', draft({zh: {title: '实际学校'}})), true);
   assert.equal(moduleIsDirty({...emptyDraft, 'site-text': {translations: {}, navigation: {en: {projects: ''}}}}, 'site-text'), false);
 });
 

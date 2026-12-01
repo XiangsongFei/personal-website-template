@@ -24,9 +24,9 @@ export function FieldMatrix({children}: {children: ReactNode}) {
   </MatrixContext.Provider>;
 }
 
-export function PairedField({label, identity, value, onChange, multiline = false, long = false, hideLegend = false, compact = false, section: sectionOverride, type, maxLength, error, count, disabled}: {
+export function PairedField({label, identity, value, onChange, multiline = false, long = false, stacked = false, hideLegend = false, compact = false, section: sectionOverride, type, maxLength, error, count, disabled}: {
   label: string; identity: FieldKey; value: (locale: ContentLocale) => string; onChange: (locale: ContentLocale, value: string) => void;
-  multiline?: boolean; disabled?: boolean; long?: boolean; hideLegend?: boolean; compact?: boolean; section?: TranslationSection; type?: 'text' | 'url'; maxLength?: number;
+  multiline?: boolean; disabled?: boolean; long?: boolean; stacked?: boolean; hideLegend?: boolean; compact?: boolean; section?: TranslationSection; type?: 'text' | 'url'; maxLength?: number;
   error?: (value: string) => string | undefined; count?: (value: string) => string;
 }) {
   const {locale}=useUiLocale();
@@ -39,7 +39,7 @@ export function PairedField({label, identity, value, onChange, multiline = false
   const location=eligible&&section?{section,item:identity.item,field}:undefined;
   const menu=location?<EditorAiActions location={location} label={label}/>:null;
   const matrix = useContext(MatrixContext) && !multiline && type !== 'url';
-  const layout = matrix ? 'matrix' : multiline || type === 'url' ? 'stacked' : 'paired';
+  const layout = stacked || multiline || type === 'url' ? 'stacked' : matrix ? 'matrix' : 'paired';
   const controls = <div className="editor-pair-values" data-pair-layout={layout}>
     {editorLocales.map(language => {
       const current = value(language);
@@ -52,12 +52,12 @@ export function PairedField({label, identity, value, onChange, multiline = false
           keyDown:event=>inline.key(event,language),start:()=>inline.start(language),end:next=>inline.end(language,next),
           actions:inline.suggestion&&inline.suggestion.source!==language?<TranslationSuggestion control={inline} language={language}/>:undefined,
         }:undefined} multiline={multiline} long={long} compact={compact} type={type} maxLength={maxLength}
-        error={error?.(current)} count={count?.(current)} matrix={matrix}/>;
+        error={error?.(current)} count={count?.(current)} matrix={layout==='matrix'}/>;
     })}
   </div>;
 
   if (matrix) {
-    return <div className="editor-pair editor-matrix-row" data-field={identity.field}>
+    return <div className="editor-pair editor-matrix-row" data-field={identity.field} data-matrix-stacked={stacked||undefined}>
       <span className="editor-matrix-label"><span aria-hidden="true">{label}</span>{menu}</span>
       {controls}
       {inline.problem&&<p role="status">{locale==='zh'?'字段已变化，请重新检查译文。':'The field changed. Review a new translation.'}</p>}

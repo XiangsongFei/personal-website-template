@@ -1,10 +1,10 @@
 import type {ContentLocale, EditorModule, LocalDraft} from './draft.ts';
-import {educationTitle, skillCategory} from './records.ts';
+import {skillCategory} from './records.ts';
 
 export const editorLocales = ['zh', 'en'] as const;
 export type FieldKey = {item?: string; field: string};
 type FieldValues = Partial<Record<ContentLocale | 'shared', string>>;
-type Field = FieldKey & {values: FieldValues; bilingual?: boolean; editValues?: FieldValues};
+type Field = FieldKey & {values: FieldValues; bilingual?: boolean};
 export type EditorFields = ReadonlyMap<string, Field>;
 export type Review = {source: ContentLocale; pending: boolean};
 export type Reviews = ReadonlyMap<string, Review>;
@@ -20,9 +20,9 @@ type Translations = Partial<Record<ContentLocale, Record<string, string | null |
 
 export function collectEditorFields(draft: LocalDraft, module: EditorModule): EditorFields {
   const fields = new Map<string, Field>();
-  const add = (field: string, values: FieldValues, item?: string, bilingual = false, editValues?: FieldValues) => {
+  const add = (field: string, values: FieldValues, item?: string, bilingual = false) => {
     const key = {item, field};
-    fields.set(bilingualFieldKey(key), {...key, values, bilingual, editValues});
+    fields.set(bilingualFieldKey(key), {...key, values, bilingual});
   };
   const shared = (values: Record<string, string | null | undefined>, item?: string) => {
     for (const [field, value] of Object.entries(values)) add('shared:' + field, {shared: value ?? ''}, item);
@@ -68,8 +68,6 @@ export function collectEditorFields(draft: LocalDraft, module: EditorModule): Ed
         translations(row.translations, row.clientId);
         if ('entryType' in row) {
           shared({category: row.category}, row.clientId);
-          add('title', {zh: educationTitle(row, 'zh'), en: educationTitle(row, 'en')}, row.clientId, true,
-            {zh: row.translations.zh?.title, en: row.translations.en?.title});
         }
         if ('methods' in row) {
           for (const locale of editorLocales) {
@@ -108,9 +106,7 @@ export function reviewChanges(previous: EditorFields, current: EditorFields, bas
   const changed: (FieldKey & {locale: keyof FieldValues})[] = [];
   const locales = [...editorLocales, 'shared'] as const;
   for (const [key, field] of current) {
-    const editedValue = (locale: keyof FieldValues) => field.editValues
-      ? previous.get(key)?.editValues?.[locale] !== field.editValues[locale]
-      : valueAt(previous, key, locale) !== valueAt(current, key, locale);
+    const editedValue = (locale: keyof FieldValues) => valueAt(previous, key, locale) !== valueAt(current, key, locale);
     for (const locale of locales) {
       if (editedValue(locale)) {
         changed.push({item: field.item, field: field.field, locale});

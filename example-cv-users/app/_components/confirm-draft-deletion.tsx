@@ -1,6 +1,7 @@
 'use client';
 
-import {createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {FileDialog} from './local-file-dialog';
 import {useUiLocale} from './ui-locale';
 
 type DeletionRequest = {
@@ -23,51 +24,35 @@ export function DraftDeletionScope({children, actions}: {children: ReactNode; ac
 
   function cancel(entry: DeletionRequest) {
     setPending(null);
-    if (entry.trigger.isConnected) entry.trigger.focus({preventScroll: true});
+    requestAnimationFrame(()=>{
+      if (entry.trigger.isConnected) entry.trigger.focus({preventScroll: true});
+    });
   }
-
-  useEffect(() => {
-    if (!pending) return;
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        event.preventDefault();
-        cancel(pending);
-      }
-    };
-    window.addEventListener('keydown', onEscape);
-    return () => window.removeEventListener('keydown', onEscape);
-  }, [pending]);
 
   return <DeletionContext.Provider value={{request: setPending, detach}}>
     {children}
-    <div className="editor-actions">
-      {pending ? <DeletionFooter entry={pending} cancel={() => cancel(pending)} confirm={() => {
-        setPending(null);
-        if (pending.trigger.isConnected) pending.confirm();
-      }}/> : actions}
-    </div>
+    <div className="editor-actions">{actions}</div>
+    {pending && <DeletionDialog entry={pending} cancel={() => cancel(pending)} confirm={() => {
+      setPending(null);
+      if (pending.trigger.isConnected && pending.trigger.getClientRects().length) pending.confirm();
+    }}/>}
   </DeletionContext.Provider>;
 }
 
-function DeletionFooter({entry, cancel, confirm}: {entry: DeletionRequest; cancel: () => void; confirm: () => void}) {
+function DeletionDialog({entry, cancel, confirm}: {entry: DeletionRequest; cancel: () => void; confirm: () => void}) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
-  const id = useId();
-  const keep = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { keep.current?.focus({preventScroll: true}); }, [entry]);
 
-  return <div className="record-confirm" role="group" aria-labelledby={id} aria-describedby={id + '-scope'}>
-    <div className="record-confirm-copy">
-      <strong id={id}>{text('删除', 'Delete')}「{entry.title}」</strong>
-      <p id={id + '-scope'}>{entry.method
-        ? text('仅删除当前语言的本地方法。', 'Remove this local method in the current language.')
-        : text('同时删除该记录的中文与英文内容。', 'Remove both the Chinese and English content for this entry.')}</p>
-    </div>
+  return <FileDialog title={text('确认删除', 'Confirm deletion')} close={cancel} className="record-confirm editor-record-delete-dialog">
+    <p className="editor-delete-title">{entry.title}</p>
+    <p>{entry.method
+      ? text('将移除当前语言的方法。显式保存后，删除才会持久化。', 'This removes the method in the current language. Save explicitly to persist the deletion.')
+      : text('将移除该记录的中文和英文草稿。显式保存后，删除才会持久化。', 'This removes both language versions from the draft. Save explicitly to persist the deletion.')}</p>
     <div className="record-confirm-actions">
-      <button type="button" className="dashboard-action dashboard-action-secondary" ref={keep} onClick={cancel}>{text('取消', 'Cancel')}</button>
-      <button type="button" className="record-delete dashboard-action dashboard-action-destructive" onClick={confirm}>{text('确认删除', 'Confirm deletion')}</button>
+      <button type="button" className="media-button" data-dialog-focus onClick={cancel}>{text('取消', 'Cancel')}</button>
+      <button type="button" className="media-button media-delete-confirm" onClick={confirm}>{text('确认删除', 'Confirm deletion')}</button>
     </div>
-  </div>;
+  </FileDialog>;
 }
 
 export function ConfirmDraftDeletion({title, onConfirm, method = false}: {title: string; onConfirm: () => void; method?: boolean}) {
@@ -84,6 +69,6 @@ export function ConfirmDraftDeletion({title, onConfirm, method = false}: {title:
   }, [detach]);
 
   const label = locale === 'zh' ? '删除' : 'Delete';
-  return <button className="record-delete dashboard-action dashboard-action-destructive" type="button" ref={trigger} aria-label={label + ' ' + title}
+  return <button className="record-delete dashboard-action dashboard-action-destructive" type="button" ref={trigger} aria-label={label + ' ' + title} aria-haspopup="dialog"
     onClick={event => scope?.request({trigger: event.currentTarget, title, method, confirm: () => confirmLatest.current()})}>{label}</button>;
 }

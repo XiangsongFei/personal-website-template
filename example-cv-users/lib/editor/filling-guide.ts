@@ -181,7 +181,7 @@ export function guidePlaceholder(module: EditorModule, field: string, locale: Co
   const group = module === 'contact' ? item?.split(':')[0] : undefined;
   const example = exampleFields.get(module)?.find(entry => (
     (entry.field === key || (key.startsWith('method:') && entry.field.startsWith('method:' + locale + ':'))) &&
-    (!group || entry.item?.startsWith(group + ':')) && (entry.editValues ?? entry.values)[locale]?.trim()
+    (!group || entry.item?.startsWith(group + ':')) && entry.values[locale]?.trim()
   ));
-  return example && (example.editValues ?? example.values)[locale];
+  return example?.values[locale];
 }

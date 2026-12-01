@@ -4,7 +4,7 @@ import {realAuthority,TEST_KEY} from '../auth-fixture.mjs';
 import {createResumeTextRpc} from './resume-text-rpc.mjs';
 import {runtime} from '../runtime.mjs';
 
-export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false,jointRehearsal=false,targetedRehearsal=false,withRuntime={}}={}){
+export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false,textSeed,jointRehearsal=false,targetedRehearsal=false,withRuntime={}}={}){
   const project=production?'makwjnbubmrmopjhzror':'isolated-users';
   const authUrl=production?'https://'+project+'.supabase.co':'https://users.auth.example.invalid';
   const auth=await realAuthority({url:authUrl,now,sessionLifetime});
@@ -12,7 +12,7 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
   if(targetedRehearsal)sites.get(auth.ids.A).sibling=randomUUID();
   const controls={closed:false,revoked:false,eligible:true,quota:false,unknown:false,holdFinish:null,expiredSites:new Set(),agedRequests:new Set()};
   const editor=withEditor?createResumeTextRpc(auth,new Map([...sites].map(([uid,site])=>[uid,site.id])),
-    undefined,[...sites.values()].map((site,index)=>({siteId:site.id,section:'projects',revision:site.revision,
+    undefined,textSeed?.(sites)??[...sites.values()].map((site,index)=>({siteId:site.id,section:'projects',revision:site.revision,
       content:{entries:[{id:site.record,position:0,translations:{zh:{title:jointRehearsal&&index===1?'':'初始项目'},
         en:{title:jointRehearsal&&index===1?'Original project':''}},methods:{zh:[],en:[]}},
       ...(site.sibling?[{id:site.sibling,position:1,translations:{zh:{title:'路线目录'},en:{title:'Route index'}},methods:{zh:[],en:[]}}]:[])]}}))):undefined;

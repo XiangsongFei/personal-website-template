@@ -14,11 +14,11 @@ function singleLine(value: string) {
 }
 
 export function RecordField({label, accessibleLabel, value, onChange, multiline = false, long = false, maxLength,
-  type = 'text', error, hint, count, describedBy, lang, identity, language = 'shared', matrix = false, compact = false, sharedRow = false, reviewBelow = false, inlineTranslation, labelAction}: {
+  type = 'text', error, hint, count, describedBy, lang, identity, language = 'shared', matrix = false, compact = false, sharedRow = false, reviewBelow = false, sharedTranslations = false, inlineTranslation, labelAction}: {
   label: string; accessibleLabel?: string; value: string; onChange: (value: string) => void;
   multiline?: boolean; long?: boolean; maxLength?: number; type?: 'text' | 'url' | 'email';
   error?: string; hint?: string; count?: string; describedBy?: string; lang?: string; identity?: FieldKey; language?: ContentLocale | 'shared';
-  matrix?: boolean; compact?: boolean; sharedRow?: boolean; reviewBelow?: boolean;
+  matrix?: boolean; compact?: boolean; sharedRow?: boolean; reviewBelow?: boolean; sharedTranslations?:boolean;
   labelAction?:ReactNode;
   inlineTranslation?:{ghost?:string;keyDown:(event:KeyboardEvent<HTMLInputElement|HTMLTextAreaElement>)=>void;
     start:()=>void;end:(value:string)=>void;actions?:ReactNode};
@@ -26,7 +26,7 @@ export function RecordField({label, accessibleLabel, value, onChange, multiline 
   const id = useId();
   const foldedEmailPaste = useRef(false);
   const feedbackId = id + '-feedback';
-  const feedback = useFieldFeedback(identity, language);
+  const feedback = useFieldFeedback(identity, language, sharedTranslations);
   const descriptions = [error || hint || count ? feedbackId : undefined, feedback.reminderId, describedBy].filter(Boolean);
   const limit = maxLength ?? (multiline ? 20_000 : 500);
   const props = {
@@ -171,9 +171,15 @@ export function RepeatableEditor<T extends OrderedDraftRecord>({rows, onChange, 
               <button type="button" className="dashboard-action dashboard-action-text" disabled={index === 0} onClick={() => onChange(moveRecord(rows, row.clientId, -1))}>{text('上移', 'Move up')}</button>
               <button type="button" className="dashboard-action dashboard-action-text" disabled={index === rows.length - 1} onClick={() => onChange(moveRecord(rows, row.clientId, 1))}>{text('下移', 'Move down')}</button>
               <ConfirmDraftDeletion title={title} onConfirm={() => {
+                const adjacent = rows[index+1] ?? rows[index-1];
                 onChange(removeRecord(rows, row.clientId));
                 if (open) setExpanded(undefined);
-                add.current?.focus();
+                requestAnimationFrame(()=>{
+                  const root = add.current?.parentElement;
+                  const next = adjacent && root?.querySelector<HTMLButtonElement>(
+                    `[data-entry-id="${CSS.escape(adjacent.clientId)}"] .record-title`);
+                  (next || add.current)?.focus({preventScroll:true});
+                });
               }}/>
             </div>
           </div>

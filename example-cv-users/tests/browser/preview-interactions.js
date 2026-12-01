@@ -145,7 +145,7 @@ async page => {
   check(await education.locator('[data-preview-value="title"] [data-preview-example]').textContent() === await field('title', 'zh').getAttribute('placeholder'),
     'cleared row text did not regain its guidance');
   await editor.locator('.record-delete').click();
-  await editor.getByRole('button', {name: '确认删除'}).click();
+  await page.locator('dialog.record-confirm').getByRole('button', {name: '确认删除'}).click();
   check(await education.locator('[data-preview-entry]').count() === 0 && await unchanged(), 'deleting the last real record restored the example');
   await shot('04c-education-deleted');
   await section('introduction');
@@ -208,8 +208,7 @@ async page => {
   await undo();
   await field('github', 'shared').fill('https://example.net/acceptance/github');
   await field('email', 'shared').fill('alex+cv?@example.invalid');
-  await field('linkedInHref', 'zh').fill('https://example.net/acceptance/linkedin-zh');
-  await field('linkedInHref', 'en').fill('https://example.net/acceptance/linkedin-en');
+  await field('linkedInHref', 'shared').fill('https://example.net/acceptance/linkedin');
   for (const key of ['githubLabel', 'linkedInButtonLabel']) {
     const ink = pane.locator('[data-preview-value="' + key + '"]');
     check(await ink.getAttribute('data-preview-example') === 'true' &&
@@ -227,9 +226,9 @@ async page => {
     await popup.close();
   }
   await follow('[data-preview-public-link="github"]', 'github');
-  await follow('[data-preview-public-link="linkedin-action"]', 'linkedin-zh');
+  await follow('[data-preview-public-link="linkedin-action"]', 'linkedin');
   await language();
-  await follow('[data-preview-public-link="linkedin-action"]', 'linkedin-en');
+  await follow('[data-preview-public-link="linkedin-action"]', 'linkedin');
   await language();
   await home();
   const cta = pane.locator('[data-preview-public-link="contact-cta"] a');
@@ -282,15 +281,14 @@ async page => {
   await method.fill('访谈');
   check(await project.locator('[data-preview-method]').textContent() === '访谈', 'real method did not replace its guidance');
   await field('title', 'zh').fill('试验项目');
-  await field('href', 'zh').fill('https://example.net/acceptance/project-zh');
-  await field('href', 'en').fill('https://example.net/acceptance/project-en');
+  await field('href', 'shared').fill('https://example.net/acceptance/project');
   await pane.locator('[data-preview-nav="projects"]').click();
-  await follow('[data-preview-project-url]', 'project-zh');
+  await follow('[data-preview-project-url]', 'project');
   await language();
-  await follow('[data-preview-project-url]', 'project-en');
+  await follow('[data-preview-project-url]', 'project');
   check(await preview.locator('[data-preview-pdf-label] a, a[download]').count() === 0, 'PDF became actionable');
   await preview.getByRole('button', {name: '隐藏示例'}).click();
-  check(await exampleNodes.count() === 0 && await field('href', 'en').inputValue() !== '', 'hiding examples modified the draft');
+  check(await exampleNodes.count() === 0 && await field('href', 'shared').inputValue() !== '', 'hiding examples modified the draft');
   check(await pane.getAttribute('lang') === 'en', 'hiding examples reset preview language');
   await shot('06-hidden');
   await section('profile');

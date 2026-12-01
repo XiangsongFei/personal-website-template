@@ -359,7 +359,7 @@ function ProfileFields({profile, onChange}: {profile: LocalDraft['profile']; onC
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const localized = (key: keyof typeof profileLocalized) => {
     const [zh, en, limit] = profileLocalized[key];
-    return <PairedField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={language => profile.translations[language][key]}
+    return <PairedField identity={{field: key}} label={text(zh, en)} maxLength={limit} value={language => profile.translations[language][key]} stacked={key==='avatarLabel'}
       onChange={(language, value) => onChange({...profile, translations: {
         ...profile.translations, [language]: {...profile.translations[language], [key]: value},
       }})}/>;

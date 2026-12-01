@@ -417,7 +417,9 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     const marked = new Set<HTMLElement>();
     for (const change of modified) {
       if (change.locale !== 'shared' && change.locale !== locale) continue;
-      const active = focused && sameField(focused, change);
+      const sharedUrl = focused?.locale==='shared' && (change.field==='href'||change.field==='linkedInHref') &&
+        focused.module===change.module && focused.item===change.item && focused.field==='shared:'+change.field;
+      const active = focused && (sameField(focused, change) || sharedUrl);
       for (const node of previewFieldNodes(owner, change)) {
         const textNodes = node.matches('[data-preview-ink]') ? [node] : node.querySelectorAll<HTMLElement>('[data-preview-ink]');
         for (const ink of textNodes) {

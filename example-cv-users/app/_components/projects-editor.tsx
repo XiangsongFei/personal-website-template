@@ -4,13 +4,14 @@ import {AssetSlot,type AssetWorkspace} from './private-assets';
 import {useId, useRef} from 'react';
 import type {ContentLocale} from '../../lib/editor/draft';
 import {
-  editTranslation, moveRecord, newProject, removeRecord, safeProjectUrl, updateProjectMethods,
+  editBothTranslations, editTranslation, moveRecord, newProject, removeRecord, updateProjectMethods,
   type ProjectDraft, type ProjectMethodDraft, type ProjectText,
 } from '../../lib/editor/records';
 import {RecordField, RepeatableEditor} from './repeatable-editor';
 import {ReviewField, useFieldFeedback} from './field-feedback';
 import {editorLocales} from '../../lib/editor/bilingual-review';
 import {FieldMatrix, PairedField} from './paired-field';
+import {SharedUrlField} from './shared-url-field';
 import {useUiLocale} from './ui-locale';
 import {ConfirmDraftDeletion} from './confirm-draft-deletion';
 
@@ -47,7 +48,7 @@ function ProjectMethods({item, methods, contentLocale, onChange}: {
                 onClick={() => onChange(moveRecord(methods, method.clientId, 1))}>{text('下移', 'Move down')}</button>
               <ConfirmDraftDeletion method title={method.value.trim() || label} onConfirm={() => {
                 onChange(removeRecord(methods, method.clientId));
-                add.current?.focus();
+                requestAnimationFrame(()=>add.current?.focus({preventScroll:true}));
               }}/>
             </div>
           </li>;
@@ -70,7 +71,7 @@ export function ProjectsEditor({rows, contentLocale, onChange,assets}: {
         update({...row, translations: editTranslation(row.translations, language, {[key]: value})});
       }
       const field = (key: keyof ProjectText, label: string, multiline = false) => <PairedField
-        identity={{item: row.clientId, field: key}} label={label} value={language => row.translations[language]?.[key] ?? ''} multiline={multiline} long={multiline}
+        identity={{item: row.clientId, field: key}} label={label} value={language => row.translations[language]?.[key] ?? ''} multiline={multiline} long={multiline} stacked={key==='title'||key==='subtitle'}
         onChange={(language, value) => change(language, key, value)}/>;
       return <>
         <div className="editor-fields record-field-grid">
@@ -78,11 +79,10 @@ export function ProjectsEditor({rows, contentLocale, onChange,assets}: {
             {field('title', text('项目名称', 'Project name'))}
             {field('subtitle', text('副标题', 'Subtitle'))}
             {field('period', text('时间范围', 'Period'))}
+            <SharedUrlField identity={{item:row.clientId,field:'href'}} label={text('项目链接','Project URL')}
+              zh={row.translations.zh?.href} en={row.translations.en?.href} matrix
+              onChange={href=>update({...row,translations:editBothTranslations(row.translations,{href})})}/>
           </FieldMatrix>
-          <PairedField identity={{item: row.clientId, field: 'href'}} label={text('项目链接', 'Project URL')} type="url" maxLength={2048}
-            value={language => row.translations[language]?.href ?? ''} onChange={(language, value) => change(language, 'href', value)}
-            error={value => value.trim() && !safeProjectUrl(value)
-              ? text('请输入不含账号或密码的完整 HTTP 或 HTTPS 链接。', 'Enter a full HTTP or HTTPS URL without credentials.') : undefined}/>
         </div>
         {field('description', text('项目描述', 'Project description'), true)}
         {assets&&row.clientId.startsWith('local-')&&<AssetSlot workspace={assets} slot={'project:'+row.clientId.slice(6)}/>}
