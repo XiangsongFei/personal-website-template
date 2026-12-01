@@ -84,6 +84,8 @@ const futureAuthority={
     recoveryRead:{source:'scripts/j4/restore-read.mjs',sha256:sourcePins['scripts/j4/restore-read.mjs'],
       closedArchiveRestore:'scripts/j4/restore-archive.mjs',closedArchiveRestoreSHA256:sourcePins['scripts/j4/restore-archive.mjs'],
       sourceFixture:'tests/fixtures/j4-restored-source-files.mjs',sourceFixtureSHA256:sourcePins['tests/fixtures/j4-restored-source-files.mjs'],
+      browserFixture:'tests/fixtures/j4-browser-files.mjs',browserFixtureSHA256:sourcePins['tests/fixtures/j4-browser-files.mjs'],
+      browserDownloads:'Chrome download stream and native Safari Blob, both compared with the same archive bytes and native versions.',
       archiveMode:'Closed source only; digest-checked single database restore and exact versioned byte inventory.',
       identityTransport:'scripts/j4/restore-identity.mjs',identityTransportSHA256:sourcePins['scripts/j4/restore-identity.mjs'],
       authRole:'supabase_auth_admin',postgrestRole:'ecv_s3_internal_api_login',

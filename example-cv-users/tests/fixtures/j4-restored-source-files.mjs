@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
 import {sha256} from '../../scripts/j1-a/inputs.mjs';
 import {issuer,literal,project} from '../../scripts/j1-a/sql.mjs';
-import {unixRpc} from '../../scripts/j1-a/target.mjs';
+import {portClosed,unixRpc} from '../../scripts/j1-a/target.mjs';
+import {withJ3Browser} from '../../scripts/j3/browser-flow.mjs';
 import {j4RecoveryFence} from '../../scripts/j4/catalog-recovery.mjs';
 import {createJ4RestoreAssetService} from '../../scripts/j4/restore-asset-service.mjs';
 import {createJ4RestoreIdentity} from '../../scripts/j4/restore-identity.mjs';
 import {prepareJ4RestoreRead} from '../../scripts/j4/restore-read.mjs';
 import {createJ4RestoreStorage} from '../../scripts/j4/restore-storage.mjs';
+import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
 import {runtime} from '../runtime.mjs';
+import {verifyJ4BrowserFiles} from './j4-browser-files.mjs';
 
 function fixtureGrantSql({run,identity,owners,generation}){
   // This grant fixture is bound to fresh native restore sessions and kept behind
@@ -51,7 +56,7 @@ function fixtureGrantSql({run,identity,owners,generation}){
     COMMIT;`;
 }
 
-export async function verifyRestoredSourceReads({run,foundation,source,restored,files,owners,oldToken,tools,stock,artifact,meter,persist}){
+export async function verifyRestoredSourceReads({run,foundation,source,restored,files,owners,oldToken,tools,stock,artifact,meter,persist,browser}){
   const {target,identity,database}=foundation;
   const take=meter.take;
   const sql=(input,change=false)=>{
@@ -61,7 +66,7 @@ export async function verifyRestoredSourceReads({run,foundation,source,restored,
   const service=createJ4RestoreIdentity({run,identity,target,tools,owners,take});
   const generation='native-'+run+'-restore';
   const origin='https://localhost:19441';
-  let window,storage,adapter,worker;
+  let window,storage,adapter,worker,gateway;
   const captured=new Map(),responses=[];
   try{
     const jwks=await service.start();
@@ -139,6 +144,23 @@ export async function verifyRestoredSourceReads({run,foundation,source,restored,
       assert.equal(sha256(bytes),file.sha256);
       assert.equal(responses.at(-1).nativeVersion,file.nativeVersion);
     }
+    assert.equal(responses.length,6);
+    const direct=responses.slice();
+    if(browser){
+      const traffic=[];
+      assert.ok(await portClosed(19441),'J4_RESTORED_SOURCE_BROWSER_PORT');
+      gateway=await openS49UsersWorker({root:target.root,auth:service,listenPort:19441,makeRuntime:()=>worker,
+        budget:{http(){}},recordHttp:row=>traffic.push(row),
+        dispatch(request,forward){
+          assert.ok(['GET','HEAD'].includes(request.method),'J4_RESTORED_SOURCE_BROWSER_READ_ONLY');
+          const path=request.url.pathname;
+          assert.ok(!path.startsWith('/api/')||path==='/api/files'||/^\/api\/files\/[a-f0-9-]+\/content$/.test(path),
+            'J4_RESTORED_SOURCE_BROWSER_SCOPE');
+          take({worker:1});
+          return forward();
+        }});
+      await verifyBrowserArchive({browser,root:target.root,gateway,alice,bob,aliceCatalog,files,traffic,responses,persist});
+    }
     const first='/api/files/'+files.manifest[0].assetId+'/content';
     const cross=await dispatch(first,{headers:bob.headers});
     assert.equal(cross.status,404);
@@ -157,16 +179,33 @@ export async function verifyRestoredSourceReads({run,foundation,source,restored,
     assert.equal((await service.auth.getUser(captured.get(owners[1].email))).data.user.id,bob.uid);
     await catalog(bob.headers,403);
     assert.equal((await catalog(alice.headers)).files.length,6);
-    assert.equal(responses.length,6);
-    assert.equal(new Set(responses.map(response=>response.requestId)).size,6);
-    persist({restoredNativeReads:{fileReads:responses,oldSourceToken:old.status,crossSite:cross.status,writeClosed:update.status,
-      revokedWithLiveSession:403,catalogRevision:aliceCatalog.revision,readWindowWitness:window.witness,sqlSHA:window.sqlSHA}});
+    const expiredSid=literal(alice.sid)+'::uuid';
+    const aliceUid=literal(alice.uid)+'::uuid';
+    sql(`BEGIN; ${fence}
+      UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second' WHERE (id,user_id)=(${expiredSid},${aliceUid});
+      COMMIT;`);
+    const expiry=JSON.parse(sql(`BEGIN READ ONLY; ${fence}
+      SELECT json_build_object('sessionExpired',EXISTS(SELECT FROM auth.sessions WHERE (id,user_id)=(${expiredSid},${aliceUid})
+        AND not_after<clock_timestamp()),'grantActive',EXISTS(SELECT FROM site_private.business_session_grants
+        WHERE id=${literal(alice.grantId)}::uuid AND auth_session_id=${expiredSid} AND revoked_at IS NULL AND expires_at>clock_timestamp()));
+      ROLLBACK;`));
+    assert.deepEqual(expiry,{sessionExpired:true,grantActive:true});
+    take({rpc:1});
+    const expiredRpc=await unixRpc(target.restSocket,'j4_restored_catalog',{},captured.get(owners[0].email));
+    assert.equal(expiredRpc.status,403,'J4_RESTORED_SOURCE_SESSION_EXPIRED');
+    const expired=await dispatch('/api/files',{headers:alice.headers});
+    assert.ok([401,403].includes(expired.status),'J4_RESTORED_SOURCE_WORKER_SESSION_EXPIRED');
+    await expired.body?.cancel();
+    assert.equal(new Set(responses.map(response=>response.requestId)).size,responses.length);
+    persist({restoredNativeReads:{fileReads:direct,oldSourceToken:old.status,crossSite:cross.status,writeClosed:update.status,
+      revokedWithLiveSession:403,expiredWithLiveGrant:{...expiry,worker:expired.status,postgrest:expiredRpc.status},catalogRevision:aliceCatalog.revision,readWindowWitness:window.witness,sqlSHA:window.sqlSHA}});
   }finally{
     meter.freeze();
     captured.clear();
     try{
       adapter?.close();
-      await worker?.dispose();
+      if(gateway)assert.ok(await gateway.close(),'J4_RESTORED_SOURCE_BROWSER_GATEWAY_CLOSED');
+      else await worker?.dispose();
       assert.equal(adapter?.pending()??0,0);
     }finally{
       try{
@@ -183,5 +222,37 @@ export async function verifyRestoredSourceReads({run,foundation,source,restored,
         }finally{persist({restoredIdentityClosed:await service.close()});}
       }
     }
+  }
+}
+
+async function verifyBrowserArchive({browser,root,gateway,alice,bob,aliceCatalog,files,traffic,responses,persist}){
+  const {evidence,tools}=browser;
+  const entries=aliceCatalog.files.map(asset=>{
+    const file=files.manifest.find(entry=>entry.assetId===asset.id);
+    const bytes=readFileSync(join(root,'objects',file.relative));
+    assert.equal(sha256(bytes),file.sha256);
+    return {...asset,bytes,file};
+  });
+  for(const kind of ['chrome','safari']){
+    const nativeStart=responses.length,httpStart=traffic.length;
+    const proof=await withJ3Browser({kind,origin:gateway.origin,evidence,root,tools,port:19444},client=>
+      verifyJ4BrowserFiles({browser:client,kind,entries,alice,bob,downloads:[],references:aliceCatalog.references}));
+    const requests=traffic.slice(httpStart);
+    const content=requests.filter(row=>row.route==='file_content');
+    const catalogs=requests.filter(row=>row.route==='file_catalog');
+    const native=responses.slice(nativeStart);
+    assert.equal(native.length,content.length,'J4_RESTORED_SOURCE_BROWSER_MATCHED_CONTENT');
+    assert.equal(catalogs.length,3,'J4_RESTORED_SOURCE_BROWSER_CATALOG_COUNT');
+    assert.ok([...content,...catalogs].every(row=>row.status===200&&row.noStore));
+    assert.ok(requests.every(row=>row.route!=='local_failure'));
+    assert.deepEqual(new Set(native.map(row=>row.assetId)),new Set(entries.map(row=>row.id)));
+    for(const row of native){
+      const file=entries.find(entry=>entry.id===row.assetId).file;
+      assert.deepEqual([row.nativeVersion,row.sha256,row.size],[file.nativeVersion,file.sha256,file.size]);
+    }
+    assert.equal(proof.downloads.length,entries.filter(row=>row.kind.startsWith('pdf')).length);
+    const evidenceRow={kind,...proof,catalogs,content,native};
+    writeFileSync(join(evidence,kind+'-same-source.json'),JSON.stringify(evidenceRow,null,2)+'\n',{flag:'wx',mode:0o600});
+    persist({restoredBrowser:evidenceRow});
   }
 }

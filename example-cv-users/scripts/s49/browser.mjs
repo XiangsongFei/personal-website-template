@@ -55,6 +55,17 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
       });
       const page=await context.newPage();
       page.setDefaultTimeout(8500);
+      async function downloadFrom(button,assetId){
+        const [download,response]=await Promise.all([page.waitForEvent('download',{timeout:10000}),
+          assetId?page.waitForResponse(r=>r.url()===origin+'/api/files/'+assetId+'/content'&&r.request().method()==='GET'):null,
+          button.click()]);
+        const bytes=await download.createReadStream();
+        const chunks=[];
+        for await(const part of bytes)chunks.push(part);
+        return {name:download.suggestedFilename(),bytes:Buffer.concat(chunks),
+          ...(response?{status:response.status(),headers:await response.allHeaders()}:{}),
+        };
+      }
       native={
         navigate:target=>page.goto(origin+target), reload:()=>page.reload(), execute:(script,args)=>page.evaluate("(function(){"+script+"})(..."+JSON.stringify(args)+")"),
         shot:path=>page.screenshot({path,animations:'disabled'}),
@@ -136,18 +147,11 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
             close:()=>other.close(),
           };
         },
-        async privateDownload(section,assetId,label='私有下载',sectionSelector='section.private-assets-slot'){
+        privateDownload(section,assetId,label='私有下载',sectionSelector='section.private-assets-slot'){
           const identity=page.locator(sectionSelector).filter({has:page.getByRole('heading',{name:section,exact:true})});
-          const [download,response]=await Promise.all([page.waitForEvent('download',{timeout:10000}),
-            assetId?page.waitForResponse(r=>r.url()===origin+'/api/files/'+assetId+'/content'&&r.request().method()==='GET'):null,
-            identity.getByRole('button',{name:label,exact:true}).click()]);
-          const bytes=await download.createReadStream();
-          const chunks=[];
-          for await(const part of bytes)chunks.push(part);
-          return {name:download.suggestedFilename(),bytes:Buffer.concat(chunks),
-            ...(response?{status:response.status(),headers:await response.allHeaders()}:{}),
-          };
+          return downloadFrom(identity.getByRole('button',{name:label,exact:true}),assetId);
         },
+        privateDownloadFrom:(selector,assetId)=>downloadFrom(page.locator(selector),assetId),
       };
     }else{
       const driver=safariDriver;

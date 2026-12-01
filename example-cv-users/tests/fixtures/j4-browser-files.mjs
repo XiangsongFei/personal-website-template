@@ -13,9 +13,10 @@ function installCookies(browser,actor){
   }));
 }
 
-async function prepareSafariBlobCapture(browser){
+async function prepareSafariBlobCapture(browser,names){
   await browser.exec(`
     const create=URL.createObjectURL.bind(URL),click=HTMLAnchorElement.prototype.click,blobs=new Map();
+    const names=new Set(arguments[0]);
     window.j4Downloads=[];
     URL.createObjectURL=function(blob){
       const url=create(blob);
@@ -26,42 +27,59 @@ async function prepareSafariBlobCapture(browser){
       const blob=blobs.get(this.href);
       // Keep this synthetic rehearsal out of the system Downloads folder.
       // The actual UI has already fetched, checked and prepared the download.
-      if(!blob||!/^Recovered (Chinese|English)[.]pdf$/.test(this.download))return click.call(this);
+      if(!blob||!names.has(this.download))return click.call(this);
       const name=this.download;
       void blob.arrayBuffer().then(async bytes=>{
         const checksum=await crypto.subtle.digest('SHA-256',bytes);
         window.j4Downloads.push({name,size:bytes.byteLength,sha256:[...new Uint8Array(checksum)].map(b=>b.toString(16).padStart(2,'0')).join('')});
       });
-    };`);
+    };`,names);
 }
 
-export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downloads,revoke}){
+export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downloads,revoke,references}){
   await installCookies(browser,alice);
   await browser.native.navigate(filePage);
-  await browser.ready('return document.querySelectorAll(arguments[0]).length===4;',list);
-  const titles=await browser.exec('return [...document.querySelectorAll(arguments[0]+" strong")].map(row=>row.textContent).sort();',list);
-  assert.deepEqual(titles,entries.map(row=>row.name).sort());
-  const disabledControls=await browser.exec(`
-    const grid=document.querySelector('.private-assets-grid');
-    const uploads=[...grid.querySelectorAll('input[type=file]')];
-    const selectors=[...grid.querySelectorAll('select')];
-    const removals=[...grid.querySelectorAll('button')].filter(el=>/移除引用|Remove reference/.test(el.textContent));
-    return [uploads,selectors,removals].map(items=>({total:items.length,disabled:items.filter(el=>el.disabled).length}));
-  `);
-  assert.deepEqual(disabledControls,[{total:4,disabled:4},{total:3,disabled:3},{total:3,disabled:3}]);
-  await loaded(browser,entries.find(row=>row.kind==='avatar').name);
-  const project=entries.find(row=>row.kind==='image').name;
-  await browser.native.pointerClick('button[aria-label$="'+project+'"]');
-  await loaded(browser,project);
+  const count=entries.length;
+  assert.equal(new Set(entries.map(entry=>entry.name)).size,count);
+  const waitForCatalog=()=>browser.ready('return document.querySelectorAll(arguments[0]).length===arguments[1];',list,count);
+  await waitForCatalog();
+  const names=await browser.exec('return [...document.querySelectorAll(arguments[0]+" strong")].map(row=>row.textContent);',list);
+  const rowFor=name=>list+':nth-child('+(names.indexOf(name)+1)+')';
+  assert.deepEqual([...names].sort(),entries.map(row=>row.name).sort());
+  const slots=['avatar','pdf-zh','pdf-en'];
+  const current=slots.map(slot=>references?references[slot]??'':entries.find(row=>row.kind===slot)?.file.assetId??'');
+  const catalogState=async()=>{
+    const controls=await browser.exec(`
+      const grid=document.querySelector('.private-assets-grid');
+      const uploads=[...grid.querySelectorAll('input[type=file]')];
+      const selectors=[...grid.querySelectorAll('select')];
+      const removals=[...grid.querySelectorAll('button')].filter(el=>/移除引用|Remove reference/.test(el.textContent));
+      return {disabled:[uploads,selectors,removals].map(items=>({total:items.length,disabled:items.filter(el=>el.disabled).length})),
+        selections:selectors.map(el=>el.value)};
+    `);
+    const referenced=current.filter(Boolean).length;
+    assert.deepEqual(controls,{disabled:[{total:4,disabled:4},{total:3,disabled:3},{total:referenced,disabled:referenced}],selections:current});
+    if(references){
+      const listed=await browser.exec(`return [...document.querySelectorAll(arguments[0])].map(row=>[row.querySelector('strong').textContent,
+        [...row.querySelectorAll('span')].some(span=>/^(已被当前草稿引用|Referenced by current draft)$/.test(span.textContent))]);`,list);
+      const assigned=new Set(Object.values(references));
+      assert.deepEqual(new Map(listed),new Map(entries.map(entry=>[entry.name,assigned.has(entry.file.assetId)])));
+    }
+  };
+  await catalogState();
+  const portrait=entries.find(row=>row.file.assetId===current[0]);
+  if(portrait)await loaded(browser,portrait.name);
+  for(const entry of entries.filter(row=>!row.kind.startsWith('pdf')&&row!==portrait)){
+    await browser.native.pointerClick(rowFor(entry.name)+' button');
+    await loaded(browser,entry.name);
+  }
   await browser.screenshot('restored-directory-images');
-
-  if(kind==='safari')await prepareSafariBlobCapture(browser);
-  for(const [index,entry] of entries.filter(row=>row.kind.startsWith('pdf')).entries()){
-    const section='.private-assets-grid section.private-assets-slot:nth-child('+(index+2)+')';
-    const button=section+' button:first-child';
-    const [heading,label]=await browser.exec('return [document.querySelector(arguments[0]+" h3").textContent,document.querySelector(arguments[1]).textContent];',section,button);
+  const pdfs=entries.filter(row=>row.kind.startsWith('pdf'));
+  if(kind==='safari')await prepareSafariBlobCapture(browser,pdfs.map(row=>row.name));
+  for(const entry of pdfs){
+    const button=rowFor(entry.name)+' .media-directory-actions button';
     if(kind==='chrome'){
-      const saved=await browser.native.privateDownload(heading,entry.file.assetId,label);
+      const saved=await browser.native.privateDownloadFrom(button,entry.file.assetId);
       assert.equal(saved.status,200);
       assert.equal(saved.headers['cache-control'],'private, no-store');
       assert.equal(saved.name,entry.name);
@@ -76,14 +94,18 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
     }
   }
   await browser.native.reload();
-  await browser.ready('return document.querySelectorAll(arguments[0]).length===4;',list);
-  await loaded(browser,entries.find(row=>row.kind==='avatar').name);
+  await waitForCatalog();
+  await catalogState();
+  if(portrait)await loaded(browser,portrait.name);
+  await browser.screenshot('restored-directory-refreshed');
 
   await installCookies(browser,bob);
   await browser.native.navigate(filePage);
   await browser.ready('return /文件目录已核对|File catalog loaded/.test(document.querySelector(".private-assets-notice")?.textContent??"");');
   assert.equal(await browser.exec('return document.querySelectorAll(arguments[0]).length;',list),0);
   assert.equal(await browser.exec('return Boolean(document.querySelector(".private-assets-workspace img.private-asset-image"));'),false);
+
+  await browser.screenshot('restored-directory-other-owner');
 
   if(revoke){
     await revoke();

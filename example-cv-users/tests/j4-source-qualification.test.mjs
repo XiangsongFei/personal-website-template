@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {appendFileSync,existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,lstatSync,readdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {nativeBinaries} from '../scripts/j1-a/inputs.mjs';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
@@ -15,6 +15,7 @@ import {issuer} from '../scripts/j1-a/sql.mjs';
 import {portClosed} from '../scripts/j1-a/target.mjs';
 import {stockStorageInputs} from '../scripts/j2/stock-storage.mjs';
 import {createAcceptanceMeter} from '../scripts/j3-j4/plan.mjs';
+import {browserInputs} from '../scripts/j3-j4/browser-inputs.mjs';
 import {createJ4Foundation} from '../scripts/j4/source-foundation.mjs';
 import {createJ4SourceQualification,j4SourceQualificationSql,observeJ4SourceOriginalKeys} from '../scripts/j4/source-qualification.mjs';
 import {runtime} from './runtime.mjs';
@@ -25,6 +26,17 @@ const requested=sourceFileRun||process.env.J4_TEST_SOURCE_QUALIFICATION==='1';
 const configPath=process.env.J3_TEST_PG_TOOLS;
 const artifact=process.env.J3_REHEARSAL_DIST;
 const journal=process.env.J4_TEST_SOURCE_QUALIFICATION_JOURNAL;
+const browserEvidence=process.env.J4_TEST_RESTORE_BROWSER_EVIDENCE;
+
+function browserConfig(){
+  if(!browserEvidence)return;
+  assert.ok(restoreRun&&process.env.J4_TEST_RESTORE_PLAYWRIGHT,'J4_SAME_SOURCE_BROWSER_BINDING');
+  const dir=lstatSync(browserEvidence);
+  assert.ok(dir.isDirectory()&&dir.uid===process.getuid()&&!(dir.mode&0o077)&&realpathSync(browserEvidence)===browserEvidence,
+    'J4_SAME_SOURCE_PRIVATE_BROWSER_EVIDENCE');
+  assert.deepEqual(readdirSync(browserEvidence),[],'J4_SAME_SOURCE_BROWSER_DESTINATION');
+  return {evidence:browserEvidence,tools:browserInputs(process.env.J4_TEST_RESTORE_PLAYWRIGHT)};
+}
 
 test('J4 source bootstrap exposes only creation and issuance on the pinned closed database',()=>{
   const run='j4-'+'a'.repeat(16),identity='1'.repeat(64);
@@ -48,6 +60,7 @@ test(restoreRun?'J4 restores the catalog, bytes and history from the same native
   'J4 native source creates two scoped sites and grants through live Worker, GoTrue and PostgREST',
   {skip:!requested||process.platform!=='darwin',timeout:restoreRun?280000:150000},async testCase=>{
     assert.ok(configPath&&artifact,'J4_SOURCE_QUALIFICATION_TEST_INPUTS');
+    const browser=browserConfig();
     const config=JSON.parse(readFileSync(configPath,'utf8'));
     const native=nativeBinaries(config.tools);
     const tools=sourceFileRun?{...native,...recoveryTools(native.psql)}:native;
@@ -167,7 +180,7 @@ test(restoreRun?'J4 restores the catalog, bytes and history from the same native
           assert.equal(stop.verified,true);
           if(restoreRun&&archiveReady){
             await verifyRestoredArchive({run,archive,runId,owners:restoreOwners,oldToken:complete.ownerTokens[0],
-              config,tools,stock,meter:meter.startRestore(),persist});
+              config,tools,stock,meter:meter.startRestore(),persist,browser});
           }
         }finally{
           try{archive?.dispose();}
@@ -183,7 +196,7 @@ test(restoreRun?'J4 restores the catalog, bytes and history from the same native
     assert.ok(await portClosed(19443));
   });
 
-async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,tools,stock,meter,persist}){
+async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,tools,stock,meter,persist,browser}){
   const foundation=createJ4Foundation({run,label:'restore',config,inputs:{binding:{tools}},stock,take:meter.take,save(){}});
   let bound,verified=false;
   try{
@@ -195,7 +208,7 @@ async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,t
     assert.deepEqual(files,archive.files);
     persist({restoredCatalog:restored,restoredBytes:{count:files.manifest.length,sha256:files.sha256}});
     await verifyRestoredSourceReads({run,foundation:bound,source:archive.source,restored,files,owners,oldToken,
-      tools,stock,artifact,meter,persist});
+      tools,stock,artifact,meter,persist,browser});
     meter.take({sql:1});
     const after=JSON.parse(bound.target.queryDatabase(bound.database,readJ4RecoveryCatalog({run,label:'restore',
       identity:bound.identity,nativeRun:runId,sites})));
