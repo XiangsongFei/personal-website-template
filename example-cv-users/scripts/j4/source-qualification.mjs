@@ -6,7 +6,7 @@ import {checkedFile,sha256} from '../j1-a/inputs.mjs';
 import {apiLogin,authLogin,issuer,literal,project} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
 import {prepareGrantBootstrap} from '../s49/grant-bootstrap.mjs';
-import {nativeQualification} from '../s49/native-qualification.mjs';
+import {nativeQualification,verifyGoTrueClaims} from '../s49/native-qualification.mjs';
 import {createS49NativeServices} from '../s49/native-services.mjs';
 import {createS49AuthWire} from '../s49/native-wire.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
@@ -27,8 +27,11 @@ export const j5SourceQualificationBudget=Object.freeze({
   reserve:j4SourceQualificationBudget.reserve,
 });
 export const j5SourcePostgrestFunctions=33;
+const j6MediaSourceBudget=Object.freeze({...j5SourceQualificationBudget,
+  normal:Object.freeze({...j5SourceQualificationBudget.normal,auth:27,logins:4})});
 export const j6aSourcePostgrestFunctions=35;
 export const j6aReleasePostgrestFunctions=j6aSourcePostgrestFunctions+3;
+export const j6bSourcePostgrestFunctions=j6aSourcePostgrestFunctions+1;
 const id=value=>{
   assert.ok(uuid(value),'J4_SOURCE_QUALIFICATION_UUID');
   return literal(value)+'::uuid';
@@ -53,8 +56,11 @@ export function j4SourceQualificationSql({run,identity}){
   return sourceQualificationSql(j4RecoveryFence({run,label:'source',identity}));
 }
 
-function sourceQualificationSql(fence,j5=false,j6a=false){
-  const gates=j6a?closedJ6AGates:j5?closedJ5Gates:closedBusinessGates;
+function sourceQualificationSql(fence,j5=false,j6a=false,withMedia=false){
+  const business=j6a?closedJ6AGates:j5?closedJ5Gates:closedBusinessGates;
+  const gates=withMedia?business+` AND EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton
+    AND NOT enabled AND reader_uid IS NULL AND reader_sid IS NULL)
+    AND NOT EXISTS(SELECT FROM site_private.j6_media_read_leases WHERE expires_at>clock_timestamp())`:business;
   const transaction=body=>'BEGIN;\n'+fence+'\n'+body+'\nCOMMIT;';
   const query=body=>'BEGIN READ ONLY;\n'+fence+'\n'+body+'\nROLLBACK;';
   const execPrivileges=`SELECT 1 FROM pg_proc p CROSS JOIN (
@@ -176,9 +182,10 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   assert.ok(j5||j6a||!deferHistory,'J5_SOURCE_HISTORY_MODE');
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
   if(!j5&&!j6a)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
+  const withMedia=j6a&&run.startsWith('j6-b-');
   const pinned=j6a?j6NativeTarget(run):j5?j5NativeTarget(run):undefined;
   const authPort=pinned?.authPort??19442;
-  const limits=j5||j6a?j5SourceQualificationBudget:j4SourceQualificationBudget;
+  const limits=withMedia?j6MediaSourceBudget:j5||j6a?j5SourceQualificationBudget:j4SourceQualificationBudget;
   if(j5){
     assert.equal(typeof developmentBaseline,'boolean','J5_SOURCE_SCOPE');
     assert.equal(postgrestFunctions,j5SourcePostgrestFunctions+Number(developmentBaseline),'J5_SOURCE_SCOPE');
@@ -186,7 +193,8 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   }
   if(j6a){
     assert.equal(typeof developmentBaseline,'boolean','J6_A_SOURCE_SCOPE');
-    assert.equal(postgrestFunctions,j6aSourcePostgrestFunctions+Number(developmentBaseline),'J6_A_SOURCE_POSTGREST_FUNCTIONS');
+    assert.equal(postgrestFunctions,(withMedia?j6bSourcePostgrestFunctions:j6aSourcePostgrestFunctions)
+      +Number(developmentBaseline),'J6_A_SOURCE_POSTGREST_FUNCTIONS');
     assert.deepEqual(runInputs,j6aSourceInputs(run),'J6_A_SOURCE_ORIGINALS');
   }
   assert.deepEqual(Object.keys(siteKeys).sort(),['alice','bob']);
@@ -205,7 +213,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   assert.ok(foundation.closed.pinnedProject&&foundation.closed.zeroRefreshTokens&&foundation.closed.zeroFileBuckets);
   for(const name of ['auth','rest'])checkedFile(tools[name].path,tools[name].sha256);
   const fence=j6a?j6CatalogFence({run,identity}):j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
-  const statements=sourceQualificationSql(fence,j5,j6a);
+  const statements=sourceQualificationSql(fence,j5,j6a,withMedia);
   const used={normal:{},reserve:{}};
   let phase='normal';
   function charge(amounts){
@@ -307,9 +315,17 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
         });
         const qualified=await qualifier.issue({ownerTokens,workerToken,runId,siteKeys,proofIds:runInputs?.sourceProofIds});
         qualifier.closeRegistrar();
+        let mediaReader;
+        if(withMedia){
+          const {uid,token}=await auth.loginMediaReader();
+          const claims=verifyGoTrueClaims(token,jwks.keys[0]);
+          assert.ok(uid===runInputs.accounts['media-reader'].uid&&claims.sub===uid&&uuid(claims.session_id)&&claims.iss===issuer&&
+            claims.aud==='authenticated'&&claims.role==='authenticated'&&claims.is_anonymous===false,'J6_B_MEDIA_SESSION');
+          mediaReader={uid,sid:claims.session_id,token};
+        }
         const observed=inspectOriginals();
         assert.equal(observed.gatesClosed,true);
-        assert.deepEqual([observed.sites,observed.receipts,observed.liveSessions],[2,2,3]);
+        assert.deepEqual([observed.sites,observed.receipts,observed.liveSessions],[2,2,withMedia?4:3]);
         for(const [index,row] of observed.rows.entries()){
           const owner=qualified.owners[index];
           for(const key of ['uid','sid','siteRequest','proofId','siteId','grantId'])assert.equal(row[key],owner[key]);
@@ -328,7 +344,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
         if((j5||j6a)&&deferHistory)deferredOwners=qualified.owners;
         await persist({observed,services:receipt});
         issued=true;
-        return {...qualified,ownerTokens,workerToken,socketPath,observation:observed};
+        return {...qualified,ownerTokens,workerToken,socketPath,observation:observed,...(withMedia?{mediaReader}:{})};
       }catch(error){
         reserve();
         let observation;
@@ -346,7 +362,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
     },
     async reloadJ6Release(){
       assert.ok(j6a&&issued&&!closing,'J6_A_RELEASE_SCHEMA_PHASE');
-      const functions=j6aReleasePostgrestFunctions+Number(developmentBaseline);
+      const functions=j6aReleasePostgrestFunctions+Number(withMedia)+Number(developmentBaseline);
       await services.reloadSchema(functions);
       await persist({releaseSchemaFunctions:functions});
     },

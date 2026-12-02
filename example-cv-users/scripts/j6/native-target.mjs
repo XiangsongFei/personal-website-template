@@ -18,9 +18,10 @@ export function j6aSourceInputs(run){
   const id=label=>j6aSceneId(run,label);
   const fixed=(labels,make)=>Object.fromEntries(labels.map(label=>[label,make(label)]));
   const both=['alice','bob'];
+  const accounts=[...both,'worker',...(run.startsWith('j6-b-')?['media-reader']:[])];
   return {run,sourceRunId:id('source-run'),workspaceRunId:id('private-workspace'),siteKeys:fixed(both,slot=>id('create-site/'+slot)),
     sourceProofIds:fixed(both,slot=>id('grant-proof/'+slot)),
-    accounts:fixed([...both,'worker'],slot=>({uid:id('account/'+slot),email:run+'-'+slot+'@example.invalid'}))};
+    accounts:fixed(accounts,slot=>({uid:id('account/'+slot),email:run+'-'+slot+'@example.invalid'}))};
 }
 
 export function j6aSceneId(run,label){

@@ -39,6 +39,7 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
   assert.ok(j6aAccounts===undefined||j6aRun!==undefined,'J6_A_SOURCE_AUTH_ACCOUNT_SCOPE');
   const sourceRun=j4Run??j5Run??j6aRun;
   const fixedAccounts=j4Accounts??j5Accounts??j6aAccounts;
+  const mediaProfile=j6aRun?.startsWith('j6-b-')===true;
   assert.match(origin,/^http:\/\/127[.]0[.]0[.]1:\d+$/);
   const fixedOrigin=new URL(s49Issuer).origin;
   const publishableKey='sb_publishable_'+randomBytes(24).toString('hex');
@@ -91,6 +92,14 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
       assert.equal(accounts.size,0);
       for(const slot of ['alice','bob','worker'])await createAccount(slot);
       return Object.fromEntries([...accounts.values()].map(record=>[record.slot,record]));
+    },
+    async loginMediaReader(){
+      assert.ok(mediaProfile&&accounts.size===3&&captures.size===3,'J6_B_MEDIA_LOGIN_SCOPE');
+      const {uid,email,password:secret}=await createAccount('media-reader');
+      const response=await password({email,password:secret});
+      assert.equal(response.status,200,'J6_B_MEDIA_LOGIN');
+      await response.body?.cancel();
+      return {uid,token:captures.get(email)};
     },
     async loginShareReader(){
       assert.equal(sourceRun,undefined);
