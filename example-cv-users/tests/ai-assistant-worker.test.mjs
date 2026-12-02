@@ -312,3 +312,39 @@ test('J7 late Worker suggestions after an edit, deletion, or account switch do n
   assert.deepEqual(app.editor.previewSections(aliceSite.id),before);
   assert.deepEqual(app.editor.previewSections(bobSite.id),bobBefore);
 });
+
+test('isolated Worker rehearses the Responses wire after reservation with only the local provider binding',async t=>{
+  const wire=[];
+  const app=await aiFixture({providerRehearsal:async request=>{
+    assert.equal(request.url,'https://users.ai-provider.example.invalid/v1/responses');
+    assert.equal(request.method,'POST');
+    assert.equal(request.headers.get('authorization'),null);
+    assert.equal(request.headers.get('cookie'),null);
+    wire.push(await request.json());
+    assert.equal(app.events.at(-1).action,'reserve');
+    return Response.json({status:'completed',model:'gpt-6.2-sol',usage:{input_tokens:600,output_tokens:100},
+      output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({suggestion:'Community Map',change_notes:[],facts_to_confirm:[]})}]}]});
+  }});
+  t.after(()=>app.mf.dispose());
+  const actor=await login(app,'a');
+  const site=app.sites.get(app.auth.ids.A);
+  const input={...fixture({siteId:site.id,section:'projects',recordId:site.record,field:'title',revision:1}),
+    text:'社区地图',targetDigest:'a'.repeat(64)};
+  const reply=await post(app,actor,input);
+  assert.equal(reply.status,200,await reply.clone().text());
+  const result=await reply.json();
+  assert.equal(result.synthetic,true);
+  assert.equal(result.data.suggestion,'Community Map');
+  assert.equal(wire.length,1);
+  const [body]=wire;
+  assert.equal(body.model,'gpt-6.2-sol');
+  assert.equal(body.store,false);
+  assert.deepEqual(body.reasoning,{effort:'low'});
+  assert.equal(JSON.parse(body.input).text,'社区地图');
+  assert.doesNotMatch(body.input,new RegExp(site.id+'|'+input.requestId));
+  assert.equal((await post(app,actor,input)).status,409);
+  assert.equal(wire.length,1);
+  app.controls.revoked=true;
+  assert.equal((await post(app,actor,{...input,requestId:randomUUID()})).status,403);
+  assert.equal(wire.length,1);
+});

@@ -4,7 +4,7 @@ import {realAuthority,TEST_KEY} from '../auth-fixture.mjs';
 import {createResumeTextRpc} from './resume-text-rpc.mjs';
 import {runtime} from '../runtime.mjs';
 
-export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false,textSeed,jointRehearsal=false,targetedRehearsal=false,history,withRuntime={},artifact}={}){
+export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false,textSeed,jointRehearsal=false,targetedRehearsal=false,history,withRuntime={},providerRehearsal,artifact}={}){
   const project=production?'makwjnbubmrmopjhzror':'isolated-users';
   const authUrl=production?'https://'+project+'.supabase.co':'https://users.auth.example.invalid';
   const auth=await realAuthority({url:authUrl,now,sessionLifetime});
@@ -20,11 +20,11 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
   const pending=row=>row.state==='pending'&&!controls.agedRequests.has(row.requestId);
   const reply=state=>Response.json({state});
   const mf=runtime({
-    bindings:{USERS_MODE:production?'production':'isolated',USERS_PROJECT_REF:project,USERS_AI_MODE:'mock',
+    bindings:{USERS_MODE:production?'production':'isolated',USERS_PROJECT_REF:project,USERS_AI_MODE:providerRehearsal?'mock-wire':'mock',
       USERS_SUPABASE_URL:authUrl,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_APP_ORIGIN:origin,
       USERS_CURRENT_PASSWORD_POLICY:'ON',...(editor?{USERS_RESUME_TEXT_MODE:'synthetic'}:{}),
       ...(history?{USERS_HISTORY_MODE:'synthetic',USERS_PUBLICATION_HISTORY_MODE:'candidate'}:{})},
-    serviceBindings:{...(editor?{USERS_RESUME_TEXT_RPC:editor.rpc}:{}),...(history?{USERS_HISTORY_RPC:history(auth)}:{}),USERS_AI_ADMISSION:async request=>{
+    serviceBindings:{...(providerRehearsal?{USERS_AI_PROVIDER_REHEARSAL:providerRehearsal}:{}),...(editor?{USERS_RESUME_TEXT_RPC:editor.rpc}:{}),...(history?{USERS_HISTORY_RPC:history(auth)}:{}),USERS_AI_ADMISSION:async request=>{
       assert.equal(new URL(request.url).href,'https://users.ai-admission.example.invalid/rpc/s412_ai_admission');
       const identity=auth.principal(request),{action,args}=await request.json();
       events.push({action,requestId:args.requestId});

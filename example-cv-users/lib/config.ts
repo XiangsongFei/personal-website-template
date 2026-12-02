@@ -24,6 +24,7 @@ export interface UsersEnv {
     USERS_J5_METADATA_RPC?: Fetcher;
     USERS_AI_MODE?: string;
     USERS_AI_ADMISSION?: Fetcher;
+    USERS_AI_PROVIDER_REHEARSAL?: Fetcher;
     USERS_HISTORY_MODE?: string;
     USERS_HISTORY_RPC?: Fetcher;
     USERS_PUBLICATION_MODE?: string;

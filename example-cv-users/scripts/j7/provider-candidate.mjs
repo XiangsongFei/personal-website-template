@@ -12,7 +12,7 @@ const caseIds=['refine-en-team','generate-en-confirmed','translate-zh-en-long','
 const fixturePath='tests/fixtures/s412-eval-v3.json';
 const sources=[fixturePath,'package-lock.json','lib/ai/contract.ts','lib/ai/generation-evidence.ts',
   'lib/ai/mock.ts','lib/ai/prompts.ts','lib/ai/provider.ts','lib/ai/translation-fields.ts','lib/ai/translation-safety.ts',
-  'scripts/j7/provider-candidate.mjs'];
+  'lib/ai/service.ts','lib/ai/server.ts','lib/config.ts','worker/index.ts','scripts/j7/provider-candidate.mjs'];
 const read=path=>readFileSync(new URL('../../'+path,import.meta.url));
 const sha=value=>createHash('sha256').update(value).digest('hex');
 
@@ -56,6 +56,10 @@ export function buildJ7ProviderCandidate(){
     version:1,state:'NOT_RUN',approval:'required',
     projectLabel:'Example-CV-AI-Dev',model,serviceTier:'default',reasoning:'low',syntheticInputOnly:true,
     maxRequests:{modelLookup:1,inputCount:cases.length,generation:cases.length},
+    transport:{localMode:'mock-wire',localBinding:'USERS_AI_PROVIDER_REHEARSAL',
+      localTarget:'https://users.ai-provider.example.invalid/v1/responses',approvalRequiredForProviderEgress:true,
+      createEndpoint:'https://api.openai.com/v1/responses',countEndpoint:'https://api.openai.com/v1/responses/input_tokens',
+      modelEndpoint:'https://api.openai.com/v1/models/'+model},
     limits:{maxInFlight:1,automaticRetries:0,providerTimeoutMs:20_000,framingReserve,store:false,tools:0},
     costs:{ratesNanoUsdPerToken:rates,allowancePercent:10,maxUsdNano,generationReserveNanoUsd,countReserveNanoUsd,totalReserveNanoUsd},
     sources:Object.fromEntries(sources.map(path=>[path,sha(read(path))])),
