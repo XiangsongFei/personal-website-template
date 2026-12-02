@@ -23,7 +23,8 @@ export function j5PrivateWindowSql({run,identity},qualification,{afterFiles=fals
   assert.ok(Number.isInteger(durationSeconds)&&durationSeconds>=30&&durationSeconds<=1200,'J5_WINDOW_DURATION');
   const deadline="clock_timestamp()+interval '"+(durationSeconds+30)+" seconds'";
   assert.equal(typeof releasePreparation,'boolean','J5_WINDOW_PREPARATION_PROFILE');
-  assert.ok(!releasePreparation||!afterFiles,'J6_A_TEXT_PREPARATION_ONLY');
+  const mediaPreparation=releasePreparation&&run.startsWith('j6-b-');
+  assert.ok(!releasePreparation||mediaPreparation===afterFiles,'J6_RELEASE_FILE_PREPARATION');
   const inputs=releasePreparation?j6aSourceInputs(run):j5SourceInputs(run);
   const {owners,worker,generation}=qualification;
   assert.equal(owners.length,2,'J5_WINDOW_OWNERS');
@@ -90,7 +91,10 @@ export function j5PrivateWindowSql({run,identity},qualification,{afterFiles=fals
   const fence=(releasePreparation?j6CatalogFence:j5CatalogFence)({run,identity});
   const closedReleasePrerequisite=releasePreparation?`
     OR EXISTS(SELECT FROM site_private.j6_runtime WHERE owner_enabled OR read_enabled)
-    OR EXISTS(SELECT FROM site_private.s411_publication_runtime WHERE enabled)`:'';
+    OR EXISTS(SELECT FROM site_private.s411_publication_runtime WHERE enabled)
+    ${mediaPreparation?`OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND NOT enabled
+      AND reader_uid IS NULL AND reader_sid IS NULL)
+    OR EXISTS(SELECT FROM site_private.j6_media_read_leases WHERE expires_at>clock_timestamp())`:''}`:'';
   const transaction=`BEGIN;
     ${fence}
     SELECT pg_advisory_xact_lock(3410,1);

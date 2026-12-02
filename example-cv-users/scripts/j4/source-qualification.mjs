@@ -356,7 +356,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
     armHistory(){
       assert.ok((j5||j6a)&&deferHistory&&issued&&!closing&&deferredOwners&&!receipt.history,'J5_SOURCE_HISTORY_NOT_ADMITTED');
       charge({historyGrants:2});
-      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,j5?originals.runId:undefined);
+      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,j5||withMedia?originals.runId:undefined);
       deferredOwners=undefined;
       return persist({historyArmed:receipt.history});
     },

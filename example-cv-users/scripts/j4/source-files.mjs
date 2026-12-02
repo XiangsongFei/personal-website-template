@@ -18,6 +18,8 @@ import {j6CatalogFence,j6NativeTarget,j6aSourceInputs} from '../j6/native-target
 const database='ecv_s49_r02';
 const originalPath=/^\/api\/files\/operations\/([a-f0-9-]+)$/;
 const privateOrigin='https://users.assets.example.invalid';
+const mediaLookupRole='ecv_j6_stock_media_lookup';
+const mediaLookupPolicy='j6_stock_private_bucket_lookup';
 
 // The source uses the reviewed S4.9 file, Permit and Verifier contracts. Its
 // database, socket, Stock tree and role are owned by the closed J4 foundation.
@@ -60,7 +62,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
   assert.match(qualification.workerToken,/^[\w-]+[.][\w-]+[.][\w-]+$/);
   const safeKey=Object.fromEntries(['kid','kty','crv','alg','use','x','y'].map(key=>[key,publicKey[key]]));
   const fence=withMedia?j6CatalogFence({run,identity}):pinned?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
-  let phase='closed',stock,stockLoginAttempt=false,control,assetHandler,text,started=false,closing=false,retired=false;
+  let phase='closed',stock,stockLoginAttempt=false,mediaLookupAttempt=false,control,assetHandler,text,started=false,closing=false,retired=false;
   const pending=new Set(),originals=new Set(),cleanupTasks=[];
   const reserve=()=>{freeze();};
   const sql=input=>{
@@ -102,6 +104,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
     assert.ok(await portClosed(port),'J4_SOURCE_FILE_STORAGE_PORT');
     signal?.throwIfAborted();
     stockLoginAttempt=true;
+    if(mediaRead)mediaLookupAttempt=true;
     sql(`BEGIN; ${fence}
       DO $stock$ BEGIN
         IF ${mediaRead?`EXISTS(SELECT FROM site_private.s49_native_runs WHERE closed_at IS NULL)
@@ -109,6 +112,9 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
           OR EXISTS(SELECT FROM site_private.s49_native_permits WHERE revoked_at IS NULL)
           OR NOT EXISTS(SELECT FROM storage.objects)
           OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND enabled)
+          OR to_regrole('${mediaLookupRole}') IS NOT NULL
+          OR NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read'
+            AND polcmd='r' AND polpermissive AND polroles=ARRAY['authenticated'::regrole::oid] AND polwithcheck IS NULL)
           OR NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND read_enabled AND closes_at>clock_timestamp())`:
           `EXISTS(SELECT FROM site_private.s49_native_runs) OR EXISTS(SELECT FROM storage.objects)`}
           OR NOT EXISTS(SELECT FROM storage.buckets WHERE id='users-site-assets-private' AND NOT public AND versioning_status='ENABLED')
@@ -118,10 +124,21 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
           OR EXISTS(SELECT FROM pg_stat_activity WHERE usename=${literal(storageLogin)})
         THEN RAISE EXCEPTION 'J4_SOURCE_FILE_STORAGE_BINDING' USING ERRCODE='42501'; END IF;
       END $stock$;
+      ${mediaRead?`CREATE ROLE ${mediaLookupRole} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+      GRANT USAGE ON SCHEMA storage TO ${mediaLookupRole};
+      GRANT SELECT(id,public) ON storage.buckets TO ${mediaLookupRole};
+      CREATE POLICY ${mediaLookupPolicy} ON storage.buckets FOR SELECT TO ${mediaLookupRole}
+        USING (session_user=${literal(storageLogin)} AND id='users-site-assets-private' AND NOT public AND versioning_status='ENABLED');
+      -- Keep the original expression but omit the revoked private function from
+      -- every authenticated SELECT plan in the public-read phase. The metadata
+      -- role has no access to storage.objects.
+      ALTER POLICY s49_native_read ON storage.objects TO ${mediaLookupRole};
+      GRANT ${mediaLookupRole} TO ${storageLogin} WITH ADMIN FALSE,INHERIT FALSE,SET TRUE;`:''}
       ALTER ROLE ${storageLogin} LOGIN PASSWORD NULL;
       COMMIT;`);
     stock=startS49Child(stage.node,[stage.entry],{cwd:stage.cwd,path:join(root,mediaRead?'storage-media-read.log':'storage.log'),env:{
       PATH:'/usr/bin:/bin',...stockMigrationEnv(target,database,run,port),
+      ...(mediaRead?{DB_SERVICE_ROLE:mediaLookupRole}:{}),
       TUS_USE_FILE_VERSION_SEPARATOR:'false',JWT_JWKS:JSON.stringify({keys:[safeKey]}),
     }});
     await once(stock,'spawn');
@@ -252,7 +269,28 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
       await finish('file-permissions',()=>{if(!retired)control?.revoke();});
       await finish('stop-stock',()=>stopChild(stock));
       await finish('storage-role',()=>{
-        if(stockLoginAttempt)sql(`BEGIN; ${fence} ALTER ROLE ${storageLogin} NOLOGIN PASSWORD NULL; COMMIT;`);
+        if(stockLoginAttempt)sql(`BEGIN; ${fence} ALTER ROLE ${storageLogin} NOLOGIN PASSWORD NULL;
+          ${mediaLookupAttempt?`DO $media$ BEGIN
+            IF to_regrole('${mediaLookupRole}') IS NOT NULL THEN
+              IF NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read'
+                AND polcmd='r' AND polroles=ARRAY['${mediaLookupRole}'::regrole::oid])
+              THEN RAISE EXCEPTION 'J6_B_PRIVATE_POLICY_ROLE_DRIFT' USING ERRCODE='42501'; END IF;
+              ALTER POLICY s49_native_read ON storage.objects TO authenticated;
+              DROP POLICY IF EXISTS ${mediaLookupPolicy} ON storage.buckets;
+              REVOKE ${mediaLookupRole} FROM ${storageLogin};
+              REVOKE SELECT(id,public) ON storage.buckets FROM ${mediaLookupRole};
+              REVOKE USAGE ON SCHEMA storage FROM ${mediaLookupRole};
+              DROP ROLE ${mediaLookupRole};
+            END IF;
+          END $media$;`:''}
+          COMMIT;`);
+        if(mediaLookupAttempt){
+          take({sql:1});
+          assert.equal(readOnly(`SELECT to_regrole('${mediaLookupRole}') IS NULL
+            AND NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.buckets'::regclass AND polname='${mediaLookupPolicy}')
+            AND EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read'
+              AND polcmd='r' AND polroles=ARRAY['authenticated'::regrole::oid])`),'t');
+        }
       });
       await finish('storage-listener',async()=>assert.ok(await portClosed(port)));
       record('fileNativeTraffic',diagnostics);
