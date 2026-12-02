@@ -41,9 +41,11 @@ ALTER TABLE site_private.j5_restore_runtime FORCE ROW LEVEL SECURITY;
 ALTER TABLE site_private.j5_restore_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE site_private.j5_restore_receipts FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON site_private.j5_restore_runtime,site_private.j5_restore_receipts FROM PUBLIC,anon,authenticated,authenticator,service_role;
-GRANT SELECT ON site_private.j5_restore_runtime TO ecv_s3_command_writer;
+GRANT SELECT,UPDATE(enabled) ON site_private.j5_restore_runtime TO ecv_s3_command_writer;
 GRANT SELECT,INSERT ON site_private.j5_restore_receipts TO ecv_s3_command_writer;
 CREATE POLICY j5_restore_config ON site_private.j5_restore_runtime FOR SELECT TO ecv_s3_command_writer USING(singleton);
+CREATE POLICY j5_restore_config_lock ON site_private.j5_restore_runtime FOR UPDATE TO ecv_s3_command_writer
+  USING(singleton) WITH CHECK(false);
 CREATE POLICY j5_restore_receipt_read ON site_private.j5_restore_receipts FOR SELECT TO ecv_s3_command_writer
   USING(site_private.s410_site_granted(site_id));
 CREATE POLICY j5_restore_receipt_new ON site_private.j5_restore_receipts FOR INSERT TO ecv_s3_command_writer
@@ -56,8 +58,8 @@ GRANT EXECUTE ON FUNCTION site_api.s49_file_reference(uuid,text,uuid,bigint,text
 CREATE FUNCTION site_private.j5_restore_authorize(target uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $fn$
 BEGIN
-  IF NOT EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE singleton AND enabled)
-  THEN RAISE EXCEPTION 'J5_RESTORE_CLOSED' USING ERRCODE='PT503'; END IF;
+  PERFORM 1 FROM site_private.j5_restore_runtime WHERE singleton AND enabled FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'J5_RESTORE_CLOSED' USING ERRCODE='PT503'; END IF;
   IF NOT site_private.s410_site_granted(target)
   THEN RAISE EXCEPTION 'BUSINESS_DENIED' USING ERRCODE='42501'; END IF;
 END;
@@ -80,6 +82,23 @@ LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path='' AS $fn$
     WHEN 'skills' THEN '{"entries":[]}'::jsonb
     WHEN 'awards' THEN '{"entries":[]}'::jsonb
   END;
+$fn$;
+
+-- Preserve the original compact command limit when restoring a section read
+-- back as JSONB. Spaces inside text values are encoded without modification.
+CREATE FUNCTION site_private.j5_compact_wire(value jsonb) RETURNS text
+LANGUAGE plpgsql IMMUTABLE STRICT SECURITY INVOKER SET search_path='' AS $fn$
+BEGIN
+  CASE jsonb_typeof(value)
+  WHEN 'object' THEN
+    RETURN '{'||coalesce((SELECT string_agg(to_jsonb(key)::text||':'||site_private.j5_compact_wire(item),',' ORDER BY key)
+      FROM jsonb_each(value) AS fields(key,item)),'')||'}';
+  WHEN 'array' THEN
+    RETURN '['||coalesce((SELECT string_agg(site_private.j5_compact_wire(item),',' ORDER BY n)
+      FROM jsonb_array_elements(value) WITH ORDINALITY AS entries(item,n)),'')||']';
+  ELSE RETURN value::text;
+  END CASE;
+END;
 $fn$;
 
 CREATE FUNCTION site_private.j5_restore_references(target uuid, request_key uuid, wanted jsonb, revision bigint,
@@ -189,7 +208,7 @@ BEGIN
       section_command:=jsonb_build_object('siteId',target,'requestId',gen_random_uuid(),'section',section_key,
         'expectedRevision',expected->'sections'->section_key,'content',
         coalesce(nullif(source_version.material->'sections'->section_key,'null'::jsonb),site_private.j5_empty_restore_section(section_key)));
-      result:=site_api.save_resume_text(section_command,section_command::text);
+      result:=site_api.save_resume_text(section_command,site_private.j5_compact_wire(section_command));
       IF section_key='projects' THEN project_rev:=(result->'snapshot'->>'revision')::bigint; END IF;
     END LOOP;
 
@@ -220,9 +239,10 @@ $fn$;
 
 ALTER FUNCTION site_private.j5_restore_authorize(uuid) OWNER TO ecv_s3_command_writer;
 ALTER FUNCTION site_private.j5_empty_restore_section(text) OWNER TO ecv_s3_command_writer;
+ALTER FUNCTION site_private.j5_compact_wire(jsonb) OWNER TO ecv_s3_command_writer;
 ALTER FUNCTION site_private.j5_restore_references(uuid,uuid,jsonb,bigint,boolean) OWNER TO ecv_s3_command_writer;
 ALTER FUNCTION site_api.j5_owner_private_restore(uuid,text,jsonb) OWNER TO ecv_s3_command_writer;
 REVOKE ALL ON FUNCTION site_private.j5_restore_authorize(uuid),site_private.j5_empty_restore_section(text),
-  site_private.j5_restore_references(uuid,uuid,jsonb,bigint,boolean),site_api.j5_owner_private_restore(uuid,text,jsonb)
+  site_private.j5_compact_wire(jsonb),site_private.j5_restore_references(uuid,uuid,jsonb,bigint,boolean),site_api.j5_owner_private_restore(uuid,text,jsonb)
   FROM PUBLIC,anon,authenticated,authenticator,service_role;
 COMMIT;

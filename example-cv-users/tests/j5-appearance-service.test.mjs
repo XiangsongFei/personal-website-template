@@ -167,6 +167,8 @@ test('J5 PostgreSQL metadata and named versions preserve revisions, rollback and
           IF current_setting('ecv.test_fault',true)='late' AND input->>'section'='awards'
           THEN RAISE EXCEPTION 'J5_FIXTURE_LATE_RESTORE_FAILURE'; END IF;
           INSERT INTO site_private.resume_text_revisions VALUES((input->>'siteId')::uuid,input->>'section',revision_after,input->'content');
+          IF current_setting('ecv.test_fault',true)='revoke-late' AND input->>'section'='awards'
+          THEN PERFORM set_config('ecv.test_history','no',true); END IF;
           RETURN jsonb_build_object('snapshot',jsonb_build_object('revision',revision_after));
         END $save$;
         CREATE FUNCTION site_api.s49_file_reference(request_id uuid,slot_arg text,desired uuid,basis bigint,fingerprint text)
@@ -180,6 +182,9 @@ test('J5 PostgreSQL metadata and named versions preserve revisions, rollback and
           RETURN jsonb_build_object('state','ready','revision',n+1);
         END $save$;`);
       sql(restoreSql,candidateSettings);
+      const compact={z:'with , spaces  and "quotes"',a:[1,{b:'中文 😀',a:true}]};
+      assert.equal(sql(`SELECT site_private.j5_compact_wire(${literal(JSON.stringify(compact))}::jsonb);`).trim(),
+        JSON.stringify({a:[1,{a:true,b:'中文 😀'}],z:compact.z}));
       installJ6TestFixture(sql);
       assert.equal(sql("SELECT has_function_privilege('authenticated','site_api.j5_owner_appearance(uuid,text,jsonb)','execute');").trim(),'f');
       const aliceAuth={'ecv.test_uid':alice,'ecv.test_sid':aliceSession,'ecv.test_qualified':'yes'};
@@ -293,6 +298,7 @@ test('J5 PostgreSQL metadata and named versions preserve revisions, rollback and
       sql('UPDATE site_private.j5_restore_runtime SET enabled=true;');
       assert.deepEqual(restoreCall('receipt',undo),{state:'unknown'});
       assert.throws(()=>restoreCall('restore',undo,{...aliceAuth,'ecv.test_fault':'late'}),/NATIVE_PSQL/);
+      assert.throws(()=>restoreCall('restore',undo,{...aliceAuth,'ecv.test_fault':'revoke-late'}),/NATIVE_PSQL/);
       assert.deepEqual(versionCall('current',null).basis,basis);
       assert.deepEqual(restoreCall('receipt',undo),{state:'unknown'});
       assert.throws(()=>restoreCall('restore',{...undo,expected:{...basis,appearance:0}}),/NATIVE_PSQL/);
@@ -319,8 +325,14 @@ test('J5 PostgreSQL metadata and named versions preserve revisions, rollback and
             sql(`INSERT INTO site_data.sites VALUES(${literal(site)},${literal(uid)});`);
             writeProjects(1,content,site);
             sql(`INSERT INTO site_data.draft_revisions VALUES (${literal(site)},0,'introduction',0,'{"schema_version":1,"entries":[]}');
-              INSERT INTO site_data.section_state VALUES (${literal(site)},'introduction',0);`);
+              INSERT INTO site_data.section_state VALUES (${literal(site)},'introduction',0);
+              INSERT INTO site_data.site_publications(site_id) VALUES(${literal(site)});
+              INSERT INTO site_data.site_domains VALUES(${literal(site)},'browser.sites.example.test','active',true,clock_timestamp());
+              UPDATE site_private.s411_publication_runtime SET enabled=true;
+              UPDATE site_private.j6_runtime SET owner_enabled=true,read_enabled=true;
+              UPDATE site_private.text_publication_runtime SET public_read_enabled=true;`);
           },
+          publicRead(hostname){return JSON.parse(sql(`SELECT site_api.j6_current_public_release(${literal(hostname)});`).trim());},
           execute(site,action,input,uid,sid,resource){
             const settings={'ecv.test_uid':uid,'ecv.test_sid':sid,'ecv.test_qualified':'yes'};
             return JSON.parse(execute(operation(action,input,site).replace('j5_owner_appearance',resource),settings).trim());

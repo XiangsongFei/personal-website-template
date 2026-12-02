@@ -41,10 +41,12 @@ ALTER TABLE site_private.j6_runtime FORCE ROW LEVEL SECURITY;
 ALTER TABLE site_private.j6_release_material FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON site_private.j6_runtime,site_private.j6_release_material FROM PUBLIC,anon,authenticated,authenticator,service_role;
 GRANT SELECT ON site_private.j6_runtime TO ecv_s3_command_writer,ecv_s36_public_reader;
+GRANT UPDATE(owner_enabled) ON site_private.j6_runtime TO ecv_s3_command_writer;
 GRANT SELECT,INSERT ON site_private.j6_release_material TO ecv_s3_command_writer;
 GRANT SELECT(site_id,snapshot_id,snapshot,media_references) ON site_private.j6_release_material TO ecv_s36_public_reader;
 GRANT SELECT(publication_revision) ON site_data.site_publications TO ecv_s36_public_reader;
 CREATE POLICY j6_runtime_read ON site_private.j6_runtime FOR SELECT TO ecv_s3_command_writer,ecv_s36_public_reader USING(singleton);
+CREATE POLICY j6_runtime_lock ON site_private.j6_runtime FOR UPDATE TO ecv_s3_command_writer USING(singleton) WITH CHECK(false);
 CREATE POLICY j6_owner_material ON site_private.j6_release_material FOR SELECT TO ecv_s3_command_writer
   USING(site_private.business_site_complete(site_id) AND site_private.business_qualified());
 CREATE POLICY j6_owner_insert ON site_private.j6_release_material FOR INSERT TO ecv_s3_command_writer
@@ -70,8 +72,8 @@ DECLARE who record; live site_data.site_publications%ROWTYPE; original site_priv
 BEGIN
   SELECT * INTO STRICT who FROM site_private.lock_business_qualification();
   PERFORM site_private.s411_assert_publication(target,who.uid,who.sid);
-  IF NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND owner_enabled)
-  THEN RAISE EXCEPTION 'J6_PUBLISH_CLOSED' USING ERRCODE='PT503'; END IF;
+  PERFORM 1 FROM site_private.j6_runtime WHERE singleton AND owner_enabled FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'J6_PUBLISH_CLOSED' USING ERRCODE='PT503'; END IF;
   IF view_key IS NULL OR view_key NOT IN ('status','submit','receipt') OR (view_key='status' AND command IS NOT NULL)
   THEN RAISE EXCEPTION 'J6_PUBLISH_INVALID' USING ERRCODE='22023'; END IF;
 

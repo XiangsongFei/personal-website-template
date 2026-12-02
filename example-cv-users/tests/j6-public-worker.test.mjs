@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {sha256} from '../scripts/j1-a/inputs.mjs';
+import {bindJ6PublicImage} from '../scripts/j6/public-image-binding.mjs';
 import {sampleText} from '../scripts/s47/full-text.mjs';
 import {textSections} from '../lib/editor/resume-text.ts';
 import {defaultPreviewAppearance} from '../lib/editor/preview-appearance.ts';
@@ -39,6 +40,32 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
     requests.push({path:new URL(request.url).pathname,data});
     return data;
   }
+  let leaseTrace,leaseCount=0,stockReads=0;
+  const stockOrigin='http://127.0.0.1:17270';
+  const nativePath='/object/authenticated/users-site-assets-private/'+siteId+'/'+image.assetId+'/'+image.objectVersion+'.png';
+  const imageBinding=bindJ6PublicImage({stockOrigin,clock:()=>1000,async issueLease(permit){
+    assert.equal(permit.hostname,host);
+    assert.equal(permit.target,siteId);
+    assert.equal(permit.release_id,current.snapshotId);
+    assert.equal(permit.published_revision,current.publicationRevision);
+    assert.equal(permit.reference_id,referenceId);
+    assert.equal(permit.asset_id,image.assetId);
+    assert.equal(permit.native_version,image.nativeVersion);
+    leaseCount++;
+    leaseTrace=permit.trace_id;
+    return {traceId:leaseTrace,objectPath:[siteId,image.assetId,image.objectVersion+'.png'].join('/'),
+      version:image.nativeVersion,expiresAt:6000};
+  },async readStock(request){
+    const url=new URL(request.url);
+    assert.equal(url.origin,stockOrigin);
+    assert.equal(url.pathname,nativePath);
+    assert.equal(url.search,'?versionId='+image.nativeVersion);
+    assert.equal(request.headers.get('sb-request-id'),leaseTrace);
+    assert.equal(request.headers.get('authorization'),null);
+    stockReads++;
+    if(revokeDuringRead)current=null;
+    return new Response(fixturePng,{headers:{'Content-Type':'image/png'}});
+  }});
   const mf=runtime({bindings:{USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
     USERS_SUPABASE_URL:'https://users.auth.example.invalid',USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_APP_ORIGIN:TEST_ORIGIN,
     USERS_PUBLICATION_PUBLIC_MODE:'j6-candidate'},serviceBindings:{
@@ -47,16 +74,8 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
       return hostname===host&&current?Response.json(current):new Response(null,{status:404});
     },
     USERS_J6_PUBLIC_FILE:async request=>{
-      const {hostname,siteId:target,assetId,version,snapshotId:release,publicationRevision,referenceId:id}=await verify(request);
-      assert.equal(hostname,host);
-      assert.equal(target,siteId);
-      assert.equal(release,current.snapshotId);
-      assert.equal(publicationRevision,current.publicationRevision);
-      assert.equal(id,referenceId);
-      assert.equal(version,image.nativeVersion);
-      assert.equal(assetId,image.assetId);
-      if(revokeDuringRead)current=null;
-      return new Response(fixturePng);
+      await verify(request.clone());
+      return imageBinding(request);
     },
   }});
   t.after(()=>mf.dispose());
@@ -95,6 +114,8 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   assert.equal(Object.hasOwn(hidden.sections,'projects'),false);
   assert.deepEqual(hidden.files,[]);
   assert.ok(requests.some(row=>row.path==='/bytes'));
+  assert.equal(leaseCount,4);
+  assert.equal(stockReads,4);
 });
 
 test('J6 Owner Worker keeps the publication receipt tied to the original operation and workspace',async t=>{

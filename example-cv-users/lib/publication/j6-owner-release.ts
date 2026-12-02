@@ -6,7 +6,8 @@ import type {UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,introductionEnabled,introductionService,readDraftCommand} from '../site/introduction-server';
 
-export const j6OwnerPath='/api/sites/publication/releases';
+import {j6OwnerPath} from './j6-release-contract';
+export {j6OwnerPath};
 const endpoint='https://users.j6-owner-release.example.invalid';
 const rpcName='j6_owner_release';
 const validRevision=(value:unknown)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;

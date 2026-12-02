@@ -9,13 +9,13 @@ import {TEST_KEY,TEST_PASSWORD} from '../auth-fixture.mjs';
 import {publicationFixture} from './publication-rpc.mjs';
 import {runtime} from '../runtime.mjs';
 
-export async function verifyJ5BrowserMetadata({root,sql,execute,evidence,playwright}) {
+export async function verifyJ5BrowserMetadata({root,sql,execute,publicRead,evidence,playwright}) {
   const sessions=new Map();
   const sessionIds=new Set();
   const projects=sampleText('projects');
   const observed=[];
   const checks=[];
-  let firstVersion;
+  let firstVersion,publication;
   mkdirSync(evidence,{recursive:true,mode:0o700});
   const listenPort=await freeLocalPort();
   const origin='https://localhost:'+listenPort;
@@ -32,7 +32,8 @@ export async function verifyJ5BrowserMetadata({root,sql,execute,evidence,playwri
         sessions.set(email,claims.session_id);
         sessionIds.add(claims.session_id);
       },
-      makeRuntime:options=>runtime({...options,bindings:{...options.bindings,USERS_J5_METADATA_MODE:'candidate'},
+      makeRuntime:options=>runtime({...options,bindings:{...options.bindings,USERS_J5_METADATA_MODE:'candidate',
+        USERS_J6_OWNER_MODE:'candidate',USERS_PUBLICATION_PUBLIC_MODE:'j6-candidate'},
         serviceBindings:{...options.serviceBindings,USERS_J5_METADATA_RPC:async request=>{
           const actor=fixture.auth.principal(request);
           const {target,action,command}=await request.json();
@@ -41,6 +42,18 @@ export async function verifyJ5BrowserMetadata({root,sql,execute,evidence,playwri
           const value=execute(target,action,command,actor.id,actor.sid,resource);
           observed.push({action,resource,revision:value.snapshot?.revision??value.revision});
           return Response.json(value);
+        },USERS_J6_OWNER_RPC:async request=>{
+          const actor=fixture.auth.principal(request);
+          assert.equal(new URL(request.url).pathname,'/rpc/j6_owner_release');
+          assert.ok(actor);
+          const {target,view_key,command}=await request.json();
+          const value=execute(target,view_key,command,actor.id,actor.sid,'j6_owner_release');
+          observed.push({action:view_key,resource:'j6_owner_release',revision:value.revision??value.receipt?.pointer.revision});
+          return Response.json(value);
+        },USERS_J6_PUBLIC_RELEASE:async request=>{
+          const {hostname}=await request.json();
+          try{return Response.json(publicRead(hostname));}
+          catch{return new Response(null,{status:404});}
         }},
       }),
     });
@@ -167,8 +180,48 @@ export async function verifyJ5BrowserMetadata({root,sql,execute,evidence,playwri
           await browser.screenshot('j5-private-draft-restored');
           restored=true;
         }
+        const publicOrigin='https://browser.sites.example.test';
+        const status=()=>execute(fixture.siteA,'status',null,fixture.auth.ids.A,sid,'j6_owner_release');
+        if(kind==='safari'){
+          assert.deepEqual(status(),publication);
+          assert.equal((await fixture.miniflare.dispatchFetch(publicOrigin)).status,200);
+        }
+        await browser.native.navigate('/dashboard/editor?preview=publication');
+        const action=kind==='chrome'?'publish':'withdraw';
+        if(action==='publish'){
+          await browser.ready(`return Array.from(document.querySelectorAll('#j6-saved-version option'))
+            .some(option=>option.value===arguments[0]);`,entry.id);
+          await browser.exec(`const list=document.querySelector('#j6-saved-version');
+            list.value=arguments[0];list.dispatchEvent(new Event('change',{bubbles:true}));`,entry.id);
+        }
+        const actionSelector='button[data-publication-action="'+action+'"]';
+        await browser.ready('return document.querySelector(arguments[0])?.disabled===false;',actionSelector);
+        await browser.native.pointerClick(actionSelector);
+        const approval='dialog.publication-review[open] input[type=checkbox]';
+        await browser.ready('return Boolean(document.querySelector(arguments[0]));',approval);
+        await browser.native.pointerClick(approval);
+        const confirm='dialog.publication-review[open] button.dashboard-action-primary';
+        await browser.ready('return document.querySelector(arguments[0])?.disabled===false;',confirm);
+        await browser.native.pointerClick(confirm);
+        await browser.ready(`return Array.from(document.querySelectorAll('.publication-panel [role=status]')).some(row=>
+          ['持久回执已确认。','The durable receipt is confirmed.'].includes(row.textContent));`);
+        const actual=status();
+        if(action==='publish'){
+          assert.equal(actual.revision,1);
+          assert.equal(actual.sourceVersionId,entry.id);
+          assert.ok(actual.snapshotId);
+          const publicResult=await fixture.miniflare.dispatchFetch(publicOrigin);
+          assert.equal(publicResult.status,200);
+          assert.equal(Object.keys((await publicResult.json()).sections).length,10);
+          publication=actual;
+        }else{
+          assert.equal(actual.revision,2);
+          assert.equal(actual.snapshotId,null);
+          assert.equal((await fixture.miniflare.dispatchFetch(publicOrigin)).status,404);
+        }
+        await browser.screenshot('j6-actual-'+action);
         checks.push({kind,appearanceRevision,palette,savedAndReloaded:true,pairRevision,namedVersion:entry.id,
-          compared:kind==='chrome'?'current saved draft':'previous named version',restored});
+          compared:kind==='chrome'?'current saved draft':'previous named version',restored,publication:action});
       });
     }
     assert.equal(sessionIds.size,2);

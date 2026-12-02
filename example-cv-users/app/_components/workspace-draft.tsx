@@ -2,6 +2,7 @@
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
 import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
+import {forgetFullPublication} from '../../lib/publication/j6-release-contract';
 import {forgetTranslation} from '../../lib/ai/translation-preference';
 import {forgetAiRequests} from '../../lib/ai/pending';
 import {watchAccountSession} from '../../lib/account/session-change';
@@ -98,6 +99,7 @@ export function leaveWorkspace() {
   forgetAiRequests();
   forgetTranslation();
   forgetSiteVersionOperation();
+  forgetFullPublication();
   forgetTextScope(currentScope);
   currentScope = undefined;
   clearWorkspaceDraft();
@@ -109,6 +111,7 @@ export function reloadInvalidWorkspace() {
   forgetAiRequests();
   forgetTranslation();
   forgetSiteVersionOperation();
+  forgetFullPublication();
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();
@@ -121,7 +124,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
     if (!unavailable) {
-      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); forgetSiteVersionOperation(scope); clearWorkspaceDraft(); }
+      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); forgetSiteVersionOperation(scope); forgetFullPublication(scope); clearWorkspaceDraft(); }
       currentScope = scope;
     }
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);

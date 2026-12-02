@@ -126,8 +126,8 @@ function TextEditGate({disabled,children}: {disabled:boolean;children:ReactNode}
   return disabled ? <fieldset disabled style={{display:'contents'}}>{children}</fieldset> : <>{children}</>;
 }
 
-export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false,publicationExample=false}: {
-  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;publicationExample?:boolean;
+export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false,publicationExample=false,fullPublication=false}: {
+  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;publicationExample?:boolean; fullPublication?:boolean;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -425,7 +425,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       </div>
       </InlineTranslation>
     </div>
-    {scope&&publicationOpen&&<PublicationWorkspace controller={publicationCandidate?publication:undefined}
+    {scope&&publicationOpen&&<PublicationWorkspace fullScope={fullPublication?scope:undefined} controller={publicationCandidate?publication:undefined}
       example={allowExample?example:undefined} onExample={value=>setScopedExample({scope,value})}
       dirty={dirtyModules.length>0} onPreview={setPublicationPreview}/>}
     {scope&&previewPanel&&(!publicationOpen||publicationPreview)&&<SitePreviewDialog key={scope}

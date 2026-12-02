@@ -3,11 +3,27 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {literal} from '../../scripts/j1-a/sql.mjs';
 
+const media=readFileSync(new URL('../../supabase/candidates/j6/02-closed-public-media-lease.sql',import.meta.url),'utf8');
 const candidate=readFileSync(new URL('../../supabase/candidates/j6/01-closed-public-release.sql',import.meta.url),'utf8');
 
 export function installJ6TestFixture(sql){
   sql(`CREATE ROLE ecv_s36_public_reader NOLOGIN;
     GRANT USAGE ON SCHEMA site_api,site_data,site_private TO ecv_s36_public_reader;
+    CREATE ROLE ecv_s3_internal_api_login NOLOGIN;
+    CREATE ROLE supabase_storage_admin NOLOGIN;
+    GRANT authenticated TO ecv_s3_internal_api_login,supabase_storage_admin;
+    CREATE SCHEMA storage;
+    CREATE SCHEMA s49_storage_gate;
+    GRANT USAGE ON SCHEMA site_api,storage,s49_storage_gate TO authenticated;
+    CREATE TABLE storage.objects(bucket_id text,name text,version text,is_delete_marker boolean);
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE storage.objects FORCE ROW LEVEL SECURITY;
+    GRANT SELECT ON storage.objects TO authenticated;
+    CREATE TABLE site_private.s49_asset_runtime(singleton boolean,enabled boolean);
+    INSERT INTO site_private.s49_asset_runtime VALUES(true,false);
+    CREATE TABLE site_private.s49_native_runs(closed_at timestamptz);
+    CREATE FUNCTION site_private.s49_live_auth_session(uid uuid,sid uuid) RETURNS boolean LANGUAGE SQL
+      AS 'SELECT uid IS NOT NULL AND sid IS NOT NULL AND current_setting(''ecv.test_media_session'',true) IS DISTINCT FROM ''no''';
     CREATE TABLE site_private.s411_publication_runtime(singleton boolean,enabled boolean);
     INSERT INTO site_private.s411_publication_runtime VALUES(true,false);
     CREATE TABLE site_data.site_publications(site_id uuid PRIMARY KEY,publication_revision bigint NOT NULL DEFAULT 0,
@@ -51,6 +67,7 @@ export function installJ6TestFixture(sql){
     CREATE FUNCTION site_private.reject_mutation() RETURNS trigger LANGUAGE plpgsql AS $fn$
     BEGIN RAISE EXCEPTION 'IMMUTABLE' USING ERRCODE='42501'; END $fn$;`);
   sql(candidate,{'ecv.j6_target':'j6-closed-local-candidate'});
+  sql(media,{'ecv.j6_target':'j6-closed-local-candidate'});
 }
 
 export function verifyJ6NativeRelease({sql,execute,operation,version,siteId,alice,bob,source}){
@@ -82,19 +99,59 @@ export function verifyJ6NativeRelease({sql,execute,operation,version,siteId,alic
   assert.equal(displayed.snapshot.material.files[0].objectVersion,source.objectVersion);
   assert.equal(displayed.snapshot.material.files[0].displayName,'image.png');
   assert.throws(()=>publicRead('bob.sites.example.test'),/NATIVE_PSQL/);
+  const readerUid=randomUUID(),readerSid=randomUUID(),trace=randomUUID();
+  const {referenceId}=displayed.references[0];
+  const {assetId,objectVersion}=displayed.snapshot.material.files[0];
+  const bucket='users-site-assets-private',object=[siteId,assetId,objectVersion+'.png'].join('/');
+  const native=source.nativeVersion;
+  const claims={iss:'https://users.auth.example.invalid/auth/v1',sub:readerUid,session_id:readerSid,role:'authenticated',
+    aud:'authenticated',is_anonymous:false,exp:Math.floor(Date.now()/1000)+120};
+  const context=(caller,jwt=claims)=>`BEGIN; SET SESSION AUTHORIZATION ${caller}; SET LOCAL ROLE authenticated;
+    SET LOCAL request.jwt.claims=${literal(JSON.stringify(jwt))};`;
+  const signature='site_api.j6_public_image_lease(uuid,text,uuid,uuid,bigint,uuid,uuid,uuid)';
+  const argument=(hostname,version)=>[trace,hostname,siteId,snapshotId,1,referenceId,assetId,version].map(literal).join(',');
+  const issue=(hostname='alice.sites.example.test',version=native,jwt=claims,caller='ecv_s3_internal_api_login')=>
+    JSON.parse(sql(context(caller,jwt)+`SELECT site_api.j6_public_image_lease(${argument(hostname,version)}); COMMIT;`).trim());
+  sql(`INSERT INTO storage.objects VALUES(${literal(bucket)},${literal(object)},${literal(native)},false);
+    GRANT EXECUTE ON FUNCTION ${signature} TO authenticated;`);
+  assert.throws(()=>issue(),/NATIVE_PSQL/);
+  sql(`UPDATE site_private.j6_media_runtime SET enabled=true,reader_uid=${literal(readerUid)},reader_sid=${literal(readerSid)};`);
+  assert.throws(()=>issue(undefined,undefined,claims,'supabase_storage_admin'),/NATIVE_PSQL/);
+  assert.throws(()=>issue('bob.sites.example.test'),/NATIVE_PSQL/);
+  assert.throws(()=>issue('alice.sites.example.test',randomUUID()),/NATIVE_PSQL/);
+  assert.throws(()=>issue(undefined,undefined,{...claims,session_id:randomUUID()}),/NATIVE_PSQL/);
+  const lookup=(key=trace,settings='',jwt=claims)=>sql(context('supabase_storage_admin',jwt)+`
+    SET LOCAL storage.operation='storage.object.get_authenticated'; SET LOCAL request.method='GET';
+    SET LOCAL request.headers=${literal(JSON.stringify({'sb-request-id':key}))};
+    ${settings} SELECT count(*) FROM storage.objects; ROLLBACK;`).trim();
+  assert.equal(lookup(),'0');
+  const lease=issue();
+  assert.equal(lease.traceId,trace);
+  assert.equal(lease.objectPath,object);
+  assert.equal(lease.version,native);
+  assert.equal(lookup(),'1');
+  assert.equal(lookup(randomUUID()),'0');
+  assert.equal(lookup(trace,"SET LOCAL ecv.test_media_session='no';"),'0');
+  assert.equal(lookup(trace,'',{...claims,exp:0}),'0');
+  assert.throws(()=>issue(),/NATIVE_PSQL/);
   const withdraw={action:'withdraw',requestId:randomUUID(),publicationRevision:1,sourceVersionId:null};
   assert.deepEqual(owner('submit',withdraw).receipt.pointer,{snapshotId:null,revision:2});
   assert.throws(()=>publicRead(),/NATIVE_PSQL/);
+  assert.equal(lookup(),'0');
   const republish={...command,requestId:randomUUID(),publicationRevision:2};
   assert.deepEqual(owner('submit',republish).receipt.pointer,{snapshotId,revision:3});
   assert.deepEqual(publicRead().references,displayed.references);
   assert.equal(publicRead().publicationRevision,3);
+  assert.equal(lookup(),'0');
   assert.equal(sql("SELECT string_agg(event_type,',' ORDER BY publication_revision) FROM site_private.publication_outbox;").trim(),
     'published,unpublished,published');
   for(const table of ['operation_requests','publication_revisions','text_publication_audit'])
     assert.equal(sql('SELECT count(*) FROM site_private.'+table+';').trim(),'3');
   assert.equal(sql('SELECT count(*) FROM site_private.j6_release_material;').trim(),'1');
-  sql(`UPDATE site_private.j6_runtime SET owner_enabled=false,read_enabled=false;
+  sql(`REVOKE EXECUTE ON FUNCTION ${signature} FROM authenticated;
+    UPDATE site_private.j6_media_runtime SET enabled=false,reader_uid=NULL,reader_sid=NULL;
+    UPDATE site_private.j6_media_read_leases SET expires_at=clock_timestamp();
+    UPDATE site_private.j6_runtime SET owner_enabled=false,read_enabled=false;
     UPDATE site_private.s411_publication_runtime SET enabled=false;
     UPDATE site_private.text_publication_runtime SET public_read_enabled=false;`);
   assert.throws(()=>publicRead(),/NATIVE_PSQL/);
