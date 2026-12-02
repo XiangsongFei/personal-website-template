@@ -95,6 +95,10 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
   const spent=new Set();
   const confirming=new Map();
   let frozen=false;
+  function ensureSocket(){
+    try{assertSocketIdentity(socketPath,socket);}
+    catch(error){frozen=true;throw error;}
+  }
 
   async function fetch(request){
     charge({binding:1});
@@ -124,7 +128,7 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
       return denied(503,'PT503');
     const prior=originals.get(key);
     if(prior&&prior.original.wireSHA256!==original.wireSHA256)return denied(409,'PT409');
-    assertSocketIdentity(socketPath,socket);
+    ensureSocket();
     charge({rpc:1,...(writing?{nativeWrites:1}:readingKey?{keyReads:1}:{})});
     if(writing)onWire.add(key);
     const unknown=async()=>{
@@ -134,10 +138,14 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
         await record({...original,state:'UNKNOWN'});
       }
     };
-    let dispatched=false;
+    let recorded=false,dispatched=false;
     try{
       if(writing){
         await record({...original,state:'dispatching'});
+        recorded=true;
+      }
+      ensureSocket();
+      if(writing){
         originals.set(key,{original,command});
       }
       dispatched=true;
@@ -162,6 +170,7 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
       return Response.json(body,{status});
     }catch(error){
       if(dispatched)await unknown();
+      else if(recorded)await record({...original,state:'not-dispatched'});
       throw error;
     }finally{
       if(writing)onWire.delete(key);

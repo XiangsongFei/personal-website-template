@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,randomBytes,randomUUID,sign} from 'node:crypto';
 import {once} from 'node:events';
-import {chmodSync,mkdirSync,realpathSync,rmSync} from 'node:fs';
+import {chmodSync,mkdirSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -31,7 +31,7 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
   const [alice,bob]=owners;
   const evidence=[],charges=[],requests=[],queries=[];
   const command={requestId:randomUUID(),name:" Alice's closed version ",expected:{siteId:alice.siteId}};
-  let lost=false,visible=false,persistEvidence=false;
+  let lost=false,visible=false,persistEvidence=false,changeSocket=false;
   const server=createServer(async(req,res)=>{
     let body='';
     for await(const chunk of req)body+=chunk;
@@ -60,6 +60,11 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
       charge:cost=>charges.push(cost),async record(value){
         if(value.state==='persisted'&&!persistEvidence)throw Error('J5_TEST_EVIDENCE_WRITE');
         evidence.push(value);
+        if(changeSocket&&value.state==='dispatching'){
+          await Promise.resolve();
+          renameSync(socketPath,join(root,'moved.sock'));
+          writeFileSync(socketPath,'',{flag:'wx',mode:0o600});
+        }
       },
       observe:sql=>{queries.push(sql);return visible;}});
     const call=(action,body=command,{actor=alice,target=alice.siteId,path=native,cookie}={})=>
@@ -91,7 +96,9 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
     const rejection=await call('restore',missing,{path:'j5_owner_private_restore'});
     assert.deepEqual([rejection.status,(await rejection.json()).code],[404,'PT404']);
     assert.deepEqual(bridge.pending(),[]);
-    bridge.freeze();
+    changeSocket=true;
+    await assert.rejects(call('create',{...command,requestId:randomUUID()}),/J1_A_REST_SOCKET/);
+    assert.deepEqual(bridge.pending(),[]);
     assert.equal((await call('create')).status,503);
     assert.deepEqual(requests,[
       {path:'/rpc/'+native,profile:'site_api',auth:true,action:'create',target:alice.siteId},
@@ -102,9 +109,11 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
     ]);
     assert.deepEqual(charges.filter(row=>row.rpc||row.sql),[
       {rpc:1,nativeWrites:1},{rpc:1,keyReads:1},{sql:1,keyReads:1},{rpc:1,keyReads:1},{sql:1,keyReads:1},
-      {rpc:1,keyReads:1},{sql:1,keyReads:1},{rpc:1,nativeWrites:1},
+      {rpc:1,keyReads:1},{sql:1,keyReads:1},{rpc:1,nativeWrites:1},{rpc:1,nativeWrites:1},
     ]);
-    assert.deepEqual(evidence.map(row=>row.state),['dispatching','UNKNOWN','persisted','dispatching','rejected']);
+    assert.deepEqual(evidence.map(row=>row.state),[
+      'dispatching','UNKNOWN','persisted','dispatching','rejected','dispatching','not-dispatched',
+    ]);
     assert.ok(queries.every(sql=>sql.startsWith('BEGIN READ ONLY;')&&sql.includes(root+'/pgsock')&&
       sql.includes(`FROM site_private.j5_site_versions`)&&sql.includes(`btrim(`)&&sql.includes("Alice''s")));
     assert.ok(queries.every(sql=>owners.every(owner=>!sql.includes(owner.token))));
