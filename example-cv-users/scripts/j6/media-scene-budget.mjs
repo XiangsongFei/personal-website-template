@@ -15,7 +15,9 @@ export const j6bBudget=Object.freeze({
 
 export const j6cBudget=Object.freeze({
   durationSeconds:j6bBudget.durationSeconds,
-  normal:Object.freeze({...j6bBudget.normal,sql:208,keyReads:16,worker:265,browser:160,mediaLeases:0,deliveries:0,
+  // Storage readiness polls and native byte reads both occupy the HTTP layer.
+  // The native-read and object-write limits remain independently enforced.
+  normal:Object.freeze({...j6bBudget.normal,sql:208,keyReads:16,worker:265,browser:160,storage:56,mediaLeases:0,deliveries:0,
     outboxClaim:0,outboxRead:0,outboxStart:0,outboxFinish:0,outboxUnknown:0,
     shareCreates:2,shareRevokes:1,shareGrants:1,shareLeases:9}),
   reserve:Object.freeze({...j6bBudget.reserve,sql:72,browser:0,outboxRead:0,outboxUnknown:0,
