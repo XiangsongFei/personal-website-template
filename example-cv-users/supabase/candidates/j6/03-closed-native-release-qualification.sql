@@ -5,7 +5,7 @@ DO $target$
 BEGIN
   IF session_user<>'supabase_admin' OR current_user<>session_user OR current_database()<>'ecv_s49_r02'
     OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
-    OR current_setting('j1a.run',true) !~ '^j6-[ab]-[a-f0-9]{16}$'
+    OR current_setting('j1a.run',true) !~ '^j6-[abc]-[a-f0-9]{16}$'
     OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready)
     OR NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND NOT owner_enabled AND NOT read_enabled)
     OR NOT EXISTS(SELECT FROM site_private.s411_publication_runtime WHERE singleton AND NOT enabled)

@@ -3,15 +3,17 @@ import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {literal} from '../j1-a/sql.mjs';
 
-export const j6NativeRun=/^j6-[ab]-[a-f0-9]{16}$/;
+export const j6NativeRun=/^j6-[abc]-[a-f0-9]{16}$/;
 
 export function j6NativeTarget(run){
   assert.match(run,j6NativeRun,'J6_NATIVE_RUN');
   const root='/private/tmp/ecv-'+run;
-  const withMedia=run.startsWith('j6-b-');
+  const withMedia=run.startsWith('j6-b-'),withShare=run.startsWith('j6-c-');
   return {run,root,database:'ecv_s49_r02',data:join(root,'pg'),socket:join(root,'pgsock'),
-    restSocket:join(root,'rest.sock'),authPort:withMedia?19554:19552,postgresSocketPort:withMedia?55477:55476,postgresTcpListen:false,
-    ...(withMedia?{workerPort:19553,workerOrigin:'https://localhost:19553',storagePort:19555}:{})};
+    restSocket:join(root,'rest.sock'),authPort:withShare?19557:withMedia?19554:19552,
+    postgresSocketPort:withShare?55478:withMedia?55477:55476,postgresTcpListen:false,
+    ...(withShare?{workerPort:19556,workerOrigin:'https://localhost:19556',storagePort:19558}:
+      withMedia?{workerPort:19553,workerOrigin:'https://localhost:19553',storagePort:19555}:{})};
 }
 
 export function j6aSourceInputs(run){
@@ -19,7 +21,8 @@ export function j6aSourceInputs(run){
   const id=label=>j6aSceneId(run,label);
   const fixed=(labels,make)=>Object.fromEntries(labels.map(label=>[label,make(label)]));
   const both=['alice','bob'];
-  const accounts=[...both,'worker',...(run.startsWith('j6-b-')?['media-reader']:[])];
+  const reader=run.startsWith('j6-c-')?'pdf-reader':run.startsWith('j6-b-')?'media-reader':null;
+  const accounts=[...both,'worker',...(reader?[reader]:[])];
   return {run,sourceRunId:id('source-run'),workspaceRunId:id('private-workspace'),siteKeys:fixed(both,slot=>id('create-site/'+slot)),
     sourceProofIds:fixed(both,slot=>id('grant-proof/'+slot)),
     accounts:fixed(accounts,slot=>({uid:id('account/'+slot),email:run+'-'+slot+'@example.invalid'}))};

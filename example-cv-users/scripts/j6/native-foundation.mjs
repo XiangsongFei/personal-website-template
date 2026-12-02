@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {sha256} from '../j1-a/inputs.mjs';
+import {replaceOnce,sha256} from '../j1-a/inputs.mjs';
 import {literal} from '../j1-a/sql.mjs';
 import {applyInstallPlan,loadInstallPlan} from '../j2/install-plan.mjs';
 import {nativeInstallDriver} from '../j2/native.mjs';
@@ -21,6 +21,32 @@ export function installJ6ReleaseQualification({run,foundation,charge,record}){
   charge({sql:1});
   target.queryDatabase(database,'BEGIN;\n'+j6CatalogFence({run,identity})+'\n'+bytes+'\nCOMMIT;','supabase_admin');
   record({name:qualificationFile,sha256:sha256(bytes)});
+}
+
+export function installJ6ShareQualification({run,foundation,charge,record}){
+  assert.match(run,/^j6-c-[a-f0-9]{16}$/,'J6_C_QUALIFICATION_RUN');
+  const {target,identity,database}=foundation;
+  const owned=j6NativeTarget(run);
+  assert.equal(target.root,owned.root,'J6_C_QUALIFICATION_ROOT');
+  assert.equal(database,owned.database);
+  const name='04-closed-native-share-qualification.sql';
+  const bytes=readFileSync(new URL('../../supabase/candidates/j6/'+name,import.meta.url));
+  const executable=replaceOnce(bytes.toString('utf8'),'\nBEGIN;\n',
+    '\nBEGIN;\n'+j6CatalogFence({run,identity})+'\n');
+  charge({sql:1});
+  target.queryDatabase(database,executable,'supabase_admin',{'ecv.j6_target':'j6-closed-local-candidate'});
+  charge({sql:1});
+  const closed=target.queryDatabase(database,`BEGIN READ ONLY;
+    ${j6CatalogFence({run,identity})}
+    SELECT NOT EXISTS(SELECT FROM unnest(ARRAY['anon','authenticated','authenticator','service_role']) r
+      JOIN pg_proc p ON p.oid IN ('site_api.j6_share_owner(uuid,text,text,text)'::regprocedure,
+        'site_api.s411_share_owner(text,text,text)'::regprocedure,'site_private.j6_assert_share_site(uuid)'::regprocedure)
+      WHERE has_function_privilege(r,p.oid,'EXECUTE'))
+      AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants WHERE revoked_at IS NULL)
+      AND NOT EXISTS(SELECT FROM site_private.pdf_share_read_leases);
+    ROLLBACK;`).trim();
+  assert.equal(closed,'t','J6_C_QUALIFICATION_CLOSED');
+  record({name,sha256:sha256(bytes),executionSHA:sha256(executable),closed:true});
 }
 
 export function createJ6AFoundation({run,config,tools,stock,charge,record,signal}){

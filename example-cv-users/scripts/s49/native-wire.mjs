@@ -39,7 +39,7 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
   assert.ok(j6aAccounts===undefined||j6aRun!==undefined,'J6_A_SOURCE_AUTH_ACCOUNT_SCOPE');
   const sourceRun=j4Run??j5Run??j6aRun;
   const fixedAccounts=j4Accounts??j5Accounts??j6aAccounts;
-  const mediaProfile=j6aRun?.startsWith('j6-b-')===true;
+  const readerSlot=j6aRun?.startsWith('j6-c-')?'pdf-reader':j6aRun?.startsWith('j6-b-')?'media-reader':null;
   assert.match(origin,/^http:\/\/127[.]0[.]0[.]1:\d+$/);
   const fixedOrigin=new URL(s49Issuer).origin;
   const publishableKey='sb_publishable_'+randomBytes(24).toString('hex');
@@ -94,8 +94,9 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
       return Object.fromEntries([...accounts.values()].map(record=>[record.slot,record]));
     },
     async loginMediaReader(){
-      assert.ok(mediaProfile&&accounts.size===3&&captures.size===3,'J6_B_MEDIA_LOGIN_SCOPE');
-      const {uid,email,password:secret}=await createAccount('media-reader');
+      assert.ok(readerSlot&&accounts.size===3&&captures.size===3,
+        readerSlot==='pdf-reader'?'J6_C_MEDIA_LOGIN_SCOPE':'J6_B_MEDIA_LOGIN_SCOPE');
+      const {uid,email,password:secret}=await createAccount(readerSlot);
       const response=await password({email,password:secret});
       assert.equal(response.status,200,'J6_B_MEDIA_LOGIN');
       await response.body?.cancel();

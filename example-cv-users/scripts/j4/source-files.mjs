@@ -37,10 +37,16 @@ export function createJ6BSourceFiles(options){
   return createSourceFiles(options,j6NativeTarget(options.run));
 }
 
+export function createJ6CSourceFiles(options){
+  assert.match(options.run,/^j6-c-[a-f0-9]{16}$/,'J6_C_SOURCE_FILES_RUN');
+  return createSourceFiles(options,j6NativeTarget(options.run));
+}
+
 function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,take,freeze,persist,readHttp,credentialFor,signal},pinned){
-  const withMedia=pinned&&run.startsWith('j6-b-');
+  const withMedia=pinned&&run.startsWith('j6-b-'),withShare=pinned&&run.startsWith('j6-c-');
+  const withRelease=withMedia||withShare;
   assert.ok(uuid(runId)&&[take,freeze,persist,readHttp,credentialFor].every(fn=>typeof fn==='function'),'J4_SOURCE_FILES_BINDING');
-  if(pinned)assert.equal(runId,(withMedia?j6aSourceInputs:j5SourceInputs)(run).sourceRunId,'J5_FILE_SCOPE_RUN');
+  if(pinned)assert.equal(runId,(withRelease?j6aSourceInputs:j5SourceInputs)(run).sourceRunId,'J5_FILE_SCOPE_RUN');
   const port=pinned?.storagePort??19443;
   const origin=pinned?.workerOrigin??'https://localhost:19441';
   const endpoint='http://127.0.0.1:'+port;
@@ -61,7 +67,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
   assert.ok(qualification.observation.gatesClosed&&qualification.observation.receipts===2&&qualification.owners.length===2);
   assert.match(qualification.workerToken,/^[\w-]+[.][\w-]+[.][\w-]+$/);
   const safeKey=Object.fromEntries(['kid','kty','crv','alg','use','x','y'].map(key=>[key,publicKey[key]]));
-  const fence=withMedia?j6CatalogFence({run,identity}):pinned?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
+  const fence=withRelease?j6CatalogFence({run,identity}):pinned?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
   let phase='closed',stock,stockLoginAttempt=false,mediaLookupAttempt=false,control,assetHandler,text,started=false,closing=false,retired=false;
   const pending=new Set(),originals=new Set(),cleanupTasks=[];
   const reserve=()=>{freeze();};
@@ -111,7 +117,8 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
           OR NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE id=${literal(runId)} AND closed_at IS NOT NULL)
           OR EXISTS(SELECT FROM site_private.s49_native_permits WHERE revoked_at IS NULL)
           OR NOT EXISTS(SELECT FROM storage.objects)
-          OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND enabled)
+          ${withShare?`OR NOT EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton AND reader_enabled)`:
+            `OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND enabled)`}
           OR to_regrole('${mediaLookupRole}') IS NOT NULL
           OR NOT EXISTS(SELECT FROM pg_policy WHERE polrelid='storage.objects'::regclass AND polname='s49_native_read'
             AND polcmd='r' AND polpermissive AND polroles=ARRAY['authenticated'::regrole::oid] AND polwithcheck IS NULL)
@@ -166,7 +173,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
       started=true;
       if(pinned)assert.ok(!privateText,'J5_FILE_PHASE_REQUIRES_TEXT_CLOSED');
       control=createS49RunControl({sql,readOnly,countObservation:observation,
-        ...(withMedia?{j6bTarget:{run,identity}}:pinned?{j5Target:{run,identity}}:{j4Target:{run,identity}})});
+        ...(withRelease?{j6FileTarget:{run,identity}}:pinned?{j5Target:{run,identity}}:{j4Target:{run,identity}})});
       if(privateText){
         text=createJ4SourceText({qualification,take,record,readOnly,isActive:()=>phase==='active'});
         await text.verifyClosedRpc();
@@ -175,7 +182,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
       await startStorage();
       bindPrivateFiles({stack:{label:run,endpoint,sql,database:target.data,output:root,pgSocket:target.socket,
         socketPath:target.restSocket,source:stage.cwd,cleanupTasks},
-      budget,auth,qualification,workerToken:qualification.workerToken,...(withMedia?{j6bRun:run}:pinned?{j5Run:run}:{j4Run:run}),
+      budget,auth,qualification,workerToken:qualification.workerToken,...(withRelease?{j6FileRun:run}:pinned?{j5Run:run}:{j4Run:run}),
       assertListener,beforeNativeCreate,batchedReads:privateText,
       usersWorker:{bindAssets(handler){assetHandler=handler;}},
       observeWrite(details){
@@ -240,7 +247,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
       record('fileNativeTraffic',diagnostics);
       retired=true;
     }}:{}),
-    ...(withMedia?{async openPublicRead(){
+    ...(withRelease?{async openPublicRead(){
       assert.ok(retired&&!closing&&phase==='closed'&&(stock.exitCode!==null||stock.signalCode!==null),'J6_B_MEDIA_STOCK_PHASE');
       phase='public-read';
       await startStorage(true);

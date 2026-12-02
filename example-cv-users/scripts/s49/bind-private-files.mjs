@@ -12,12 +12,12 @@ const allowedRpc=new Set([
   's49_catalog_context','s49_content_context',
 ]);
 
-export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc,observeNativeWitness,batchedReads,j4Run,j5Run,j6bRun,assertListener}){
+export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc,observeNativeWitness,batchedReads,j4Run,j5Run,j6FileRun,assertListener}){
   const {socketPath,endpoint,sql,output,database,pgSocket,source,label,cleanupTasks}=stack;
-  assert.ok([j4Run,j5Run,j6bRun].filter(Boolean).length<=1,'S49_FILE_TARGET_AMBIGUOUS');
-  const dedicatedRun=j4Run??j5Run??j6bRun;
-  if(j6bRun)assert.match(j6bRun,/^j6-b-[a-f0-9]{16}$/,'J6_B_FILE_SCOPE');
-  const pinned=j6bRun?j6NativeTarget(j6bRun):j5Run?j5NativeTarget(j5Run):null;
+  assert.ok([j4Run,j5Run,j6FileRun].filter(Boolean).length<=1,'S49_FILE_TARGET_AMBIGUOUS');
+  const dedicatedRun=j4Run??j5Run??j6FileRun;
+  if(j6FileRun)assert.match(j6FileRun,/^j6-[bc]-[a-f0-9]{16}$/,'J6_B_FILE_SCOPE');
+  const pinned=j6FileRun?j6NativeTarget(j6FileRun):j5Run?j5NativeTarget(j5Run):null;
   if(j4Run){
     assert.match(j4Run,/^j4-[a-f0-9]{16}$/);
     assert.equal(rootFor(j4Run),database);
@@ -34,7 +34,7 @@ export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,wo
   if(dedicatedRun)assert.equal(typeof assertListener,'function');
   const filename=sql("SELECT pg_current_logfile('jsonlog');");
   assert.match(filename,/^log\/postgresql-[0-9_-]+[.]json$/);
-  const db=openS49DatabaseTransport({socketDirectory:pgSocket,port:pinned?.postgresSocketPort??(j4Run?55474:5432),storageSource:source,share:stack.mode==='share',j4Run,j5Run,j6bRun,
+  const db=openS49DatabaseTransport({socketDirectory:pgSocket,port:pinned?.postgresSocketPort??(j4Run?55474:5432),storageSource:source,share:stack.mode==='share',j4Run,j5Run,j6FileRun,
     admitMutation:()=>budget.take('fileVerifierMutation'),
     admitObservation:()=>budget.take('independentSqlObservations')});
   cleanupTasks.push(()=>db.close());

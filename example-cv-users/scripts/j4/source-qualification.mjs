@@ -56,11 +56,15 @@ export function j4SourceQualificationSql({run,identity}){
   return sourceQualificationSql(j4RecoveryFence({run,label:'source',identity}));
 }
 
-function sourceQualificationSql(fence,j5=false,j6a=false,withMedia=false){
+function sourceQualificationSql(fence,j5=false,j6a=false,readerSlot=null){
   const business=j6a?closedJ6AGates:j5?closedJ5Gates:closedBusinessGates;
-  const gates=withMedia?business+` AND EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton
+  const gates=readerSlot==='media-reader'?business+` AND EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton
     AND NOT enabled AND reader_uid IS NULL AND reader_sid IS NULL)
-    AND NOT EXISTS(SELECT FROM site_private.j6_media_read_leases WHERE expires_at>clock_timestamp())`:business;
+    AND NOT EXISTS(SELECT FROM site_private.j6_media_read_leases WHERE expires_at>clock_timestamp())`:
+    readerSlot==='pdf-reader'?business+` AND EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton
+      AND NOT owner_enabled AND NOT reader_enabled AND reader_uid IS NULL AND reader_sid IS NULL)
+      AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants WHERE revoked_at IS NULL)
+      AND NOT EXISTS(SELECT FROM site_private.pdf_share_read_leases)`:business;
   const transaction=body=>'BEGIN;\n'+fence+'\n'+body+'\nCOMMIT;';
   const query=body=>'BEGIN READ ONLY;\n'+fence+'\n'+body+'\nROLLBACK;';
   const execPrivileges=`SELECT 1 FROM pg_proc p CROSS JOIN (
@@ -183,9 +187,10 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
   if(!j5&&!j6a)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
   const withMedia=j6a&&run.startsWith('j6-b-');
+  const readerSlot=j6a&&run.startsWith('j6-c-')?'pdf-reader':withMedia?'media-reader':null;
   const pinned=j6a?j6NativeTarget(run):j5?j5NativeTarget(run):undefined;
   const authPort=pinned?.authPort??19442;
-  const limits=withMedia?j6MediaSourceBudget:j5||j6a?j5SourceQualificationBudget:j4SourceQualificationBudget;
+  const limits=readerSlot?j6MediaSourceBudget:j5||j6a?j5SourceQualificationBudget:j4SourceQualificationBudget;
   if(j5){
     assert.equal(typeof developmentBaseline,'boolean','J5_SOURCE_SCOPE');
     assert.equal(postgrestFunctions,j5SourcePostgrestFunctions+Number(developmentBaseline),'J5_SOURCE_SCOPE');
@@ -213,7 +218,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   assert.ok(foundation.closed.pinnedProject&&foundation.closed.zeroRefreshTokens&&foundation.closed.zeroFileBuckets);
   for(const name of ['auth','rest'])checkedFile(tools[name].path,tools[name].sha256);
   const fence=j6a?j6CatalogFence({run,identity}):j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
-  const statements=sourceQualificationSql(fence,j5,j6a,withMedia);
+  const statements=sourceQualificationSql(fence,j5,j6a,readerSlot);
   const used={normal:{},reserve:{}};
   let phase='normal';
   function charge(amounts){
@@ -316,16 +321,16 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
         const qualified=await qualifier.issue({ownerTokens,workerToken,runId,siteKeys,proofIds:runInputs?.sourceProofIds});
         qualifier.closeRegistrar();
         let mediaReader;
-        if(withMedia){
+        if(readerSlot){
           const {uid,token}=await auth.loginMediaReader();
           const claims=verifyGoTrueClaims(token,jwks.keys[0]);
-          assert.ok(uid===runInputs.accounts['media-reader'].uid&&claims.sub===uid&&uuid(claims.session_id)&&claims.iss===issuer&&
+          assert.ok(uid===runInputs.accounts[readerSlot].uid&&claims.sub===uid&&uuid(claims.session_id)&&claims.iss===issuer&&
             claims.aud==='authenticated'&&claims.role==='authenticated'&&claims.is_anonymous===false,'J6_B_MEDIA_SESSION');
           mediaReader={uid,sid:claims.session_id,token};
         }
         const observed=inspectOriginals();
         assert.equal(observed.gatesClosed,true);
-        assert.deepEqual([observed.sites,observed.receipts,observed.liveSessions],[2,2,withMedia?4:3]);
+        assert.deepEqual([observed.sites,observed.receipts,observed.liveSessions],[2,2,readerSlot?4:3]);
         for(const [index,row] of observed.rows.entries()){
           const owner=qualified.owners[index];
           for(const key of ['uid','sid','siteRequest','proofId','siteId','grantId'])assert.equal(row[key],owner[key]);
@@ -344,7 +349,8 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
         if((j5||j6a)&&deferHistory)deferredOwners=qualified.owners;
         await persist({observed,services:receipt});
         issued=true;
-        return {...qualified,ownerTokens,workerToken,socketPath,observation:observed,...(withMedia?{mediaReader}:{})};
+        return {...qualified,ownerTokens,workerToken,socketPath,observation:observed,
+          ...(withMedia?{mediaReader}:readerSlot?{pdfReader:mediaReader}:{})};
       }catch(error){
         reserve();
         let observation;
@@ -356,13 +362,13 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
     armHistory(){
       assert.ok((j5||j6a)&&deferHistory&&issued&&!closing&&deferredOwners&&!receipt.history,'J5_SOURCE_HISTORY_NOT_ADMITTED');
       charge({historyGrants:2});
-      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,j5||withMedia?originals.runId:undefined);
+      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,j5||readerSlot?originals.runId:undefined);
       deferredOwners=undefined;
       return persist({historyArmed:receipt.history});
     },
     async reloadJ6Release(){
       assert.ok(j6a&&issued&&!closing,'J6_A_RELEASE_SCHEMA_PHASE');
-      const functions=j6aReleasePostgrestFunctions+Number(withMedia)+Number(developmentBaseline);
+      const functions=j6aReleasePostgrestFunctions+Number(readerSlot!==null)+Number(developmentBaseline);
       await services.reloadSchema(functions);
       await persist({releaseSchemaFunctions:functions});
     },

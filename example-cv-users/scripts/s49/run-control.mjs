@@ -28,16 +28,17 @@ const qid=value=>{
   return "'"+value+"'::uuid";
 };
 
-export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Target,j6bTarget}){
-  assert.ok([j4Target,j5Target,j6bTarget].filter(Boolean).length<=1,'S49_WINDOW_TARGET_AMBIGUOUS');
-  if(j6bTarget)assert.match(j6bTarget.run,/^j6-b-[a-f0-9]{16}$/,'J6_B_FILE_SCOPE');
-  const shortPhase=j5Target||j6bTarget;
-  const pinnedTarget=j6bTarget?j6CatalogFence(j6bTarget):j5Target?j5CatalogFence(j5Target):
+export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Target,j6FileTarget}){
+  assert.ok([j4Target,j5Target,j6FileTarget].filter(Boolean).length<=1,'S49_WINDOW_TARGET_AMBIGUOUS');
+  if(j6FileTarget)assert.match(j6FileTarget.run,/^j6-[bc]-[a-f0-9]{16}$/,'J6_FILE_SCOPE');
+  const withShare=j6FileTarget?.run.startsWith('j6-c-');
+  const shortPhase=j5Target||j6FileTarget;
+  const pinnedTarget=j6FileTarget?j6CatalogFence(j6FileTarget):j5Target?j5CatalogFence(j5Target):
     j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
   const project=j4Target||shortPhase?j4Project:s49Project;
   const window=shortPhase?'90 seconds':j4Target?'18 minutes':'20 minutes';
   const requiredSession=shortPhase?'2 minutes':j4Target?'19 minutes':'25 minutes';
-  const sourceRun=j6bTarget?j6aSourceInputs(j6bTarget.run).sourceRunId:j5Target?j5SourceInputs(j5Target.run).sourceRunId:null;
+  const sourceRun=j6FileTarget?j6aSourceInputs(j6FileTarget.run).sourceRunId:j5Target?j5SourceInputs(j5Target.run).sourceRunId:null;
   let active=false;
   const identity=JSON.parse(sql(`SELECT json_build_object('system',system_identifier::text,'db',
     (SELECT oid::text FROM pg_database WHERE datname=current_database())) FROM pg_control_system();`));
@@ -58,8 +59,9 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Ta
         OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
         OR NOT EXISTS(SELECT FROM site_private.text_publication_runtime
           WHERE singleton AND NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled)
-        ${j6bTarget?`OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND NOT enabled
-          AND reader_uid IS NULL AND reader_sid IS NULL)
+        ${j6FileTarget?`${withShare?`OR NOT EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton AND NOT owner_enabled AND NOT reader_enabled)`:
+          `OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND NOT enabled
+          AND reader_uid IS NULL AND reader_sid IS NULL)`}
           OR NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND NOT owner_enabled AND NOT read_enabled)`:''}
       THEN RAISE EXCEPTION 'S49_WINDOW_TARGET_DRIFT'; END IF;
     END $target$;`;
