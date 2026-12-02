@@ -14,6 +14,7 @@ import {verifyRestoredSourceReads} from '../../tests/fixtures/j4-restored-source
 import {issuer} from '../j1-a/sql.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 import {acceptancePlan,createAcceptanceMeter} from '../j3-j4/plan.mjs';
+import {j4CloseWindow} from './close-window.mjs';
 import {createJ4Foundation} from './source-foundation.mjs';
 import {createJ4SourceQualification} from './source-qualification.mjs';
 import {runtime} from '../../tests/runtime.mjs';
@@ -34,6 +35,11 @@ export async function runJ4NativeSequence({
     signal?.throwIfAborted();
     assert.ok(performance.now()<normalDeadline,'J4_NORMAL_WINDOW_EXPIRED');
   }});
+  const sourceCloseWindow=j4CloseWindow(windows.sourceCloseMinutes);
+  function freezeSource(){
+    sourceCloseWindow.start();
+    meter.freeze();
+  }
   openNormal(windows.setupMinutes);
   const foundation=createJ4Foundation({run,config,inputs:{binding:{tools}},stock,take:meter.take,save:witness=>persist({sourceFoundation:witness}),
     interrupted:()=>signal?.aborted===true});
@@ -47,7 +53,7 @@ export async function runJ4NativeSequence({
     persist({sourceStarted:true});
     installed=await foundation.install();
     openNormal(windows.businessMinutes);
-    authority=createJ4SourceQualification({run,foundation:installed,tools,siteKeys,take:meter.take,freeze:meter.freeze,
+    authority=createJ4SourceQualification({run,foundation:installed,tools,siteKeys,take:meter.take,freeze:freezeSource,
       persist,signal,runInputs});
     const {auth,accounts,publicKey}=await authority.start();
     assert.equal(publicKey.kid,run+'-source');
@@ -102,7 +108,7 @@ export async function runJ4NativeSequence({
         return {status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())};
       }
       files=createJ4SourceFiles({run,runId,foundation:installed,qualification:complete,auth,publicKey,take:meter.take,
-        freeze:meter.freeze,persist,readHttp,signal,credentialFor:actor=>{
+        freeze:freezeSource,persist,readHttp,signal,credentialFor:actor=>{
           const owner=complete.owners.find(row=>['uid','sid','siteId','grantId'].every(key=>row[key]===actor[key]));
           assert.ok(owner,'J4_SOURCE_FILE_ACTOR');
           return credentials.get(owner.slot);
@@ -135,7 +141,7 @@ export async function runJ4NativeSequence({
         privateText,onSavedPreview,runInputs});
     }
   }finally{
-    meter.freeze();
+    freezeSource();
     try{
       try{await files?.close();}
       finally{
@@ -171,12 +177,14 @@ export async function runJ4NativeSequence({
       let stop;
       try{
         stop=await foundation.close(Boolean(installed)&&(!authority||retired)&&(!files||filesClosed));
-        persist({sourceClosed:stop});
+        const sourceClose=sourceCloseWindow.finish();
+        persist({sourceClosed:stop,sourceCloseWindow:sourceClose});
         assert.equal(stop.verified,true);
+        assert.ok(sourceClose.withinLimit,'J4_SOURCE_CLOSE_WINDOW_EXCEEDED');
         if(restoreRun&&archiveReady){
           openNormal(windows.restoreMinutes);
           await verifyRestoredArchive({run,archive,runId,owners:restoreOwners,oldToken:complete.ownerTokens[0],
-            config,tools,stock,meter:meter.startRestore(),persist,browser,artifact,runInputs,signal});
+            config,tools,stock,meter:meter.startRestore(),persist,browser,artifact,runInputs,signal,minutes:windows.restoreCloseMinutes});
         }
       }finally{
         try{archive?.dispose();}
@@ -193,9 +201,11 @@ export async function runJ4NativeSequence({
   return evidence;
 }
 
-async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,tools,stock,meter,persist,browser,artifact,runInputs,signal}){
+async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,tools,stock,meter,persist,browser,artifact,runInputs,signal,minutes}){
   const foundation=createJ4Foundation({run,label:'restore',config,inputs:{binding:{tools}},stock,take:meter.take,save:witness=>persist({restoreFoundation:witness}),
     interrupted:()=>signal?.aborted===true});
+  const restoreCloseWindow=j4CloseWindow(minutes);
+  const beginSafetyClose=()=>{restoreCloseWindow.start();meter.freeze();};
   let bound,verified=false;
   try{
     persist({restoreStarted:true});
@@ -207,7 +217,7 @@ async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,t
     assert.deepEqual(files,archive.files);
     persist({restoredCatalog:restored,restoredBytes:{count:files.manifest.length,sha256:files.sha256}});
     await verifyRestoredSourceReads({run,foundation:bound,source:archive.source,restored,files,owners,oldToken,
-      tools,stock,artifact,meter,persist,browser,runInputs});
+      tools,stock,artifact,meter,persist,browser,runInputs,beginSafetyClose});
     meter.take({sql:1});
     const after=JSON.parse(bound.target.queryDatabase(bound.database,readJ4RecoveryCatalog({run,label:'restore',
       identity:bound.identity,nativeRun:runId,sites})));
@@ -215,10 +225,12 @@ async function verifyRestoredArchive({run,archive,runId,owners,oldToken,config,t
     persist({restoredCatalogUnchanged:true});
     verified=true;
   }finally{
-    meter.freeze();
+    beginSafetyClose();
     const closed=await foundation.close(verified);
-    persist({restoreClosed:{...closed,budget:meter.snapshot()}});
+    const restoreClose=restoreCloseWindow.finish();
+    persist({restoreClosed:{...closed,budget:meter.snapshot()},restoreCloseWindow:restoreClose});
     assert.ok(closed.verified,'J4_RESTORE_FOUNDATION_CLEANUP');
+    assert.ok(restoreClose.withinLimit,'J4_RESTORE_CLOSE_WINDOW_EXCEEDED');
   }
   assert.equal(existsSync(bound.target.root),false);
 }

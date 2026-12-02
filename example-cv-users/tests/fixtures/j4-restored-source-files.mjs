@@ -56,7 +56,7 @@ function fixtureGrantSql({run,identity,owners,generation}){
     COMMIT;`;
 }
 
-export async function verifyRestoredSourceReads({run,foundation,source,restored,files,owners,oldToken,tools,stock,artifact,meter,persist,browser,runInputs}){
+export async function verifyRestoredSourceReads({run,foundation,source,restored,files,owners,oldToken,tools,stock,artifact,meter,persist,browser,runInputs,beginSafetyClose=meter.freeze}){
   const {target,identity,database}=foundation;
   const take=meter.take;
   const sql=(input,change=false)=>{
@@ -203,7 +203,7 @@ export async function verifyRestoredSourceReads({run,foundation,source,restored,
     persist({restoredNativeReads:{fileReads:direct,oldSourceToken:old.status,crossSite:cross.status,writeClosed:update.status,
       revokedWithLiveSession:403,expiredWithLiveGrant:{...expiry,worker:expired.status,postgrest:expiredRpc.status},catalogRevision:aliceCatalog.revision,readWindowWitness:window.witness,sqlSHA:window.sqlSHA}});
   }finally{
-    meter.freeze();
+    beginSafetyClose();
     captured.clear();
     try{
       adapter?.close();

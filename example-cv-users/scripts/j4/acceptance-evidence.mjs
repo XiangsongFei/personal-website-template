@@ -49,4 +49,6 @@ export function verifyJ4NativeEvidence(events,inputs){
   assert.equal(once('restoredCatalogUnchanged'),true);
   assert.equal(once('sourceClosed').verified,true);
   assert.equal(once('restoreClosed').verified,true);
+  assert.equal(once('sourceCloseWindow').withinLimit,true,'J4_EVIDENCE_SOURCE_CLOSE_WINDOW');
+  assert.equal(once('restoreCloseWindow').withinLimit,true,'J4_EVIDENCE_RESTORE_CLOSE_WINDOW');
 }
