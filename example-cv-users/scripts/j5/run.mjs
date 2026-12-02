@@ -3,6 +3,7 @@ import {spawn} from 'node:child_process';
 import {closeSync,existsSync,lstatSync,mkdirSync,openSync,realpathSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {once} from 'node:events';
+import {setImmediate as settleSignals} from 'node:timers/promises';
 import {app,checkedFile,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 import {buildFromCommit} from '../j3-j4/artifact.mjs';
@@ -36,6 +37,17 @@ async function executeStaged({root,binding,snapshot,signal}){
     if(cancel)signal.removeEventListener('abort',cancel);
     closeSync(log);
   }
+}
+
+function stopController(){
+  const controller=new AbortController();
+  const stop=()=>controller.abort();
+  process.on('SIGINT',stop);
+  process.on('SIGTERM',stop);
+  return {signal:controller.signal,close(){
+    process.off('SIGINT',stop);
+    process.off('SIGTERM',stop);
+  }};
 }
 
 async function main([mode,run,...args]){
@@ -82,26 +94,35 @@ async function main([mode,run,...args]){
     assert.equal(args.length,0);
     assert.equal(bindingSHA,sha256(JSON.stringify(binding)),'J5_EXECUTION_BINDING_DIGEST');
     assert.deepEqual(await readJ5Binding(binding),binding,'J5_EXECUTION_DRIFT');
-    stageJ5Execution(root,binding).close();
+    const controller=stopController();
+    let snapshot;
+    try{
+      snapshot=stageJ5Execution(root,binding);
+      await settleSignals();
+      controller.signal.throwIfAborted();
+    }finally{
+      controller.close();
+      snapshot?.close();
+    }
     process.stdout.write('J5_CLOSED_BINDINGS_CONFIRMED\n');
     return;
   }
   assert.ok(args.length===1&&/^[a-f0-9]{64}$/.test(args[0]),'J5_EXECUTION_APPROVAL_REQUIRED');
   const approval=privateJson(join(root,'approval.json'),root,args[0]);
   await verifyJ5ExecutionApproval(candidate,approval);
-  const snapshot=stageJ5Execution(root,binding);
-  let persist;
-  const signal=new AbortController();
-  const stop=()=>signal.abort();
-  process.on('SIGINT',stop);
-  process.on('SIGTERM',stop);
+  const controller=stopController();
+  const {signal}=controller;
+  let persist,snapshot;
   try{
+    snapshot=stageJ5Execution(root,binding);
+    await settleSignals();
+    signal.throwIfAborted();
     assert.ok(Date.parse(approval.expiresAt)>Date.now(),'J5_EXECUTION_APPROVAL_EXPIRED');
     persist=createReceipt(root,approval,args[0]);
-    await executeStaged({root,binding,snapshot,signal:signal.signal});
+    await executeStaged({root,binding,snapshot,signal});
     const evidencePath=join(root,run+'-scene.jsonl');
     const evidence=checkJ5SceneEvidence(readJ5SceneEvidence(evidencePath));
-    assert.ok(!signal.signal.aborted,'J5_EXECUTION_SCENE_ABORTED');
+    assert.ok(!signal.aborted,'J5_EXECUTION_SCENE_ABORTED');
     snapshot.close();
     persist({outcome:'J5_NATIVE_PASS_CLEANED',endedAt:new Date().toISOString(),
       evidence:evidencePath,evidenceSHA:sha256(checkedFile(evidencePath)),usage:evidence.usage});
@@ -131,9 +152,8 @@ async function main([mode,run,...args]){
       code:/^J5_[A-Z_]+$/.test(error.message)?error.message:null},listenersClosed,nativeClosed,targetRemoved});
     process.exitCode=1;
   }finally{
-    process.off('SIGINT',stop);
-    process.off('SIGTERM',stop);
-    snapshot.close();
+    controller.close();
+    snapshot?.close();
   }
 }
 

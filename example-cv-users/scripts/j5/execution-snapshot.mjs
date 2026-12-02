@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {closeSync,lstatSync,mkdirSync,openSync,readlinkSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {closeSync,lstatSync,mkdirSync,mkdtempSync,openSync,readlinkSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {join,sep} from 'node:path';
 import {app,checkedFile,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {browserInputs} from '../j3-j4/browser-inputs.mjs';
@@ -24,8 +24,7 @@ export function j5DependencyDigest(directory){
 }
 
 export function stageJ5Execution(root,binding){
-  const directory=join(root,'frozen-execution');
-  mkdirSync(directory,{mode:0o700});
+  const directory=mkdtempSync(join(root,'frozen-execution.'));
   const close=()=>rmSync(directory,{recursive:true,force:true});
   const staged=join(directory,'app'),artifact=join(directory,'dist'),archives=join(directory,'foundation');
   function copy(source,destination){
