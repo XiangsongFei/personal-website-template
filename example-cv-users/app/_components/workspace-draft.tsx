@@ -15,13 +15,17 @@ import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/
 import {appearancePath,parseAppearanceCommand,parseAppearanceSnapshot,parsePersistedAppearance,
   type AppearanceCommand,type AppearanceSnapshot} from '../../lib/editor/appearance-persistence';
 import {forgetSiteVersionOperation,requestDraftMetadata} from '../../lib/editor/draft-metadata-client';
-import {methodPairMarker} from '../../lib/editor/method-pair-persistence';
+import {methodPairMarker,parseMethodPairCommand} from '../../lib/editor/method-pair-persistence';
 import {introductionPath, introductionText, mergeSavedIntroduction, parseIntroduction, parseSaveReceipt,
   prepareIntroduction, workspaceScopeHeader, type Introduction, type SaveAttempt} from '../../lib/editor/introduction-dto';
 
-import {applyTextContent, isTextSection, parseTextSnapshot, resumeTextPath, textCommand, textCommandDigest,
+import {applyTextContent, isTextSection, parseTextSnapshot, resumeTextPath, textCommand, textCommandDigest, textSections,
   textContent, type TextReceiptKey, type TextSection, type TextSnapshot} from '../../lib/editor/resume-text';
-import {readPendingText, recordPendingText, removePendingText, removePendingScope, type PendingKey, type PendingSection} from '../../lib/editor/pending-text';
+import {readPendingText, recordPendingText, removePendingText, retirePendingTextAtRevision, removePendingScope, type PendingKey, type PendingSection} from '../../lib/editor/pending-text';
+
+import type {parseSiteVersionBasis} from '../../lib/editor/site-version-persistence';
+
+type SiteVersionBasis=ReturnType<typeof parseSiteVersionBasis>;
 
 type DraftEntry = {
   scope: string;
@@ -62,7 +66,7 @@ let textDrafts: ReadonlyMap<TextSection,TextPersistence> = new Map();
 let operationSequence=0;
 let draftEditSequence=0;
 let restoreSequence=0;
-let keepAppearanceOnRestore=false;
+let appearanceEditedLocally=false;
 
 function notify() {
   for (const listener of listeners) listener();
@@ -85,7 +89,7 @@ export function clearWorkspaceDraft() {
   introduction = undefined;
   previewAppearance = defaultPreviewAppearance;
   appearancePersistence=undefined;
-  keepAppearanceOnRestore=false;
+  appearanceEditedLocally=false;
   textDrafts = new Map();
   operationSequence++;
   window.removeEventListener('beforeunload', warnBeforeLeaving);
@@ -93,16 +97,37 @@ export function clearWorkspaceDraft() {
   notify();
 }
 
-export function invalidateRestoredWorkspaceDraft(scope:string) {
-  if(scope!==currentScope)return;
+export function invalidateRestoredWorkspaceDraft(scope:string,before:SiteVersionBasis,after:SiteVersionBasis) {
+  if(scope!==currentScope||before.siteId!==after.siteId)return;
+  // Saving any of these resources always advances its revision under the same
+  // site lock. This restore used the original basis and advanced it, so a
+  // competing save at exactly that basis could neither precede it nor follow
+  // it. Older keys could have receipts and remain available for reconciliation.
+  for(const section of textSections){
+    if(after.sections[section]<=before.sections[section])continue;
+    try {retirePendingTextAtRevision(window.localStorage,scope,section,before.siteId,before.sections[section]);}
+    catch { /* Storage may be unavailable. */ }
+  }
+  for(const {key,parse,expected,restored} of [
+    {key:appearanceMarker(scope),parse:parseAppearanceCommand,expected:before.appearance,restored:after.appearance},
+    {key:methodPairMarker(scope),parse:parseMethodPairCommand,expected:before.methodPairs,restored:after.methodPairs},
+  ]){
+    if(restored<=expected)continue;
+    try {
+      const raw=sessionStorage.getItem(key);
+      if(!raw)continue;
+      const marker=parse(JSON.parse(raw));
+      if(marker.siteId===before.siteId&&marker.expectedRevision===expected)sessionStorage.removeItem(key);
+    } catch { /* Keep an original that cannot be identified. */ }
+  }
   // Keep local edits made since dispatch while replacing all saved baselines.
   const previous=entry?.scope===scope?entry:undefined;
   entry=previous?.dirtyModules.length?{...previous,draft:previous.dirtyModules.reduce(
     (draft,module)=>cancelModule(draft,module,previous.draft),emptyDraft)}:undefined;
   const savedAppearance=appearancePersistence?.snapshot;
-  if(savedAppearance)keepAppearanceOnRestore=JSON.stringify(previewAppearance)!==
+  if(savedAppearance)appearanceEditedLocally=JSON.stringify(previewAppearance)!==
     JSON.stringify(savedAppearance.appearance??defaultPreviewAppearance);
-  if(!keepAppearanceOnRestore)previewAppearance=defaultPreviewAppearance;
+  if(!appearanceEditedLocally)previewAppearance=defaultPreviewAppearance;
   introduction=undefined;
   appearancePersistence=undefined;
   textDrafts=new Map();
@@ -298,11 +323,16 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       const operation={...previous,pending:recovered,outcome:'saving'} as const;
       setIntroduction(operation);
       const {value,code}=await requestText('introduction-receipt','introduction',scope,recovered);
-      if(scope!==currentScope||introduction!==operation)return;
-      if(code==='WORKSPACE_CHANGED')return reloadInvalidWorkspace();
+      if(scope!==currentScope)return;
       const saved=parseIntroduction(value?.draft);
-      if(value?.state==='saved'&&value.requestId===recovered.requestId&&value.digest===recovered.digest&&
-         saved?.siteId===recovered.siteId&&[recovered.expectedRevision,recovered.expectedRevision+1].includes(saved.revision)){
+      const confirmed=value?.state==='saved'&&value.requestId===recovered.requestId&&value.digest===recovered.digest&&
+        saved?.siteId===recovered.siteId&&[recovered.expectedRevision,recovered.expectedRevision+1].includes(saved.revision);
+      if(introduction!==operation){
+        if(confirmed)clearLateIntroductionOriginal(scope,recovered);
+        return;
+      }
+      if(code==='WORKSPACE_CHANGED')return reloadInvalidWorkspace();
+      if(confirmed){
         clearMarker(scope,recovered);
         return acceptSavedIntroduction(scope,initial,previous.baseline,
           saved.revision<previous.baseline.revision?previous.baseline:saved,baseline,recoveryEnabled);
@@ -331,7 +361,15 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
     setIntroduction(operation);
     const {value, code, beforeDispatch} = await loadIntroduction(scope, attempt, lookup);
     const saved = await parseSaveReceipt(value, attempt).catch(() => undefined);
-    if (scope !== currentScope || introduction !== operation) return;
+    if (scope !== currentScope) return;
+    if (introduction !== operation) {
+      // Introduction supports no-change receipts. Its revision alone cannot
+      // settle an original request. Honor only a verified receipt or a
+      // definitive reply to the original POST, without reapplying its draft.
+      if(pending&&(saved||(!lookup&&['REQUEST_CONFLICT','INVALID_INPUT'].includes(code??''))))
+        clearLateIntroductionOriginal(scope,pending);
+      return;
+    }
     if (code === 'IDENTITY_REQUIRED') return reloadInvalidWorkspace();
     if (saved) {
       if(pending)clearMarker(scope,pending);
@@ -355,6 +393,14 @@ function readMarker<S extends PendingSection>(scope:string,section:S) {
 }
 function clearMarker(scope:string,key:PendingKey) {
   try {removePendingText(window.localStorage,scope,key);} catch { /* A later lookup can confirm it again. */ }
+}
+
+function clearLateIntroductionOriginal(scope:string,settled:PendingKey<'introduction'>) {
+  clearMarker(scope,settled);
+  if(introduction?.scope!==scope||introduction.state!=='ready'||introduction.attempt||
+    introduction.pending?.requestId!==settled.requestId)return;
+  const pending=readMarker(scope,'introduction');
+  setIntroduction({...introduction,pending,outcome:pending?'unknown':undefined});
 }
 
 function setTextState(section: TextSection, value: TextPersistence) {
@@ -550,6 +596,7 @@ export function useWorkspaceAppearance() {
   const setAppearance=(next:PreviewAppearance)=>{
     if(!scope||scope!==currentScope||next===previewAppearance)return;
     previewAppearance=next;
+    appearanceEditedLocally=true;
     notify();
   };
   async function refresh() {
@@ -568,8 +615,9 @@ export function useWorkspaceAppearance() {
         const raw=sessionStorage.getItem(appearanceMarker(scope));
         if(raw)attempt=parseAppearanceCommand(JSON.parse(raw));
       } catch { /* Invalid local metadata is never dispatched. */ }
-      if(!keepAppearanceOnRestore&&previewAppearance===previous)previewAppearance=snapshot.appearance??defaultPreviewAppearance;
-      keepAppearanceOnRestore=false;
+      const saved=snapshot.appearance??defaultPreviewAppearance;
+      if(!appearanceEditedLocally&&previewAppearance===previous)previewAppearance=saved;
+      appearanceEditedLocally=JSON.stringify(previewAppearance)!==JSON.stringify(saved);
       setAppearancePersistence({phase:attempt?.siteId===snapshot.siteId?'unknown':'ready',snapshot,
         attempt:attempt?.siteId===snapshot.siteId?attempt:undefined});
     } catch {setAppearancePersistence({phase:'failure'});}
@@ -605,7 +653,9 @@ export function useWorkspaceAppearance() {
           JSON.stringify(next.appearance)!==JSON.stringify(command.appearance))throw Error('APPEARANCE_RECEIPT');
         sessionStorage.removeItem(appearanceMarker(scope));
         const confirmed=next.revision<snapshot.revision?snapshot:next;
-        if(previewAppearance===submitted&&!lookup)previewAppearance=confirmed.appearance??defaultPreviewAppearance;
+        const saved=confirmed.appearance??defaultPreviewAppearance;
+        if(previewAppearance===submitted&&!lookup)previewAppearance=saved;
+        appearanceEditedLocally=JSON.stringify(previewAppearance)!==JSON.stringify(saved);
         return setAppearancePersistence({phase:'ready',snapshot:confirmed});
       } catch { /* Retain the original operation for a later check. */ }
     }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {emptyDraft} from '../lib/editor/draft.ts';
 import {applyTextContent, emptyTextContent, textCommand, textCommandDigest, textContent, validateTextContent} from '../lib/editor/resume-text.ts';
-import {readPendingText, recordPendingText, removePendingText, removePendingScope} from '../lib/editor/pending-text.ts';
+import {readPendingText, recordPendingText, removePendingText, removePendingScope, retirePendingTextAtRevision} from '../lib/editor/pending-text.ts';
 import {newFocus, newStatus} from '../lib/editor/contact.ts';
 import {fillingGuide} from '../lib/editor/filling-guide.ts';
 import {editBothTranslations, newEducation, changeEducationCategory, newProject, sharedUrlState} from '../lib/editor/records.ts';
@@ -151,4 +151,21 @@ test('clearing one receipt never removes another tab’s pending request',()=>{
   local.setItem('ecv:pending-text:v1:'+scope+':links:'+b.requestId,JSON.stringify(b));
   removePendingText(local,scope,a);
   assert.deepEqual(readPendingText(local,scope,'links'),b);
+});
+
+test('a confirmed restore retires only same-site save keys at its exact prior section revision',()=>{
+  const local=storage(),siteId=uuid(),otherScope='f'.repeat(64);
+  const atRestore={siteId,section:'links',expectedRevision:20,requestId:uuid(),digest:'a'.repeat(64)};
+  const competing={...atRestore,requestId:uuid()};
+  const retained=[
+    [scope,{...atRestore,expectedRevision:19,requestId:uuid()}],
+    [scope,{...atRestore,expectedRevision:21,requestId:uuid()}],
+    [scope,{...atRestore,siteId:uuid(),requestId:uuid()}],
+    [scope,{...atRestore,section:'introduction',requestId:uuid()}],
+    [otherScope,{...atRestore,requestId:uuid()}],
+  ];
+  for(const [keyScope,marker] of [[scope,atRestore],[scope,competing],...retained])
+    local.setItem('ecv:pending-text:v1:'+keyScope+':'+marker.section+':'+marker.requestId,JSON.stringify(marker));
+  retirePendingTextAtRevision(local,scope,'links',siteId,20);
+  assert.deepEqual([...local.entries.values()].map(JSON.parse),retained.map(([,marker])=>marker));
 });

@@ -103,7 +103,8 @@ export function useSiteVersionHistory(enabled:boolean,scope:string){
       const confirmation=result.status===200&&result.match&&result.value?.state==='confirmed'&&result.value.requestId===input.requestId;
       const definitive=!receipt&&result.match&&[400,403,404,409].includes(result.status);
       if(confirmation||definitive){
-        if(confirmation&&operation==='restore')invalidateRestoredWorkspaceDraft(scope);
+        if(confirmation&&operation==='restore')
+          invalidateRestoredWorkspaceDraft(scope,input.expected,parseSiteVersionBasis(result.value?.basis,input.siteId));
         if(attempt(scope)?.requestId===input.requestId)sessionStorage.removeItem(siteVersionOperationMarker(scope));
         setPending(undefined);
         if(confirmation)reload(value=>value+1);

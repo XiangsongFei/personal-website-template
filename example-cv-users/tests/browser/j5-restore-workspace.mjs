@@ -4,7 +4,7 @@ import {mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {defaultPreviewAppearance} from '../../lib/editor/preview-appearance.ts';
-import {textSections} from '../../lib/editor/resume-text.ts';
+import {textCommandDigest,textSections} from '../../lib/editor/resume-text.ts';
 import {withJ3Browser} from '../../scripts/j3/browser-flow.mjs';
 import {freeLocalPort} from '../../scripts/s49/native-services.mjs';
 import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
@@ -25,7 +25,7 @@ const saved={introduction:'恢复后简介',profile:'恢复后姓名',palette:'i
 const edited='回执前另行编辑';
 const lost=process.argv[3]==='receipt';
 let revision=1,active=baseline,fixture;
-const writes=[],lookups=[],restoreStatuses=[];
+const writes=[],lookups=[],restoreStatuses=[],profileSaves=[];
 
 function basis(siteId,number){
   return {siteId,introduction:number,appearance:number,methodPairs:number-1,files:0,
@@ -48,6 +48,7 @@ async function metadata(request){
   assert.equal(target,fixture.siteA);
   switch(new URL(request.url).pathname){
     case '/rpc/j5_owner_appearance':
+      if(lost&&revision===1)return Response.json({code:'PT503'},{status:503});
       return Response.json({siteId:target,revision,appearance:{...defaultPreviewAppearance,palette:active.palette}});
     case '/rpc/j5_owner_site_version':
       if(action==='list')return Response.json({items:[{id,name,createdAt}],next:null});
@@ -96,6 +97,17 @@ try{
           catch(error){console.error('Synthetic metadata fixture failed:',error.message);throw error;}
         },
           USERS_RESUME_TEXT_RPC:async request=>{
+            if(request.url.endsWith('/save_resume_text')){
+              const {input}=await request.json();
+              const row=fixture.draft.sections.find(section=>section.section==='profile');
+              assert.equal(fixture.auth.principal(request)?.id,fixture.auth.ids.A);
+              assert.deepEqual([input.siteId,input.section,input.expectedRevision],[fixture.siteA,'profile',row.revision]);
+              profileSaves.push(input);
+              row.revision++;
+              row.content=input.content;
+              return Response.json({state:'saved',requestId:input.requestId,
+                digest:await textCommandDigest(input),snapshot:row});
+            }
             const response=await text(request.clone());
             if(!response.ok||!request.url.endsWith('/read_resume_text'))return response;
             const {target,section_key:section}=await request.json();
@@ -118,6 +130,16 @@ try{
     return {name:pair.slice(0,equals),value:pair.slice(equals+1),domain:'localhost',path:'/',httpOnly:true,secure:true,sameSite:'Lax'};
   });
   assert.ok(cookies.length);
+  const ownerCookies=cookies.map(({name,value})=>name+'='+value).join('; ');
+  const ownerPage=await fixture.miniflare.dispatchFetch(origin+'/dashboard/editor',{method:'HEAD',headers:{Cookie:ownerCookies}});
+  const scope=ownerPage.headers.get('X-Workspace-Draft-Scope');
+  assert.match(scope,/^[a-f0-9]{64}$/);
+  const prior=await fixture.miniflare.dispatchFetch(origin+'/api/sites/resume-text/profile',
+    {headers:{Cookie:ownerCookies,'X-Workspace-Draft-Scope':scope}});
+  assert.equal(prior.status,200);
+  const initial=await prior.json();
+  const pending={siteId:initial.siteId,section:'profile',requestId:crypto.randomUUID(),expectedRevision:initial.revision,digest:'a'.repeat(64)};
+  const pendingKey='ecv:pending-text:v1:'+scope+':profile:'+pending.requestId;
   await withJ3Browser({kind,origin,root,evidence:output,tools:{playwright:{path:playwright},safari:{path:'/usr/bin/safaridriver'}},
     port:kind==='safari'?await freeLocalPort():undefined},async browser=>{
     const {native,exec,ready,screenshot}=browser;
@@ -140,8 +162,16 @@ try{
       await click('.history-tabs button:nth-child(2)');
     };
     const field=(selector,value)=>ready('return document.querySelector(arguments[0])?.value===arguments[1];',selector,value);
-    const palette=async value=>{
+    const input=(selector,value)=>exec(`const input=document.querySelector(arguments[0]);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),'value').set.call(input,arguments[1]);
+      input.dispatchEvent(new Event('input',{bubbles:true}));`,selector,value);
+    const palette=async (value,change)=>{
       await click('.dashboard-preview-button');
+      if(change){
+        await click('dialog[open] .site-preview-appearance-toggle');
+        await click('dialog[open] .site-preview-palette:has(input[value="evergreen"])');
+        value='evergreen';
+      }
       await ready(`return document.querySelector('dialog[open] [data-preview-palette]')?.dataset.previewPalette===arguments[0];`,value);
       await click('dialog[open] .site-preview-close');
     };
@@ -151,7 +181,8 @@ try{
     await exec('window.j5Navigation=arguments[0];',marker);
     await section('profile');
     await field(profile,baseline.profile);
-    await palette(baseline.palette);
+    await palette(baseline.palette,lost);
+    await exec('localStorage.setItem(arguments[0],JSON.stringify(arguments[1]));',pendingKey,pending);
     await history();
     await click('.history-important button');
     await click('dialog[open] .history-version-actions > button');
@@ -161,9 +192,7 @@ try{
       await click('dialog[open] header > button');
       await section('introduction');
       await field(introduction,baseline.introduction);
-      await exec(`const input=document.querySelector(arguments[0]);
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,arguments[1]);
-        input.dispatchEvent(new Event('input',{bubbles:true}));`,introduction,edited);
+      await input(introduction,edited);
       await ready('return Boolean(document.querySelector(".dashboard-sidebar [data-unsaved-dot]"));');
       await history();
       await click('.history-note button.dashboard-action');
@@ -177,7 +206,13 @@ try{
     }
     await section('profile');
     await field(profile,saved.profile);
-    await palette(saved.palette);
+    await palette(lost?'evergreen':saved.palette);
+    assert.equal(await exec('return localStorage.getItem(arguments[0]);',pendingKey),null);
+    await input(profile,'恢复后再次保存');
+    await click('.editor-pane .editor-save');
+    await ready('return !document.querySelector(arguments[0]);','.dashboard-sidebar a[href="#profile"] [data-unsaved-dot]');
+    assert.equal(profileSaves.length,1);
+    assert.notEqual(profileSaves[0].requestId,pending.requestId);
     await section('introduction');
     await field(introduction,lost?edited:saved.introduction);
     assert.equal(await exec('return window.j5Navigation'),marker);
@@ -188,7 +223,7 @@ try{
   assert.equal(writes.length,1);
   assert.deepEqual(lookups,lost?[writes[0].requestId]:[]);
   console.log(JSON.stringify({kind,confirmedVia:lost?'original-receipt':'direct',introduction:true,
-    profile:true,appearance:true,preservedLocalEdit:lost,isolatedSynthetic:true}));
+    profile:true,appearance:true,preservedLocalEdit:lost,savedOnRestoredRevision:true,isolatedSynthetic:true}));
 }finally{
   try{if(server)assert.ok(await server.close());else await fixture?.miniflare.dispose();}
   finally{rmSync(root,{recursive:true});}
