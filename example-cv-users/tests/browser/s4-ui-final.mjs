@@ -1171,7 +1171,7 @@ async function checkFinalWorkspace(){
       if(stage==='visual-parity'&&selector==='.editor-pane'){
         await browser.ready('return document.querySelector(".editor-pane")?.dataset.mode===arguments[0];',width===1440?'split':'edit');
         if(['profile','projects','site-text'].includes(key)){
-          await browser.ready('return !!document.querySelector(".editor-pane .media-session");');
+          await browser.ready('return !!document.querySelector(".editor-pane .media-session > .media-local-note:not([role=status])");');
         }
       }
       await browser.ready('return document.querySelector(".ui-locale-switch button[aria-pressed=true]")?.textContent===arguments[0];',language==='zh'?'中文':'English');
