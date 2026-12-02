@@ -149,7 +149,8 @@ export function closedObjectTransfer({sourceRoot,restoreRoot,tenant}){
         proof=JSON.parse(execFileSync(stage.node,['-e',probe],{cwd:stage.cwd,input:JSON.stringify(input),encoding:'utf8',
           stdio:['pipe','pipe','pipe'],maxBuffer:2048,timeout:5000,env:{...safeEnv,NODE_ENV:'production',STORAGE_BACKEND:'file',
             STORAGE_FILE_BACKEND_PATH:restore,TENANT_ID:restoreTenant,GLOBAL_S3_BUCKET:restoreTenant,
-            TUS_USE_FILE_VERSION_SEPARATOR:'false'}}));
+            TUS_USE_FILE_VERSION_SEPARATOR:'false',AUTH_JWT_SECRET:'offline-backend-no-auth-synthetic-placeholder',
+            DATABASE_URL:'postgresql://unused@localhost/unused?host=%2Fabsent-j2-backend-socket'}}));
       }catch{throw Error('J2_C2_BACKEND_READ');}
       assert.deepEqual(proof,{tenant:restoreTenant,length:size,sha256:digest,wrongVersionDenied:true},'J2_C2_BACKEND_WITNESS');
       return {version:nativeVersion,...proof};
