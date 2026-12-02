@@ -12,6 +12,7 @@ import {replacePdfFromBrowser,verifySafariAvatar} from '../../scripts/s49/browse
 import {createS49Budget} from '../../scripts/s49/budget.mjs';
 import {browserFileAuth} from '../../scripts/s49/first-png.mjs';
 import {openS49Browser} from '../../scripts/s49/browser.mjs';
+import {captureFileLayout} from '../fixtures/j4-browser-files.mjs';
 
 const kind=process.argv[2];
 assert.ok(kind==='chrome'||kind==='safari');
@@ -29,8 +30,8 @@ let close=()=>{};
 let result;
 await fixture.mf.ready;
 try {
-  const {native,exec,ready,click,fill,screenshot,login:signIn,attach,selectFile,close:closeBrowser}
-    =await openS49Browser({kind,origin,evidence});
+  const browser=await openS49Browser({kind,origin,evidence});
+  const {native,exec,ready,click,fill,screenshot,login:signIn,attach,selectFile,close:closeBrowser}=browser;
   close=closeBrowser;
   const login=name=>signIn({email:'user-'+name+'@example.invalid',password:TEST_PASSWORD});
   const portrait='林见山 · 头像.png';
@@ -46,7 +47,8 @@ try {
   await attach('上传文件',pdf,'Resume.pdf','application/pdf','pdf-en');
   await selectFile('Resume.pdf','pdf-en');
   await ready('return [...document.querySelectorAll(".private-assets-list li")].filter(e=>!e.querySelector(".media-use").textContent.includes("未引用")).length===3');
-  await screenshot('files');
+  if(process.env.S49_VISUAL_PARITY==='1')await captureFileLayout(browser,'files');
+  else await screenshot('files');
   if(kind==='chrome'){
     const download=await native.privateDownload('中文简历 PDF');
     assert.equal(download.name,'中文简历.pdf');

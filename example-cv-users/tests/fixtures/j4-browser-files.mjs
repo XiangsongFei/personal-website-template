@@ -13,6 +13,29 @@ export function installCookies(browser,actor){
   }));
 }
 
+export async function captureFileLayout(browser,label){
+  await browser.native.viewport({width:1440,height:900});
+  await browser.exec('return document.fonts.ready.then(()=>true);');
+  await browser.exec('window.scrollTo(0,0);');
+  await browser.screenshot(label);
+  await browser.native.viewport({width:390,height:844});
+  await browser.ready('return innerWidth===390&&document.querySelector(".media-directory");');
+  const english='.ui-locale-switch button:nth-of-type(2)';
+  await browser.native.pointerClick(english);
+  await browser.ready('return document.querySelector(".media-page-heading h1")?.textContent==="File management";');
+  const geometry=await browser.exec(`const list=document.querySelector('.media-directory .media-file-list');
+    return {viewport:innerWidth,width:document.documentElement.scrollWidth,
+      directoryWidth:list?.getBoundingClientRect().width, directoryScroll:list?.scrollWidth};`);
+  assert.equal(geometry.width,geometry.viewport);
+  assert.ok(geometry.directoryWidth&&geometry.directoryScroll<=Math.ceil(geometry.directoryWidth));
+  await browser.screenshot(label+'-mobile-en');
+  await browser.exec('document.querySelector(".media-directory").scrollIntoView({block:"start"});');
+  await browser.screenshot(label+'-mobile-directory-en');
+  await browser.native.viewport({width:1440,height:900});
+  await browser.native.pointerClick('.ui-locale-switch button:nth-of-type(1)');
+  await browser.ready('return document.querySelector(".media-page-heading h1")?.textContent==="文件管理";');
+}
+
 async function prepareSafariBlobCapture(browser,names){
   await browser.exec(`
     const create=URL.createObjectURL.bind(URL),click=HTMLAnchorElement.prototype.click,blobs=new Map();
@@ -74,7 +97,8 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
   await catalogState();
   const portrait=entries.find(row=>row.file.assetId===current[0]);
   if(portrait)await loaded(browser,portrait.name);
-  await browser.screenshot('restored-directory');
+  if(visual)await captureFileLayout(browser,'restored-directory');
+  else await browser.screenshot('restored-directory');
   for(const entry of entries.filter(row=>!row.kind.startsWith('pdf')&&row!==portrait)){
     const view=rowFor(entry.name)+' button[aria-haspopup=dialog]';
     await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"center"});',view);
