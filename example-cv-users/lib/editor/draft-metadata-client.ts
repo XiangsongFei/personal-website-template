@@ -12,3 +12,14 @@ export async function requestDraftMetadata(scope:string,resource:string,suffix='
     return {status:response.status,match:response.headers.get(workspaceScopeHeader)===scope,value};
   } catch {return {status:503,match:false,value:undefined};}
 }
+
+export const siteVersionOperationMarker=(scope:string)=>'ecv:j5-version:'+scope;
+
+export function forgetSiteVersionOperation(except?:string){
+  try{
+    for(const key of Object.keys(sessionStorage)){
+      if(key.startsWith(siteVersionOperationMarker(''))&&key!==siteVersionOperationMarker(except??''))
+        sessionStorage.removeItem(key);
+    }
+  }catch{/* The operation is never dispatched if the browser cannot reserve its key. */}
+}

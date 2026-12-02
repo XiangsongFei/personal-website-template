@@ -11,7 +11,7 @@ export default async function HistoryPage({searchParams}:{searchParams:Promise<R
   </VerifiedWorkspace>;
   const tab=publicationHistoryTab(await searchParams);
   return <VerifiedWorkspace><DashboardShell section="history" fileNavigation={context.privateAssets||context.fileExperience}>
-    <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope} publishing={context.historyPublication} publicationTab={tab}
+    <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope} publishing={context.historyPublication} publicationTab={tab} siteVersions={context.draftMetadata}
       source={context.historyRead?'account':context.historyExample?'example':'unopened'}/>
   </DashboardShell></VerifiedWorkspace>;
 }

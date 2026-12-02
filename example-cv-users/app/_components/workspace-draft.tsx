@@ -13,7 +13,7 @@ import {guidePlaceholder} from '../../lib/editor/filling-guide';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
 import {appearancePath,parseAppearanceCommand,parseAppearanceSnapshot,parsePersistedAppearance,
   type AppearanceCommand,type AppearanceSnapshot} from '../../lib/editor/appearance-persistence';
-import {requestDraftMetadata} from '../../lib/editor/draft-metadata-client';
+import {forgetSiteVersionOperation,requestDraftMetadata} from '../../lib/editor/draft-metadata-client';
 import {methodPairMarker} from '../../lib/editor/method-pair-persistence';
 import {introductionPath, introductionText, mergeSavedIntroduction, parseIntroduction, parseSaveReceipt,
   prepareIntroduction, workspaceScopeHeader, type Introduction, type SaveAttempt} from '../../lib/editor/introduction-dto';
@@ -97,6 +97,7 @@ export function leaveWorkspace() {
   clearFileExperience();
   forgetAiRequests();
   forgetTranslation();
+  forgetSiteVersionOperation();
   forgetTextScope(currentScope);
   currentScope = undefined;
   clearWorkspaceDraft();
@@ -107,6 +108,7 @@ export function reloadInvalidWorkspace() {
   clearFileExperience();
   forgetAiRequests();
   forgetTranslation();
+  forgetSiteVersionOperation();
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();
@@ -119,7 +121,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
     if (!unavailable) {
-      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); clearWorkspaceDraft(); }
+      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); forgetSiteVersionOperation(scope); clearWorkspaceDraft(); }
       currentScope = scope;
     }
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);

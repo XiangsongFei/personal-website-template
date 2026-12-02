@@ -4,6 +4,7 @@ import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
+import {siteVersionsPath} from '../lib/editor/site-version-persistence';
 import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-server';
 import {appearancePath} from '../lib/editor/appearance-persistence';
 import {methodPairsPath} from '../lib/editor/method-pair-persistence';
@@ -104,7 +105,7 @@ export default {
             return Response.json({ ok: false, message: '接口不可用。' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
         if (url.pathname.startsWith('/api/account/'))
             return accountAPI(request, env);
-        if ([appearancePath,methodPairsPath].some(path=>namespace===path||namespace.startsWith(path+'/')))
+        if ([appearancePath,methodPairsPath,siteVersionsPath].some(path=>namespace===path||namespace.startsWith(path+'/')))
             return pagePath === url.pathname && namespace === pagePath ? draftMetadataAPI(request,env) : closedFileRoute();
         const introduction = introductionEnabled(env);
         if (introduction && (url.pathname === introductionPath || url.pathname === introductionPath + '/operation'))

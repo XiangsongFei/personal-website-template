@@ -12,6 +12,7 @@ import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {actions,compareHistory,historyPath,sections,type Activity,type Content,type HistoryPage,type Version,type VersionDetail} from '../../lib/history/model';
 import {exampleActivities,exampleDetails,exampleVersionName,exampleActivityBefore} from '../../lib/history/examples';
 import {activityRevisionId,historicalOrder,historyDateRange,utcDay,type DateFilter} from '../../lib/history/reading';
+import {useSiteVersionHistory} from './use-site-version-history';
 import {MediaMenu} from './media-menu';
 import {HistoryFile,HistorySamples} from './history-file';
 import './history-workspace.css';
@@ -43,9 +44,13 @@ const labels:Record<string,[string,string]>={
   detail:['详情','Details'],focus:['求职方向','Focus'],status:['求职状态','Availability'],statusType:['状态类型','Status'],
   records:['记录','Entries'],avatar:['头像','Portrait'],'pdf-zh':['中文 PDF','Chinese PDF'],'pdf-en':['英文 PDF','English PDF'],
   added:['新增','Added'],changed:['修改','Changed'],removed:['删除','Removed'],moved:['排序变化','Reordered'],file:['文件引用变更','File reference changed'],
+  appearance:['外观','Appearance'],palette:['配色','Palette'],font:['字体','Font'],layout:['排版','Layout'],
+  hidden:['隐藏栏目','Hidden sections'],'method-pairs':['双语方法配对','Bilingual method pairs'],
   revision:['栏目修订','Section revision'],named:['重要版本','Named version'],published:['发布快照','Publication snapshot'],
 };
-const label=(key:string,locale:Locale)=>{
+const label=(key:string,locale:Locale):string=>{
+  const group=key.indexOf('/');
+  if(group>0)return label(key.slice(0,group),locale)+' · '+label(key.slice(group+1),locale);
   const entry=labels[key]??(key.startsWith('project:')?['项目图片','Project image']:
     key.startsWith('methods:')?['项目方法','Project methods']:undefined);
   return entry?.[locale==='zh'?0:1]??key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/(^|[-_])\w/g,text=>text.replace(/[-_]/,' ').toUpperCase());
@@ -285,12 +290,12 @@ function Comparison({before,after,sources,activity=false}:{before:Content;after:
   </div>;
 }
 
-type HistoryWorkspaceProps={source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab};
+type HistoryWorkspaceProps={siteVersions?:boolean;source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab};
 export function HistoryWorkspace(props:HistoryWorkspaceProps){
   return <ScopedHistory key={JSON.stringify([props.scope,props.source,props.publishing,props.publicationTab])} {...props}/>;
 }
 
-function ScopedHistory({source,scope,publishing=false,publicationTab}:HistoryWorkspaceProps){
+function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersions=false}:HistoryWorkspaceProps){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const router=useRouter();
@@ -311,7 +316,12 @@ function ScopedHistory({source,scope,publishing=false,publicationTab}:HistoryWor
   const [epoch,refresh]=useState(0);
   const [accessEnded,setAccessEnded]=useState<'denied'|'unopened'>();
   const accountEnded=!!accessEnded;
-  const [modal,setModal]=useState<{kind:'activity';item:Activity}|{kind:'version';id:string}|{kind:'create'}>();
+  const namedEnabled=siteVersions&&source==='account'&&!publicationOnly&&!accountEnded;
+  const named=useSiteVersionHistory(namedEnabled&&tab==='versions',scope);
+  const namedRows=named.items.filter(item=>!applied.section&&
+    (!applied.from||utcDay(item.createdAt)>=applied.from)&&(!applied.through||utcDay(item.createdAt)<=applied.through)&&
+    item.name.toLowerCase().includes(applied.search.trim().toLowerCase()));
+  const [modal,setModal]=useState<{kind:'activity';item:Activity}|{kind:'version';id:string}|{kind:'create'}|{kind:'create-named'}|{kind:'named';id:string;name:string}>();
   const [comparison,setComparison]=useState<string>('');
   const [restoreNotice,setRestoreNotice]=useState(false);
   const [versionsCreated,setVersionsCreated]=useState<VersionDetail[]>([]);
@@ -462,16 +472,36 @@ function ScopedHistory({source,scope,publishing=false,publicationTab}:HistoryWor
       {tab==='versions'&&mode!=='unopened'&&<>
         <section className="history-version-group" aria-label={t('重要版本','Important versions')}>
           <div className="history-version-heading"><h2>{publicationOnly?t('已发布快照','Published snapshots'):t('重要版本','Important versions')}</h2>
-            {mode==='example'&&!publicationOnly&&<button className="dashboard-action dashboard-action-secondary" onClick={event=>{
-              event.currentTarget.focus();setName('');setNote('');setModal({kind:'create'});
-            }}>{t('创建示例版本','Create sample version')}</button>}
+            {(mode==='example'&&!publicationOnly||namedEnabled)&&<button className="dashboard-action dashboard-action-secondary" onClick={event=>{
+              event.currentTarget.focus();setName('');setNote('');named.clearMessage();setModal({kind:namedEnabled?'create-named':'create'});
+            }}>{namedEnabled?t('创建整站版本','Create site version'):t('创建示例版本','Create sample version')}</button>}
           </div>
           <p className="history-note">{publicationOnly?t('快照仅供内部查看。访客可见内容限于中英文姓名及个人简介。','Snapshots are for internal review. Visitors can see the name and introduction in Chinese and English.'):
             mode==='example'?
             t('整站示例 · 包含示例栏目和文件。真实整站版本尚未开放。','Site samples contain sample sections and files. Live site snapshots are unavailable.'):
+            namedEnabled?t('整站版本保存已确认的私人草稿及其文件引用。','Site versions capture the confirmed private draft and its file references.'):
             publishing?t('记录已发布的不可变快照。','View immutable publication snapshots.'):
               t('整站版本尚未开放。','Site snapshots are unavailable.')}</p>
           {publicationOnly&&!state&&!important.length&&<p className="history-status">{t('暂无已发布快照。','No published snapshots.')}</p>}
+          {namedEnabled&&named.pending&&<p className="history-note" role="status">
+            {t('整站操作待核对。','The site version operation is unconfirmed.')}
+            <button type="button" className="dashboard-action" disabled={named.phase==='saving'} onClick={()=>void named.check()}>
+              {t('核对原操作','Check original operation')}
+            </button>
+          </p>}
+          {namedEnabled&&!!namedRows.length&&<ol className="history-list history-important">{namedRows.map(version=><li key={version.id}>
+            <button className="history-row" onClick={event=>{
+              event.currentTarget.focus();named.clearMessage();setModal({kind:'named',id:version.id,name:version.name});
+            }}>
+              <span className="history-row-icon"><ActionIcon/></span>
+              <span className="history-row-copy"><strong>{version.name}</strong><span className="history-note">{t('整站版本','Site version')}</span></span>
+              <time dateTime={version.createdAt}>{dateTime(version.createdAt,locale)} UTC</time>
+              <span className="history-row-cta">{t('查看版本','View version')}</span>
+            </button>
+          </li>)}</ol>}
+          {namedEnabled&&named.next&&<button className="dashboard-action" onClick={()=>void named.older()}>
+            {t('较早整站版本','Older site versions')}
+          </button>}
           {!!important.length&&<ol className="history-list history-important">{important.map(version=><li key={version.id}>
             <button className="history-row" ref={relatedVersion?.id===version.id?relatedButton:undefined}
               data-related={relatedVersion?.id===version.id?'':undefined}
@@ -534,11 +564,13 @@ function ScopedHistory({source,scope,publishing=false,publicationTab}:HistoryWor
       </nav>}
     </section>
     {!accountEnded&&modal&&<HistoryDialog close={close}
-      view={modal.kind==='activity'?modal.item.id:modal.kind==='version'?modal.id+':'+versionView:'create'}
+      view={modal.kind==='activity'?modal.item.id:modal.kind==='version'?modal.id+':'+versionView:
+        modal.kind==='named'?modal.id:modal.kind}
       title={activity?activityTitle(activity,locale):
         modal.kind==='version'?(versionView==='restore'?t('确认示例恢复','Confirm sample restore'):
           detail?versionName(detail.version,locale):t('查看历史版本','View history version')):
-          t('创建示例版本','Create sample version')}>
+          modal.kind==='named'?modal.name:modal.kind==='create-named'?t('创建整站版本','Create site version'):
+            t('创建示例版本','Create sample version')}>
       {activity&&<>
         <dl className="history-meta">
           <div><dt>{t('时间','Time')}</dt><dd>{dateTime(activity.at,locale)} UTC</dd></div>
@@ -618,6 +650,21 @@ function ScopedHistory({source,scope,publishing=false,publicationTab}:HistoryWor
           </>}
         </>}
       </>}
+      {modal.kind==='named'&&namedEnabled&&<NamedSiteVersionView key={modal.id} id={modal.id} name={modal.name}
+        state={named} hasDirty={()=>Boolean(readWorkspaceSnapshot(scope)?.dirtyModules.length)}/>}
+      {modal.kind==='create-named'&&namedEnabled&&<>
+        <p>{t('此版本使用已保存的私人草稿。','This version captures the saved private draft.')}</p>
+        <form className="history-create" onSubmit={event=>{
+          event.preventDefault();
+          if(name.trim()&&!named.pending)void named.create(name).then(created=>{if(created)close();});
+        }}>
+          <label>{t('版本名称','Version name')}<input required maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></label>
+          <button className="dashboard-action dashboard-action-primary" disabled={!name.trim()||named.pending||named.phase==='saving'}>
+            {t('创建整站版本','Create site version')}
+          </button>
+        </form>
+        <NamedOperationStatus state={named}/>
+      </>}
       {modal.kind==='create'&&<>
         <p>{t('示例版本使用示例数据，当前编辑内容不会纳入。','Sample versions use sample data and leave your edits untouched.')}</p>
         <form className="history-create" onSubmit={event=>{
@@ -634,4 +681,74 @@ function ScopedHistory({source,scope,publishing=false,publicationTab}:HistoryWor
       </>}
     </HistoryDialog>}
   </section></HistorySamples.Provider>;
+}
+
+function NamedOperationStatus({state}:{state:ReturnType<typeof useSiteVersionHistory>}){
+  const {locale}=useUiLocale();
+  const t=(zh:string,en:string)=>locale==='zh'?zh:en;
+  const message={
+    idle:'',saving:t('正在核对结果。','Checking the result.'),unknown:t('操作待核对。','The operation is unconfirmed.'),
+    failed:t('无法完成整站操作。','The site operation could not be completed.'),
+    conflict:t('已保存草稿版本已变化，请重新读取。','The saved draft changed. Read it again.'),
+    created:t('整站版本已创建。','Site version created.'),restored:t('已恢复为私人草稿。','Restored to a private draft.'),
+  }[state.phase];
+  return <>{message&&<p role="status">{message}</p>}{state.pending&&<button type="button" className="dashboard-action"
+    disabled={state.phase==='saving'} onClick={()=>void state.check()}>{t('核对原操作','Check original operation')}</button>}</>;
+}
+
+function NamedSiteVersionView({id,name,state,hasDirty}:{id:string;name:string;state:ReturnType<typeof useSiteVersionHistory>;hasDirty:()=>boolean}){
+  const {locale}=useUiLocale();
+  const t=(zh:string,en:string)=>locale==='zh'?zh:en;
+  type Snapshot=NonNullable<Awaited<ReturnType<typeof state.readSnapshot>>>;
+  const [saved,setSaved]=useState<Snapshot>(),[current,setCurrent]=useState<Snapshot>(),[comparison,setComparison]=useState('');
+  const [other,setOther]=useState<{id:string;value?:Snapshot}>(),[unavailable,setUnavailable]=useState(false),[confirm,setConfirm]=useState(false);
+  const read=useEffectEvent((id?:string)=>state.readSnapshot(id));
+  useEffect(()=>{
+    let active=true;
+    void read(id).then(value=>{if(active){setSaved(value);setUnavailable(!value);}});
+    void read().then(value=>{if(active)setCurrent(value);});
+    return ()=>{active=false;};
+  },[id]);
+  useEffect(()=>{
+    if(!comparison||comparison==='current')return;
+    let active=true;
+    void read(comparison).then(value=>{if(active)setOther({id:comparison,value});});
+    return ()=>{active=false;};
+  },[comparison]);
+  if(!saved)return <p role="status">{unavailable?t('整站版本无法读取。','The site version could not be read.'):
+    t('正在读取版本。','Loading version.')}</p>;
+  const target=comparison==='current'?current:other?.id===comparison?other.value:undefined;
+  const counterpart=state.items.find(version=>version.id===comparison)?.name??t('当前已保存草稿','Current saved draft');
+  const dirty=hasDirty();
+  return <>
+    <div className="history-version-actions">
+      <FilterMenu title={t('比较对象','Compare with')} value={comparison} onChange={setComparison} options={[
+        ['',t('版本内容','Saved content')],
+        ...(current?[['current',t('当前已保存草稿','Current saved draft')] as const]:[]),
+        ...state.items.filter(version=>version.id!==id).map(version=>[version.id,version.name] as const),
+      ]}/>
+      <button type="button" className="dashboard-action" disabled={!current||dirty||state.pending} onClick={()=>setConfirm(true)}>
+        {t('恢复为私人草稿','Restore to private draft')}
+      </button>
+    </div>
+    {dirty&&<p className="history-note">{t('请保留当前未保存的修改后再恢复。','Keep your unsaved edits before restoring.')}</p>}
+    {confirm&&current&&<section className="history-confirm">
+      <h3>{t('确认恢复范围','Review restore scope')}</h3>
+      <p>{t('恢复会创建新的私人草稿修订。','This restores the site as new private draft revisions.')}</p>
+      <div className="history-version-actions">
+        <button type="button" className="dashboard-action" onClick={()=>setConfirm(false)}>{t('取消','Cancel')}</button>
+        <button type="button" className="dashboard-action dashboard-action-primary" disabled={dirty||state.pending||state.phase==='saving'}
+          onClick={()=>{
+            if(!hasDirty())void state.restore(id,current.basis).then(restored=>{
+              if(restored){setConfirm(false);void state.readSnapshot().then(value=>setCurrent(value));}
+            });
+          }}>{t('确认恢复','Confirm restore')}</button>
+      </div>
+    </section>}
+    <NamedOperationStatus state={state}/>
+    {!comparison?<ContentView content={saved.history}/>:target?
+      <Comparison before={saved.history} after={target.history} sources={[name,counterpart]}/>:
+      <p role="status">{other?.id===comparison?t('比较版本无法读取。','The comparison version could not be read.'):
+        t('正在读取比较版本。','Loading the comparison version.')}</p>}
+  </>;
 }

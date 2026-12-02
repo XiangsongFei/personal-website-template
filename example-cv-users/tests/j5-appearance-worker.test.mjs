@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {emptyTextContent,textSections} from '../lib/editor/resume-text.ts';
 import {defaultPreviewAppearance} from '../lib/editor/preview-appearance.ts';
 import {TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
 import {publicationFixture} from './fixtures/publication-rpc.mjs';
@@ -11,6 +12,7 @@ const scopeHeader='X-Workspace-Draft-Scope';
 
 test('J5 Worker keeps metadata private and reconciles the same appearance key after a lost response',async t=>{
   let authority,loseResponse=false,malformed=false;
+  const storedVersions=new Map();
   let wireCalls=0;
   const data=new Map();
   const {miniflare,auth,siteA,siteB}=await publicationFixture({
@@ -20,13 +22,32 @@ test('J5 Worker keeps metadata private and reconciles the same appearance key af
         serviceBindings:{...options.serviceBindings,USERS_J5_METADATA_RPC:async request=>{
           const url=new URL(request.url);
           assert.equal(url.origin,'https://users.appearance.example.invalid');
-          assert.ok(['/rpc/j5_owner_appearance','/rpc/j5_owner_method_pairs'].includes(url.pathname));
+          assert.ok(['/rpc/j5_owner_appearance','/rpc/j5_owner_method_pairs','/rpc/j5_owner_site_version'].includes(url.pathname));
           const pairs=url.pathname.endsWith('j5_owner_method_pairs');
           const principal=authority.principal(request);
           const {target,action,command}=await request.json();
           wireCalls++;
           if(principal?.id!==(target===siteA?auth.ids.A:auth.ids.B))
             return Response.json({code:'42501'},{status:403});
+          if(url.pathname.endsWith('/j5_owner_site_version')){
+            const basis={siteId:target,introduction:0,sections:Object.fromEntries(textSections.map(key=>[key,0])),
+              appearance:0,methodPairs:0,files:0};
+            const material={introduction:{schema_version:1,entries:[]},sections:Object.fromEntries(textSections.map(key=>[key,null])),
+              appearance:null,methodPairs:[],files:[]};
+            if(action==='list')return Response.json({items:[...storedVersions.values()].filter(row=>row.siteId===target)
+              .map(({id,name,createdAt})=>({id,name,createdAt})),next:null});
+            if(action==='current')return Response.json({basis,material});
+            if(action==='version'){
+              const version=[...storedVersions.values()].find(row=>row.siteId===target&&row.id===command.id);
+              return Response.json(version??{state:'missing'});
+            }
+            const key=target+command.requestId;
+            if(action==='create'&&!storedVersions.has(key))storedVersions.set(key,{siteId:target,id:crypto.randomUUID(),
+              name:command.name,createdAt:new Date().toISOString(),basis,material});
+            const entry=storedVersions.get(key);
+            return Response.json(entry?{state:'confirmed',siteId:target,versionId:entry.id,requestId:command.requestId,basis}:
+              {state:'unknown'});
+          }
           if(malformed)return Response.json({siteId:siteB,revision:1,appearance:{}});
           const mapKey=url.pathname+':'+target;
           const row=data.get(mapKey);
@@ -89,4 +110,25 @@ test('J5 Worker keeps metadata private and reconciles the same appearance key af
   assert.equal(saved.status,200);
   assert.deepEqual((await saved.json()).snapshot,{siteId:siteA,revision:1,projectRevision:1,pairs});
   assert.deepEqual(await (await pairCall(bob)).json(),{siteId:siteB,revision:0,projectRevision:1,pairs:[]});
+
+  const versions='/api/site-versions';
+  const current=await call(alice,'/current',null,{},versions);
+  assert.equal(current.status,200);
+  assert.match(current.headers.get('Cache-Control'),/no-store/);
+  const currentValue=await current.json();
+  assert.equal(currentValue.text.sections.length,9);
+  assert.deepEqual(currentValue.text.sections.find(row=>row.section==='projects').content,emptyTextContent('projects'));
+  assert.equal(currentValue.text.introduction.record,null);
+  const create={siteId:siteA,requestId:crypto.randomUUID(),name:'中英 Release note',expected:currentValue.basis};
+  assert.equal((await call(bob,'',create,{},versions)).status,403);
+  assert.equal((await call(alice,'',{...create,expected:{...create.expected,files:'4'}},{},versions)).status,400);
+  assert.deepEqual(await (await call(alice,'/receipt',create,{},versions)).json(),{state:'unknown'});
+  const created=await call(alice,'',create,{},versions);
+  assert.equal(created.status,200);
+  const confirmed=await created.json();
+  assert.deepEqual(await (await call(alice,'/receipt',create,{},versions)).json(),confirmed);
+  const detail=await (await call(alice,'/'+confirmed.versionId,null,{},versions)).json();
+  assert.equal(detail.name,create.name);
+  assert.deepEqual(detail.text,currentValue.text);
+  assert.equal((await call(bob,'/'+confirmed.versionId,null,{},versions)).status,404);
 });

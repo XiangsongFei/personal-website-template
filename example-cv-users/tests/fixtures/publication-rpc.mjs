@@ -23,7 +23,7 @@ function wireMaterial(saved){
 }
 
 export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime,history=true,publicRead=true,combined=false,
-  fresh=false,assetAccess=combined,adaptPublication,onLogin,onRequest=()=>{},clock=()=>Date.now(),sessionLifetime=Infinity}={}){
+  fresh=false,assetAccess=combined,seedDraft,adaptPublication,onLogin,onRequest=()=>{},clock=()=>Date.now(),sessionLifetime=Infinity}={}){
   const auth=await realAuthority({now:clock,sessionLifetime});
   const siteA=crypto.randomUUID(),siteB=crypto.randomUUID();
   const sites=new Map([[auth.ids.A,siteA],[auth.ids.B,siteB]]);
@@ -34,6 +34,7 @@ export async function publicationFixture({origin=TEST_ORIGIN,makeRuntime=runtime
     item.introduction.siteId=site;
     if(site===siteB)item.introduction.record.translations.en='Independent Bob publication';
     for(const section of item.sections)section.siteId=site;
+    seedDraft?.(item);
     return [site,item];
   }));
   const introductions=new Map();
