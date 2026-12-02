@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { limits as grantLimits, runProgram } from '../scripts/j1-b/program.mjs';
@@ -250,7 +251,7 @@ test('closed recovery checks the basis, tenant-qualified references, exact objec
 });
 
 test('foundation backup staging rejects changed bytes and refuses an existing restore input', () => {
-  const root = mkdtempSync('/private/tmp/ecv-j2-backup-unit-');
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'ecv-j2-backup-unit-'));
   try {
     const archive = join(root, 'archive');
     const restore = join(root, 'restore');
