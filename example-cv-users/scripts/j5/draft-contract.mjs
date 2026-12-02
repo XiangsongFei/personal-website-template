@@ -36,7 +36,7 @@ export function captureJ5Appearance(stored){
   };
 }
 
-export function captureJ5ProjectMethodPairs(projects,storedPairs){
+export function captureJ5ProjectMethodPairs(projects,storedPairs=[]){
   const byProject=new Map(projects.map(project=>[project.id,project.methods]));
   assert.equal(byProject.size,projects.length,'J5_PROJECT_DUPLICATE_ID');
   const pairs=new Set(),methods=new Set();

@@ -24,7 +24,7 @@ test('J5 snapshots preserve explicit method pairing across independent order and
   const projectId=randomUUID(),foreignId=randomUUID(),foreignMethod={id:randomUUID()};
   const projects=[{id:projectId,methods:{zh:[...zh],en:[...en]}},{id:foreignId,methods:{zh:[],en:[foreignMethod]}}];
   const pair={id:randomUUID(),projectId,zhMethodId:zh[0].id,enMethodId:en[1].id};
-  assert.deepEqual(captureJ5ProjectMethodPairs(projects,[]),[]);
+  assert.deepEqual(captureJ5ProjectMethodPairs(projects),[]);
   assert.deepEqual(captureJ5ProjectMethodPairs(projects,[pair]),[pair]);
   projects[0].methods.en.reverse();
   assert.deepEqual(captureJ5ProjectMethodPairs(projects,[pair]),[pair]);
