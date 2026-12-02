@@ -28,6 +28,7 @@ export const j5SourceQualificationBudget=Object.freeze({
 });
 export const j5SourcePostgrestFunctions=33;
 export const j6aSourcePostgrestFunctions=34;
+export const j6aReleasePostgrestFunctions=j6aSourcePostgrestFunctions+2;
 const id=value=>{
   assert.ok(uuid(value),'J4_SOURCE_QUALIFICATION_UUID');
   return literal(value)+'::uuid';
@@ -342,6 +343,11 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
       receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,originals.runId);
       deferredOwners=undefined;
       return persist({historyArmed:receipt.history});
+    },
+    async reloadJ6Release(){
+      assert.ok(j6a&&issued&&!closing,'J6_A_RELEASE_SCHEMA_PHASE');
+      await services.reloadSchema(j6aReleasePostgrestFunctions);
+      await persist({releaseSchemaFunctions:j6aReleasePostgrestFunctions});
     },
     async close(){
       closing=true;

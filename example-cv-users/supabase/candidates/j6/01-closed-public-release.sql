@@ -19,7 +19,9 @@ $target$;
 CREATE TABLE site_private.j6_runtime (
   singleton boolean PRIMARY KEY CHECK(singleton),
   owner_enabled boolean NOT NULL DEFAULT false,
-  read_enabled boolean NOT NULL DEFAULT false
+  read_enabled boolean NOT NULL DEFAULT false,
+  closes_at timestamptz,
+  CHECK ((owner_enabled OR read_enabled) = (closes_at IS NOT NULL))
 );
 INSERT INTO site_private.j6_runtime(singleton) VALUES(true);
 CREATE TABLE site_private.j6_release_material (
@@ -53,7 +55,7 @@ CREATE POLICY j6_owner_insert ON site_private.j6_release_material FOR INSERT TO 
   WITH CHECK(site_private.business_site_complete(site_id) AND site_private.business_qualified());
 CREATE POLICY j6_live_material ON site_private.j6_release_material FOR SELECT TO ecv_s36_public_reader
   USING(site_private.s36_public_site_visible(site_id)
-    AND EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND read_enabled)
+    AND EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND read_enabled AND closes_at>clock_timestamp())
     AND EXISTS(SELECT FROM site_data.site_publications p
       WHERE (p.site_id,p.snapshot_id)=(j6_release_material.site_id,j6_release_material.snapshot_id) AND p.state='published'));
 CREATE TRIGGER j6_material_immutable BEFORE UPDATE OR DELETE ON site_private.j6_release_material
@@ -72,7 +74,7 @@ DECLARE who record; live site_data.site_publications%ROWTYPE; original site_priv
 BEGIN
   SELECT * INTO STRICT who FROM site_private.lock_business_qualification();
   PERFORM site_private.s411_assert_publication(target,who.uid,who.sid);
-  PERFORM 1 FROM site_private.j6_runtime WHERE singleton AND owner_enabled FOR SHARE;
+  PERFORM 1 FROM site_private.j6_runtime WHERE singleton AND owner_enabled AND closes_at>clock_timestamp() FOR SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'J6_PUBLISH_CLOSED' USING ERRCODE='PT503'; END IF;
   IF view_key IS NULL OR view_key NOT IN ('status','submit','receipt') OR (view_key='status' AND command IS NOT NULL)
   THEN RAISE EXCEPTION 'J6_PUBLISH_INVALID' USING ERRCODE='22023'; END IF;
@@ -84,6 +86,8 @@ BEGIN
   SELECT 'https://'||hostname_normalized INTO address FROM site_data.site_domains
     WHERE site_id=target AND is_primary AND state='active' AND verified_at IS NOT NULL
       AND hostname_normalized ~ '^[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$' FOR SHARE;
+  IF NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND owner_enabled AND closes_at>clock_timestamp())
+  THEN RAISE EXCEPTION 'J6_PUBLISH_CLOSED' USING ERRCODE='PT503'; END IF;
 
   IF view_key='status' THEN
     SELECT source_version_id INTO source_key FROM site_private.j6_release_material
@@ -113,6 +117,8 @@ BEGIN
       IS DISTINCT FROM (who.sid,operation_kind,canonical,digest)
     THEN RAISE EXCEPTION 'J6_KEY_CONFLICT' USING ERRCODE='PT409'; END IF;
     PERFORM site_private.s411_assert_publication(target,who.uid,who.sid);
+    IF NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND owner_enabled AND closes_at>clock_timestamp())
+    THEN RAISE EXCEPTION 'J6_PUBLISH_CLOSED' USING ERRCODE='PT503'; END IF;
     RETURN jsonb_build_object('state','confirmed','receipt',original.result);
   ELSIF view_key='receipt' THEN
     RETURN jsonb_build_object('state','unknown');
@@ -178,7 +184,7 @@ BEGIN
       VALUES(target,next_revision,op_key,desired_state,happened,happened,happened);
   END IF;
   PERFORM site_private.s411_assert_publication(target,who.uid,who.sid);
-  IF NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND owner_enabled)
+  IF NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND owner_enabled AND closes_at>clock_timestamp())
   THEN RAISE EXCEPTION 'J6_PUBLISH_CLOSED' USING ERRCODE='PT503'; END IF;
   RETURN jsonb_build_object('state','confirmed','receipt',outcome);
 END;
@@ -196,7 +202,8 @@ BEGIN
     JOIN site_data.site_publications p ON p.site_id=d.site_id AND p.state='published'
     JOIN site_private.j6_release_material r ON (r.site_id,r.snapshot_id)=(p.site_id,p.snapshot_id)
   WHERE d.hostname_normalized=hostname AND d.is_primary AND d.state='active' AND d.verified_at IS NOT NULL
-    AND site_private.s36_public_site_visible(d.site_id) AND EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND read_enabled);
+    AND site_private.s36_public_site_visible(d.site_id)
+    AND EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND read_enabled AND closes_at>clock_timestamp());
   IF result IS NULL THEN RAISE EXCEPTION 'PUBLIC_NOT_FOUND' USING ERRCODE='PT404'; END IF;
   RETURN result;
 END;

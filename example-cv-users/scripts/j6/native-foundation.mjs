@@ -5,12 +5,22 @@ import {literal} from '../j1-a/sql.mjs';
 import {applyInstallPlan,loadInstallPlan} from '../j2/install-plan.mjs';
 import {nativeInstallDriver} from '../j2/native.mjs';
 import {j4InstallSHA} from '../j4/source-foundation.mjs';
-import {j6aNativeTarget} from './native-target.mjs';
+import {j6aCatalogFence,j6aNativeTarget} from './native-target.mjs';
 
 const metadata=['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-service.sql',
   '03-closed-method-pairs-service.sql','04-closed-site-version-capture.sql',
   '05-closed-private-site-restore.sql'].map(name=>['j5',name]);
 const release=[...metadata,['j6','01-closed-public-release.sql']];
+const qualificationFile='03-closed-native-release-qualification.sql';
+
+export function installJ6ReleaseQualification({run,foundation,charge,record}){
+  const {target,identity,database}=foundation;
+  assert.equal(target.root,j6aNativeTarget(run).root,'J6_A_QUALIFICATION_ROOT');
+  const bytes=readFileSync(new URL('../../supabase/candidates/j6/'+qualificationFile,import.meta.url));
+  charge({sql:1});
+  target.queryDatabase(database,'BEGIN;\n'+j6aCatalogFence({run,identity})+'\n'+bytes+'\nCOMMIT;','supabase_admin');
+  record({name:qualificationFile,sha256:sha256(bytes)});
+}
 
 export function createJ6AFoundation({run,config,tools,stock,charge,record,signal}){
   const owned=j6aNativeTarget(run);
