@@ -28,6 +28,8 @@
 
 本地[公开文本投影原型](../../../example-cv-users/scripts/j6/public-text-contract.mjs)验证十栏双语字段、隐藏栏目、跨站拒绝、草稿后续修改与投影隔离，以及删除内部记录 ID、站点 ID 和私有元数据。后续入口必须从同一已授权不可变发布快照获得正文和可见性。原型未接入公开路由。另有[公开文件读取原型](../../../example-cv-users/scripts/j6/public-file-contract.mjs)，在合成适配器下核对地址、快照和发布 revision，以及显式公开清单中的固定文件版本。读取前后重查发布指针，拒绝已撤回或重新发布后的旧定位。字节核对通过时才返回 no-store 内容。此原型没有 HTTP 路由、持久签名链接或实际 Storage 读取，Outbox、CDN 和真实撤回仍需联合执行证据。
 
+[缓存撤回原型](../../../example-cv-users/scripts/j6/public-cache-contract.mjs)仅在内存中保存公开文本投影。每次读取仍核对经过验证的站点地址和实时发布指针，响应保持 no-store，文件字节不进入该缓存。两站点合成用例复用 S4.11 的本机 mTLS 接收器，覆盖撤回先于消息投递生效、响应中断后回执仍落盘、同一原键不自动重派、迟到消息保护新版，以及旧查找结果无法重新填充缓存。使用的是真实回环 HTTPS 和合成事件，不代表真实数据库 Outbox、CDN 或生产路由已接通。
+
 已有证据：[S4.11 十栏目快照与 Outbox](../../S4/S4.11/REAL-ACCEPTANCE-REAUTH-R01.zh.md) · [分享响应闭环](../../S4/S4.11-SHARE/RESPONSE-EVIDENCE.zh.md)。
 
 ## J7 AI 联合准备
