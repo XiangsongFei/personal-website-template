@@ -16,6 +16,8 @@ import {privateJson} from '../shared/joint-local-candidate.mjs';
 import {acceptancePlan} from './plan.mjs';
 import {j4InstallSHA,j4ClosedFoundationBudget} from '../j4/source-foundation.mjs';
 import {restoreBucketRole} from '../j4/restore-storage.mjs';
+import {j4Authorization,j4Ready,j4Scope,j4Targets} from '../j4/execution-binding.mjs';
+import {newJ4RunInputs} from '../j4/run-inputs.mjs';
 import {j4SourceQualificationBudget} from '../j4/source-qualification.mjs';
 
 const [mode,profile,run,playwright]=process.argv.slice(2);
@@ -31,8 +33,7 @@ assert.equal(plan.sha256,j4InstallSHA);
 const sql=files?plan.manifest.entries:plan.manifest.entries.slice(0,12);
 assert.equal(files?29:12,sql.length);
 const scenario=acceptancePlan(profile);
-const ports=files?{worker:19441,auth:19442,storage:19443,safari:19444,postgresSocket:55474}:
-  {worker:19341,auth:19342,safari:19343,postgresSocket:55473};
+const ports={worker:19341,auth:19342,safari:19343,postgresSocket:55473};
 function target(label){
   const root='/private/tmp/ecv-'+run+(label==='source'?'':'-restore');
   assert.equal(existsSync(root),false,'JOINT_ACCEPTANCE_TARGET_EXISTS');
@@ -42,8 +43,7 @@ function target(label){
 }
 const startup=files?10:8;
 assert.ok(freeGiB(app)>=startup&&freeGiB('/private/tmp')>=startup,'JOINT_ACCEPTANCE_DISK_FLOOR');
-const targets=files?{source:target('source'),restore:target('restore'),
-  backup:{root:'/private/tmp/ecv-'+run+'-backup',objects:'/private/tmp/ecv-'+run+'-backup/objects'}}:{source:target('source') };
+const targets=files?j4Targets(run):{source:target('source')};
 if(files)assert.equal(existsSync(targets.backup.root),false,'JOINT_ACCEPTANCE_BACKUP_EXISTS');
 const browser=browserInputs(playwright);
 const appPaths=execFileSync('/usr/bin/git',['ls-files','-z','--','.'],{cwd:app,env:safeEnv,timeout:5000})
@@ -51,6 +51,7 @@ const appPaths=execFileSync('/usr/bin/git',['ls-files','-z','--','.'],{cwd:app,e
 const sourcePins=Object.fromEntries(appPaths.map(path=>[path,sha256(checkedFile(join(app,path)))]));
 const built=buildFromCommit(run);
 const native=inspect(config,{workerDirectory:built.directory});
+const runInputs=files?newJ4RunInputs(run):undefined;
 assert.equal(native.binding.head,built.sourceHead,'JOINT_WORKER_SOURCE_CHANGED');
 const futureAuthority={
   authIssuer:issuer,project,
@@ -65,7 +66,7 @@ const futureAuthority={
       installer:'scripts/j2/native.mjs',installerSHA256:sourcePins['scripts/j2/native.mjs'],
       installPlan:j4InstallSHA,entries:29,budget:j4ClosedFoundationBudget,
       admit:'Empty closed PostgreSQL and Stock Storage schema only. No application account, site, Grant, bucket or native object.'},
-    setupSiteKeys:{alice:randomUUID(),bob:randomUUID()},sourceRunId:randomUUID(),
+    setupSiteKeys:runInputs.siteKeys,sourceRunId:runInputs.sourceRunId,
     sourceIdentity:{source:'scripts/j4/source-qualification.mjs',sha256:sourcePins['scripts/j4/source-qualification.mjs'],
       rpc:['site_api.create_site(jsonb)','site_api.apply_business_grant(jsonb)'],registrar:'ecv_s3_registration_login',
       budget:j4SourceQualificationBudget,postgrestFunctions:28,bootstrapSeconds:110,grantSeconds:1560,originals:'Persist exact UID, SID, creation key and proof ID before protected dispatch.',
@@ -89,7 +90,7 @@ const futureAuthority={
       closedArchiveRestore:'scripts/j4/restore-archive.mjs',closedArchiveRestoreSHA256:sourcePins['scripts/j4/restore-archive.mjs'],
       sourceFixture:'tests/fixtures/j4-restored-source-files.mjs',sourceFixtureSHA256:sourcePins['tests/fixtures/j4-restored-source-files.mjs'],
       browserFixture:'tests/fixtures/j4-browser-files.mjs',browserFixtureSHA256:sourcePins['tests/fixtures/j4-browser-files.mjs'],
-      browserDownloads:'Chrome download stream and native Safari Blob, both compared with the same archive bytes and native versions.',
+      browserDownloads:'Chrome download stream, native Safari Blob, and independently read Safari system download, each matched to the archived native version.',
       archiveMode:'Closed source only; digest-checked single database restore and exact versioned byte inventory.',
       identityTransport:'scripts/j4/restore-identity.mjs',identityTransportSHA256:sourcePins['scripts/j4/restore-identity.mjs'],
       authRole:'supabase_auth_admin',postgrestRole:'ecv_s3_internal_api_login',
@@ -120,7 +121,7 @@ const futureAuthority={
     beforeOpen:'Bind exact cluster fingerprint, two existing Owner/Site pairs, matching live sessions, Grant and issuance proof.',
   },
 };
-const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BYTE-RESTORE':'J3-OWNER-TEXT-AND-PRIVATE-PREVIEW',
+const binding={version:1,profile,run,scope:files?j4Scope:'J3-OWNER-TEXT-AND-PRIVATE-PREVIEW',
   sourceHead:native.binding.head,main:native.binding.baseline,worker:{...native.binding.worker,...built},workerFiles:native.workerFiles,
   workerRuntime:native.binding.workerRuntime,lockfile:native.binding.lockfile,tools:native.binding.tools,browser,
   sql:{installationPlan:plan.sha256,entries:sql,executionOrder:sql.map(entry=>entry.id),m7:plan.manifest.originalM7,
@@ -131,8 +132,13 @@ const binding={version:1,profile,run,scope:files?'J4-PRIVATE-NATIVE-FILES-AND-BY
   ...(files?{storage:{...stockStorageInputs(config.storageSource).binding,environment:{TENANT_ID:run,GLOBAL_S3_BUCKET:run,
       TUS_USE_FILE_VERSION_SEPARATOR:'false',STORAGE_BACKEND:'file'}},backupTools:recoveryTools(native.binding.tools.psql)}:
     {storage:{version:'1.98.0',disposition:'BASELINE_ONLY_NO_STORAGE_PROCESS'}}),
-  sourcePins,targets,authority:futureAuthority,scenario,disk:{startupGiB:startup,operatingGiB:6},
-  approval:{fields:['authorization','scope','bindingSHA','run','expiresAt','siteKeys'],authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
-  readiness:'INSPECT_ONLY_PENDING_EXECUTION_PREFLIGHT'};
+  sourcePins,targets,...(files?{
+    runInputs,node:native.binding.node,workerd:native.binding.workerd,packages:native.binding.packages,
+    config:{path:join(directory,'inputs-recovery.json'),sha256:sha256(checkedFile(join(directory,'inputs-recovery.json')))},
+    safariDownloadDirectory:join(app,'.runtime/s3-s4-joint/J4',run,'downloads'),
+  }:{}),authority:futureAuthority,scenario,disk:{startupGiB:startup,operatingGiB:6},
+  approval:{fields:['authorization','scope','bindingSHA','run','expiresAt',files?'runInputsSHA':'siteKeys'],
+    authorization:files?j4Authorization:'APPROVED_TO_START_ONE_LOCAL_REAL_'+profile},
+  readiness:files?j4Ready:'INSPECT_ONLY_PENDING_EXECUTION_PREFLIGHT'};
 const result={binding,bindingSHA:sha256(JSON.stringify(binding)),realRun:'NOT_RUN'};
 process.stdout.write(JSON.stringify(result,null,2)+'\n');

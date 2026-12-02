@@ -17,12 +17,13 @@ const bootstrapRpc=new Set([
 ]);
 const maximumRpcBytes=128*1024;
 
-export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener}){
+export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener,j4Accounts}){
   if(j4Run!==undefined){
     assert.match(j4Run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_AUTH_RUN');
     assert.equal(origin,'http://127.0.0.1:19442','J4_SOURCE_AUTH_ORIGIN');
     assert.equal(typeof assertListener,'function','J4_SOURCE_AUTH_LISTENER');
   }
+  assert.ok(j4Accounts===undefined||j4Run!==undefined,'J4_SOURCE_AUTH_ACCOUNT_SCOPE');
   assert.match(origin,/^http:\/\/127[.]0[.]0[.]1:\d+$/);
   const fixedOrigin=new URL(s49Issuer).origin;
   const publishableKey='sb_publishable_'+randomBytes(24).toString('hex');
@@ -34,10 +35,14 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
     const email=(j4Run??s49Project)+'-'+slot+'@example.invalid';
     assert.ok(!accounts.has(email));
     const password='S49-'+randomBytes(24).toString('base64url');
-    const response=await wire('/admin/users',{token:adminToken(),body:{email,password,email_confirm:true}});
+    const fixed=j4Accounts?.[slot];
+    if(j4Accounts)assert.ok(fixed?.email===email&&uuid(fixed.uid),'J4_SOURCE_AUTH_ACCOUNT_BINDING');
+    const response=await wire('/admin/users',{token:adminToken(),body:{email,password,email_confirm:true,
+      ...(fixed?{id:fixed.uid}:{})}});
     assert.equal(response.status,200);
     const user=await response.json();
     assert.ok(uuid(user.id)&&user.email===email&&!user.is_anonymous);
+    if(fixed)assert.equal(user.id,fixed.uid,'J4_SOURCE_AUTH_RETURNED_UID');
     const account={slot,uid:user.id,email,password};
     accounts.set(email,account);
     return account;

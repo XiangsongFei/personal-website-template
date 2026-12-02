@@ -56,7 +56,7 @@ function fixtureGrantSql({run,identity,owners,generation}){
     COMMIT;`;
 }
 
-export async function verifyRestoredSourceReads({run,foundation,source,restored,files,owners,oldToken,tools,stock,artifact,meter,persist,browser}){
+export async function verifyRestoredSourceReads({run,foundation,source,restored,files,owners,oldToken,tools,stock,artifact,meter,persist,browser,runInputs}){
   const {target,identity,database}=foundation;
   const take=meter.take;
   const sql=(input,change=false)=>{
@@ -105,7 +105,10 @@ export async function verifyRestoredSourceReads({run,foundation,source,restored,
       const session=service.session(owner.email);
       assert.equal(session.uid,owner.uid);
       assert.notEqual(session.sid,owner.sourceSid);
-      qualified.push({uid:owner.uid,sid:session.sid,siteId:owner.siteId,grantId:randomUUID(),proofId:randomUUID(),generation,
+      const fixed=runInputs?.restoreGrants[owner.slot];
+      if(runInputs)assert.ok(fixed,'J4_RESTORE_BOUND_GRANT');
+      const {grantId,proofId}=fixed??{grantId:randomUUID(),proofId:randomUUID()};
+      qualified.push({uid:owner.uid,sid:session.sid,siteId:owner.siteId,grantId,proofId,generation,
         headers:{cookie,[workspaceScopeHeader]:scope}});
     }
     window=prepareJ4RestoreRead({run,source,restore:restored,bytes:files,owners:qualified,expiresAt:Math.floor(Date.now()/1000)+105});
@@ -236,7 +239,8 @@ async function verifyBrowserArchive({browser,root,gateway,alice,bob,aliceCatalog
   for(const kind of ['chrome','safari']){
     const nativeStart=responses.length,httpStart=traffic.length;
     const proof=await withJ3Browser({kind,origin:gateway.origin,evidence,root,tools,port:19444},client=>
-      verifyJ4BrowserFiles({browser:client,kind,entries,alice,bob,downloads:[],references:aliceCatalog.references}));
+      verifyJ4BrowserFiles({browser:client,kind,entries,alice,bob,downloads:[],references:aliceCatalog.references,
+        safariDownloadDirectory:kind==='safari'?browser.safariDownloadDirectory:undefined}));
     const requests=traffic.slice(httpStart);
     const content=requests.filter(row=>row.route==='file_content');
     const catalogs=requests.filter(row=>row.route==='file_catalog');
@@ -250,7 +254,10 @@ async function verifyBrowserArchive({browser,root,gateway,alice,bob,aliceCatalog
       const file=entries.find(entry=>entry.id===row.assetId).file;
       assert.deepEqual([row.nativeVersion,row.sha256,row.size],[file.nativeVersion,file.sha256,file.size]);
     }
-    assert.equal(proof.downloads.length,entries.filter(row=>row.kind.startsWith('pdf')).length);
+    const pdfCount=entries.filter(row=>row.kind.startsWith('pdf')).length;
+    const systemCount=kind==='safari'&&browser.safariDownloadDirectory?pdfCount:0;
+    assert.equal(proof.downloads.filter(row=>row.method==='native-Safari-system-file').length,systemCount);
+    assert.equal(proof.downloads.length,pdfCount+systemCount);
     const evidenceRow={kind,...proof,catalogs,content,native};
     writeFileSync(join(evidence,kind+'-same-source.json'),JSON.stringify(evidenceRow,null,2)+'\n',{flag:'wx',mode:0o600});
     persist({restoredBrowser:evidenceRow});

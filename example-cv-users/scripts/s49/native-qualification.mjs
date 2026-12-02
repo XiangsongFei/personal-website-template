@@ -42,12 +42,19 @@ export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGenera
   let ownsRegistrar=false;
   let generation;
   return {
-    async issue({ownerTokens,workerToken,runId,siteKeys}){
+    async issue({ownerTokens,workerToken,runId,siteKeys,proofIds}){
       if(j4Run){
         assert.ok(uuid(runId),'J4_QUALIFICATION_RUN_ID');
         assert.deepEqual(Object.keys(siteKeys??{}).sort(),['alice','bob'],'J4_QUALIFICATION_SITES');
         assert.ok(Object.values(siteKeys).every(uuid)&&siteKeys.alice!==siteKeys.bob,'J4_QUALIFICATION_ORIGINAL_KEYS');
-      }else assert.equal(siteKeys,undefined);
+        if(proofIds){
+          assert.deepEqual(Object.keys(proofIds).sort(),['alice','bob'],'J4_QUALIFICATION_PROOFS');
+          assert.ok(Object.values(proofIds).every(uuid)&&proofIds.alice!==proofIds.bob,'J4_QUALIFICATION_PROOF_IDS');
+        }
+      }else{
+        assert.equal(siteKeys,undefined);
+        assert.equal(proofIds,undefined);
+      }
       assert.equal(ownerTokens.length,2);
       assert.equal(generation,undefined);
       const handles=await Promise.all([...ownerTokens,workerToken].map(token=>identity.verifyAccount(token)));
@@ -60,7 +67,7 @@ export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGenera
       const verifyingDeadline=grantDeadline+60;
       generation='s49-'+randomBytes(10).toString('hex');
       const originals=['alice','bob'].map(slot=>({slot,slug:'s49-acceptance-'+slot,
-        siteRequest:siteKeys?.[slot]??randomUUID(),proofId:randomUUID()}));
+        siteRequest:siteKeys?.[slot]??randomUUID(),proofId:proofIds?.[slot]??randomUUID()}));
       if(j4Run)await observeOriginals({runId,generation,owners:originals.map((record,index)=>({...record,uid:subjects[index].uid,
         sid:subjects[index].session_id})),worker:{uid:subjects[2].uid,sid:subjects[2].session_id}});
       const macKey=await crypto.subtle.importKey('raw',randomBytes(32),{name:'HMAC',hash:'SHA-256'},false,['sign']);

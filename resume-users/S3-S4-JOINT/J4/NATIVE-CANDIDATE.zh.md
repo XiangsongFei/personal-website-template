@@ -49,3 +49,15 @@ J4 源端身份预演通过实际 Users Worker、GoTrue 2.198.0 和 PostgREST 16
 一次性 PostgreSQL 源靶已生成实际 pg_dump，经长度及 SHA-256 核对后单事务 pg_restore 到不同指纹的恢复靶。两靶只监听自己的 Unix socket，独立目录核对通过。恢复后的合成目录已核验正向读取、旧 SID、跨站、匿名、错误路径或版本、错误角色、过期、同连接撤权及关闭后的拒绝。关闭窗口撤销本次两条 Grant 和代次，撤回特定列读取权，删除临时策略、函数和票据，并以独立只读查询回查。原生文件模块已重新核验恢复目录中 PNG 与中英文 PDF 的字节及版本。恢复读取已接到实际 Users Worker 的内容路由。候选使用新 Session 复核身份，独立关联 Stock Storage HTTP 和 PostgreSQL 策略日志，并在返回前校验版本、长度及 SHA-256。使用 Worker 工件、合成 Auth 和本机 HTTP 服务的预演中，4 MiB 响应暴露了等待响应结束日志时未消费响应体的问题。已调整为在服务端限量读取并验证字节，再核验日志后返回。复验验证了同一对象重复读取使用不同追踪 ID，以及旧 Session、跨站、匿名、写入口、撤权、伪造见证和错误字节拒绝。关闭时覆盖在途读取取消。恢复目录使用专用 PostgREST RPC 读取。它在每次查询时重核 Owner、SID、Grant、站点和闭态，从恢复库投影显示名、项目 UUID、引用和 revision。只读能力显式禁用上传与引用修改。合成浏览器入口核验头像、项目图、双语 PDF、刷新、账号隔离和撤权。Chrome 158 与原生 Safari 18.6 各经实际 Users Worker 完成 4 次目录读取及 5 次受保护内容读取，核对两份 PDF 的字节长度和 SHA-256，并检查上传、选择引用及移除引用控件均禁用。Chrome 核验真实浏览器下载流，Safari 核验下载按钮生成的 Blob，系统落盘不在这次合成预演范围。独立合成恢复库已完成 GoTrue 2.198.0 两个 Owner 的新 Session 和 PostgREST 16.6 Unix socket 联调。检查实际 PostgreSQL 登录角色、有效角色及 Session 归属，真实退出后拒绝旧 Session，另一 Owner 仍可读取。退场以独立 SQL 确认 Session、刷新令牌、临时登录角色和连接归零，并核对 PostgREST 停止后遗留的 socket 归属再移除。合成联调已把完整 j4_restored_catalog()、GoTrue、PostgREST、Stock Storage 1.98.0 和实际 Users Worker 接到同一恢复靶。恢复靶继承已经提交的四个样本登记与固定文件版本，Worker 读回头像、项目图及中英文 PDF 与归档字节一致，逐请求归因到原生 HTTP 和 PostgreSQL 策略记录。启动和退场均独立核对 Storage 迁移台账及对象登记摘要。 源靶退场撤销历史 Storage 服务角色，因此恢复靶另用一次性角色读取指定私有 bucket 的最小元数据。该角色没有对象读写权，文件字节仍经 Owner 身份和恢复 RLS 核验。关闭后独立确认临时角色、策略和 ACL 撤回。同一恢复靶上的 Chrome 与原生 Safari 各完成 3 次目录读取及 5 次原生文件读取，头像、项目图、刷新和账号切换均通过。两份 PDF 的 Chrome 下载流及 Safari 下载 Blob 与同一原生版本的 SHA-256 一致。Alice 退出后旧 SID 被拒绝，Bob 的 Session 保持有效但在独立撤销 Grant 后被拒绝。样本登记由合成夹具准备，正式上传、Verifier、Seal 和原键链仍由后续独立授权的候选运行取证。正式受保护回读仍为 NOT_RUN。定向联调入口为 `tests/j4-restore-identity.test.mjs`，设置 `J4_TEST_RESTORE_STORAGE=1` 使用原生 Storage，并在专用证据目录及 Playwright 已绑定时执行两款浏览器。原生联调占用固定回环端口，单独于模拟 HTTP 传输测试运行。J2-C2 完整业务恢复仍为 `NOT_RUN`，它另需历史、发布、分享、Outbox 与 AI 各阶段的统一一致点与恢复证据。
 
 [S4.9 真实 Storage 报告](../../S4/S4.9/ISOLATED-ACCEPTANCE.zh.md) · [J2-C1 基础恢复](../J2/J2-C1-REAL-ACCEPTANCE.zh.md) · [J3 候选](../J3/NATIVE-CANDIDATE.zh.md)
+
+## Goal A 正式入口与独立审批
+
+原已停止的候选继续保留。Goal A 的盘点生成新的私有候选。候选摘要同时绑定运行 ID、三位合成账号的邮箱及用户 UUID、源端登记 UUID、两个站点原键、发放证明键、六条上传键、九条引用操作键、三条项目保存键和两位恢复 Owner 的 Grant／证明键。GoTrue 独立签发 Session，执行器在操作前绑定实际返回的 SID；恢复 Session 必须不同于源 Session。
+
+盘点继续使用 `scripts/j3-j4/bind.mjs --inspect J4 <run-id> <playwright-module>`。候选和独立批准应分别保存在本机 `.runtime/s3-s4-joint/J4/<run-id>/candidate.json` 与 `approval.json`，目录和文件限当前用户访问。批准须在新候选交付后另行取得，包含独立有效期、候选 binding SHA-256 与完整固定输入摘要。执行入口为 `scripts/j4/run.mjs --execute <run-id> <approval-sha256>`。正式回执通过独占创建消费一次批准，已有回执立即拒绝。预检重新读回完整源码和工件清单、工具、配置、锁文件、运行闭包、浏览器、源靶和恢复靶、端口、SQL 顺序及专用下载目录。
+
+原生序列与开发预演复用同一源端／同源归档／独立恢复链。运行 ID 和所有原键来自正式绑定输入。原生源端和恢复端各自执行独立闭态退出。正常阶段有时间和请求计数限制；开始对账后各层计数切到独立安全额度。归档只在源文件权限和服务关闭后，以当次已落盘的六个版本和实际数据库持久回执为输入。只有源靶退场后才允许创建恢复靶。对账和退场期间禁止重放未知写入。
+
+正式 Safari 在预先配置的空私有目录保存测试 PDF。同一个真实按钮点击分别采集浏览器 Blob 和独立读取的磁盘文件，按归档的版本、长度、SHA-256 核对，两条证据分开记录。系统路径未通过预检时不消费正式批准。开发预演可继续只做 Blob 取证，并报告系统落盘缺口。
+
+正式 PASS 由执行器独立检查两位 Owner、六条原键及版本、七次引用修订及原键、同键重放、CAS、跨租户、双方浏览器、字节归档、Session 更换、撤权、过期、Safari 两类下载和退场记录。历史预演和合成测试的状态不替代正式回执。

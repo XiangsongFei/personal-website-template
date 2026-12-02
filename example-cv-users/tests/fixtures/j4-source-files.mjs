@@ -3,13 +3,14 @@ import {randomUUID} from 'node:crypto';
 import {assetMime} from '../../lib/assets/contract.ts';
 import {nativeSealFingerprint} from '../../lib/assets/verifier-control.node.mjs';
 import {sha256} from '../../scripts/j1-a/inputs.mjs';
+import {j4FileOperationKeys} from '../../scripts/j4/run-inputs.mjs';
 import {j4RecoveryFence} from '../../scripts/j4/catalog-recovery.mjs';
 import {prepareProjectFixtures} from '../../scripts/s49/project-image.mjs';
 import {originalWriteObservationSql} from '../../scripts/s49/write-journal.mjs';
 import {fixturePdf,fixturePng,fixtureReplacementPng} from './private-assets.mjs';
 import {prepareJ4SourceProjects} from './j4-source-preview.mjs';
 
-export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation,run,complete,evidence,meter,persist,privateText=false,onSavedPreview}){
+export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation,run,complete,evidence,meter,persist,privateText=false,onSavedPreview,runInputs}){
   const {target,identity,database}=foundation;
   const alice=credentials.get('alice'),bob=credentials.get('bob');
   const [owner]=complete.owners;
@@ -30,6 +31,8 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     ['pdf-zh','resume-zh-v2.pdf',Buffer.from(documents[2])],
   ];
   const uploads=[],history=[];
+  const operationKeys=runInputs&&j4FileOperationKeys(runInputs.fileKeys);
+  const nextKey=kind=>operationKeys?operationKeys.next(kind):randomUUID();
   let active;
   await files.open({privateText,async beforeNativeCreate({actor,asset,lease}){
     const {requestId,sha256:checksum}=active;
@@ -64,7 +67,7 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     return JSON.parse(sql(originalWriteObservationSql(recorded)));
   }
   async function upload(kind,name,bytes){
-    const key=randomUUID(),digest=sha256(bytes),mime=assetMime(kind);
+    const key=nextKey('uploads'),digest=sha256(bytes),mime=assetMime(kind);
     active={requestId:key,sha256:digest,kind};
     files.beginCase();
     const response=await dispatch('/api/files/upload',{method:'POST',headers:{...alice,origin,'content-type':mime,
@@ -92,8 +95,7 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     persist({sealedUpload:verified});
     return assetId;
   }
-  async function requestReference(slot,assetId,expectedRevision){
-    const requestId=randomUUID();
+  async function requestReference(slot,assetId,expectedRevision,requestId=nextKey('references')){
     files.beginCase();
     const response=await dispatch('/api/files/reference',{method:'POST',headers:{...alice,origin,'content-type':'application/json'},
       body:JSON.stringify({requestId,slot,assetId,expectedRevision})});
@@ -111,7 +113,7 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     history.push(row);
   }
   try{
-    const text=privateText?await prepareJ4SourceProjects({files,dispatch,credentials,owners:complete.owners,persist}):undefined;
+    const text=privateText?await prepareJ4SourceProjects({files,dispatch,credentials,owners:complete.owners,persist,project:runInputs?.project}):undefined;
     const [aliceProject,bobProject]=seed??[text.aliceProject,text.bobProject];
     const project='project:'+aliceProject.project;
     const slots=['avatar',project,'pdf-zh','pdf-en','avatar','pdf-zh'];
@@ -131,6 +133,19 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
       await denied.response.body?.cancel();
       assert.equal(JSON.parse(sql(originalWriteObservationSql(evidence.writeIntents.at(-1)))),null);
       persist({rejectedReference:{requestId:denied.requestId,slot,status}});
+    }
+    if(runInputs){
+      const first=history[0];
+      const replay=await requestReference(first.slot,first.assetId,0,first.requestId);
+      assert.equal(replay.response.status,200,'J4_SOURCE_REFERENCE_REPLAY_STATUS');
+      const expected={requestId:first.requestId,state:'ready',assetId:first.assetId,revision:1};
+      assert.deepEqual(await replay.response.json(),expected,'J4_SOURCE_REFERENCE_REPLAY');
+      assert.deepEqual(await observeReceipt(first.requestId,expected),{assetId:first.assetId,revision:1});
+      const anon=await dispatch('/api/files/'+ids[0]+'/content',{headers:{}});
+      assert.equal(anon.status,401,'J4_SOURCE_ANONYMOUS_BYTES');
+      assert.match(anon.headers.get('cache-control'),/no-store/);
+      await anon.body?.cancel();
+      persist({sourceReplay:{requestId:first.requestId,revision:1,anonymous:anon.status}});
     }
     const listing=await dispatch('/api/files',{headers:alice});
     assert.equal(listing.status,200);
@@ -159,6 +174,7 @@ export async function verifyJ4SourceFiles({files,dispatch,credentials,foundation
     history.push({siteId:owner.siteId,assetId:null,slot:'avatar',requestId:removed.requestId,revision:7,audit:true,receipt:true});
     assert.equal(meter.snapshot().normal.nativeCreates,cases.length);
     persist({confirmedUnlink:reconciled});
+    operationKeys?.verifyComplete();
     return {uploads,history};
   }catch(error){
     if(meter.snapshot().phase==='normal')await files.reconcile(error);

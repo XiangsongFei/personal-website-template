@@ -8,7 +8,7 @@ import {installCookies} from './j4-browser-files.mjs';
 const origin='https://localhost:19441';
 const projectEntry=(id,position,zh,en)=>({id,position,translations:{zh:{title:zh},en:{title:en}},methods:{zh:[],en:[]}});
 
-export async function prepareJ4SourceProjects({files,dispatch,credentials,owners,persist}){
+export async function prepareJ4SourceProjects({files,dispatch,credentials,owners,persist,project}){
   const [alice,bob]=owners;
   async function request(owner,path,{method='GET',body,headers}={}){
     return dispatch(path,{method,headers:{...credentials.get(owner.slot),...headers,
@@ -21,10 +21,9 @@ export async function prepareJ4SourceProjects({files,dispatch,credentials,owners
     assert.equal(reply.headers.get(workspaceScopeHeader),credentials.get(owner.slot)[workspaceScopeHeader]);
     return reply.json();
   }
-  async function save(owner,revision,entries){
+  async function save(owner,revision,entries,requestId){
     const content={entries};
-    const command=textCommand({siteId:owner.siteId,requestId:randomUUID(),section:'projects',expectedRevision:revision,content});
-    const {requestId}=command;
+    const command=textCommand({siteId:owner.siteId,requestId,section:'projects',expectedRevision:revision,content});
     const key={siteId:owner.siteId,section:'projects',requestId,expectedRevision:revision,digest:await textCommandDigest(command)};
     try{
       const reply=await request(owner,resumeTextPath+'/save',{method:'POST',body:command});
@@ -52,18 +51,19 @@ export async function prepareJ4SourceProjects({files,dispatch,credentials,owners
       throw error;
     }
   }
-  const main=randomUUID(),other=randomUUID(),foreign=randomUUID();
+  const [main,other,foreign]=project?.entries??[randomUUID(),randomUUID(),randomUUID()];
+  const [aliceFirst,bobFirst,aliceRevision]=project?.saves??[randomUUID(),randomUUID(),randomUUID()];
   const first=projectEntry(main,0,'地图项目','Map Project');
   const remote=projectEntry(foreign,0,'另一个站点','Other Owner Project');
   const revised=[projectEntry(other,0,'新项目','New Project'),projectEntry(main,1,'城市地图','City Map')];
-  await save(alice,0,[first]);
-  const foreignKey=await save(bob,0,[remote]);
+  await save(alice,0,[first],aliceFirst);
+  const foreignKey=await save(bob,0,[remote],bobFirst);
   const crossReceipt=await request(alice,resumeTextPath+'/operation',{method:'POST',body:foreignKey});
   assert.equal(crossReceipt.status,403,'J4_SOURCE_OTHER_OWNER_ORIGINAL');
   await crossReceipt.body?.cancel();
   return {
     aliceProject:{project:main},bobProject:{project:foreign},
-    async revise(){await save(alice,1,revised);},
+    async revise(){await save(alice,1,revised,aliceRevision);},
     async preview({projectImage,expectedRevision}){
       const before=await read(alice,'/api/files');
       const reply=await read(alice,savedPreviewPath);

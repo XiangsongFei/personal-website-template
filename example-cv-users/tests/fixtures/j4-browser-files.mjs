@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {observeJ4SafariDownload,verifySafariDownloadDirectory} from '../../scripts/j4/safari-download.mjs';
 import {sha256} from '../../scripts/j1-a/inputs.mjs';
 
 const list='.private-assets-list > li';
@@ -36,10 +37,11 @@ export async function captureFileLayout(browser,label){
   await browser.ready('return document.querySelector(".media-page-heading h1")?.textContent==="文件管理";');
 }
 
-async function prepareSafariBlobCapture(browser,names){
+async function prepareSafariBlobCapture(browser,names,downloadToDisk){
   await browser.exec(`
     const create=URL.createObjectURL.bind(URL),click=HTMLAnchorElement.prototype.click,blobs=new Map();
     const names=new Set(arguments[0]);
+    const downloadToDisk=arguments[1];
     window.j4Downloads=[];
     URL.createObjectURL=function(blob){
       const url=create(blob);
@@ -48,18 +50,17 @@ async function prepareSafariBlobCapture(browser,names){
     };
     HTMLAnchorElement.prototype.click=function(){
       const blob=blobs.get(this.href);
-      // Keep this synthetic rehearsal out of the system Downloads folder.
-      // The actual UI has already fetched, checked and prepared the download.
       if(!blob||!names.has(this.download))return click.call(this);
       const name=this.download;
       void blob.arrayBuffer().then(async bytes=>{
         const checksum=await crypto.subtle.digest('SHA-256',bytes);
         window.j4Downloads.push({name,size:bytes.byteLength,sha256:[...new Uint8Array(checksum)].map(b=>b.toString(16).padStart(2,'0')).join('')});
       });
-    };`,names);
+      if(downloadToDisk)return click.call(this);
+    };`,names,downloadToDisk);
 }
 
-export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downloads,revoke,references,visual=false}){
+export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downloads,revoke,references,visual=false,safariDownloadDirectory}){
   await browser.native.viewport({width:1440,height:900});
   await installCookies(browser,alice);
   await browser.native.navigate(filePage);
@@ -109,7 +110,10 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
     await browser.ready('return !document.querySelector("dialog[open]");');
   }
   const pdfs=entries.filter(row=>row.kind.startsWith('pdf'));
-  if(kind==='safari')await prepareSafariBlobCapture(browser,pdfs.map(row=>row.name));
+  if(kind==='safari'){
+    if(safariDownloadDirectory)verifySafariDownloadDirectory(safariDownloadDirectory);
+    await prepareSafariBlobCapture(browser,pdfs.map(row=>row.name),Boolean(safariDownloadDirectory));
+  }
   for(const entry of pdfs){
     const button=rowFor(entry.name)+' .media-directory-actions > span > button';
     if(kind==='chrome'){
@@ -120,11 +124,14 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
       assert.deepEqual(saved.bytes,Buffer.from(entry.bytes));
       downloads.push({name:saved.name,size:saved.bytes.length,sha256:sha256(saved.bytes),method:'browser-download'});
     }else{
+      if(safariDownloadDirectory)verifySafariDownloadDirectory(safariDownloadDirectory);
       await browser.native.pointerClick(button);
       await browser.ready('return window.j4Downloads.some(row=>row.name===arguments[0]);',entry.name);
       const proof=await browser.exec('return window.j4Downloads.find(row=>row.name===arguments[0]);',entry.name);
       assert.deepEqual(proof,{name:entry.name,size:entry.bytes.length,sha256:entry.file.sha256});
       downloads.push({...proof,method:'native-Safari-Blob'});
+      if(safariDownloadDirectory)downloads.push(await observeJ4SafariDownload(safariDownloadDirectory,{
+        name:entry.name,size:entry.bytes.length,expected:entry.file.sha256}));
     }
   }
   if(visual&&pdfs.length){

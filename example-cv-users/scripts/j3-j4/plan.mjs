@@ -126,11 +126,12 @@ export function acceptancePlan(profile) {
 }
 
 
-export function createAcceptanceMeter(profile) {
+export function createAcceptanceMeter(profile,{checkNormal=()=>{}}={}) {
   const plan=acceptancePlan(profile);
   let phase='normal';
   const used={normal:empty(),reserve:empty()};
-  function charge(selected,vector){
+  function charge(selected,vector,checkWindow=true){
+    if(selected==='normal'&&checkWindow)checkNormal();
     const limit=selected==='normal'?plan.business:plan.safety;
     const next={...used[selected]};
     for(const [key,size] of Object.entries(vector)){
@@ -173,7 +174,7 @@ export function createAcceptanceMeter(profile) {
       if(profile!=='J4'||phase!=='reserve')throw Error('JOINT_ACCEPTANCE_BACKUP_PHASE');
       // Count the closed-source dump against its one recovery allowance.
       // All HTTP and SQL checks stay in reserve and writes remain frozen.
-      charge('normal',{backups:1});
+      charge('normal',{backups:1},false);
     },
     snapshot() { return {phase,normal:metrics(used.normal),reserve:metrics(used.reserve)}; },
   };

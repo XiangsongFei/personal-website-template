@@ -131,11 +131,15 @@ export function observeJ4SourceOriginalKeys({run,identity},originals){
   ROLLBACK;`;
 }
 
-export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal}){
+export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs}){
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
   assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
   assert.deepEqual(Object.keys(siteKeys).sort(),['alice','bob']);
   assert.ok(Object.values(siteKeys).every(uuid)&&siteKeys.alice!==siteKeys.bob);
+  if(runInputs){
+    assert.equal(runInputs.run,run,'J4_SOURCE_BOUND_RUN');
+    assert.deepEqual(runInputs.siteKeys,siteKeys,'J4_SOURCE_BOUND_SITE_KEYS');
+  }
   const {target,identity}=foundation;
   const root='/private/tmp/ecv-'+run;
   assert.equal(target.root,root);
@@ -199,7 +203,7 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
       sql(statements.openAuth,{mutation:true});
       const service=await services.start();
       jwks=service.jwks;
-      auth=createS49AuthWire({origin:service.authOrigin,adminToken,j4Run:run,assertListener:service.assertAuthListener,
+      auth=createS49AuthWire({origin:service.authOrigin,adminToken,j4Run:run,assertListener:service.assertAuthListener,j4Accounts:runInputs?.accounts,
         budget:{http(_layer,label,...categories){
           if(issued){
             assert.ok(['user','jwks','logout'].includes(label),'J4_SOURCE_AUTH_AFTER_ISSUANCE');
@@ -213,6 +217,7 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
       assert.ok(opened&&!closing&&!attempted&&accounts&&auth,'J4_SOURCE_QUALIFICATION_PHASE');
       attempted=true;
       assert.ok(uuid(runId));
+      if(runInputs)assert.equal(runId,runInputs.sourceRunId,'J4_SOURCE_BOUND_NATIVE_RUN');
       const ownerTokens=['alice','bob'].map(slot=>auth.ownerToken(accounts[slot].email));
       assert.ok(ownerTokens.every(Boolean),'J4_SOURCE_OWNER_SESSION_MISSING');
       const workerToken=await auth.workerLogin(accounts.worker);
@@ -239,7 +244,7 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
           admitGrant:()=>charge({grants:1}),admitGeneration:()=>charge({generations:1}),
           async observeOriginals(value){await persist({originals:value});originals=value;},
         });
-        const qualified=await qualifier.issue({ownerTokens,workerToken,runId,siteKeys});
+        const qualified=await qualifier.issue({ownerTokens,workerToken,runId,siteKeys,proofIds:runInputs?.sourceProofIds});
         qualifier.closeRegistrar();
         const observed=inspectOriginals();
         assert.equal(observed.gatesClosed,true);
