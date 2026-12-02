@@ -4,6 +4,8 @@ import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
+import {appearanceAPI} from '../lib/site/appearance-server';
+import {appearancePath} from '../lib/editor/appearance-persistence';
 import {assetsEnabled,privateAssetsAPI} from '../lib/assets/server';
 import {filesPath} from '../lib/assets/contract';
 import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
@@ -101,6 +103,8 @@ export default {
             return Response.json({ ok: false, message: '接口不可用。' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
         if (url.pathname.startsWith('/api/account/'))
             return accountAPI(request, env);
+        if (namespace === appearancePath || namespace.startsWith(appearancePath + '/'))
+            return pagePath === url.pathname && namespace === pagePath ? appearanceAPI(request,env) : closedFileRoute();
         const introduction = introductionEnabled(env);
         if (introduction && (url.pathname === introductionPath || url.pathname === introductionPath + '/operation'))
             return introductionAPI(request, env);
