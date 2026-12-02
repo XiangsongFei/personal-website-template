@@ -26,7 +26,7 @@ test('J6 native release binding gates dispatch and reconciles a lost acknowledgm
   const [alice,bob]=owners;
   const initial={action:'publish',requestId:randomUUID(),publicationRevision:0,sourceVersionId:randomUUID()};
   const withdraw={action:'withdraw',requestId:randomUUID(),publicationRevision:1,sourceVersionId:null};
-  const plan=[initial,withdraw].map(command=>({siteId:alice.siteId,command}));
+  const plan=[initial,{...withdraw,requestId:null}].map(command=>({siteId:alice.siteId,command}));
   const native=[];
   const server=createServer(async (request,response)=>{
     const chunks=[];
@@ -69,7 +69,9 @@ test('J6 native release binding gates dispatch and reconciles a lost acknowledgm
   assert.equal((await bound.fetch(request('receipt',withdraw))).status,503);
   assert.equal((await bound.fetch(request('receipt',initial))).status,200);
   assert.deepEqual(bound.pending(),[]);
+  assert.equal((await bound.fetch(request('receipt',withdraw))).status,403);
   assert.equal((await bound.fetch(request('submit',withdraw))).status,200);
+  assert.equal((await bound.fetch(request('submit',{...withdraw,requestId:randomUUID()}))).status,403);
   assert.deepEqual(native.map(({view,key})=>[view,key]),[
     ['submit',initial.requestId],['receipt',initial.requestId],['submit',withdraw.requestId],
   ]);

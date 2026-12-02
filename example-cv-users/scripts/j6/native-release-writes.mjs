@@ -11,6 +11,7 @@ const error=(status,code)=>Response.json({code},{status,headers:{'Cache-Control'
 const stopped=()=>error(503,'COMMIT_UNKNOWN');
 const canonical=({action,requestId,publicationRevision,sourceVersionId})=>
   JSON.stringify({action,requestId,publicationRevision,sourceVersionId});
+const slotKey=(siteId,{action,publicationRevision,sourceVersionId})=>JSON.stringify([siteId,action,publicationRevision,sourceVersionId]);
 
 export function bindJ6NativeReleaseWrites({run,socketPath,owners,jwk,plan,take,record,reconcile}){
   assert.equal(socketPath,j6aNativeTarget(run).restSocket,'J6_A_WRITE_SOCKET');
@@ -25,15 +26,22 @@ export function bindJ6NativeReleaseWrites({run,socketPath,owners,jwk,plan,take,r
   }
   assert.equal(principals.size,2,'J6_A_WRITE_OWNERS');
   const commands=new Map();
+  const browserSlots=new Set();
+  const slots=new Set();
   for(const {siteId,command} of plan){
-    assert.ok([...principals.values()].some(row=>row.siteId===siteId)&&command&&typeof command==='object'&&uuid(command.requestId)&&
+    assert.ok([...principals.values()].some(row=>row.siteId===siteId)&&command&&typeof command==='object'&&
+      (command.requestId===null||uuid(command.requestId))&&
       Number.isSafeInteger(command.publicationRevision)&&command.publicationRevision>=0&&
       (command.action==='publish'?uuid(command.sourceVersionId):command.action==='withdraw'&&command.sourceVersionId===null),
       'J6_A_WRITE_PLAN');
+    const slot=slotKey(siteId,command);
+    assert.ok(!slots.has(slot),'J6_A_WRITE_SLOT_REUSED');
+    slots.add(slot);
+    if(command.requestId===null){browserSlots.add(slot);continue;}
     assert.ok(!commands.has(command.requestId),'J6_A_WRITE_KEY_REUSED');
     commands.set(command.requestId,{siteId,wireSHA:sha256(canonical(command))});
   }
-  assert.ok(commands.size>0&&commands.size<=16,'J6_A_WRITE_PLAN_SIZE');
+  assert.ok(slots.size>0&&slots.size<=16,'J6_A_WRITE_PLAN_SIZE');
   let frozen=false,active=false;
   const unknown=new Set();
   return {
@@ -47,12 +55,20 @@ export function bindJ6NativeReleaseWrites({run,socketPath,owners,jwk,plan,take,r
       if(!principal||!args||Object.keys(args).sort().join(',')!=='command,target,view_key'||principal.siteId!==args.target||
         !['submit','receipt'].includes(args.view_key))return error(403,'42501');
       const {command,view_key:view}=args;
-      const original=commands.get(command?.requestId);
-      if(!original||original.siteId!==args.target||Object.keys(command).sort().join(',')!=='action,publicationRevision,requestId,sourceVersionId'||
-        original.wireSHA!==sha256(canonical(command)))return error(403,'42501');
-      const evidence={...principal,...original,requestId:command.requestId,action:command.action,revision:command.publicationRevision};
       const write=view==='submit';
+      if(!uuid(command?.requestId)||Object.keys(command).sort().join(',')!=='action,publicationRevision,requestId,sourceVersionId')
+        return error(403,'42501');
       if(active||write&&(frozen||unknown.size>0)||!write&&unknown.size>0&&!unknown.has(command.requestId))return stopped();
+      const expected={siteId:args.target,wireSHA:sha256(canonical(command))};
+      const original=commands.get(command.requestId);
+      if(original){
+        if(original.siteId!==expected.siteId||original.wireSHA!==expected.wireSHA)return error(403,'42501');
+      }else{
+        const slot=slotKey(args.target,command);
+        if(!write||!browserSlots.delete(slot))return error(403,'42501');
+        commands.set(command.requestId,expected);
+      }
+      const evidence={...principal,...expected,requestId:command.requestId,action:command.action,revision:command.publicationRevision};
       active=true;
       let attempted=false;
       try{
