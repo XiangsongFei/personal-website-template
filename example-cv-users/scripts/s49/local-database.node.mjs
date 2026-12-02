@@ -3,6 +3,7 @@ import {lstatSync,realpathSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {s49StockSource} from './isolated-stack.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const witnessRole='ecv_s49_witness_login';
 const verifierRole='ecv_s49_verifier_login';
@@ -20,20 +21,21 @@ function privateDirectory(path){
     throw Error('S49_SOCKET_NOT_PRIVATE');
 }
 
-export function openS49DatabaseTransport({socketDirectory,port,storageSource,admitObservation,admitMutation,share=false,j4Run,j5Run}){
-  if(j4Run!==undefined&&j5Run!==undefined)throw Error('S49_DATABASE_TRANSPORT_AMBIGUOUS');
+export function openS49DatabaseTransport({socketDirectory,port,storageSource,admitObservation,admitMutation,share=false,j4Run,j5Run,j6bRun}){
+  if([j4Run,j5Run,j6bRun].filter(run=>run!==undefined).length>1)throw Error('S49_DATABASE_TRANSPORT_AMBIGUOUS');
   if(j4Run!==undefined){
     if(!/^j4-[a-f0-9]{16}$/.test(j4Run)||share||port!==55474||typeof admitMutation!=='function'||
       socketDirectory!=='/private/tmp/ecv-'+j4Run+'/pgsock'||storageSource!=='/private/tmp/ecv-'+j4Run+'/stock-storage')
       throw Error('J4_DATABASE_TRANSPORT_NOT_PINNED');
   }
-  if(j5Run!==undefined){
-    const target=j5NativeTarget(j5Run);
+  if(j5Run!==undefined||j6bRun!==undefined){
+    if(j6bRun!==undefined&&!/^j6-b-[a-f0-9]{16}$/.test(j6bRun))throw Error('J6_B_DATABASE_TRANSPORT_NOT_PINNED');
+    const target=j6bRun!==undefined?j6NativeTarget(j6bRun):j5NativeTarget(j5Run);
     if(share||port!==target.postgresSocketPort||typeof admitMutation!=='function'||
       socketDirectory!==target.socket||storageSource!==join(target.root,'stock-storage'))
-      throw Error('J5_DATABASE_TRANSPORT_NOT_PINNED');
+      throw Error(j6bRun!==undefined?'J6_B_DATABASE_TRANSPORT_NOT_PINNED':'J5_DATABASE_TRANSPORT_NOT_PINNED');
   }
-  const dedicatedRun=j4Run??j5Run;
+  const dedicatedRun=j4Run??j5Run??j6bRun;
   if(dedicatedRun)privateDirectory(storageSource);
   privateDirectory(socketDirectory);
   if(!Number.isInteger(port)||port<1024||port>65535||typeof admitObservation!=='function')

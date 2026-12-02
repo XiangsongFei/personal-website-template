@@ -13,6 +13,7 @@ import {createWriteJournal} from '../s49/write-journal.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
 import {createJ4SourceText} from './source-text.mjs';
 import {j5CatalogFence,j5NativeTarget,j5SourceInputs} from '../j5/native-target.mjs';
+import {j6CatalogFence,j6NativeTarget,j6aSourceInputs} from '../j6/native-target.mjs';
 
 const database='ecv_s49_r02';
 const originalPath=/^\/api\/files\/operations\/([a-f0-9-]+)$/;
@@ -29,18 +30,24 @@ export function createJ5SourceFiles(options){
   return createSourceFiles(options,j5NativeTarget(options.run));
 }
 
-function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,take,freeze,persist,readHttp,credentialFor,signal},j5){
+export function createJ6BSourceFiles(options){
+  assert.match(options.run,/^j6-b-[a-f0-9]{16}$/,'J6_B_SOURCE_FILES_RUN');
+  return createSourceFiles(options,j6NativeTarget(options.run));
+}
+
+function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,take,freeze,persist,readHttp,credentialFor,signal},pinned){
+  const withMedia=pinned&&run.startsWith('j6-b-');
   assert.ok(uuid(runId)&&[take,freeze,persist,readHttp,credentialFor].every(fn=>typeof fn==='function'),'J4_SOURCE_FILES_BINDING');
-  if(j5)assert.equal(runId,j5SourceInputs(run).sourceRunId,'J5_FILE_SCOPE_RUN');
-  const port=j5?.storagePort??19443;
-  const origin=j5?.workerOrigin??'https://localhost:19441';
+  if(pinned)assert.equal(runId,(withMedia?j6aSourceInputs:j5SourceInputs)(run).sourceRunId,'J5_FILE_SCOPE_RUN');
+  const port=pinned?.storagePort??19443;
+  const origin=pinned?.workerOrigin??'https://localhost:19441';
   const endpoint='http://127.0.0.1:'+port;
   const root='/private/tmp/ecv-'+run;
   const {target,stage,identity}=foundation;
   assert.equal(foundation.database,database);
   assert.equal(target.root,root);
   assert.equal(target.socket,join(root,'pgsock'));
-  assert.equal(target.port,j5?.postgresSocketPort??55474);
+  assert.equal(target.port,pinned?.postgresSocketPort??55474);
   assert.equal(target.data,join(root,'pg'));
   assert.equal(qualification.socketPath,target.restSocket);
   assert.equal(stage.cwd,join(root,'stock-storage'));
@@ -52,7 +59,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
   assert.ok(qualification.observation.gatesClosed&&qualification.observation.receipts===2&&qualification.owners.length===2);
   assert.match(qualification.workerToken,/^[\w-]+[.][\w-]+[.][\w-]+$/);
   const safeKey=Object.fromEntries(['kid','kty','crv','alg','use','x','y'].map(key=>[key,publicKey[key]]));
-  const fence=j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
+  const fence=withMedia?j6CatalogFence({run,identity}):pinned?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
   let phase='closed',stock,stockLoginAttempt=false,control,assetHandler,text,started=false,closing=false,retired=false;
   const pending=new Set(),originals=new Set(),cleanupTasks=[];
   const reserve=()=>{freeze();};
@@ -91,23 +98,29 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
   const journal=createWriteJournal({origin,budget,readOnly,saveEvidence:record,readHttp});
   journal.setCredentials(credentialFor);
 
-  async function startStorage(){
+  async function startStorage(mediaRead=false){
     assert.ok(await portClosed(port),'J4_SOURCE_FILE_STORAGE_PORT');
     signal?.throwIfAborted();
     stockLoginAttempt=true;
     sql(`BEGIN; ${fence}
       DO $stock$ BEGIN
-        IF EXISTS(SELECT FROM site_private.s49_native_runs) OR EXISTS(SELECT FROM storage.objects)
+        IF ${mediaRead?`EXISTS(SELECT FROM site_private.s49_native_runs WHERE closed_at IS NULL)
+          OR NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE id=${literal(runId)} AND closed_at IS NOT NULL)
+          OR EXISTS(SELECT FROM site_private.s49_native_permits WHERE revoked_at IS NULL)
+          OR NOT EXISTS(SELECT FROM storage.objects)
+          OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND enabled)
+          OR NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND read_enabled AND closes_at>clock_timestamp())`:
+          `EXISTS(SELECT FROM site_private.s49_native_runs) OR EXISTS(SELECT FROM storage.objects)`}
           OR NOT EXISTS(SELECT FROM storage.buckets WHERE id='users-site-assets-private' AND NOT public AND versioning_status='ENABLED')
           OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(storageLogin)} AND NOT rolcanlogin AND NOT rolsuper
             AND NOT rolbypassrls AND NOT rolinherit AND NOT rolcreaterole AND NOT rolcreatedb)
-          OR NOT pg_has_role(${literal(storageLogin)},${literal(storageRole)},'SET')
+          OR pg_has_role(${literal(storageLogin)},${literal(storageRole)},'SET') IS DISTINCT FROM ${mediaRead?'false':'true'}
           OR EXISTS(SELECT FROM pg_stat_activity WHERE usename=${literal(storageLogin)})
         THEN RAISE EXCEPTION 'J4_SOURCE_FILE_STORAGE_BINDING' USING ERRCODE='42501'; END IF;
       END $stock$;
       ALTER ROLE ${storageLogin} LOGIN PASSWORD NULL;
       COMMIT;`);
-    stock=startS49Child(stage.node,[stage.entry],{cwd:stage.cwd,path:join(root,'storage.log'),env:{
+    stock=startS49Child(stage.node,[stage.entry],{cwd:stage.cwd,path:join(root,mediaRead?'storage-media-read.log':'storage.log'),env:{
       PATH:'/usr/bin:/bin',...stockMigrationEnv(target,database,run,port),
       TUS_USE_FILE_VERSION_SEPARATOR:'false',JWT_JWKS:JSON.stringify({keys:[safeKey]}),
     }});
@@ -134,9 +147,9 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
     async open({beforeNativeCreate,privateText=false}={}){
       assert.ok(!started&&!closing,'J4_SOURCE_FILES_ALREADY_USED');
       started=true;
-      if(j5)assert.ok(!privateText,'J5_FILE_PHASE_REQUIRES_TEXT_CLOSED');
+      if(pinned)assert.ok(!privateText,'J5_FILE_PHASE_REQUIRES_TEXT_CLOSED');
       control=createS49RunControl({sql,readOnly,countObservation:observation,
-        ...(j5?{j5Target:{run,identity}}:{j4Target:{run,identity}})});
+        ...(withMedia?{j6bTarget:{run,identity}}:pinned?{j5Target:{run,identity}}:{j4Target:{run,identity}})});
       if(privateText){
         text=createJ4SourceText({qualification,take,record,readOnly,isActive:()=>phase==='active'});
         await text.verifyClosedRpc();
@@ -145,7 +158,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
       await startStorage();
       bindPrivateFiles({stack:{label:run,endpoint,sql,database:target.data,output:root,pgSocket:target.socket,
         socketPath:target.restSocket,source:stage.cwd,cleanupTasks},
-      budget,auth,qualification,workerToken:qualification.workerToken,...(j5?{j5Run:run}:{j4Run:run}),
+      budget,auth,qualification,workerToken:qualification.workerToken,...(withMedia?{j6bRun:run}:pinned?{j5Run:run}:{j4Run:run}),
       assertListener,beforeNativeCreate,batchedReads:privateText,
       usersWorker:{bindAssets(handler){assetHandler=handler;}},
       observeWrite(details){
@@ -199,7 +212,7 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
       // reserved phase admits GET receipts for that ID and no new mutations.
       return journal.reconcile(error);
     },
-    ...(j5?{async retireForWorkspace(){
+    ...(pinned?{async retireForWorkspace(){
       assert.ok(phase==='active'&&!closing&&!retired&&pending.size===0,'J5_FILE_HANDOFF_BUSY');
       journal.assertSettled();
       phase='closed';
@@ -209,6 +222,12 @@ function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,ta
       assert.ok(await portClosed(port),'J5_FILE_HANDOFF_LISTENER');
       record('fileNativeTraffic',diagnostics);
       retired=true;
+    }}:{}),
+    ...(withMedia?{async openPublicRead(){
+      assert.ok(retired&&!closing&&phase==='closed'&&(stock.exitCode!==null||stock.signalCode!==null),'J6_B_MEDIA_STOCK_PHASE');
+      phase='public-read';
+      await startStorage(true);
+      return {origin:endpoint,assertListener};
     }}:{}),
     async close(){
       phase='closed';

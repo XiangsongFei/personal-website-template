@@ -10,7 +10,8 @@ export function j6NativeTarget(run){
   const root='/private/tmp/ecv-'+run;
   const withMedia=run.startsWith('j6-b-');
   return {run,root,database:'ecv_s49_r02',data:join(root,'pg'),socket:join(root,'pgsock'),
-    restSocket:join(root,'rest.sock'),authPort:withMedia?19554:19552,postgresSocketPort:withMedia?55477:55476,postgresTcpListen:false};
+    restSocket:join(root,'rest.sock'),authPort:withMedia?19554:19552,postgresSocketPort:withMedia?55477:55476,postgresTcpListen:false,
+    ...(withMedia?{workerPort:19553,workerOrigin:'https://localhost:19553',storagePort:19555}:{})};
 }
 
 export function j6aSourceInputs(run){
