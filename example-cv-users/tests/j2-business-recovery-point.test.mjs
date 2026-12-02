@@ -224,6 +224,11 @@ test('J2-C2 development adapter uses the exported PostgreSQL snapshot for observ
           restore.recoveryCommand('pg_restore',database,['--exit-on-error','--single-transaction',restorePath]);
         }},persist:record=>records.push(record)});
     assert.deepEqual(records.map(row=>row.stage),['source-verified','restore-closed-verified']);
+    assert.notEqual(records[0].binding.sourceCluster,records[1].cluster);
+    assert.equal(records[0].binding.snapshotSHA256,records[1].snapshotSHA256);
+    assert.deepEqual(records[0].observed,records[1].observed);
+    assert.equal(records[1].observed.assets.length,2);
+    assert.ok(records[1].observed.unknown.some(row=>row.domain==='aiLedger'&&row.reservedUnits===31500));
     assert.deepEqual(verified,{pointId:point.id,dumpSHA256:records[0].binding.dumpSHA256,domains:9,files:2,unknownOutbox:1,unknownAi:1});
   }finally{
     for(const target of [restore,source]){target.stop();target.remove();}

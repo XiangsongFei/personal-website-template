@@ -32,7 +32,9 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
   const {path,...shape}=dump;
   const binding={id:pointId,sourceCluster:sourcePin.identity,restoreCluster:restorePin.identity,
     snapshotSHA256:captured.snapshotSHA256,siteIds,dumpSHA256:shape.sha256};
-  await persist({stage:'source-verified',binding,backupBytes:shape.bytes,tool:captured.tool});
+  const closedSummary=({gates,authority,domains,draftBases,assets,unknown})=>({gates,authority,domains,draftBases,assets,unknown});
+  await persist({stage:'source-verified',binding,backupBytes:shape.bytes,tool:captured.tool,
+    observed:closedSummary(before)});
   // No destination writes occur until the closed-state check and
   // the exact source and destination identities have passed again.
   signal?.throwIfAborted();
@@ -52,6 +54,7 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
   const restoreFiles=objects.readRestored(restored.assets);
   const verified=verifyJ2BusinessRecoveryPoint(binding,{before,after,restored,sourceFiles,restoreFiles,
     originalDump:checkedFile(path,shape.sha256),restoreInput:checkedFile(staged,shape.sha256)});
-  await persist({stage:'restore-closed-verified',...verified});
+  await persist({stage:'restore-closed-verified',...verified,cluster:restorePin.identity,
+    snapshotSHA256:captured.snapshotSHA256,observed:closedSummary(restored)});
   return verified;
 }
