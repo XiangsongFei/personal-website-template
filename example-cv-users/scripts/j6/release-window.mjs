@@ -12,15 +12,16 @@ const siteApiPrivileges=`SELECT FROM pg_proc p CROSS JOIN pg_roles r
   WHERE p.pronamespace='site_api'::regnamespace AND r.rolname IN (${roleNames})
     AND has_function_privilege(r.oid,p.oid,'EXECUTE')`;
 const unrelatedClosed=`
-  NOT EXISTS(SELECT FROM site_private.resume_text_runtime WHERE enabled)
-  AND NOT EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE enabled)
-  AND NOT EXISTS(SELECT FROM site_private.s410_history_runtime WHERE read_enabled OR joint_qualification)
-  AND NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE enabled)
+  EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND NOT enabled)
+  AND EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE singleton AND NOT enabled)
+  AND EXISTS(SELECT FROM site_private.s410_history_runtime WHERE singleton AND NOT read_enabled AND NOT joint_qualification)
+  AND NOT EXISTS(SELECT FROM site_private.s410_history_grants WHERE revoked_at IS NULL)
+  AND EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
   AND NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE closed_at IS NULL)
   AND NOT EXISTS(SELECT FROM site_private.s49_native_permits WHERE revoked_at IS NULL)
-  AND NOT EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE owner_enabled OR reader_enabled)
+  AND EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton AND NOT owner_enabled AND NOT reader_enabled)
   AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants WHERE revoked_at IS NULL)
-  AND NOT EXISTS(SELECT FROM site_private.text_publication_runtime WHERE write_enabled OR outbox_enabled)
+  AND EXISTS(SELECT FROM site_private.text_publication_runtime WHERE singleton AND NOT write_enabled AND NOT outbox_enabled)
   AND NOT EXISTS(SELECT FROM s49_text_bridge.windows)
   AND NOT EXISTS(SELECT FROM site_private.j6_release_contexts)`;
 const releaseClosed=`
@@ -52,6 +53,9 @@ export function j6ReleaseWindowSql({run,identity},qualification){
   const ownersValues=addresses.map(({siteId,uid,sid,grantId,proofId,siteRequest,hostname})=>
     '('+[...[siteId,uid,sid,grantId,proofId,siteRequest].map(id),literal(hostname)].join(',')+')').join(',');
   const domains=addresses.map(({siteId,hostname})=>'('+id(siteId)+','+literal(hostname)+')').join(',');
+  const domainsClosed=`(SELECT count(*) FROM site_data.site_domains WHERE (site_id,hostname_normalized) IN (${domains})
+      AND is_primary AND kind='test' AND state='reserved' AND verified_at IS NULL)=2
+    AND NOT EXISTS(SELECT FROM site_data.site_domains WHERE state<>'reserved' OR verified_at IS NOT NULL)`;
   const fence=j6aCatalogFence({run,identity});
   const transaction=`BEGIN;
     ${fence}
@@ -65,7 +69,7 @@ export function j6ReleaseWindowSql({run,identity},qualification){
       BEGIN
         IF NOT (${releaseClosed}) OR NOT (${unrelatedClosed}) OR EXISTS(${siteApiPrivileges})
           OR has_schema_privilege('anon','site_api','USAGE') OR to_regrole('${j6AnonymousLogin}') IS NOT NULL
-          OR EXISTS(SELECT FROM site_data.site_domains WHERE state<>'reserved' OR verified_at IS NOT NULL)
+          OR NOT (${domainsClosed})
           OR NOT EXISTS(SELECT FROM site_private.proof_generations WHERE key_id=${literal(generation)}
             AND revoked_at IS NULL AND verify_until>expiry+interval '15 seconds')
         THEN RAISE EXCEPTION 'J6_A_RELEASE_WINDOW_CLOSED_STATE' USING ERRCODE='42501'; END IF;
@@ -111,7 +115,7 @@ export function j6ReleaseWindowSql({run,identity},qualification){
       ${fence}
       SELECT (${releaseClosed}) AND (${unrelatedClosed}) AND NOT EXISTS(${siteApiPrivileges})
         AND NOT has_schema_privilege('anon','site_api','USAGE') AND to_regrole('${j6AnonymousLogin}') IS NULL
-        AND NOT EXISTS(SELECT FROM site_data.site_domains WHERE state='active' OR verified_at IS NOT NULL)
+        AND (${domainsClosed})
         AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE usename='${j6AnonymousLogin}');
       ROLLBACK;`,
   };

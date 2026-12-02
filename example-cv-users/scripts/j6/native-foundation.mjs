@@ -9,7 +9,7 @@ import {j6aCatalogFence,j6aNativeTarget} from './native-target.mjs';
 
 const metadata=['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-service.sql',
   '03-closed-method-pairs-service.sql','04-closed-site-version-capture.sql',
-  '05-closed-private-site-restore.sql'].map(name=>['j5',name]);
+  '05-closed-private-site-restore.sql','06-closed-private-workspace.sql'].map(name=>['j5',name]);
 const release=[...metadata,['j6','01-closed-public-release.sql']];
 const qualificationFile='03-closed-native-release-qualification.sql';
 

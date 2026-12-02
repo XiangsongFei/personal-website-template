@@ -27,7 +27,7 @@ export const j5SourceQualificationBudget=Object.freeze({
   reserve:j4SourceQualificationBudget.reserve,
 });
 export const j5SourcePostgrestFunctions=33;
-export const j6aSourcePostgrestFunctions=34;
+export const j6aSourcePostgrestFunctions=35;
 export const j6aReleasePostgrestFunctions=j6aSourcePostgrestFunctions+2;
 const id=value=>{
   assert.ok(uuid(value),'J4_SOURCE_QUALIFICATION_UUID');
@@ -67,7 +67,7 @@ function sourceQualificationSql(fence,j5=false,j6a=false){
         IF NOT (${gates}) OR EXISTS(${execPrivileges}) OR EXISTS(${locked})
           OR EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM auth.sessions) OR EXISTS(SELECT FROM auth.refresh_tokens)
           OR EXISTS(SELECT FROM site_data.sites) OR EXISTS(SELECT FROM site_private.business_session_grants)
-          OR EXISTS(SELECT FROM site_private.proof_generations)${j5?' OR EXISTS(SELECT FROM site_private.s410_history_grants)':''}
+          OR EXISTS(SELECT FROM site_private.proof_generations)${j5||j6a?' OR EXISTS(SELECT FROM site_private.s410_history_grants)':''}
           OR EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid())
           OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(authLogin)}
             AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT rolinherit)
@@ -99,7 +99,7 @@ function sourceQualificationSql(fence,j5=false,j6a=false){
       ALTER ROLE ${registrar} NOLOGIN PASSWORD NULL;
       UPDATE s49_bootstrap.scopes SET closed_at=clock_timestamp() WHERE closed_at IS NULL;
       UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout' WHERE revoked_at IS NULL;
-      UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;${j5?`
+      UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;${j5||j6a?`
       UPDATE site_private.s410_history_grants SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;`:''}
       DELETE FROM auth.refresh_tokens;
       DELETE FROM auth.sessions;`),
@@ -110,7 +110,7 @@ function sourceQualificationSql(fence,j5=false,j6a=false){
         'scopes',(SELECT count(*) FROM s49_bootstrap.scopes WHERE closed_at IS NULL),
         'contexts',(SELECT count(*) FROM s49_bootstrap.contexts),
         'executables',(SELECT count(*) FROM (${execPrivileges}) acl),
-        'logins',(SELECT count(*) FROM (${locked.replace('SELECT FROM','SELECT 1 FROM')}) roles),${j5?`
+        'logins',(SELECT count(*) FROM (${locked.replace('SELECT FROM','SELECT 1 FROM')}) roles),${j5||j6a?`
         'historyGrants',(SELECT count(*) FROM site_private.s410_history_grants WHERE revoked_at IS NULL),`:''}
         'sessions',(SELECT count(*) FROM auth.sessions),'refreshTokens',(SELECT count(*) FROM auth.refresh_tokens),
         'clients',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`),
@@ -173,20 +173,20 @@ export function createJ6ASourceQualification(options){
 function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions,
   developmentBaseline=false,deferHistory=false},j5,j6a=false){
   assert.equal(typeof deferHistory,'boolean','J5_SOURCE_HISTORY_MODE');
-  assert.ok(j5||!deferHistory,'J5_SOURCE_HISTORY_MODE');
+  assert.ok(j5||j6a||!deferHistory,'J5_SOURCE_HISTORY_MODE');
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
   if(!j5&&!j6a)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
   const pinned=j6a?j6aNativeTarget(run):j5?j5NativeTarget(run):undefined;
   const authPort=pinned?.authPort??19442;
-  const limits=j5?j5SourceQualificationBudget:j4SourceQualificationBudget;
+  const limits=j5||j6a?j5SourceQualificationBudget:j4SourceQualificationBudget;
   if(j5){
     assert.equal(typeof developmentBaseline,'boolean','J5_SOURCE_SCOPE');
     assert.equal(postgrestFunctions,j5SourcePostgrestFunctions+Number(developmentBaseline),'J5_SOURCE_SCOPE');
     assert.deepEqual(runInputs,j5SourceInputs(run),'J5_SOURCE_ORIGINALS');
   }
   if(j6a){
-    assert.equal(developmentBaseline,false,'J6_A_SOURCE_SCOPE');
-    assert.equal(postgrestFunctions,j6aSourcePostgrestFunctions,'J6_A_SOURCE_POSTGREST_FUNCTIONS');
+    assert.equal(typeof developmentBaseline,'boolean','J6_A_SOURCE_SCOPE');
+    assert.equal(postgrestFunctions,j6aSourcePostgrestFunctions+Number(developmentBaseline),'J6_A_SOURCE_POSTGREST_FUNCTIONS');
     assert.deepEqual(runInputs,j6aSourceInputs(run),'J6_A_SOURCE_ORIGINALS');
   }
   assert.deepEqual(Object.keys(siteKeys).sort(),['alice','bob']);
@@ -325,7 +325,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
           charge({historyGrants:2});
           receipt.history=issueJ5HistoryGrants(sql,fence,qualified.owners);
         }
-        if(j5&&deferHistory)deferredOwners=qualified.owners;
+        if((j5||j6a)&&deferHistory)deferredOwners=qualified.owners;
         await persist({observed,services:receipt});
         issued=true;
         return {...qualified,ownerTokens,workerToken,socketPath,observation:observed};
@@ -338,16 +338,36 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
       }
     },
     armHistory(){
-      assert.ok(j5&&deferHistory&&issued&&!closing&&deferredOwners&&!receipt.history,'J5_SOURCE_HISTORY_NOT_ADMITTED');
+      assert.ok((j5||j6a)&&deferHistory&&issued&&!closing&&deferredOwners&&!receipt.history,'J5_SOURCE_HISTORY_NOT_ADMITTED');
       charge({historyGrants:2});
-      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,originals.runId);
+      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,j5?originals.runId:undefined);
       deferredOwners=undefined;
       return persist({historyArmed:receipt.history});
     },
     async reloadJ6Release(){
       assert.ok(j6a&&issued&&!closing,'J6_A_RELEASE_SCHEMA_PHASE');
-      await services.reloadSchema(j6aReleasePostgrestFunctions);
-      await persist({releaseSchemaFunctions:j6aReleasePostgrestFunctions});
+      const functions=j6aReleasePostgrestFunctions+Number(developmentBaseline);
+      await services.reloadSchema(functions);
+      await persist({releaseSchemaFunctions:functions});
+    },
+    async retireJ6DraftHistory(){
+      assert.ok(j6a&&issued&&!closing&&receipt.history?.length===2,'J6_A_HISTORY_PHASE');
+      const tuples=receipt.history.map(row=>'('+[row.site_id,row.owner_uid,row.owner_sid,row.business_grant_id].map(id).join(',')+')').join(',');
+      sql(`BEGIN;
+        ${fence}
+        SELECT pg_advisory_xact_lock(3303,5);
+        DO $history$ BEGIN
+          IF NOT (${closedJ6AGates}) OR EXISTS(SELECT FROM s49_text_bridge.windows)
+          THEN RAISE insufficient_privilege; END IF;
+        END $history$;
+        UPDATE site_private.s410_history_grants SET revoked_at=clock_timestamp()
+          WHERE (site_id,owner_uid,owner_sid,business_grant_id) IN (${tuples}) AND revoked_at IS NULL;
+        COMMIT;`,{mutation:true});
+      assert.equal(sql(`BEGIN READ ONLY;
+        ${fence}
+        SELECT NOT EXISTS(SELECT FROM site_private.s410_history_grants WHERE revoked_at IS NULL);
+        ROLLBACK;`),'t');
+      await persist({historyRetired:true});
     },
     async close(){
       closing=true;
@@ -371,7 +391,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
       }
       const observed=JSON.parse(sql(statements.observeClosed));
       assert.deepEqual(observed,{gatesClosed:true,grants:0,generations:0,scopes:0,contexts:0,executables:0,logins:0,
-        sessions:0,refreshTokens:0,clients:0,...(j5?{historyGrants:0}:{})},'NATIVE_SOURCE_QUALIFICATION_RETIREMENT');
+        sessions:0,refreshTokens:0,clients:0,...(j5||j6a?{historyGrants:0}:{})},'NATIVE_SOURCE_QUALIFICATION_RETIREMENT');
       await persist({closed:observed,closedServices:receipt.closedNativeServices,qualificationUsage:structuredClone(used)});
       return observed;
     },

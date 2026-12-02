@@ -35,6 +35,13 @@ CREATE POLICY j6_release_context_read ON site_private.j6_release_contexts FOR SE
   USING (session_user='ecv_s3_internal_api_login' AND current_setting('role',true)='authenticated'
     AND (pid,xid)=(pg_backend_pid(),pg_current_xact_id_if_assigned()));
 
+-- A release reads the immutable version for its current site independently
+-- of interactive history. Version creation and the old history grant stay closed.
+CREATE POLICY j6_release_version_read ON site_private.j5_site_versions FOR SELECT TO ecv_s3_command_writer
+  USING (EXISTS(SELECT FROM site_private.j6_release_contexts c
+    WHERE (c.pid,c.xid,c.site_id)=(pg_backend_pid(),pg_current_xact_id_if_assigned(),j5_site_versions.site_id))
+    AND EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND owner_enabled AND closes_at>clock_timestamp()));
+
 DO $integrity$
 DECLARE item record; body text; definition text;
   guard constant text:='AND s49_text_bridge.current_site() IS NULL THEN';
