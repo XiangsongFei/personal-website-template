@@ -126,7 +126,13 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
     }else{
       if(safariDownloadDirectory)verifySafariDownloadDirectory(safariDownloadDirectory);
       await browser.native.pointerClick(button);
-      await browser.ready('return window.j4Downloads.some(row=>row.name===arguments[0]);',entry.name);
+      const waitForDownload=()=>browser.ready('return window.j4Downloads.some(row=>row.name===arguments[0]);',entry.name);
+      try{await waitForDownload();}
+      catch(error){
+        if(!safariDownloadDirectory||!error.message.includes('"error":"unexpected alert open"'))throw error;
+        await browser.native.acceptLocalDownloadPrompt();
+        await waitForDownload();
+      }
       const proof=await browser.exec('return window.j4Downloads.find(row=>row.name===arguments[0]);',entry.name);
       assert.deepEqual(proof,{name:entry.name,size:entry.bytes.length,sha256:entry.file.sha256});
       downloads.push({...proof,method:'native-Safari-Blob'});

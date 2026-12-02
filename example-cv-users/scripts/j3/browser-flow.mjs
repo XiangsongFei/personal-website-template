@@ -251,7 +251,7 @@ function verifySafariListener(safari,port){
     'J3_BROWSER_SAFARI_XPC');
 }
 
-export async function withJ3Browser({kind,origin,evidence,tools,port,root},verify){
+export async function withJ3Browser({kind,origin,evidence,tools,port,root,expectLocalDownloadPrompt},verify){
   let safari,browser;
   try{
     if(kind!==chrome){
@@ -261,7 +261,7 @@ export async function withJ3Browser({kind,origin,evidence,tools,port,root},verif
       for(let i=0;i<60&&await portClosed(port);i++)await wait(100);
       verifySafariListener(safari,port);
     }
-    browser=await openS49Browser({kind,origin,evidence,playwrightModule:tools.playwright.path,
+    browser=await openS49Browser({kind,origin,evidence,expectLocalDownloadPrompt,playwrightModule:tools.playwright.path,
       safariDriver:safari?'http://127.0.0.1:'+port:undefined});
     return await verify(browser);
   }finally{

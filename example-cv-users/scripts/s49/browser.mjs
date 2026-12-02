@@ -19,7 +19,7 @@ function waitForBrowser(exec){
   };
 }
 
-export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,headed=false,safariDriver=process.env.S47_SAFARI_DRIVER,
+export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,headed=false,expectLocalDownloadPrompt=false,safariDriver=process.env.S47_SAFARI_DRIVER,
   playwrightModule=process.env.S47_PLAYWRIGHT_MODULE}){
   assert.ok(kind==='chrome'||kind==='safari');
   assert.match(origin,/^https:\/\/(?:localhost|127[.]0[.]0[.]1):\d+$/);
@@ -164,10 +164,19 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         assert.ok(response.ok,'NATIVE_SAFARI_HTTP_'+response.status+' '+(response.ok?'':await response.text()));
         return (await response.json()).value;
       }
-      const {sessionId,capabilities}=await wire('','POST',{capabilities:{alwaysMatch:{browserName:'safari',acceptInsecureCerts:!strictLocalTls}}});
+      if(expectLocalDownloadPrompt)assert.equal(origin,'https://localhost:19441','J4_SAFARI_DOWNLOAD_ORIGIN');
+      const {sessionId,capabilities}=await wire('','POST',{capabilities:{alwaysMatch:{browserName:'safari',acceptInsecureCerts:!strictLocalTls,
+        ...(expectLocalDownloadPrompt?{unhandledPromptBehavior:'ignore'}:{})}}});
       const session='/'+sessionId;
       close=()=>wire(session,'DELETE');
       if(strictLocalTls)assert.equal(capabilities.acceptInsecureCerts,false);
+      async function acceptLocalDownloadPrompt(){
+        assert.ok(expectLocalDownloadPrompt,'J4_SAFARI_DOWNLOAD_PROMPT_NOT_ENABLED');
+        const message=await wire(session+'/alert/text','GET');
+        assert.match(message, /(?:Safari浏览器[“「]设置[”」]的[“「]网站[”」]部分更改可以下载文件的网站|change which websites can download files.*Websites.*Safari)/i,
+          'J4_SAFARI_UNEXPECTED_DOWNLOAD_PROMPT');
+        await wire(session+'/alert/accept','POST',{});
+      }
       async function snapshot(){
         if(!networkAudit)return;
         const result=await wire(session+'/execute/sync','POST',{args:[origin],script:`
@@ -204,6 +213,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         return wire(session+'/actions','POST',{actions:[{type:'key',id:'keys',actions}]});
       };
       native={
+        acceptLocalDownloadPrompt,
         snapshotNetwork:snapshot,
         navigate:async path=>{await snapshot();return wire(session+'/url','POST',{url:origin+path});},
         reload:async()=>{await snapshot();return wire(session+'/refresh','POST',{});},

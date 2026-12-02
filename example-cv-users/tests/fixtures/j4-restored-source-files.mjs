@@ -238,7 +238,8 @@ async function verifyBrowserArchive({browser,root,gateway,alice,bob,aliceCatalog
   });
   for(const kind of ['chrome','safari']){
     const nativeStart=responses.length,httpStart=traffic.length;
-    const proof=await withJ3Browser({kind,origin:gateway.origin,evidence,root,tools,port:19444},client=>
+    const proof=await withJ3Browser({kind,origin:gateway.origin,evidence,root,tools,port:19444,
+      expectLocalDownloadPrompt:kind==='safari'&&Boolean(browser.safariDownloadDirectory)},client=>
       verifyJ4BrowserFiles({browser:client,kind,entries,alice,bob,downloads:[],references:aliceCatalog.references,
         safariDownloadDirectory:kind==='safari'?browser.safariDownloadDirectory:undefined}));
     const requests=traffic.slice(httpStart);

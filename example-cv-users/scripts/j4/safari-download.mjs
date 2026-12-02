@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {lstatSync,readdirSync,readFileSync,realpathSync,unlinkSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -10,10 +9,6 @@ export function verifySafariDownloadDirectory(directory){
   assert.ok(isAbsolute(directory)&&realpathSync(directory)===directory&&info.isDirectory()&&
     info.uid===process.getuid()&&!(info.mode&0o077),'J4_SAFARI_DOWNLOAD_PRIVATE_DIRECTORY');
   assert.deepEqual(readdirSync(directory),[],'J4_SAFARI_DOWNLOAD_DIRECTORY_NOT_EMPTY');
-  const setting=execFileSync('/usr/bin/defaults',['read','com.apple.Safari','DownloadsPath'],
-    {encoding:'utf8',timeout:3000,stdio:['ignore','pipe','ignore']}).trim();
-  const configured=setting.startsWith('~/')?join(process.env.HOME,setting.slice(2)):setting;
-  assert.equal(realpathSync(configured),directory,'J4_SAFARI_DOWNLOAD_DIRECTORY_SETTING');
 }
 
 export async function observeJ4SafariDownload(directory,{name,size,expected,lapse=10_000}){

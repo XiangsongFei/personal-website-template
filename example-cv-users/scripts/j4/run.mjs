@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync,lstatSync,mkdirSync,readdirSync,realpathSync} from 'node:fs';
+import {existsSync,lstatSync,mkdirSync,mkdtempSync,readdirSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {app,checkedFile,inspect,privateRoot,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {portClosed} from '../j1-a/target.mjs';
@@ -75,8 +75,20 @@ async function main([mode,run,approvalSHA,...rest]){
   const {runJ4NativeSequence}=await import('./native-sequence.mjs');
   const browser={evidence:join(root,'browser-evidence'),tools:binding.browser,safariDownloadDirectory:binding.safariDownloadDirectory};
   assert.equal(existsSync(browser.evidence),false,'J4_EXECUTE_EXISTING_BROWSER_EVIDENCE');
+  // Use only synthetic files and prove the destination by observing Safari's real writes.
+  const {runJ4RestoredBrowserFixture}=await import('../../tests/browser/j4-restored-files.mjs');
+  const preflightRoot=mkdtempSync(join(root,'safari-system-preflight.'));
+  const preflight=await runJ4RestoredBrowserFixture({kind:'safari',mode:'safari-system',
+    artifact:binding.worker.directory,playwright:binding.browser.playwright.path,
+    out:preflightRoot,safariDownloadDirectory:browser.safariDownloadDirectory});
+  assert.ok(preflight.passed&&preflight.closed,'J4_EXECUTE_SAFARI_SYSTEM_PREFLIGHT');
+  verifySafariDownloadDirectory(browser.safariDownloadDirectory);
+  verifyFreshJ4Targets(binding.targets);
+  for(const port of Object.values(j4Ports))assert.ok(await portClosed(port),'J4_EXECUTE_PREFLIGHT_PORT_IN_USE');
   verifyJ4ExecutionApproval(candidate,approval);
-  // An exclusive receipt consumes the approval before allocating any native resource.
+  const preflightReceipt=join(preflightRoot,'safari-receipt.json');
+  const safariSystemPreflight={receipt:preflightReceipt,sha256:sha256(checkedFile(preflightReceipt))};
+  // An exclusive receipt consumes the approval before allocating the formal targets.
   const persist=createReceipt(root,approval,approvalSHA);
   const controller=new AbortController();
   const interrupt=()=>controller.abort();
@@ -85,6 +97,7 @@ async function main([mode,run,approvalSHA,...rest]){
   const journal=[];
   let failure;
   try{
+    persist({safariSystemPreflight});
     mkdirSync(browser.evidence,{mode:0o700});
     await runJ4NativeSequence({run,runId:runInputs.sourceRunId,siteKeys:runInputs.siteKeys,runInputs,config,
       tools:{...current.binding.tools,...backup},stock,artifact:binding.worker.directory,browser,
