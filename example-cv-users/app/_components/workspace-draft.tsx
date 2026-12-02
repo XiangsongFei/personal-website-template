@@ -61,6 +61,8 @@ type TextPersistence = {phase:'loading'|'ready'|'saving'|'unknown'|'failure'|'co
 let textDrafts: ReadonlyMap<TextSection,TextPersistence> = new Map();
 let operationSequence=0;
 let draftEditSequence=0;
+let restoreSequence=0;
+let keepAppearanceOnRestore=false;
 
 function notify() {
   for (const listener of listeners) listener();
@@ -68,6 +70,9 @@ function notify() {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+function useRestoreSequence() {
+  return useSyncExternalStore(subscribe,()=>restoreSequence,()=>0);
 }
 function warnBeforeLeaving(event: BeforeUnloadEvent) {
   event.preventDefault();
@@ -80,10 +85,31 @@ export function clearWorkspaceDraft() {
   introduction = undefined;
   previewAppearance = defaultPreviewAppearance;
   appearancePersistence=undefined;
+  keepAppearanceOnRestore=false;
   textDrafts = new Map();
   operationSequence++;
   window.removeEventListener('beforeunload', warnBeforeLeaving);
   window.removeEventListener('pagehide', clearWorkspaceDraft);
+  notify();
+}
+
+export function invalidateRestoredWorkspaceDraft(scope:string) {
+  if(scope!==currentScope)return;
+  // Keep local edits made since dispatch while replacing all saved baselines.
+  const previous=entry?.scope===scope?entry:undefined;
+  entry=previous?.dirtyModules.length?{...previous,draft:previous.dirtyModules.reduce(
+    (draft,module)=>cancelModule(draft,module,previous.draft),emptyDraft)}:undefined;
+  const savedAppearance=appearancePersistence?.snapshot;
+  if(savedAppearance)keepAppearanceOnRestore=JSON.stringify(previewAppearance)!==
+    JSON.stringify(savedAppearance.appearance??defaultPreviewAppearance);
+  if(!keepAppearanceOnRestore)previewAppearance=defaultPreviewAppearance;
+  introduction=undefined;
+  appearancePersistence=undefined;
+  textDrafts=new Map();
+  operationSequence++;
+  draftEditSequence++;
+  restoreSequence++;
+  updateDraftGuards();
   notify();
 }
 
@@ -231,6 +257,7 @@ function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: I
 function useIntroduction(scope: string | undefined, enabled: boolean, initial: LocalDraft, recoveryEnabled: boolean) {
   const read = () => enabled && scope && introduction?.scope === scope ? introduction : undefined;
   const state = useSyncExternalStore(subscribe, read, () => undefined);
+  const restored=useRestoreSequence();
   async function refresh() {
     if (!enabled || !scope || scope !== currentScope || read()?.state === 'loading' || read()?.state === 'ready') return;
     const operation = {scope, state: 'loading'} as const;
@@ -241,8 +268,13 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
     const baseline = parseIntroduction(value);
     if (baseline) {
       // Other modules may have been edited while Introduction was loading.
-      if (entry?.scope === scope)
-        entry = {...entry, draft: {...entry.draft, introduction: introductionText(baseline)}};
+      if (entry?.scope === scope) {
+        const saved={...entry.draft,introduction:introductionText(baseline)};
+        if(!entry.dirtyModules.includes('introduction'))entry={...entry,draft:saved};
+        else if(!moduleIsDirty(entry.draft,'introduction',saved)){
+          entry={...entry,dirtyModules:entry.dirtyModules.filter(module=>module!=='introduction')};
+        }
+      }
       const pending=recoveryEnabled?readMarker(scope,'introduction'):undefined;
       if(pending?.siteId===baseline.siteId)return setIntroduction({scope,state:'ready',baseline,pending,outcome:'unknown'});
       return setIntroduction({scope, state:'ready', baseline});
@@ -252,7 +284,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       code === 'UNSUPPORTED_INTRODUCTION' ? 'unsupported' : 'read-error'});
   }
   const readInitial=useEffectEvent(()=>{if(!read())void refresh();});
-  useEffect(()=>{readInitial();},[scope,enabled,recoveryEnabled]);
+  useEffect(()=>{readInitial();},[scope,enabled,recoveryEnabled,restored]);
   async function save() {
     const previous = read();
     if (!scope || scope !== currentScope || previous?.state !== 'ready' ||
@@ -370,6 +402,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
   const read=()=>section&&scope===currentScope ? textDrafts.get(section) : undefined;
   const state=useSyncExternalStore(subscribe,read,()=>undefined);
   const savedStates=useSyncExternalStore(subscribe,()=>scope&&scope===currentScope?textDrafts:undefined,()=>undefined);
+  const restored=useRestoreSequence();
   const valid=(generation: number)=>scope===currentScope&&operationSequence===generation;
 
   const apply = (section: TextSection, snapshot: TextSnapshot, pending?: TextReceiptKey, submitted?: TextSnapshot['content']) => {
@@ -385,7 +418,8 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
         // While a save is pending, the submitted values distinguish later edits
         // from the changes being confirmed, even if the local draft was cleared.
         const reference=submitted??previous?.content??textContent(section,oldBaseline);
-        if(textContentMatches(section,draft,reference))
+        const keepEdit=submitted===undefined&&!previous&&previousEntry?.dirtyModules.includes(section);
+        if(!keepEdit&&textContentMatches(section,draft,reference))
           draft=applyTextContent(draft,section,snapshot.content);
       } catch { /* Preserve invalid in-progress input for correction. */ }
       const baseline=applyTextContent(oldBaseline,section,snapshot.content);
@@ -424,7 +458,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
       code==='BUSINESS_DENIED'?'denied':'failure'});
   }
   const readInitial=useEffectEvent(()=>{if(section&&!read())void refresh();});
-  useEffect(()=>{readInitial();},[scope,section]);
+  useEffect(()=>{readInitial();},[scope,section,restored]);
 
   async function save() {
     const previous=read();
@@ -508,6 +542,7 @@ function setAppearancePersistence(next:AppearancePersistence) {
 export function useWorkspaceAppearance() {
   const scope=useWorkspaceScope();
   const {draftMetadata}=usePreviewCapabilities();
+  const restored=useRestoreSequence();
   const appearance=useSyncExternalStore(subscribe,
     ()=>scope&&scope===currentScope?previewAppearance:defaultPreviewAppearance,()=>defaultPreviewAppearance);
   const state=useSyncExternalStore(subscribe,
@@ -533,13 +568,14 @@ export function useWorkspaceAppearance() {
         const raw=sessionStorage.getItem(appearanceMarker(scope));
         if(raw)attempt=parseAppearanceCommand(JSON.parse(raw));
       } catch { /* Invalid local metadata is never dispatched. */ }
-      if(previewAppearance===previous)previewAppearance=snapshot.appearance??defaultPreviewAppearance;
+      if(!keepAppearanceOnRestore&&previewAppearance===previous)previewAppearance=snapshot.appearance??defaultPreviewAppearance;
+      keepAppearanceOnRestore=false;
       setAppearancePersistence({phase:attempt?.siteId===snapshot.siteId?'unknown':'ready',snapshot,
         attempt:attempt?.siteId===snapshot.siteId?attempt:undefined});
     } catch {setAppearancePersistence({phase:'failure'});}
   }
   const load=useEffectEvent(()=>{if(draftMetadata&&!appearancePersistence)void refresh();});
-  useEffect(()=>{load();},[scope,draftMetadata]);
+  useEffect(()=>{load();},[scope,draftMetadata,restored]);
 
   async function save() {
     const previous=appearancePersistence;

@@ -703,12 +703,18 @@ function NamedSiteVersionView({id,name,state,hasDirty}:{id:string;name:string;st
   const [saved,setSaved]=useState<Snapshot>(),[current,setCurrent]=useState<Snapshot>(),[comparison,setComparison]=useState('');
   const [other,setOther]=useState<{id:string;value?:Snapshot}>(),[unavailable,setUnavailable]=useState(false),[confirm,setConfirm]=useState(false);
   const read=useEffectEvent((id?:string)=>state.readSnapshot(id));
+  const restored=state.phase==='restored';
   useEffect(()=>{
     let active=true;
     void read(id).then(value=>{if(active){setSaved(value);setUnavailable(!value);}});
-    void read().then(value=>{if(active)setCurrent(value);});
     return ()=>{active=false;};
   },[id]);
+  useEffect(()=>{
+    let active=true;
+    if(restored){setConfirm(false);setCurrent(undefined);}
+    void read().then(value=>{if(active)setCurrent(value);});
+    return ()=>{active=false;};
+  },[id,restored]);
   useEffect(()=>{
     if(!comparison||comparison==='current')return;
     let active=true;
@@ -739,9 +745,7 @@ function NamedSiteVersionView({id,name,state,hasDirty}:{id:string;name:string;st
         <button type="button" className="dashboard-action" onClick={()=>setConfirm(false)}>{t('取消','Cancel')}</button>
         <button type="button" className="dashboard-action dashboard-action-primary" disabled={dirty||state.pending||state.phase==='saving'}
           onClick={()=>{
-            if(!hasDirty())void state.restore(id,current.basis).then(restored=>{
-              if(restored){setConfirm(false);void state.readSnapshot().then(value=>setCurrent(value));}
-            });
+            if(!hasDirty())void state.restore(id,current.basis);
           }}>{t('确认恢复','Confirm restore')}</button>
       </div>
     </section>}

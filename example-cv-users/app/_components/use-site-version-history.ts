@@ -6,6 +6,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {forgetSiteVersionOperation,requestDraftMetadata,siteVersionOperationMarker} from '../../lib/editor/draft-metadata-client';
 import {parseSiteVersionBasis,siteVersionsPath} from '../../lib/editor/site-version-persistence';
 import type {Content} from '../../lib/history/model';
+import {invalidateRestoredWorkspaceDraft} from './workspace-draft';
 
 type Basis=ReturnType<typeof parseSiteVersionBasis>;
 type Version={id:string;name:string;createdAt:string};
@@ -102,6 +103,7 @@ export function useSiteVersionHistory(enabled:boolean,scope:string){
       const confirmation=result.status===200&&result.match&&result.value?.state==='confirmed'&&result.value.requestId===input.requestId;
       const definitive=!receipt&&result.match&&[400,403,404,409].includes(result.status);
       if(confirmation||definitive){
+        if(confirmation&&operation==='restore')invalidateRestoredWorkspaceDraft(scope);
         if(attempt(scope)?.requestId===input.requestId)sessionStorage.removeItem(siteVersionOperationMarker(scope));
         setPending(undefined);
         if(confirmation)reload(value=>value+1);
