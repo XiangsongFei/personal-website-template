@@ -22,6 +22,10 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
   const objects=closedObjectTransfer({sourceRoot:source.target.root,restoreRoot:restore.target.root,tenant:sourcePin.run});
   const read=(target,expectedRun,values)=>readJ2BusinessRecovery({...values,pointId,siteIds,expectedRun,observe:target.observe});
   signal?.throwIfAborted();
+  if(recoverySource.settleLeaseClock){
+    const expiry=await recoverySource.settleLeaseClock(signal);
+    await persist({stage:'source-lease-clock-settled',...expiry});
+  }
   take?.({sql:1});
   const captured=await exportClosedBusinessSnapshot({target:recoverySource.target,sourceRun:sourcePin.run,psql,observe:values=>read(recoverySource,sourcePin.run,values)},witness=>{
     assert.equal(witness.cluster,sourcePin.identity,'J2_C2_FULL_SOURCE_TARGET');

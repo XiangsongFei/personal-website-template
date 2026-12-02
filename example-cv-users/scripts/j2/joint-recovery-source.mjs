@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {existsSync,lstatSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {literal} from '../j1-a/sql.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 
@@ -41,5 +42,26 @@ export async function bindJ2JointRecoverySource({run,identity,target,take}){
       ROLLBACK;`));
   }
   assert.deepEqual(recoveryPin(),{database,run,local:true,identity},'J2_C2_SOURCE_PIN');
-  return {target,recoveryPin,observe};
+  return {target,recoveryPin,observe,async settleLeaseClock(signal){
+    const leaseNow=()=>JSON.parse(observe(`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+      WITH now_at AS (SELECT clock_timestamp() AS at)
+      SELECT json_build_object(
+        'revoked',NOT EXISTS(SELECT FROM site_private.s49_native_permits WHERE revoked_at IS NULL)
+          AND NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE closed_at IS NULL),
+        'otherLeases', (SELECT count(*) FROM site_private.pdf_share_read_leases)
+          +(SELECT count(*) FROM site_private.j6_media_read_leases),
+        'scheduled',count(l.id) FILTER(WHERE l.expires_at>now_at.at),
+        'waitMs',coalesce(greatest(0,ceil(max(extract(epoch FROM l.expires_at-now_at.at))*1000)),0))
+      FROM now_at LEFT JOIN site_private.s49_native_leases l ON true;
+      ROLLBACK;`));
+    const before=leaseNow();
+    assert.ok(before.revoked&&before.otherLeases===0&&Number.isSafeInteger(before.scheduled)&&
+      Number.isSafeInteger(before.waitMs)&&before.waitMs>=0&&before.waitMs<=60_000,'J2_C2_SOURCE_LEASE_WINDOW');
+    // Storage grants and permits are already revoked. Keep the immutable
+    // registration evidence and wait for its maximum recorded lease time.
+    if(before.waitMs>0)await wait(before.waitMs+40,undefined,{signal});
+    const after=leaseNow();
+    assert.deepEqual(after,{revoked:true,otherLeases:0,scheduled:0,waitMs:0},'J2_C2_SOURCE_LEASE_CLOCK');
+    return {scheduledBefore:before.scheduled,waitMs:before.waitMs,scheduledAfter:after.scheduled};
+  }};
 }
