@@ -23,7 +23,10 @@ const createdAt='2026-12-01T00:00:00Z';
 const baseline={introduction:'原已保存简介',profile:'原已保存姓名',palette:'default'};
 const saved={introduction:'恢复后简介',profile:'恢复后姓名',palette:'indigo'};
 const edited='';
-const lost=process.argv[3]==='receipt';
+const mode=process.argv[3];
+const lost=mode==='receipt';
+const lateIntroduction=['late-saved','late-advanced','late-unknown'].includes(mode);
+assert.ok(lost||lateIntroduction||mode==='direct');
 let revision=1,active=baseline,fixture;
 const writes=[],lookups=[],restoreStatuses=[],profileSaves=[];
 
@@ -179,6 +182,36 @@ try{
     await native.navigate('/dashboard/editor#introduction');
     await field(introduction,baseline.introduction);
     await exec('window.j5Navigation=arguments[0];',marker);
+    let introKey;
+    if(lateIntroduction){
+      await exec(`const originalFetch=window.fetch.bind(window),scope=arguments[0],prior=arguments[1];
+        window.fetch=async (target,init)=>{
+          if(new URL(target,location.origin).pathname!=='/api/sites/introduction'||init?.method!=='POST')
+            return originalFetch(target,init);
+          const {siteId,command}=JSON.parse(init.body);
+          const bytes=new TextEncoder().encode(JSON.stringify({operation:'save_text_draft',...command}));
+          const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+          const digest=Array.from(hash,value=>value.toString(16).padStart(2,'0')).join('');
+          window.j5LateKey='ecv:pending-text:v1:'+scope+':introduction:'+command.request_id;
+          return new Promise((resolve,reject)=>{
+            window.j5SettleIntro=mode=>{
+              window.fetch=originalFetch;
+              requestAnimationFrame(()=>requestAnimationFrame(()=>{window.j5LateReplyProcessed=true;}));
+              if(mode==='late-unknown')return reject(new TypeError('Synthetic transport loss'));
+              const response=mode==='late-saved';
+              const value=response?{state:'saved',requestId:command.request_id,digest,changed:false,draft:prior}:{code:'DRAFT_ADVANCED'};
+              resolve(Response.json(value,{status:response?200:409,headers:{'X-Workspace-Draft-Scope':scope}}));
+            };
+          });
+        };`,scope,fixture.draft.introduction);
+      await input(introduction,'等待恢复期间的修改');
+      await click('.editor-pane .editor-save');
+      await ready('return Boolean(window.j5SettleIntro);');
+      introKey=await exec('return window.j5LateKey;');
+      assert.ok(await exec('return localStorage.getItem(arguments[0]);',introKey));
+      await input(introduction,baseline.introduction);
+      await ready('return !document.querySelector(".dashboard-sidebar [data-unsaved-dot]");');
+    }
     await section('profile');
     await field(profile,baseline.profile);
     await palette(baseline.palette,lost);
@@ -216,15 +249,26 @@ try{
     assert.notEqual(profileSaves[0].requestId,pending.requestId);
     await section('introduction');
     await field(introduction,lost?edited:saved.introduction);
+    if(lateIntroduction){
+      const locator=await exec('return localStorage.getItem(arguments[0]);',introKey);
+      assert.ok(locator,'Introduction must retain its original marker until the late response is known');
+      await exec('window.j5SettleIntro(arguments[0]);',mode);
+      if(mode==='late-saved')await ready('return localStorage.getItem(arguments[0])===null;',introKey);
+      else{
+        await ready('return window.j5LateReplyProcessed===true;');
+        assert.equal(await exec('return localStorage.getItem(arguments[0]);',introKey),locator);
+      }
+      await field(introduction,saved.introduction);
+    }
     assert.equal(await exec('return window.j5Navigation'),marker);
     assert.equal(await exec('return Boolean(document.querySelector(".dashboard-sidebar [data-unsaved-dot]"))'),lost);
-    await screenshot('j5-restore-'+kind+(lost?'-receipt':'-direct'));
+    await screenshot('j5-restore-'+kind+'-'+mode);
   });
   assert.deepEqual(restoreStatuses,lost?[503,200]:[200]);
   assert.equal(writes.length,1);
   assert.deepEqual(lookups,lost?[writes[0].requestId]:[]);
   console.log(JSON.stringify({kind,confirmedVia:lost?'original-receipt':'direct',introduction:true,
-    profile:true,appearance:true,preservedLocalEdit:lost,savedOnRestoredRevision:true,isolatedSynthetic:true}));
+    profile:true,appearance:true,preservedLocalEdit:lost,savedOnRestoredRevision:true,...(lateIntroduction?{lateIntroduction:mode}:{}),isolatedSynthetic:true}));
 }finally{
   try{if(server)assert.ok(await server.close());else await fixture?.miniflare.dispose();}
   finally{rmSync(root,{recursive:true});}
