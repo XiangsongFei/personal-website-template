@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
+import {isDeepStrictEqual} from 'node:util';
+import {defaultPreviewAppearance,previewPalettes} from '../lib/editor/preview-appearance.ts';
 import {exampleDraft} from '../lib/publication/model.ts';
 import {captureJ5SiteVersion,j5DraftBasis,planJ5PrivateRestore} from '../scripts/j5/site-version-contract.mjs';
 import {createJ5SiteVersion,reconcileJ5SiteVersion} from '../scripts/j5/create-site-version-transaction.mjs';
+import {readJ5SiteVersionComparison} from '../scripts/j5/read-site-version.mjs';
 import {reconcileJ5PrivateRestore,restoreJ5PrivateDraft} from '../scripts/j5/restore-transaction.mjs';
 
 function fixture(){
@@ -302,4 +305,136 @@ test('J5 named snapshot fails atomically for unavailable assets or commit-time a
   await assert.rejects(createJ5SiteVersion(repo,scope,cmd),{status:403});
   assert.equal(observations.staged,1);
   assert.deepEqual(state(),before);
+});
+
+function comparisonFixture(){
+  const old=fixture();
+  const {siteId}=old.saved;
+  const projects=input=>input.saved.sections.find(row=>row.section==='projects');
+  const project=(position,title)=>({id:randomUUID(),position,translations:{en:{title}},methods:{zh:[],en:[]}});
+  const method=(position,value)=>({id:randomUUID(),position,value});
+  const entries=projects(old).content.entries;
+  entries.push(project(1,'Unchanged project'),project(2,'Removed project'));
+  const [a,b,c]=entries;
+  a.methods.zh.push(method(0,'规划'),method(1,'实施'));
+  a.methods.en.push(method(0,'Plan'),method(1,'Implement'));
+  const pair={id:randomUUID(),projectId:a.id,zhMethodId:a.methods.zh[0].id,enMethodId:a.methods.en[0].id};
+  old.methodPairs={siteId,revision:1,entries:[pair]};
+
+  const next=structuredClone(old);
+  next.id=randomUUID();
+  next.name='Second version';
+  next.saved.introduction.revision++;
+  next.saved.introduction.record.translations.zh='新中文简介';
+  next.saved.introduction.record.translations.en='New English introduction';
+  const [changed,stable]=projects(next).content.entries;
+  const added=project(2,'New project');
+  changed.position=1;
+  changed.translations.zh.title='改名后的项目';
+  changed.methods.en[1].value='Implementation';
+  stable.position=0;
+  projects(next).revision++;
+  projects(next).content.entries=[stable,changed,added];
+  next.methodPairs.revision++;
+  next.methodPairs.entries[0].enMethodId=changed.methods.en[1].id;
+  next.appearance={siteId,revision:1,appearance:{...defaultPreviewAppearance,
+    palette:previewPalettes.find(name=>name!==defaultPreviewAppearance.palette),hidden:['projects']}};
+  const pdf=next.files.references.find(ref=>ref.slot==='pdf-zh');
+  pdf.nativeVersion=randomUUID();
+  next.files.revision++;
+  next.files.references=next.files.references.filter(ref=>ref.slot!=='pdf-en');
+  next.files.references.push({...old.files.references[1],slot:'project:'+added.id,assetId:randomUUID(),nativeVersion:randomUUID()});
+
+  const before=captureJ5SiteVersion(old),after=captureJ5SiteVersion(next);
+  const scope={uid:randomUUID(),sid:randomUUID(),siteId};
+  return {scope,before,after,ids:{first:a.id,second:b.id,removed:c.id,added:added.id,pair:pair.id,
+    zhMethod:a.methods.zh[0].id,enMethod:changed.methods.en[1].id}};
+}
+
+test('J5 privately compares named versions and current saved draft with existing text diffs and fixed file metadata',async()=>{
+  const {scope,before,after,ids}=comparisonFixture();
+  const versions=new Map([[before.id,before],[after.id,after]]);
+  let savedReads=0;
+  const inputs=structuredClone({before,after});
+  // A history lookup cannot turn a reference into a download or native locator.
+  const repo={transaction:async (siteId,run)=>{
+    assert.equal(siteId,scope.siteId);
+    return run({
+      authorizeHistory:async subject=>isDeepStrictEqual(subject,scope),
+      siteVersion:async id=>versions.get(id),
+      currentDraft:async ()=>{
+        savedReads++;
+        return {...after,id:undefined,name:undefined,files:{...after.files,
+          references:after.files.references.map(ref=>({...ref,path:'private/example-object'}))}};
+      },
+    });
+  }};
+  const result=await readJ5SiteVersionComparison(repo,scope,{beforeId:before.id,afterId:null});
+  assert.equal(result.cacheControl,'private, no-store');
+  assert.equal(result.before.name,before.name);
+  assert.equal(result.after.source,'current-saved');
+  assert.equal(result.after.id,null);
+  assert.deepEqual(result.after.basis,j5DraftBasis(after));
+  assert.equal(Object.keys(result.after.sections).length,10);
+  const {sections,appearance,methodPairs,files}=result.changes;
+  assert.deepEqual(sections.introduction.map(({kind,locale,after})=>[kind,locale,after]),[
+    ['changed','zh','新中文简介'],['changed','en','New English introduction'],
+  ]);
+  const projectChanges=sections.projects;
+  assert.deepEqual(projectChanges.filter(change=>change.kind==='moved').map(change=>change.item),[ids.first,ids.second]);
+  assert.ok(projectChanges.some(change=>change.kind==='removed'&&change.item===ids.removed));
+  assert.ok(projectChanges.some(change=>change.kind==='added'&&change.item===ids.added));
+  assert.ok(projectChanges.some(change=>change.locale==='zh'&&change.item===ids.first&&change.after==='改名后的项目'));
+  assert.ok(projectChanges.some(change=>change.locale==='en'&&change.item===ids.enMethod&&change.after==='Implementation'));
+  assert.deepEqual(methodPairs.map(change=>[change.item,change.locale,change.after]),[[ids.pair,'en',ids.enMethod]]);
+  assert.deepEqual(appearance.map(change=>change.field),['palette','visibility:projects']);
+  assert.deepEqual(files,[
+    {slot:'pdf-en',action:'removed'},{slot:'pdf-zh',action:'replaced'},{slot:'project:'+ids.added,action:'attached'},
+  ]);
+  const transport=JSON.stringify(result);
+  for(const file of [...before.files.references,...after.files.references]){
+    for(const secret of [file.assetId,file.nativeVersion,file.sha256,'private/example-object']){
+      assert.equal(transport.includes(secret),false);
+    }
+  }
+  const history=await readJ5SiteVersionComparison(repo,scope,{beforeId:before.id,afterId:after.id});
+  assert.equal(history.after.source,'named');
+  assert.equal(history.after.name,'Second version');
+  assert.deepEqual(history.changes,result.changes);
+  assert.equal(savedReads,1);
+  assert.deepEqual({before,after},inputs);
+});
+
+test('J5 history comparison denies mismatched scope, foreign or missing versions, corrupt references and late revocation',async()=>{
+  const {scope,before,after}=comparisonFixture();
+  let authorizationChecks=0,reads=0,revoking=false;
+  const foreign={...after,siteId:randomUUID()};
+  const corrupt={...after,files:{...after.files,
+    references:after.files.references.map(ref=>({...ref,siteId:foreign.siteId}))}};
+  let selected=after;
+  const repo={transaction:async (_,run)=>run({
+    authorizeHistory:async subject=>{
+      authorizationChecks++;
+      return isDeepStrictEqual(subject,scope)&&(!revoking||authorizationChecks===1);
+    },
+    siteVersion:async id=>{
+      reads++;
+      if(id===before.id)return before;
+      if(id===after.id)return selected;
+    },
+    currentDraft:async()=>assert.fail('historical comparison must not read the current draft'),
+  })};
+  const query={beforeId:before.id,afterId:after.id};
+  await assert.rejects(readJ5SiteVersionComparison(repo,{...scope,sid:randomUUID()},query),{status:403});
+  assert.equal(reads,0);
+  selected=foreign;
+  await assert.rejects(readJ5SiteVersionComparison(repo,scope,query),{status:404,code:'VERSION_UNAVAILABLE'});
+  await assert.rejects(readJ5SiteVersionComparison(repo,scope,{...query,afterId:randomUUID()}),{status:404});
+  selected=corrupt;
+  await assert.rejects(readJ5SiteVersionComparison(repo,scope,query),{status:503,code:'HISTORY_UNAVAILABLE'});
+  selected=after;
+  revoking=true;
+  authorizationChecks=0;
+  await assert.rejects(readJ5SiteVersionComparison(repo,scope,query),{status:403});
+  assert.equal(authorizationChecks,2);
 });
