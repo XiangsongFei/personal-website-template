@@ -31,6 +31,7 @@ test('legacy J7 stop requires express authorization and cannot use the standing 
 test('explicit J7 retry requires the first run as a separate binding and cannot authorize another stage',()=>{
   const {candidate,approval}=fixture();
   assert.throws(()=>verifyMediaApproval(candidate,{...approval,firstEvidenceSHA:'a'.repeat(64)}));
+  assert.throws(()=>j7LegacyStopAnchor({firstRun:approval.firstRun},approval.run,'/sample'),/J7_RETRY_LEGACY_WITNESS/);
   assert.throws(()=>j7LegacyStopAnchor({firstRun:approval.run},approval.run,'/sample'),/J7_RETRY_REUSED_RUN/);
   const other=fixture('j6-b-0123456789abcdef');
   assert.throws(()=>verifyMediaApproval(other.candidate,other.approval),/J7_RETRY_APPROVAL_SCOPE/);
