@@ -1,68 +1,57 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {uuid} from '../../lib/business/protocol.mjs';
-import {stageVerifiedBackup} from './native-recovery.mjs';
-import {exportClosedBusinessSnapshot} from './business-recovery-snapshot.mjs';
+import {checkedFile} from '../j1-a/inputs.mjs';
 import {readJ2BusinessRecovery} from './business-recovery-observations.mjs';
 import {verifyJ2BusinessRecoveryPoint} from './business-recovery-point.mjs';
+import {exportClosedBusinessSnapshot} from './business-recovery-snapshot.mjs';
+import {closedObjectTransfer} from './closed-object-transfer.mjs';
+import {assertRecoveryIdentities,backupShape,stageVerifiedBackup} from './native-recovery.mjs';
 
-const database='ecv_s49_r02';
-const independent=(source,restore)=>source.root!==restore.root&&source.socket!==restore.socket;
-const fingerprint=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
-
-// Compose the exact closed source, stopped object backend, and distinct restore
-// driver. This module opens no listener and has no standalone production CLI.
-export async function recoverClosedBusinessPoint({pointId,siteIds,psql,source,restore,objects}){
+// For owned, independently provisioned targets. The caller supplies a closed
+// source with full business data and owns both targets' final shutdown.
+export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,restore,psql,persist,signal}){
   assert.ok(uuid(pointId)&&Array.isArray(siteIds)&&siteIds.length===2&&siteIds.every(uuid)&&siteIds[0]!==siteIds[1],
-    'J2_C2_POINT_SCOPE');
-  assert.ok(independent(source.target,restore.target),'J2_C2_SAME_TARGET');
-  const observe=(target,parameters)=>readJ2BusinessRecovery({pointId,siteIds,...parameters,
-    observe:input=>target.queryDatabase(database,input,'supabase_admin',{},true)});
-  let primaryError;
-  let sourceClose,restoreClose;
-  try{
-    assert.equal(await source.verifyStoppedStorage(),true,'J2_C2_SOURCE_STORAGE_ACTIVE');
-    assert.equal(await restore.verifyStoppedStorage(),true,'J2_C2_RESTORE_STORAGE_ACTIVE');
-    const exported=await exportClosedBusinessSnapshot({target:source.target,psql,
-      observe:parameters=>observe(source.target,parameters)},async snapshot=>{
-      const before=snapshot.observe('source-before');
-      const sourceFiles=await objects.readSource(before.assets);
-      const dump=snapshot.dump();
-      const after=snapshot.observe('source-after');
-      assert.equal(await source.verifyStoppedStorage(),true,'J2_C2_SOURCE_STORAGE_ACTIVE');
-      return {before,after,dump,sourceFiles};
-    });
-    const {before,after,dump,sourceFiles}=exported.proof;
-    const sourceDump=readFileSync(dump.path);
-    const cluster=await restore.identity();
-    assert.ok(fingerprint(cluster)&&cluster!==exported.cluster,'J2_C2_RESTORE_IDENTITY');
-    const path=join(restore.target.root,'restore.dump');
-    stageVerifiedBackup(dump.path,{bytes:dump.bytes,sha256:dump.sha256},path);
-    await objects.stageRestored(before.assets,sourceFiles);
-    sourceClose=await source.stop();
-    assert.equal(sourceClose.verified,true,'J2_C2_SOURCE_CLOSE_UNVERIFIED');
-    restore.target.recoveryCommand('pg_restore',database,['--exit-on-error','--single-transaction',path]);
-    const restoreInput=readFileSync(path);
-    const restored=observe(restore.target,{stage:'restore-closed',cluster,snapshotSHA256:exported.snapshotSHA256});
-    const restoreFiles=await objects.readRestored(restored.assets);
-    assert.equal(await restore.verifyStoppedStorage(),true,'J2_C2_RESTORE_STORAGE_ACTIVE');
-    const verified=verifyJ2BusinessRecoveryPoint({id:pointId,sourceCluster:exported.cluster,restoreCluster:cluster,
-      snapshotSHA256:exported.snapshotSHA256,siteIds,dumpSHA256:dump.sha256},
-    {before,after,restored,originalDump:sourceDump,restoreInput,sourceFiles,restoreFiles});
-    restoreClose=await restore.stop();
-    assert.equal(restoreClose.verified,true,'J2_C2_RESTORE_CLOSE_UNVERIFIED');
-    return {verified,sourceClose,restoreClose,snapshotSHA256:exported.snapshotSHA256};
-  }catch(error){
-    primaryError=error;
-    throw error;
-  }finally{
-    // A failure is never a request to retry or to redispatch an original key.
-    const close=await Promise.allSettled([
-      Promise.resolve().then(()=>sourceClose??source.stop()),
-      Promise.resolve().then(()=>restoreClose??restore.stop()),
-    ]);
-    const safe=close.every(result=>result.status==='fulfilled'&&result.value.verified===true);
-    if(!safe)throw Error('J2_C2_CLEANUP_UNVERIFIED',{cause:primaryError});
-  }
+    'J2_C2_FULL_POINT_SCOPE');
+  assert.ok(typeof persist==='function','J2_C2_FULL_EVIDENCE');
+  const sourcePin=source.recoveryPin(),restorePin=restore.recoveryPin();
+  assertRecoveryIdentities(sourcePin,restorePin);
+  const objects=closedObjectTransfer({sourceRoot:source.target.root,restoreRoot:restore.target.root,tenant:sourcePin.run});
+  const read=(target,values)=>readJ2BusinessRecovery({...values,pointId,siteIds,observe:target.observe});
+  signal?.throwIfAborted();
+  const captured=await exportClosedBusinessSnapshot({target:source.target,psql,observe:values=>read(source,values)},witness=>{
+    assert.equal(witness.cluster,sourcePin.identity,'J2_C2_FULL_SOURCE_TARGET');
+    const before=witness.observe('source-before');
+    const sourceFiles=objects.readSource(before.assets);
+    signal?.throwIfAborted();
+    const dump=witness.dump(),after=witness.observe('source-after');
+    assert.deepEqual(after,{...before,stage:'source-after'},'J2_C2_FULL_SOURCE_SNAPSHOT_DRIFT');
+    return {before,after,dump,sourceFiles};
+  });
+  const {before,after,dump,sourceFiles}=captured.proof;
+  const {path,...shape}=dump;
+  const binding={id:pointId,sourceCluster:sourcePin.identity,restoreCluster:restorePin.identity,
+    snapshotSHA256:captured.snapshotSHA256,siteIds,dumpSHA256:shape.sha256};
+  await persist({stage:'source-verified',binding,backupBytes:shape.bytes,tool:captured.tool});
+  // No destination writes occur until the closed-state check and
+  // the exact source and destination identities have passed again.
+  signal?.throwIfAborted();
+  assert.deepEqual(restore.recoveryPin(),restorePin,'J2_C2_FULL_RESTORE_TARGET_DRIFT');
+  await restore.assertEmptyClosed();
+  signal?.throwIfAborted();
+  const staged=join(restore.target.root,'restore.dump');
+  await restore.restoreFoundation(destination=>{
+    assert.equal(destination,staged,'J2_C2_FULL_RESTORE_DESTINATION');
+    stageVerifiedBackup(path,shape,destination);
+  });
+  signal?.throwIfAborted();
+  assert.deepEqual(backupShape(staged),shape,'J2_C2_FULL_RESTORE_BACKUP_DRIFT');
+  assert.deepEqual(restore.recoveryPin(),restorePin,'J2_C2_FULL_RESTORE_TARGET_DRIFT');
+  const restored=read(restore,{stage:'restore-closed',cluster:restorePin.identity,snapshotSHA256:captured.snapshotSHA256});
+  objects.stageRestored(restored.assets,sourceFiles);
+  const restoreFiles=objects.readRestored(restored.assets);
+  const verified=verifyJ2BusinessRecoveryPoint(binding,{before,after,restored,sourceFiles,restoreFiles,
+    originalDump:checkedFile(path,shape.sha256),restoreInput:checkedFile(staged,shape.sha256)});
+  await persist({stage:'restore-closed-verified',...verified});
+  return verified;
 }

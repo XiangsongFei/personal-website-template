@@ -10,9 +10,9 @@ import {assetMime} from '../lib/assets/contract.ts';
 import {nativeBinaries,safeEnv,sha256} from '../scripts/j1-a/inputs.mjs';
 import {dbTarget} from '../scripts/j1-a/target.mjs';
 import {literal} from '../scripts/j1-a/sql.mjs';
-import {recoveryTools,stageVerifiedBackup} from '../scripts/j2/native-recovery.mjs';
+import {recoveryTools} from '../scripts/j2/native-recovery.mjs';
 import {closedObjectTransfer} from '../scripts/j2/closed-object-transfer.mjs';
-import {exportClosedBusinessSnapshot} from '../scripts/j2/business-recovery-snapshot.mjs';
+import {runJ2CompleteBusinessRecovery} from '../scripts/j2/complete-business-recovery.mjs';
 import {verifyJ2BusinessRecoveryPoint} from '../scripts/j2/business-recovery-point.mjs';
 import {readJ2BusinessRecovery} from '../scripts/j2/business-recovery-observations.mjs';
 
@@ -161,22 +161,14 @@ test('J2-C2 development adapter uses the exported PostgreSQL snapshot for observ
     key==='files'?base.assets:key==='outbox'||key==='aiLedger'?base.unknown.filter(row=>row.domain===key):
       base.draftBases.map(row=>({siteId:row.siteId,revision:row.introduction,domain:key,synthetic:true}))]));
   const fileKey=row=>[row.siteId,row.assetId,row.objectVersion,row.nativeVersion].join('/');
-  function stageObjects(target,map){
-    const directory=join(target.root,'point-objects');
-    mkdirSync(directory,{mode:0o700});
-    for(const [key,bytes] of map)writeFileSync(join(directory,sha256(key)),bytes,{mode:0o400,flag:'wx'});
-  }
-  function readObjects(target,assets){
-    return new Map(assets.map(row=>{
-      const key=fileKey(row);
-      return [key,readFileSync(join(target.root,'point-objects',sha256(key)))];
-    }));
-  }
-  const observed=(target,stage,cluster,snapshotSHA256,importSnapshot='')=>{
-    const result=target.queryDatabase(database,`
+  const observed=(target,expectedRun)=>requested=>{
+    const snapshot=requested.match(/^SET TRANSACTION SNAPSHOT '[0-9A-F-]+';$/m)?.[0]??'';
+    return target.queryDatabase(database,`
       BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
-      ${importSnapshot}
+      ${snapshot}
       SELECT json_build_object(
+        'guard',current_setting('j1a.run')=${literal(expectedRun)} AND current_database()='ecv_s49_r02'
+          AND current_setting('listen_addresses')='' AND inet_server_addr() IS NULL,
         'draftBases',(SELECT jsonb_agg(payload ORDER BY id) FROM basis),
         'gates',(SELECT jsonb_object_agg(name,open) FROM gates),
         'authority',(SELECT jsonb_object_agg(name,active) FROM authority),
@@ -190,7 +182,6 @@ test('J2-C2 development adapter uses the exported PostgreSQL snapshot for observ
           FROM domain_rows GROUP BY domain
         ) counts));
       ROLLBACK;`);
-    return {stage,cluster,snapshotSHA256,pointId:point.id,...JSON.parse(result)};
   };
   try{
     source.start();
@@ -204,34 +195,32 @@ test('J2-C2 development adapter uses the exported PostgreSQL snapshot for observ
       INSERT INTO authority VALUES ${array(Object.keys(base.authority).map(key=>[literal(key),'0']))};
       INSERT INTO domain_rows VALUES ${array(Object.entries(domains).flatMap(([domain,rows])=>
         rows.map((row,index)=>[literal(domain),literal(String(index)),json(row)])))};`);
-    stageObjects(source,evidence.sourceFiles);
-    const exported=await exportClosedBusinessSnapshot({target:source,psql:pinned.psql,
-      observe:({stage,cluster,snapshotSHA256,importSnapshot})=>observed(source,stage,cluster,snapshotSHA256,importSnapshot)},
-    ({observe,dump})=>{
-      const before=observe('source-before');
-      const backup=dump();
-      const after=observe('source-after');
-      return {before,after,backup};
-    });
-    const {before,after,backup}=exported.proof;
-    const sourceFiles=readObjects(source,before.assets);
-    source.stop();
-    const restoreCluster=restore.start();
+    const tenant='j2-b-'+name;
+    for(const row of base.assets){
+      const mime=assetMime(row.kind);
+      const object=assetObjectKey({site_id:row.siteId,asset_id:row.assetId,object_version:row.objectVersion,mime_type:mime});
+      const path=join(source.root,'objects',tenant,tenant,'users-site-assets-private',object,row.nativeVersion);
+      mkdirSync(dirname(path),{recursive:true,mode:0o700});
+      writeFileSync(path,evidence.sourceFiles.get(fileKey(row)),{mode:0o600,flag:'wx'});
+      execFileSync('/usr/bin/xattr',['-w','com.apple.metadata.supabase.content-type',mime,path],{env:safeEnv,timeout:2000});
+    }
+    restore.start();
     restore.query('CREATE DATABASE '+database+';');
-    const identity=restore.queryDatabase(database,`SELECT encode(sha256(convert_to((SELECT system_identifier::text
-      FROM pg_control_system())||'/'||(SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex');`).trim();
-    assert.notEqual(identity,exported.cluster);
-    assert.notEqual(restoreCluster,exported.cluster);
-    const restorePath=join(restore.root,'restore.dump');
-    stageVerifiedBackup(backup.path,{bytes:backup.bytes,sha256:backup.sha256},restorePath);
-    restore.recoveryCommand('pg_restore',database,['--exit-on-error','--single-transaction',restorePath]);
-    stageObjects(restore,sourceFiles);
-    const restored=observed(restore,'restore-closed',identity,exported.snapshotSHA256);
-    const verified=verifyJ2BusinessRecoveryPoint({id:point.id,sourceCluster:exported.cluster,restoreCluster:identity,
-      snapshotSHA256:exported.snapshotSHA256,siteIds:point.siteIds,dumpSHA256:backup.sha256},
-    {before,after,restored,originalDump:readFileSync(backup.path),restoreInput:readFileSync(restorePath),sourceFiles,
-      restoreFiles:readObjects(restore,restored.assets)});
-    assert.deepEqual(verified,{pointId:point.id,dumpSHA256:backup.sha256,domains:9,files:2,unknownOutbox:1,unknownAi:1});
+    const bind=(target,run)=>({target,observe:observed(target,run),recoveryPin:()=>JSON.parse(target.queryDatabase(database,`
+      SELECT json_build_object('run',current_setting('j1a.run'),'local',inet_server_addr() IS NULL,
+        'database',current_database(),'identity',encode(sha256(convert_to((SELECT system_identifier::text
+        FROM pg_control_system())||'/'||(SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex'));`))});
+    const records=[];
+    const verified=await runJ2CompleteBusinessRecovery({pointId:point.id,siteIds:point.siteIds,psql:pinned.psql,
+      source:bind(source,tenant),restore:{...bind(restore,'j2-a-'+name),
+        assertEmptyClosed(){assert.equal(restore.queryDatabase(database,"SELECT to_regclass('basis') IS NULL;").trim(),'t');},
+        restoreFoundation(stage){
+          const restorePath=join(restore.root,'restore.dump');
+          stage(restorePath);
+          restore.recoveryCommand('pg_restore',database,['--exit-on-error','--single-transaction',restorePath]);
+        }},persist:record=>records.push(record)});
+    assert.deepEqual(records.map(row=>row.stage),['source-verified','restore-closed-verified']);
+    assert.deepEqual(verified,{pointId:point.id,dumpSHA256:records[0].binding.dumpSHA256,domains:9,files:2,unknownOutbox:1,unknownAi:1});
   }finally{
     for(const target of [restore,source]){target.stop();target.remove();}
   }
