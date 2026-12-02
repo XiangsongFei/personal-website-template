@@ -22,7 +22,7 @@ const tables={
 const qualifiers=['business_session_grants','s410_history_grants','s411_publication_grants','pdf_share_grants','s412_ai_grants'];
 const temporary=['postgres','supabase_auth_admin','supabase_storage_admin','ecv_s3_internal_api_login','ecv_s3_registration_login',
   'ecv_s411_outbox_login','ecv_s411_anonymous_login','ecv_s49_verifier_login','ecv_s49_witness_login',
-  'ecv_pdf_share_reader_login','ecv_j6_media_reader'];
+  'ecv_pdf_share_reader_login','ecv_j6_media_reader','ecv_j6_anonymous_login'];
 const sections=['profile','contact','links','site-text','education','experience','projects','skills','awards'];
 
 export function j2BusinessRecoverySql({siteIds,cluster,exporterPid=null,importSnapshot='',sourceWitness=true}) {
