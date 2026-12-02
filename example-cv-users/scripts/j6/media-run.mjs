@@ -27,7 +27,8 @@ async function executeStaged({directory,binding,snapshot,signal,run,mode,approva
     cancel=()=>child.kill('SIGTERM');
     signal.addEventListener('abort',cancel,{once:true});
     child.stdin.on('error',()=>{});
-    child.stdin.end(JSON.stringify({run,directory,mode,build:buildWitness(binding),expectedStock:binding.stock,safariDownloadDirectory:binding.safariDownloadDirectory,approvalSHA}));
+    child.stdin.end(JSON.stringify({run,directory,mode,build:buildWitness(binding),expectedStock:binding.stock,safariDownloadDirectory:binding.safariDownloadDirectory,
+      expectedRecoveryTools:binding.recoveryTools,approvalSHA}));
     const status=await closed;
     if(failure)throw failure;
     assert.deepEqual(status,[0,null],'J6_B_EXECUTION_STAGED_STOP');
@@ -163,11 +164,12 @@ async function main([mode,run,...args],signal){
     try{
       const lines=readJ6BEvidence(evidence,run);
       unknown=profile.pendingWrites(lines).length!==0;
-      closed=lines.at(-1)?.kind==='retirement'&&lines.at(-1).data.verified===true;
+      const retirement=lines.findLast(row=>row.kind==='retirement');
+      closed=retirement?.data.verified===true&&(!profile.j2||lines.findLast(row=>row.kind==='restore-retirement')?.data.verified===true);
     }catch{/* A missing journal cannot settle original writes or cleanup. */}
     const target=binding.target;
     const ports=(await Promise.all([target.authPort,target.workerPort,target.storagePort].map(portClosed))).every(Boolean);
-    const removed=!existsSync(target.root);
+    const removed=!existsSync(target.root)&&(!profile.j2||!existsSync(profile.restoreTarget.root));
     const outcome=(unknown?'UNKNOWN':'STOPPED')+(closed&&ports?(removed?'_AND_CLEANED':'_WITH_CLOSED_PRIVATE_EVIDENCE'):'_CLEANUP_UNVERIFIED');
     persist({outcome,closed,ports,removed,endedAt:new Date().toISOString(),evidence});
     if(closed&&ports)unlinkSync(active);

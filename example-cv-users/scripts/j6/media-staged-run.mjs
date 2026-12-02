@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
 import {app,checkedFile,nativeBinaries} from '../j1-a/inputs.mjs';
+import {runJ2NativeBusinessScene} from '../j2/joint-business-scene.mjs';
 import {stockStorageInputs} from '../j2/stock-storage.mjs';
 import {j5SceneBuild} from '../j5/scene-build.mjs';
 import {privateJson} from '../shared/joint-local-candidate.mjs';
@@ -13,7 +14,7 @@ import {createJ6BSceneMeter} from './media-scene-budget.mjs';
 import {runJ6CNativeScene} from './native-share-scene.mjs';
 import {runJ6BScene} from './native-media-scene.mjs';
 
-const {run,directory,mode,build,expectedStock,safariDownloadDirectory,approvalSHA}=JSON.parse(readFileSync(0,'utf8'));
+const {run,directory,mode,build,expectedStock,safariDownloadDirectory,expectedRecoveryTools,approvalSHA}=JSON.parse(readFileSync(0,'utf8'));
 assert.match(run,mediaRun);
 const profile=mediaProfile(run);
 const snapshot=dirname(app);
@@ -38,6 +39,7 @@ if(mode==='FORMAL'){
   assert.deepEqual(build,{sourceHead:candidate.binding.sourceHead,...candidate.binding.pinnedRuntime.worker});
   assert.deepEqual(expectedStock,candidate.binding.stock);
   assert.equal(safariDownloadDirectory,candidate.binding.safariDownloadDirectory);
+  assert.deepEqual(expectedRecoveryTools,candidate.binding.recoveryTools);
 }else{
   assert.equal(mode,'DEVELOPMENT');
   assert.ok(approvalSHA===undefined&&basename(directory).includes('.development.'));
@@ -57,7 +59,10 @@ try{
   journal=openJ6BJournal(directory,run);
   journal.record('build',{build,mode});
   const scene={run,tools,stock,candidateBase:join(snapshot,'foundation'),artifact,record:journal.record,signal:controller.signal};
-  if(profile.j7){
+  if(profile.j2){
+    await runJ2NativeBusinessScene({run,priorConfig:join(snapshot,'services.json'),candidateBase:scene.candidateBase,
+      directory,artifact,signal:scene.signal,formalRecord:scene.record,expectedRecoveryTools});
+  }else if(profile.j7){
     const meter=createJ6BSceneMeter({signal:scene.signal,budget:profile.budgets,stage:'J7'});
     await runJ7NativeLedgerScene({run,priorConfig:join(snapshot,'services.json'),candidateBase:scene.candidateBase,
       evidenceDirectory:directory,artifact,nativeBrowsers:true,signal:scene.signal,formalRecord:scene.record,formalMeter:meter});

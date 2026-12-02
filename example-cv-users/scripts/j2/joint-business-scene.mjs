@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {checkedFile,nativeBinaries} from '../j1-a/inputs.mjs';
-import {j6aSceneId} from '../j6/native-target.mjs';
+import {sha256} from '../j1-a/inputs.mjs';
+import {textSections} from '../../lib/editor/resume-text.ts';
+import {j5SceneFiles} from '../j5/scene-inputs.mjs';
+import {j6aSceneId,j6aSourceInputs,j6NativeTarget} from '../j6/native-target.mjs';
 import {createNativeSceneMeter} from '../j5/scene-budget.mjs';
 import {j6cBudget} from '../j6/media-scene-budget.mjs';
 import {openJ6BJournal} from '../j6/media-scene-evidence.mjs';
@@ -13,6 +16,7 @@ import {nativeInstallDriver} from './native.mjs';
 import {recoveryTools} from './native-recovery.mjs';
 import {runJ2CompleteBusinessRecovery} from './complete-business-recovery.mjs';
 
+export const j2BusinessRun=/^j2-c2-[a-f0-9]{16}$/;
 const sourceBudget=Object.freeze({
   durationSeconds:{normal:420,reserve:180},
   normal:{...j6cBudget.normal,http:750,sql:228,keyReads:26,worker:200,auth:60,binding:140,rpc:165,storage:56,
@@ -26,9 +30,34 @@ const restoreBudget=Object.freeze({
   reserve:{http:90,sql:70,storage:8,backups:0,restores:0,safetyMutations:12},
 });
 
-export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,artifact,directory,signal}){
-  assert.match(run,/^j2-c2-[0-9a-f]{16}$/,'J2_C2_DEVELOPMENT_RUN');
-  const sourceRun='j6-c-'+run.slice(-16),restoreRun='j2-a-'+run.slice(-16);
+export const j2BusinessBudgets=Object.freeze({source:sourceBudget,restore:restoreBudget});
+
+export function j2BusinessTargets(run){
+  assert.match(run,j2BusinessRun,'J2_C2_RUN');
+  const suffix=run.slice(-16);
+  const source=j6NativeTarget('j6-c-'+suffix), restoreRun='j2-a-'+suffix;
+  const root='/private/tmp/ecv-'+restoreRun;
+  return {source,restore:{run:restoreRun,root,socket:join(root,'pgsock'),port:55471,database:source.database,postgresTcpListen:false}};
+}
+
+export async function j2BusinessInputs(run){
+  const {source,restore}=j2BusinessTargets(run);
+  const sample=(await j5SceneFiles()).find(file=>file.kind==='pdf-en');
+  const labels=['file/upload/pdf-en','file/reference/pdf-en','baseline/introduction/0',
+    ...textSections.map(section=>'baseline/section/'+section+'/0'),'recovery/j5-method-pair-revisions',
+    'recovery/j5-appearance-revisions','media-version','release/publish','release/withdraw','share/create','share/revoke',
+    'recovery/ai-hold','recovery/outbox-dispatcher','recovery/outbox-lease/old','recovery/outbox-lease/current',
+    'recovery/outbox-lease/blocked','recovery/point'];
+  return {source:j6aSourceInputs(source.run),restore,pdf:{name:sample.name,kind:sample.kind,
+    length:sample.bytes.length,sha256:sha256(sample.bytes)},
+    originals:Object.fromEntries(labels.map(label=>[label,j6aSceneId(source.run,label)])),
+    browserRequests:0,externalRequests:0,backupAttempts:1,restoreAttempts:1};
+}
+
+export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,artifact,directory,signal,formalRecord,expectedRecoveryTools}){
+  const targets=j2BusinessTargets(run);
+  const sourceRun=targets.source.run,restoreRun=targets.restore.run;
+  assert.ok(!existsSync(targets.restore.root),'J2_C2_RESTORE_TARGET_EXISTS');
   const {binding}=JSON.parse(checkedFile(priorConfig));
   const tools=nativeBinaries(Object.fromEntries(Object.entries(binding.tools).map(([name,entry])=>[name,entry.path])));
   assert.deepEqual(tools,binding.tools);
@@ -39,8 +68,10 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
   assert.equal(plan.entries.length,29);
   const sourceMeter=createNativeSceneMeter(sourceBudget,['worker','auth','binding','rpc','storage','tls'],'J2_C2_SOURCE',undefined,signal);
   const restoreMeter=createNativeSceneMeter(restoreBudget,['storage'],'J2_C2_RESTORE',undefined,signal);
-  const journal=openJ6BJournal(directory,sourceRun);
-  const log=journal.record;
+  const restoreTools=recoveryTools(tools.psql);
+  if(expectedRecoveryTools)assert.deepEqual(restoreTools,expectedRecoveryTools,'J2_C2_RECOVERY_TOOL_DRIFT');
+  const journal=formalRecord?undefined:openJ6BJournal(directory,run);
+  const log=formalRecord??journal.record;
   let destinationRoot;
   try{
     const verify=await runJ6CNativeScene({run:sourceRun,tools,stock,candidateBase,artifact,signal,
@@ -48,7 +79,7 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
         async onClosed({installed,siteIds,signal}){
           assert.ok(!signal?.aborted);
           const sourcePin={local:true,run:sourceRun,database:installed.database,identity:installed.identity};
-          const restore=nativeInstallDriver({run:restoreRun,inputs:{binding:{tools}},stock,recoveryTools:recoveryTools(tools.psql),
+          const restore=nativeInstallDriver({run:restoreRun,inputs:{binding:{tools}},stock,recoveryTools:restoreTools,
             takeRecovery:restoreMeter.take,interrupted:()=>signal?.aborted===true,
             save(row){if(row.targetRoot)destinationRoot=row.targetRoot;log('restore-foundation',row);}});
           let verified=false;
@@ -56,6 +87,8 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
             restore.start();
             await applyInstallPlan(plan,restore);
             const destination=restore.completeRecoveryDestination({jointMedia:true});
+            assert.deepEqual([destination.target.root,destination.target.socket,destination.target.port],
+              [targets.restore.root,targets.restore.socket,targets.restore.port],'J2_C2_RESTORE_TARGET_DRIFT');
             const target=installed.target;
             const result=await runJ2CompleteBusinessRecovery({pointId:j6aSceneId(sourceRun,'recovery/point'),siteIds,
               source:{target,recoveryPin:()=>sourcePin,take:restoreMeter.take},
@@ -75,9 +108,9 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
         },
       }});
     return {outcome:'J2_C2_DEVELOPMENT_PASS_CLEANED',verify,sourceUsage:sourceMeter.snapshot(),
-      restoreUsage:restoreMeter.snapshot(),evidence:journal.path};
+      restoreUsage:restoreMeter.snapshot(),evidence:journal?.path};
   }finally{
     try{log('recovery-usage',{source:sourceMeter.snapshot(),restore:restoreMeter.snapshot()});}
-    finally{journal.close();}
+    finally{journal?.close();}
   }
 }

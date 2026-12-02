@@ -4,9 +4,11 @@ import {join} from 'node:path';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {j7FixedInputs} from '../j7/native-contract.mjs';
 import {checkedFile} from '../j1-a/inputs.mjs';
+import {j6aSceneId} from './native-target.mjs';
+import {assertJ2ClosedBusinessState} from '../j2/business-recovery-point.mjs';
 
 const digest=/^[a-f0-9]{64}$/;
-const runPattern=/^(?:j6-[bc]|j7)-[a-f0-9]{16}$/;
+const runPattern=/^(?:j6-[bc]|j7|j2-c2)-[a-f0-9]{16}$/;
 
 export function openJ6BJournal(directory,run){
   assert.match(run,runPattern);
@@ -225,4 +227,52 @@ export function checkJ7Evidence(lines,build,mode){
   assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J7_EVIDENCE_BUDGET');
   return {manualOriginals:manual.reconciled,settled:browser.settled,saves,
     browsers:browser.browserResponses,externalProviderCalls:0,usage:meter.usage};
+}
+
+
+export function j2PendingWrites(lines){
+  const pending=j6BPendingWrites(lines);
+  const last=kind=>lines.findLast(row=>row.kind===kind)?.data;
+  for(const kind of ['recovery-ai-hold','recovery-outbox-hold']){
+    if(last(kind)?.state==='dispatching')pending.push(kind);
+  }
+  for(const field of ['renameInFlight','installInFlight','restoreInFlight']){
+    if(lines.findLast(row=>row.kind==='restore-foundation'&&Object.hasOwn(row.data,field))?.data[field])pending.push(field);
+  }
+  return pending;
+}
+
+export function checkJ2BusinessEvidence(lines,build,mode){
+  assert.equal(lines[0]?.kind,'build');
+  assert.deepEqual(lines[0].data,{build,mode},'J2_C2_EVIDENCE_BUILD');
+  assert.deepEqual(j2PendingWrites(lines),[],'J2_C2_PENDING_WRITES');
+  const sourceRun='j6-c-'+lines[0].run.slice(-16);
+  const stages=lines.filter(row=>row.kind==='recovery-point').map(row=>row.data);
+  assert.deepEqual(stages.map(row=>row.stage),['source-lease-clock-settled','source-verified','restore-closed-verified']);
+  const [leases,source,restore]=stages;
+  assert.equal(leases.scheduledAfter,0);
+  assert.ok(leases.waitMs>=0&&leases.waitMs<=60_000);
+  assert.ok(source.backupBytes>5&&source.tool?.version==='pg_dump (PostgreSQL) 17.12');
+  const {id,sourceCluster,restoreCluster,snapshotSHA256,dumpSHA256}=source.binding;
+  assert.equal(id,j6aSceneId(sourceRun,'recovery/point'));
+  assert.notEqual(sourceCluster,restoreCluster);
+  assert.ok([sourceCluster,restoreCluster,snapshotSHA256,dumpSHA256].every(value=>digest.test(value)));
+  assert.deepEqual([restore.pointId,restore.cluster,restore.snapshotSHA256,restore.dumpSHA256],
+    [id,restoreCluster,snapshotSHA256,dumpSHA256]);
+  assert.deepEqual(restore.observed,source.observed,'J2_C2_DOMAIN_DRIFT');
+  assertJ2ClosedBusinessState(source.observed.gates,source.observed.authority);
+  assert.deepEqual([restore.domains,restore.files,restore.unknownOutbox,restore.unknownAi],[9,1,1,1]);
+  const outbox=lines.findLast(row=>row.kind==='recovery-outbox-hold')?.data;
+  const ai=lines.findLast(row=>row.kind==='recovery-ai-hold')?.data;
+  assert.ok(outbox?.state==='unknown'&&outbox.attempts===1&&outbox.localAcknowledgementWithheld&&!outbox.redispatched);
+  assert.ok(ai?.state==='unknown'&&ai.provenReserved&&ai.mockResponses===1&&ai.externalRequests===0);
+  assert.ok(restore.observed.unknown.some(row=>row.domain==='outbox'&&row.id===outbox.id&&row.attempts===1));
+  assert.ok(restore.observed.unknown.some(row=>row.domain==='aiLedger'&&row.id===j6aSceneId(sourceRun,'recovery/ai-hold')&&row.reservedUnits===31500));
+  const [restored,retired,usage]=lines.slice(-3);
+  assert.deepEqual([restored.kind,retired.kind,usage.kind],['restore-retirement','retirement','recovery-usage']);
+  assert.ok(restored.data.verified&&restored.data.removed&&restored.data.cleanup.verified&&
+    retired.data.verified&&retired.data.removed&&retired.data.foundation.verified);
+  assert.deepEqual([usage.data.restore.normal.backups,usage.data.restore.normal.restores],[1,1]);
+  return {usage:usage.data,result:{sourceCluster,restoreCluster,dumpSHA256,snapshotSHA256,domains:restore.domains,
+    files:restore.files,unknownOutbox:restore.unknownOutbox,unknownAi:restore.unknownAi}};
 }
