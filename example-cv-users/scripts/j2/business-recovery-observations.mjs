@@ -20,15 +20,17 @@ const tables={
 
 const qualifiers=['business_session_grants','s410_history_grants','s411_publication_grants','pdf_share_grants','s412_ai_grants'];
 const temporary=['postgres','supabase_auth_admin','supabase_storage_admin','ecv_s3_internal_api_login','ecv_s3_registration_login',
-  'ecv_s411_outbox_login'];
+  'ecv_s411_outbox_login','ecv_s411_anonymous_login','ecv_s49_verifier_login','ecv_s49_witness_login',
+  'ecv_pdf_share_reader_login','ecv_j6_media_reader'];
 const sections=['profile','contact','links','site-text','education','experience','projects','skills','awards'];
 
-export function j2BusinessRecoverySql({siteIds,cluster,exporterPid=null,importSnapshot=''}) {
+export function j2BusinessRecoverySql({siteIds,cluster,exporterPid=null,importSnapshot='',sourceWitness=true}) {
   assert.ok(Array.isArray(siteIds)&&siteIds.length===2&&siteIds[0]!==siteIds[1]&&siteIds.every(uuid),'J2_C2_SITE_SCOPE');
   assert.ok(/^[0-9a-f]{64}$/.test(cluster),'J2_C2_CLUSTER_ID');
   assert.ok(exporterPid===null||(Number.isSafeInteger(exporterPid)&&exporterPid>1),'J2_C2_EXPORT_PID');
   assert.ok(importSnapshot===''||/^SET TRANSACTION SNAPSHOT '[0-9A-F]{8}-[0-9A-F]{8}-[0-9]+';$/.test(importSnapshot),
     'J2_C2_EXPORT_SNAPSHOT');
+  assert.equal(typeof sourceWitness,'boolean','J2_C2_NATIVE_OBJECT_WITNESS');
   const sites='ARRAY['+siteIds.map(id=>literal(id)+'::uuid').join(',')+']';
   const rows=Object.entries(tables).flatMap(([domain,entries])=>entries.map(table=>
     `SELECT ${literal(domain)} AS domain,${literal(table)} AS relation,to_jsonb(source) AS row
@@ -41,10 +43,17 @@ WITH pinned_assets AS (
   SELECT jsonb_build_object('siteId',f.site_id,'assetId',f.asset_id,'objectVersion',f.object_version,
     'nativeVersion',r.native_version,'kind',f.kind,'size',f.byte_size,'sha256',f.sha256) AS asset
   FROM site_private.s49_files f JOIN site_private.s49_ready_files r USING(site_id,asset_id,object_version)
+  JOIN site_private.s49_native_permits p
+    ON (p.site_id,p.asset_id,p.prepare_key)=(f.site_id,f.asset_id,r.upload_request_id)
+  JOIN site_private.s49_file_receipts a
+    ON (a.site_id,a.request_id,a.asset_id,a.state)=(p.site_id,p.prepare_key,p.asset_id,'ready')
+  JOIN site_private.s49_native_creations n ON (n.permit_id,n.native_version)=(p.id,r.native_version)
   JOIN storage.objects o ON o.bucket_id='users-site-assets-private' AND o.version=r.native_version::text
     AND o.name=f.site_id::text||'/'||f.asset_id::text||'/'||f.object_version::text||
       CASE WHEN f.kind IN ('avatar','image') THEN '.png' ELSE '.pdf' END
-  WHERE f.site_id=ANY(${sites})
+  WHERE f.site_id=ANY(${sites}) AND p.revoked_at IS NOT NULL AND o.archived_at IS NULL AND NOT o.is_delete_marker
+    ${sourceWitness?`AND pg_xact_status(n.registry_xid)='committed'
+      AND o.xmin::text=(n.registry_xid::text::numeric%4294967296)::text`:''}
 ), domain_rows AS (${rows}), domain_summary AS (
   SELECT domain,(CASE WHEN domain='files' THEN (SELECT count(*) FROM pinned_assets) ELSE count(*) END) AS count,
     encode(sha256(convert_to(jsonb_agg(jsonb_build_array(relation,row) ORDER BY relation,row::text)::text,'UTF8')),'hex') AS digest,
@@ -70,11 +79,14 @@ WITH pinned_assets AS (
 )
 SELECT jsonb_build_object(
   'guard',inet_server_addr() IS NULL AND current_setting('listen_addresses')='' AND session_user='supabase_admin'
+    AND current_user=session_user AND current_setting('server_version_num')='170012'
     AND (SELECT encode(sha256(convert_to(system_identifier::text||'/'||
       (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex')
       FROM pg_control_system())=${literal(cluster)}
     AND current_database()='ecv_s49_r02' AND current_setting('j1a.run',true) ~ '^j2-[ab]-[0-9a-f]{16}$'
     AND NOT EXISTS(SELECT FROM site_data.sites WHERE id<>ALL(${sites}))
+    AND NOT EXISTS(SELECT FROM pg_proc f CROSS JOIN pg_roles r WHERE f.pronamespace='site_api'::regnamespace
+      AND r.rolname IN ('anon','authenticated','authenticator','service_role') AND has_function_privilege(r.oid,f.oid,'EXECUTE'))
     AND (SELECT count(*) FROM storage.objects)=(SELECT count(*) FROM pinned_assets)
     AND (SELECT count(*) FROM site_private.s49_ready_files)=(SELECT count(*) FROM pinned_assets),
   'gates',jsonb_build_object(
@@ -120,7 +132,10 @@ ROLLBACK;`;
 export function readJ2BusinessRecovery({observe,pointId,cluster,snapshotSHA256,siteIds,stage,exporterPid,importSnapshot}){
   assert.ok(uuid(pointId)&&/^[0-9a-f]{64}$/.test(cluster)&&/^[0-9a-f]{64}$/.test(snapshotSHA256)&&
     ['source-before','source-after','restore-closed'].includes(stage),'J2_C2_OBSERVATION_BINDING');
-  const {guard,...value}=JSON.parse(observe(j2BusinessRecoverySql({siteIds,cluster,exporterPid,importSnapshot})));
+  // The source carries the actual Storage registration XID. A logical
+  // restore preserves business provenance rows and rewrites the tuple XIDs.
+  const {guard,...value}=JSON.parse(observe(j2BusinessRecoverySql({siteIds,cluster,exporterPid,importSnapshot,
+    sourceWitness:stage!=='restore-closed'})));
   assert.equal(guard,true,'J2_C2_NATIVE_SOURCE_SCOPE');
   assert.ok(Object.values(value.gates).every(value=>value===false),'J2_C2_GATE_OPEN');
   assert.ok(Object.values(value.authority).every(value=>value===0),'J2_C2_AUTHORITY_RESIDUE');

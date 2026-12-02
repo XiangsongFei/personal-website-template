@@ -14,6 +14,7 @@ import {recoveryTools,stageVerifiedBackup} from '../scripts/j2/native-recovery.m
 import {closedObjectTransfer} from '../scripts/j2/closed-object-transfer.mjs';
 import {exportClosedBusinessSnapshot} from '../scripts/j2/business-recovery-snapshot.mjs';
 import {verifyJ2BusinessRecoveryPoint} from '../scripts/j2/business-recovery-point.mjs';
+import {readJ2BusinessRecovery} from '../scripts/j2/business-recovery-observations.mjs';
 
 function fixture(){
   const siteIds=[randomUUID(),randomUUID()];
@@ -114,6 +115,22 @@ test('J2-C2 rejects a wrong native version, changed same-length bytes, or incomp
   }
 });
 
+
+test('J2-C2 checks source registration XID and retains restored native version provenance',()=>{
+  const {binding}=fixture();
+  for(const stage of ['source-before','source-after','restore-closed']){
+    readJ2BusinessRecovery({pointId:binding.id,cluster:binding.sourceCluster,snapshotSHA256:binding.snapshotSHA256,
+      siteIds:binding.siteIds,stage,observe(sql){
+        assert.match(sql,/s49_native_creations n ON \(n.permit_id,n.native_version\)=\(p.id,r.native_version\)/);
+        assert.match(sql,/a.state\)=\(p.site_id,p.prepare_key,p.asset_id,'ready'\)/);
+        assert.match(sql,/o.archived_at IS NULL AND NOT o.is_delete_marker/);
+        assert.match(sql,/has_function_privilege\(r.oid,f.oid,'EXECUTE'\)/);
+        assert.equal(sql.includes("pg_xact_status(n.registry_xid)='committed'"),stage!=='restore-closed');
+        assert.equal(sql.includes('o.xmin::text='),stage!=='restore-closed');
+        return JSON.stringify({guard:true,gates:{},authority:{},assets:[]});
+      }});
+  }
+});
 
 const nativeConfig=process.env.J5_TEST_PG_TOOLS;
 test('J2-C2 development adapter uses the exported PostgreSQL snapshot for observation and dump', {
