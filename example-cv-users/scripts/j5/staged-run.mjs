@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {basename,dirname,join} from 'node:path';
 import {app} from '../j1-a/inputs.mjs';
 import {runJ5NativeScene} from './native-scene.mjs';
 
 const {run,directory,sourceHead}=JSON.parse(readFileSync(0,'utf8'));
-assert.equal(app,join(directory,'frozen-execution','app'),'J5_STAGED_RUN_LOCATION');
-const frozen=join(directory,'frozen-execution');
+const frozen=dirname(app);
+assert.equal(dirname(frozen),directory,'J5_STAGED_RUN_ROOT');
+assert.match(basename(frozen),/^frozen-execution\.[A-Za-z0-9]{6}$/,'J5_STAGED_RUN_LOCATION');
+assert.equal(app,join(frozen,'app'),'J5_STAGED_RUN_LOCATION');
 const controller=new AbortController();
 const stop=()=>controller.abort();
 process.on('SIGINT',stop);
