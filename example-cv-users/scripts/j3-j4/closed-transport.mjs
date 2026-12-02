@@ -6,7 +6,7 @@ import {j6NativeRun} from '../j6/native-target.mjs';
 // Derive the same closed Auth bridge with an exact target marker. Business
 // activation, qualification issuance and service startup have separate gates.
 export function closedTransport(entries,run,socket,label='source') {
-  assert.ok(/^j[345]-[0-9a-f]{16}$/.test(run)||j6NativeRun.test(run),'JOINT_BRIDGE_RUN');
+  assert.ok(/^j[3457]-[0-9a-f]{16}$/.test(run)||j6NativeRun.test(run),'JOINT_BRIDGE_RUN');
   assert.ok(label==='source'||label==='restore'&&run.startsWith('j4-'),'JOINT_BRIDGE_TARGET');
   const marker=label==='source'?run:run+'-restore';
   const root='/private/tmp/ecv-'+marker;

@@ -11,18 +11,25 @@ import {verifySafariDownloadDirectory} from '../j4/safari-download.mjs';
 import {j4InstallSHA} from '../j4/source-foundation.mjs';
 import {j5DependencyDigest} from '../j5/execution-snapshot.mjs';
 import {j5SceneFiles} from '../j5/scene-inputs.mjs';
+import {j7FixedInputs,j7LocalBudget,j7LocalScope} from '../j7/native-contract.mjs';
+import {j5NativeTarget} from '../j5/native-target.mjs';
 import {j6bBudget,j6cBudget} from './media-scene-budget.mjs';
-import {checkJ6BEvidence,checkJ6CEvidence,readJ6BEvidence} from './media-scene-evidence.mjs';
+import {checkJ6BEvidence,checkJ6CEvidence,checkJ7Evidence,j6BPendingWrites,j7PendingWrites,readJ6BEvidence} from './media-scene-evidence.mjs';
 import {j6aSceneId,j6aSourceInputs,j6NativeTarget} from './native-target.mjs';
 
-export const mediaRun=/^j6-[bc]-[a-f0-9]{16}$/;
+export const mediaRun=/^(?:j6-[bc]|j7)-[a-f0-9]{16}$/;
 export function mediaProfile(run){
   assert.match(run,mediaRun);
-  const share=run.startsWith('j6-c-');
-  const stage=share?'J6-C':'J6-B';
-  return {stage,share,root:join(app,'.runtime/s3-s4-joint',stage),
-    budgets:share?j6cBudget:j6bBudget,checkEvidence:share?checkJ6CEvidence:checkJ6BEvidence,
-    scope:share?'J6-C-LOCAL-PUBLIC-WITHDRAWAL-PRIVATE-PDF':'J6-B-LOCAL-PUBLIC-IMAGE-OUTBOX'};
+  const j7=run.startsWith('j7-'),share=run.startsWith('j6-c-');
+  const stage=j7?'J7':share?'J6-C':'J6-B';
+  const ledger=j7?'J7-LOCAL-MOCK':stage;
+  return {stage,ledger,j7,share,root:join(app,'.runtime/s3-s4-joint',stage),
+    target:j7?j5NativeTarget(run):j6NativeTarget(run),
+    budgets:j7?j7LocalBudget:share?j6cBudget:j6bBudget,
+    checkEvidence:j7?checkJ7Evidence:share?checkJ6CEvidence:checkJ6BEvidence,pendingWrites:j7?j7PendingWrites:j6BPendingWrites,
+    scope:j7?j7LocalScope:share?'J6-C-LOCAL-PUBLIC-WITHDRAWAL-PRIVATE-PDF':'J6-B-LOCAL-PUBLIC-IMAGE-OUTBOX',
+    pass:ledger.replaceAll('-','_')+'_NATIVE_PASS_CLEANED'};
+
 }
 const git=args=>execFileSync('/usr/bin/git',args,{cwd:app,env:safeEnv,timeout:8000}).toString();
 const extensions=['j5/20261202071330_j5_closed_draft_metadata.sql','j5/02-closed-appearance-service.sql',
@@ -32,14 +39,15 @@ const extensions=['j5/20261202071330_j5_closed_draft_metadata.sql','j5/02-closed
 
 export async function assertMediaTargetFresh(run){
   assert.match(run,mediaRun);
-  const target=j6NativeTarget(run);
+  const {target}=mediaProfile(run);
   assert.ok(!existsSync(target.root),'J6_B_TARGET_EXISTS');
   for(const port of [target.workerPort,target.authPort,target.storagePort])assert.ok(await portClosed(port),'J6_B_PORT_OCCUPIED');
 }
 
 export async function mediaInputs(run){
   assert.match(run,mediaRun);
-  const {share}=mediaProfile(run);
+  const {j7,share}=mediaProfile(run);
+  if(j7)return j7FixedInputs(run);
   const kind=share?'pdf-en':'avatar';
   const sample=(await j5SceneFiles()).find(file=>file.kind===kind);
   const originals=['file/upload/'+kind,'file/reference/'+kind,'media-version','release/publish','release/withdraw'];
@@ -65,12 +73,12 @@ export async function collectMediaBinding({run,priorConfig,candidateBase,workerD
   const sourcePins=Object.fromEntries(git(['ls-files','-z','--','.']).split('\0').filter(Boolean)
     .map(path=>[path,sha256(checkedFile(join(app,path)))]));
   assert.equal(git(['status','--porcelain','--untracked-files=normal']).trim(),'','J6_B_DIRTY');
-  return {version:1,profile:profile.stage,scope:profile.scope,run,target:j6NativeTarget(run),sourceHead:inspected.binding.head,
+  return {version:1,profile:profile.stage,scope:profile.scope,run,target:profile.target,sourceHead:inspected.binding.head,
     sourceTree:git(['rev-parse','HEAD^{tree}']).trim(),sourcePins,priorConfig,priorConfigSHA:sha256(priorBytes),
     pinnedRuntime:inspected.binding,workerDirectory,workerFiles:inspected.workerFiles,
     dependenciesSHA:j5DependencyDigest(join(app,'node_modules')),candidateBase:realpathSync(candidateBase),
     stock:stock.binding,browser,...(profile.share?{safariDownloadDirectory}:{}),inputs:await mediaInputs(run),budgets:profile.budgets,externalRequests:0,cloudUSD:0,
-    sql:{entries:plan.manifest.entries,manifestSHA:plan.sha256,extensions:[...extensions,...(profile.share?['j6/04-closed-native-share-qualification.sql']:[])].map(name=>{
+    sql:{entries:plan.manifest.entries,manifestSHA:plan.sha256,extensions:[...(profile.j7?extensions.slice(0,6):extensions),...(profile.share?['j6/04-closed-native-share-qualification.sql']:[])].map(name=>{
       const path='supabase/candidates/'+name;
       assert.match(sourcePins[path],/^[a-f0-9]{64}$/);
       return {path,sha256:sourcePins[path]};

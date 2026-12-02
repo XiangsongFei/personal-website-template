@@ -8,6 +8,7 @@ import {privateJson} from '../shared/joint-local-candidate.mjs';
 import {mediaInputs,mediaProfile,mediaRun} from './media-execution-binding.mjs';
 import {verifyMediaApproval} from './media-preauthorization.mjs';
 import {openJ6BJournal} from './media-scene-evidence.mjs';
+import {runJ7NativeLedgerScene} from '../j7/native-ledger-scene.mjs';
 import {createJ6BSceneMeter} from './media-scene-budget.mjs';
 import {runJ6CNativeScene} from './native-share-scene.mjs';
 import {runJ6BScene} from './native-media-scene.mjs';
@@ -23,7 +24,7 @@ if(mode==='FORMAL'){
   const candidate=privateJson(join(directory,'candidate.json'),directory);
   const ledger=verifyMediaApproval(candidate,approval);
   const active=privateJson(join(ledger,'formal-active.json'),ledger);
-  const claim=privateJson(join(ledger,profile.stage+'-01.claim.json'),ledger);
+  const claim=privateJson(join(ledger,profile.ledger+'-01.claim.json'),ledger);
   assert.deepEqual(active,claim,'J6_B_STAGED_LEDGER');
   const receipt=privateJson(join(directory,run+'.json'),directory);
   assert.equal(receipt.controllerPid,process.ppid);
@@ -56,7 +57,12 @@ try{
   journal=openJ6BJournal(directory,run);
   journal.record('build',{build,mode});
   const scene={run,tools,stock,candidateBase:join(snapshot,'foundation'),artifact,record:journal.record,signal:controller.signal};
-  if(profile.share){
+  if(profile.j7){
+    const meter=createJ6BSceneMeter({signal:scene.signal,budget:profile.budgets,stage:'J7'});
+    await runJ7NativeLedgerScene({run,priorConfig:join(snapshot,'services.json'),candidateBase:scene.candidateBase,
+      evidenceDirectory:directory,artifact,nativeBrowsers:true,signal:scene.signal,formalRecord:scene.record,formalMeter:meter});
+    assert.equal(meter.fault(),undefined,'J7_STAGED_METER_FAULT');
+  }else if(profile.share){
     const meter=createJ6BSceneMeter({signal:scene.signal,budget:profile.budgets,stage:'J6_C'});
     await runJ6CNativeScene({...scene,browserBinding:prior.browser,evidenceDirectory:directory,safariDownloadDirectory,
       charge:meter.take,freeze:meter.freeze,meter});
@@ -64,7 +70,7 @@ try{
   }else await runJ6BScene(scene);
   controller.signal.throwIfAborted();
 }catch(error){
-  process.stderr.write((/^J6_(?:B|C|MEDIA)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_STAGED_STOP')+'\n');
+  process.stderr.write((/^(?:J6_(?:B|C|MEDIA)|J7)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_STAGED_STOP')+'\n');
   process.exitCode=1;
 }finally{
   journal?.close();

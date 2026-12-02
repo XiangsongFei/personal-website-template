@@ -386,7 +386,7 @@ export async function browserOverlap(browser,actor,{holdFinish,readback,dispatch
   }
 }
 
-export async function browserJoint(browser,kind,actor,{readback,mark,browserScope}){
+export async function browserJoint(browser,kind,actor,{readback,mark,browserScope,fixedKeys}){
   await browser.native.navigate('/login');
   await browser.native.setCookies(actor.cookies);
   await translationSetting(browser,kind,true);
@@ -395,10 +395,17 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
   await click(browser,kind,'.record-title');
   const source=kind==='chrome'?projectZh:projectEn,target=kind==='chrome'?projectEn:projectZh;
   const sample=kind==='chrome'?'社区地图':'Community Map',translated=kind==='chrome'?'Community Map':'社区地图';
+  const pin=key=>key?browser.exec(`
+    const fixed=arguments[0];
+    Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=>{
+      delete crypto.randomUUID;
+      return fixed;
+    }});`,key):undefined;
   const before=await readback(actor);
   assert.equal(before.projectsRevision,1);
   assert.equal(before.projectReceipts,0);
   assert.equal(await inputValue(browser,target),'');
+  await pin(fixedKeys?.project);
   if(kind==='chrome')await typeComposition(browser,source,sample);
   else{
     await fill(browser,source,'Temporary title');await wait(150);await fill(browser,source,sample);
@@ -419,6 +426,7 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
     if(!split)await click(browser,kind,'.editor-view-switch button:first-child');
   }
   await browser.screenshot('native-project-adopted');
+  await pin(fixedKeys?.save);
   await click(browser,kind,'button.editor-save');
   await browser.ready('return document.querySelector(".editor-pane")?.textContent.includes("Draft saved.");');
   const saved=await readback(actor);
@@ -437,6 +445,7 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
   const nameZh='.editor-pane [data-edit-field="name"][data-edit-locale="zh"]';
   const nameEn='.editor-pane [data-edit-field="name"][data-edit-locale="en"]';
   const original=await inputValue(browser,nameEn);
+  await pin(fixedKeys?.profile);
   await fill(browser,nameZh,inlineExample('profile','zh','name'));
   await browser.ready('return !!document.querySelector(".inline-translation-chip");');
   assert.equal(await inputValue(browser,nameEn),original);

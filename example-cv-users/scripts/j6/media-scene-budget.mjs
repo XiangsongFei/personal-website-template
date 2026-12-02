@@ -32,7 +32,7 @@ export function createJ6BSceneMeter({signal,budget=j6bBudget,stage='J6_B'}={}){
     take(counts){
       try{meter.take(counts);}
       catch(error){
-        fault??=/^J6_[BC]_SCENE_[a-zA-Z0-9_]+$/.test(error.message)?error.message:stage+'_SCENE_ABORT';
+        fault??=/^(?:J6_[BC]|J7)_SCENE_[a-zA-Z0-9_]+$/.test(error.message)?error.message:stage+'_SCENE_ABORT';
         throw error;
       }
     },

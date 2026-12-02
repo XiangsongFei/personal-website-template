@@ -12,7 +12,8 @@ const caseIds=['refine-en-team','generate-en-confirmed','translate-zh-en-long','
 const fixturePath='tests/fixtures/s412-eval-v3.json';
 const sources=[fixturePath,'package-lock.json','lib/ai/contract.ts','lib/ai/generation-evidence.ts',
   'lib/ai/mock.ts','lib/ai/prompts.ts','lib/ai/provider.ts','lib/ai/translation-fields.ts','lib/ai/translation-safety.ts',
-  'lib/ai/service.ts','lib/ai/server.ts','lib/config.ts','worker/index.ts','scripts/j7/provider-candidate.mjs'];
+  'lib/ai/service.ts','lib/ai/server.ts','lib/config.ts','worker/index.ts','scripts/j7/provider-candidate.mjs',
+  'scripts/j7/provider-admission.mjs','scripts/j7/provider-rehearsal.mjs'];
 const read=path=>readFileSync(new URL('../../'+path,import.meta.url));
 const sha=value=>createHash('sha256').update(value).digest('hex');
 
@@ -21,6 +22,11 @@ const inputTokenLimit=15_000;
 const framingReserve=768;
 const rates={standardInput:2000,cacheWriteInput:2500,output:10000}; // USD billionths per token.
 const reserve=(input,output)=>Math.ceil((input*rates.cacheWriteInput+output*rates.output)*11/10);
+
+export function j7InputCountBody(generationBody){
+  const {model,instructions,input,text,reasoning}=JSON.parse(generationBody);
+  return JSON.stringify({model,instructions,input,text,reasoning});
+}
 
 export function buildJ7ProviderCandidate(){
   const suite=JSON.parse(read(fixturePath));
@@ -38,7 +44,8 @@ export function buildJ7ProviderCandidate(){
     const {instructions,input:serializedInput,text:output,reasoning,...options}=JSON.parse(request);
     assert.deepEqual(options,{model,store:false,service_tier:'default',max_output_tokens:maxOutputTokens});
     assert.deepEqual(reasoning,{effort:'low'});
-    const countRequest=JSON.stringify({model,instructions,input:serializedInput,text:output,reasoning});
+    assert.ok(typeof serializedInput==='string'&&output?.format?.strict===true,'J7_GENERATION_BODY');
+    const countRequest=j7InputCountBody(request);
     const upperBound=Math.max(Buffer.byteLength(request),Buffer.byteLength(countRequest))+framingReserve;
     assert.ok(upperBound<=inputTokenLimit,'J7_INPUT_RESERVE');
     return {

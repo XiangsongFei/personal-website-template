@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {nativeWorkspaceRun} from '../j5/native-target.mjs';
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -111,7 +112,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   j4Target, takeJ4, j5Target = false, takeJ5, j6aTarget = false, takeJ6A, clock = () => performance.now() }) {
   const j4Foundation=j4Target!==undefined;
   assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
-  assert.equal(j5Target,/^j5-[0-9a-f]{16}$/.test(run),'J5_FOUNDATION_PROFILE');
+  assert.equal(j5Target,nativeWorkspaceRun.test(run),'J5_FOUNDATION_PROFILE');
   assert.ok(!j5Target||!legacy&&!recoveryTools&&!directory&&!j4Foundation,'J5_FOUNDATION_OPTIONS');
   assert.ok(takeJ5===undefined||j5Target&&typeof takeJ5==='function','J5_FOUNDATION_METER');
   assert.equal(j6aTarget,j6NativeRun.test(run),'J6_A_FOUNDATION_PROFILE');
