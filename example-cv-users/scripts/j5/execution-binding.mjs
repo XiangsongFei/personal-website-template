@@ -12,6 +12,7 @@ import {verifyApproval} from '../shared/joint-local-candidate.mjs';
 import {j5NativeTarget} from './native-target.mjs';
 import {j5SceneInputs} from './scene-inputs.mjs';
 import {j5SceneBudget} from './scene-budget.mjs';
+import {j5DependencyDigest} from './execution-snapshot.mjs';
 
 export const j5RunPattern=/^j5-[a-f0-9]{16}$/;
 export const j5Scope='J5-PUBLISHED-OWNER-NAMED-VERSION-PRIVATE-RESTORE';
@@ -33,7 +34,7 @@ export async function j5FreshTarget(run){
     assert.ok(await portClosed(port),'J5_EXECUTION_PORT_IN_USE');
 }
 
-export async function readJ5Binding({run,priorConfig,candidateBase,workerDirectory,developmentEvidence}){
+export async function collectJ5Binding({run,priorConfig,candidateBase,workerDirectory}){
   await j5FreshTarget(run);
   assert.equal(git(['symbolic-ref','--short','HEAD']).trim(),'codex/s3-s4-joint-goal-b','J5_EXECUTION_BRANCH');
   const target=j5NativeTarget(run), priorBytes=checkedFile(priorConfig);
@@ -49,17 +50,13 @@ export async function readJ5Binding({run,priorConfig,candidateBase,workerDirecto
   assert.equal(stock.binding.archiveSha,prior.storage.archiveSha,'J5_EXECUTION_STORAGE');
   const files=git(['ls-files','-z','--','.']).split('\0').filter(Boolean);
   const sourcePins=Object.fromEntries(files.map(path=>[path,sha256(checkedFile(join(app,path)))]));
-  const proofBytes=checkedFile(developmentEvidence);
-  const proof=proofBytes.toString('utf8').trim().split('\n').map(line=>JSON.parse(line));
-  checkJ5SceneEvidence(proof);
-  assert.deepEqual(proof.find(row=>row.kind==='foundation'&&row.evidence.build)?.evidence.build,
-    {sourceHead:inspected.binding.head,...inspected.binding.worker},'J5_EXECUTION_DEVELOPMENT_ARTIFACT_DRIFT');
   return {
     profile:'J5',version:1,scope:j5Scope,run,target,ready:'PENDING_ONE_INDEPENDENT_APPROVAL',
     sourceHead:inspected.binding.head,sourceTree:git(['rev-parse','HEAD^{tree}']).trim(),sourcePins,
     pinnedRuntime:inspected.binding,workerDirectory,workerFiles:inspected.workerFiles,
+    dependenciesSHA:j5DependencyDigest(join(app,'node_modules')),
     priorConfig,priorConfigSHA:sha256(priorBytes),candidateBase:realpathSync(candidateBase),
-    browser,stock:stock.binding,developmentEvidence,developmentEvidenceSHA:sha256(proofBytes),
+    browser,stock:stock.binding,
     sql:{
       entries:plan.manifest.entries,manifestSHA:plan.sha256,m7:plan.manifest.originalM7,
       transport:closedTransport(inspected.sql.entries,run,target.socket),
@@ -69,6 +66,17 @@ export async function readJ5Binding({run,priorConfig,candidateBase,workerDirecto
     time:{startWithinMinutes:60,historyGrantSeconds:300,filesSeconds:90,workspaceSeconds:200},
     stop:['unresolved original key','authorization drift','cross-tenant exposure','unverified cleanup'],
   };
+}
+
+export async function readJ5Binding(options){
+  const binding=await collectJ5Binding(options);
+  const {developmentEvidence}=options;
+  const proofBytes=checkedFile(developmentEvidence);
+  const proof=proofBytes.toString('utf8').trim().split('\n').map(line=>JSON.parse(line));
+  checkJ5SceneEvidence(proof);
+  assert.deepEqual(proof.find(row=>row.kind==='foundation'&&row.evidence.build)?.evidence.build,
+    {sourceHead:binding.sourceHead,...binding.pinnedRuntime.worker},'J5_EXECUTION_DEVELOPMENT_ARTIFACT_DRIFT');
+  return {...binding,developmentEvidence,developmentEvidenceSHA:sha256(proofBytes)};
 }
 
 export async function verifyJ5ExecutionApproval(candidate,approval){

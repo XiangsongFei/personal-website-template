@@ -1,18 +1,41 @@
 import assert from 'node:assert/strict';
-import {existsSync,lstatSync,mkdirSync,realpathSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {app,checkedFile,sha256} from '../j1-a/inputs.mjs';
+import {spawn} from 'node:child_process';
+import {closeSync,existsSync,lstatSync,mkdirSync,openSync,realpathSync,writeFileSync} from 'node:fs';
+import {dirname,join} from 'node:path';
+import {once} from 'node:events';
+import {app,checkedFile,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 import {buildFromCommit} from '../j3-j4/artifact.mjs';
 import {createReceipt,privateJson} from '../shared/joint-local-candidate.mjs';
 import {checkJ5SceneEvidence,j5CandidateRoot,readJ5Binding,readJ5SceneEvidence,verifyJ5ExecutionApproval}
   from './execution-binding.mjs';
 import {j5NativeTarget} from './native-target.mjs';
+import {stageJ5Execution} from './execution-snapshot.mjs';
 
 function checkPrivate(root){
   const info=lstatSync(root);
   assert.ok(info.isDirectory()&&info.uid===process.getuid()&&(info.mode&0o777)===0o700
     &&realpathSync(root)===root,'J5_EXECUTION_PRIVATE_ROOT');
+}
+
+async function executeStaged({root,binding,snapshot,signal}){
+  const log=openSync(join(root,'native-execution.log'),'wx',0o600);
+  let child;
+  let cancel;
+  try{
+    signal.throwIfAborted();
+    child=spawn(process.execPath,['scripts/j5/staged-run.mjs'],{cwd:snapshot.staged,
+      env:{...safeEnv,PATH:dirname(process.execPath)+':/usr/bin:/bin'},stdio:['pipe',log,log]});
+    cancel=()=>child.kill('SIGTERM');
+    signal.addEventListener('abort',cancel,{once:true});
+    child.stdin.on('error',()=>{});
+    child.stdin.end(JSON.stringify({run:binding.run,directory:root,sourceHead:binding.sourceHead}));
+    const [status]=await once(child,'exit');
+    assert.equal(status,0,'J5_EXECUTION_STAGED_STOP');
+  }finally{
+    if(cancel)signal.removeEventListener('abort',cancel);
+    closeSync(log);
+  }
 }
 
 async function main([mode,run,...args]){
@@ -59,29 +82,32 @@ async function main([mode,run,...args]){
     assert.equal(args.length,0);
     assert.equal(bindingSHA,sha256(JSON.stringify(binding)),'J5_EXECUTION_BINDING_DIGEST');
     assert.deepEqual(await readJ5Binding(binding),binding,'J5_EXECUTION_DRIFT');
+    stageJ5Execution(root,binding).close();
     process.stdout.write('J5_CLOSED_BINDINGS_CONFIRMED\n');
     return;
   }
   assert.ok(args.length===1&&/^[a-f0-9]{64}$/.test(args[0]),'J5_EXECUTION_APPROVAL_REQUIRED');
   const approval=privateJson(join(root,'approval.json'),root,args[0]);
   await verifyJ5ExecutionApproval(candidate,approval);
-  assert.equal(sha256(checkedFile(binding.priorConfig)),binding.priorConfigSHA,'J5_EXECUTION_PRIOR_DRIFT');
-  assert.ok(Date.parse(approval.expiresAt)>Date.now(),'J5_EXECUTION_APPROVAL_EXPIRED');
-  const persist=createReceipt(root,approval,args[0]);
+  const snapshot=stageJ5Execution(root,binding);
+  let persist;
   const signal=new AbortController();
   const stop=()=>signal.abort();
   process.on('SIGINT',stop);
   process.on('SIGTERM',stop);
   try{
-    const {runJ5NativeScene}=await import('./native-scene.mjs');
-    const finished=await runJ5NativeScene({run,priorConfig:binding.priorConfig,candidateBase:binding.candidateBase,
-      directory:root,artifact:binding.workerDirectory,nativeBrowsers:true,signal:signal.signal});
-    const evidence=checkJ5SceneEvidence(readJ5SceneEvidence(finished.evidence));
-    assert.ok(finished.removed&&!signal.signal.aborted,'J5_EXECUTION_SCENE_INCOMPLETE');
+    assert.ok(Date.parse(approval.expiresAt)>Date.now(),'J5_EXECUTION_APPROVAL_EXPIRED');
+    persist=createReceipt(root,approval,args[0]);
+    await executeStaged({root,binding,snapshot,signal:signal.signal});
+    const evidencePath=join(root,run+'-scene.jsonl');
+    const evidence=checkJ5SceneEvidence(readJ5SceneEvidence(evidencePath));
+    assert.ok(!signal.signal.aborted,'J5_EXECUTION_SCENE_ABORTED');
+    snapshot.close();
     persist({outcome:'J5_NATIVE_PASS_CLEANED',endedAt:new Date().toISOString(),
-      evidence:finished.evidence,evidenceSHA:sha256(checkedFile(finished.evidence)),usage:evidence.usage});
+      evidence:evidencePath,evidenceSHA:sha256(checkedFile(evidencePath)),usage:evidence.usage});
     process.stdout.write('J5_NATIVE_PASS_CLEANED\n');
   }catch(error){
+    if(!persist)throw error;
     const target=j5NativeTarget(run);
     const listenersClosed=(await Promise.all([target.workerPort,target.authPort,target.storagePort].map(portClosed))).every(Boolean);
     const scenePath=join(root,run+'-scene.jsonl');
@@ -107,6 +133,7 @@ async function main([mode,run,...args]){
   }finally{
     process.off('SIGINT',stop);
     process.off('SIGTERM',stop);
+    snapshot.close();
   }
 }
 

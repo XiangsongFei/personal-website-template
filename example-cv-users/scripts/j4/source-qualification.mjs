@@ -159,7 +159,10 @@ export function createJ5SourceQualification(options){
   return createSourceQualification(options,true);
 }
 
-function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions,developmentBaseline=false},j5){
+function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions,
+  developmentBaseline=false,deferHistory=false},j5){
+  assert.equal(typeof deferHistory,'boolean','J5_SOURCE_HISTORY_MODE');
+  assert.ok(j5||!deferHistory,'J5_SOURCE_HISTORY_MODE');
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
   if(!j5)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
   const pinned=j5?j5NativeTarget(run):undefined;
@@ -205,7 +208,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
     return target.queryDatabase(database,input,role).trim();
   }
   const receipt={};
-  let auth,accounts,jwks,bridge,originals,opened=false,attempted=false,closing=false,issued=false;
+  let auth,accounts,jwks,bridge,originals,deferredOwners,opened=false,attempted=false,closing=false,issued=false;
   const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const common={kid:run+'-source',alg:'ES256',use:'sig'};
   const pub={...keys.publicKey.export({format:'jwk'}),...common};
@@ -300,10 +303,11 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
         bridge=undefined;
         sql(statements.closeBootstrap,{mutation:true});
         assert.equal((await rpc('create_site',ownerTokens[0],probe,false)).status,403,'J4_SOURCE_RETIRED_SITE_RPC');
-        if(j5){
+        if(j5&&!deferHistory){
           charge({historyGrants:2});
           receipt.history=issueJ5HistoryGrants(sql,fence,qualified.owners);
         }
+        if(j5&&deferHistory)deferredOwners=qualified.owners;
         await persist({observed,services:receipt});
         issued=true;
         return {...qualified,ownerTokens,workerToken,socketPath,observation:observed};
@@ -314,6 +318,13 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
         await persist({qualificationFailure:{state:originals?'UNKNOWN':'STOP',code:error.code??error.name,observation}});
         throw error;
       }
+    },
+    armHistory(){
+      assert.ok(j5&&deferHistory&&issued&&!closing&&deferredOwners&&!receipt.history,'J5_SOURCE_HISTORY_NOT_ADMITTED');
+      charge({historyGrants:2});
+      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,originals.runId);
+      deferredOwners=undefined;
+      return persist({historyArmed:receipt.history});
     },
     async close(){
       closing=true;
@@ -344,7 +355,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   };
 }
 
-function issueJ5HistoryGrants(sql,fence,owners){
+function issueJ5HistoryGrants(sql,fence,owners,retiredFileRun){
   const tuples=owners.map(owner=>'('+[owner.siteId,owner.uid,owner.sid,owner.grantId].map(id).join(',')+')').join(',');
   const evidence=JSON.parse(sql(`BEGIN;
     ${fence}
@@ -353,6 +364,9 @@ function issueJ5HistoryGrants(sql,fence,owners){
     DECLARE issued integer;
     BEGIN
       IF NOT (${closedJ5Gates}) OR EXISTS(SELECT FROM site_private.s410_history_grants)
+        ${retiredFileRun?`OR NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE id=${id(retiredFileRun)} AND closed_at IS NOT NULL)
+          OR EXISTS(SELECT FROM site_private.s49_native_permits WHERE revoked_at IS NULL)
+          OR EXISTS(SELECT FROM pg_stat_activity WHERE usename IN ('supabase_storage_admin','ecv_s49_verifier_login','ecv_s49_witness_login'))`:''}
       THEN RAISE EXCEPTION 'J5_HISTORY_REQUIRES_CLOSED_SCOPE' USING ERRCODE='42501'; END IF;
       WITH owners(site_id,uid,sid,grant_id) AS (VALUES ${tuples}), clock(at) AS (SELECT clock_timestamp())
       INSERT INTO site_private.s410_history_grants(site_id,owner_uid,owner_sid,business_grant_id,opened_at,expires_at)

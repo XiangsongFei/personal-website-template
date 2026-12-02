@@ -100,7 +100,7 @@ async function verifyClosedPostgrest({run,tools,target,identity,database}){
 export async function runJ5NativeScene({profile='j5',priorConfig,candidateBase,
   run=(profile==='j5'?'j5-':'j2-a-')+randomBytes(8).toString('hex'),
   directory='.runtime/goal-b-b1/j5-native-development',artifact='dist',nativeBrowsers=false,
-  repeatClosedPreflight=false,signal,diagnostic=()=>{},
+  repeatClosedPreflight=false,pinnedHead,signal,diagnostic=()=>{},
 }){
   assert.ok(['j5','j2'].includes(profile));
   const {binding}=JSON.parse(readFileSync(priorConfig,'utf8'));
@@ -124,7 +124,7 @@ export async function runJ5NativeScene({profile='j5',priorConfig,candidateBase,
     if(j5Target){
       mkdirSync(directory,{recursive:true,mode:0o700});
       scene=openJ5SceneJournal({directory:realpathSync(directory),run});
-      scene.record('foundation',{build:j5SceneBuild(artifact)});
+      scene.record('foundation',{build:j5SceneBuild(artifact,pinnedHead)});
     }
     target.start();
     const plan=loadInstallPlan({text:join(candidateBase,'J1/01-text-publication.sql'),outbox:join(candidateBase,'J2/02-text-outbox.sql')});
@@ -185,7 +185,7 @@ export async function runJ5NativeScene({profile='j5',priorConfig,candidateBase,
       let worker,files,gateway,metadataHandler,readHandler;
       const unavailable=()=>Response.json({code:'42501'},{status:403});
       const source=createJ5SourceQualification({run,foundation,tools,runInputs,siteKeys:runInputs.siteKeys,
-        postgrestFunctions:j5SourcePostgrestFunctions+1,developmentBaseline:true,take:charge,freeze:meter.freeze,signal,
+        postgrestFunctions:j5SourcePostgrestFunctions+1,developmentBaseline:true,deferHistory:true,take:charge,freeze:meter.freeze,signal,
         persist(value){scene.record('qualification',value);observations.push(structuredClone(value));}});
       try{
         const {auth,accounts,publicKey}=await source.start();
@@ -228,8 +228,7 @@ export async function runJ5NativeScene({profile='j5',priorConfig,candidateBase,
         assert.equal(qualification.observation.liveSessions,3);
         const witnesses=observations.find(row=>row.services)?.services;
         assert.equal(witnesses.auth.version,'v2.198.0');
-        assert.deepEqual(witnesses.history.map(row=>row.business_grant_id).sort(),qualification.owners.map(owner=>owner.grantId).sort());
-        assert.equal(meter.snapshot().normal.historyGrants,2);
+        assert.equal(witnesses.history,undefined);
         charge({sql:1});
         assert.equal(sql('SELECT NOT read_enabled AND NOT joint_qualification FROM site_private.s410_history_runtime;').trim(),'t');
         const owners=qualification.owners.map((owner,index)=>({...owner,token:qualification.ownerTokens[index]}));
@@ -259,6 +258,10 @@ export async function runJ5NativeScene({profile='j5',priorConfig,candidateBase,
           });
           const upload=await prepareJ5NativeFiles({run,files,dispatch,credentials,origin,evidence,sql,charge});
           await files.retireForWorkspace();
+          await source.armHistory();
+          const grants=observations.find(row=>row.historyArmed)?.historyArmed;
+          assert.deepEqual(grants.map(row=>row.business_grant_id).sort(),owners.map(owner=>owner.grantId).sort());
+          assert.equal(meter.snapshot().normal.historyGrants,2);
           const browser=nativeBrowsers?async (metadata,namedVersion)=>{
             metadataHandler=metadata;
             readHandler=bindJ5WorkspaceReads({run,socketPath:qualification.socketPath,owners,charge});
@@ -295,7 +298,7 @@ export async function runJ5NativeScene({profile='j5',priorConfig,candidateBase,
       const opened=observations.find(row=>row.services),retired=observations.find(row=>row.closed);
       diagnostic({run,devOnly:true,auth:opened.services.auth,postgrest:opened.services.postgrest,
         committedOwners:opened.observed.rows.map(owner=>({slot:owner.slot,site:owner.siteCommit,
-          proof:owner.registerCommit,grant:owner.grantCommit})),historyGrants:opened.services.history.length,
+          proof:owner.registerCommit,grant:owner.grantCommit})),historyGrants:observations.find(row=>row.historyArmed).historyArmed.length,
         usage:retired.qualificationUsage,metadataProbes:{rpc:2,denied:2},closed:retired.closed,services:retired.closedServices});
     }
     else{
