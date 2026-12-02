@@ -246,7 +246,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
               onDisk:finalEvidence?proof=>save('safariDiskSave',proof):undefined});
           if(!finalEvidence)await checkRevocation?.();
           save('safariDownloadBoundary',{serverBytes:true,downloadBlob:true,osSaveObserved,...(reason?{reason}:{}),
-            ...(retryDenied?{retryDenied}:{}),...(finalEvidence?{copyRetainedAfterRevoke:true,testCopyRemoved:true}:{}),
+            ...(retryDenied?{retryDenied}:{}),...(finalEvidence?{testCopyRemoved:true,...(retryDenied?{copyRetainedAfterRevoke:true}:{})}:{}),
             name:data.name,bytes:data.bytes,sha256:data.sha256});
           return data;
         }

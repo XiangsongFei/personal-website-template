@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {tokenHits} from '../s411-share/response-audit.mjs';
 import {sha256} from '../j1-a/inputs.mjs';
 import {issuer,literal} from '../j1-a/sql.mjs';
 import {portClosed} from '../j1-a/target.mjs';
@@ -194,10 +195,21 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     const foreign=await dispatch(ownerSharePath,{headers:headers.bob});
     assert.equal(foreign.status,403);
     await foreign.body?.cancel();
-    const token=createShareToken();
+    const token=createShareToken(),expiresToken=createShareToken();
+    const shareTokens=new Set([token,expiresToken]);
+    assert.equal(shareTokens.size,2);
+    let directShareResponses=0;
+    async function shareRequest(path,options){
+      const response=await dispatch(path,options);
+      const body=Buffer.from(await response.clone().arrayBuffer());
+      assert.equal(tokenHits(Buffer.from(JSON.stringify([...response.headers])),shareTokens)+tokenHits(body,shareTokens),0,
+        'J6_C_DIRECT_SHARE_TOKEN_LEAK');
+      directShareResponses++;
+      return response;
+    }
     const sendShare=async(command,{verifyReceipt=true}={})=>{
       const submit=async(path,body)=>{
-        const reply=await dispatch(path,{method:'POST',headers:{...headers.alice,origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+        const reply=await shareRequest(path,{method:'POST',headers:{...headers.alice,origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
         assert.equal(reply.status,200,'J6_C_SHARE_'+command.action+'_'+reply.status);
         return reply.json();
       };
@@ -220,20 +232,19 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       assetId:pdf.assetId,version:pdf.nativeVersion,digest:await tokenDigest(token),expiry:{minutes:2},memo:''});
     assert.deepEqual([created.id,created.version],[pdf.assetId,pdf.nativeVersion]);
     assert.equal(Date.parse(created.expiresAt)-Date.parse(created.createdAt),120_000);
-    const expiresToken=createShareToken();
     const expiryId=j6aSceneId(run,'share/expire');
     const expiring=await sendShare({action:'create',key:expiryId,assetId:pdf.assetId,version:pdf.nativeVersion,
       digest:await tokenDigest(expiresToken),expiry:{minutes:1},memo:''},{verifyReceipt:false});
     assert.deepEqual([expiring.id,expiring.version],[pdf.assetId,pdf.nativeVersion]);
     assert.notEqual(expiring.shareId,created.shareId);
     assert.equal(Date.parse(expiring.expiresAt)-Date.parse(expiring.createdAt),60_000);
-    const natural=(method)=>dispatch(recipientPdfPath,{method,headers:{Authorization:'Bearer '+expiresToken}});
+    const natural=(method)=>shareRequest(recipientPdfPath,{method,headers:{Authorization:'Bearer '+expiresToken}});
     const initial=await natural('HEAD');
     assert.equal(initial.status,200,'J6_C_EXPIRING_LINK_INITIAL');
     assert.equal((await initial.arrayBuffer()).byteLength,0);
     if(browserBinding){
       recipientBrowsers=await openJ6CRecipientBrowsers({root:pinned.root,origin,auth,worker,evidence:evidenceDirectory,
-        browserBinding,safariDownloadDirectory,token,file:{kind:'pdf-en',name:created.name,sha256:pdf.sha256,bytes:sample.bytes},
+        browserBinding,safariDownloadDirectory,token,expiresToken,file:{kind:'pdf-en',name:created.name,sha256:pdf.sha256,bytes:sample.bytes},
         take:charge,record,signal});
       await recipientBrowsers.receive('chrome');
     }
@@ -244,15 +255,16 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       observe,
       async withdraw({requestId,publicationRevision}){
         assert.deepEqual([requestId,publicationRevision],[commands[1].requestId,commands[1].publicationRevision]);
-        const pointer=await submitRelease(commands[1]);
-        await recipientBrowsers?.receive('safari');
-        return {requestId,...pointer};
+        return {requestId,...await submitRelease(commands[1])};
       },
       async revoke({requestId,shareId}){
-        const revoked=await sendShare({action:'revoke',key:requestId,shareId});
+        let revoked;
+        const revoke=async()=>{revoked=await sendShare({action:'revoke',key:requestId,shareId});};
+        if(recipientBrowsers)await recipientBrowsers.receive('safari',{revoke});
+        else await revoke();
         return {requestId,shareId,revokedAt:revoked.revokedAt};
       },
-      recipient({method,headers}){return dispatch(recipientPdfPath,{method,headers:{...headers,Authorization:'Bearer '+token}});},
+      recipient({method,headers}){return shareRequest(recipientPdfPath,{method,headers:{...headers,Authorization:'Bearer '+token}});},
       record:value=>record('joint-proof',value),
     });
     const deadline=JSON.parse(sql(`BEGIN READ ONLY;
@@ -273,6 +285,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     assert.deepEqual(witness,{expired:true,unrevoked:true});
     record('natural-expiry',{requestId:expiryId,shareId:expiring.shareId,initialHTTP:200,finalHTTP:410,bytes:0,...witness});
     assert.equal((await ingress.read(aliceHost)).status,404);
+    record('direct-share-audit',{tokensChecked:shareTokens.size,complete:directShareResponses,matches:0});
     await recipientBrowsers?.audit();
     signal?.throwIfAborted();
     verified=true;

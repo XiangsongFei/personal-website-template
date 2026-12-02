@@ -142,12 +142,9 @@ async function main([mode,run,...args],signal){
       authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
     durableMediaJson(opening,claim);
     active=opening;
-    const safariPreflight=await safariSystemPreflight(root,binding,signal);
-    await assertMediaTargetFresh(run);
-    verifyMediaApproval(candidate,approval);
     durableMediaJson(join(ledger,ledgerName+'.claim.json'),claim);
     persist=createReceipt(root,approval,args[0]);
-    if(safariPreflight)persist({safariPreflight});
+    if(binding.safariPreflight)persist({safariPreflight:binding.safariPreflight});
     await executeStaged({directory:root,binding,snapshot,signal,run,mode:'FORMAL',approvalSHA:args[0]});
     const result=profile.checkEvidence(readJ6BEvidence(evidence,run),buildWitness(binding),'FORMAL');
     signal.throwIfAborted();

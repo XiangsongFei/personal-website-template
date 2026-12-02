@@ -108,10 +108,15 @@ export function checkJ6CEvidence(lines,build,mode){
     [['chrome','browser-file',proof.sha256,proof.size],['safari','system-file',proof.sha256,proof.size]]);
   const disk=lines.find(row=>row.kind==='browser-detail'&&row.data.key==='safariDiskSave')?.data.value;
   assert.deepEqual(disk,{name:browsers[1].name,bytes:proof.size,sha256:proof.sha256},'J6_C_EVIDENCE_SAFARI_DISK');
+  const safariBoundary=lines.find(row=>row.kind==='browser-detail'&&row.data.key==='safariDownloadBoundary')?.data.value;
+  assert.ok(safariBoundary?.osSaveObserved&&safariBoundary.retryDenied&&safariBoundary.copyRetainedAfterRevoke&&
+    safariBoundary.testCopyRemoved,'J6_C_EVIDENCE_SAFARI_REVOKE');
+  const direct=lines.find(row=>row.kind==='direct-share-audit')?.data;
+  assert.deepEqual(direct,{tokensChecked:2,complete:13,matches:0},'J6_C_EVIDENCE_DIRECT_SHARE_AUDIT');
   const audit=lines.find(row=>row.kind==='browser-audit')?.data;
   assert.ok(audit?.browsers.chrome>0&&audit.browsers.safari>0&&audit.requests===audit.scanned&&
     !audit.missing&&!audit.duplicate&&!audit.interrupted&&!audit.unreadable&&!audit.uncorrelated&&
-    !audit.pendingResponses&&!audit.matches.length,'J6_C_EVIDENCE_BROWSER_AUDIT');
+    !audit.pendingResponses&&!audit.matches.length&&audit.safariPdfDenials?.completeEmptyNoStore===1,'J6_C_EVIDENCE_BROWSER_AUDIT');
   assert.ok(lines.some(row=>row.kind==='qualification'&&row.data.closed?.sessions===0&&row.data.closed?.refreshTokens===0),
     'J6_C_EVIDENCE_SESSIONS');
   const meter=lines.find(row=>row.kind==='usage')?.data;

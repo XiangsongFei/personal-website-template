@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync,realpathSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync,readdirSync,realpathSync} from 'node:fs';
+import {dirname,join} from 'node:path';
 import {app,checkedFile,inspect,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
@@ -90,6 +90,24 @@ export async function confirmMediaBinding(options){
   const profile=mediaProfile(binding.run);
   assert.equal(mediaProfile(developmentRun).stage,profile.stage,'J6_MEDIA_DEVELOPMENT_PROFILE');
   profile.checkEvidence(readJ6BEvidence(developmentEvidence,developmentRun),build,'DEVELOPMENT');
+  let safariPreflight;
+  if(profile.share){
+    const directory=dirname(developmentEvidence);
+    const attempts=readdirSync(directory).filter(name=>/^safari-system-preflight[.][a-zA-Z0-9]+$/.test(name));
+    assert.equal(attempts.length,1,'J6_C_BOUND_SAFARI_PREFLIGHT_DIRECTORY');
+    const receipt=join(directory,attempts[0],'safari-receipt.json'),bytes=checkedFile(receipt);
+    const witness=JSON.parse(bytes);
+    assert.ok(witness.synthetic&&witness.closed&&witness.result?.passed,'J6_C_BOUND_SAFARI_PREFLIGHT');
+    const names=['j4-synthetic-chinese.pdf','j4-synthetic-english.pdf'];
+    const downloads=method=>witness.downloads.filter(row=>row.method===method).map(({name,size,sha256})=>({name,size,sha256}))
+      .sort((a,b)=>a.name.localeCompare(b.name));
+    const system=downloads('native-Safari-system-file');
+    assert.deepEqual(system.map(row=>row.name),names);
+    assert.ok(system.every(row=>Number.isSafeInteger(row.size)&&row.size>0&&/^[a-f0-9]{64}$/.test(row.sha256)));
+    assert.deepEqual(system,downloads('native-Safari-Blob'));
+    safariPreflight={receipt,sha256:sha256(bytes)};
+  }
   return {...binding,reviewPath,reviewLog,reviewSHA:sha256(reviewBytes),developmentRun,developmentEvidence,
-    developmentEvidenceSHA:sha256(checkedFile(developmentEvidence)),ready:'LOCAL_PREAUTHORIZATION_READY'};
+    developmentEvidenceSHA:sha256(checkedFile(developmentEvidence)),...(safariPreflight?{safariPreflight}:{}),
+    ready:'LOCAL_PREAUTHORIZATION_READY'};
 }
