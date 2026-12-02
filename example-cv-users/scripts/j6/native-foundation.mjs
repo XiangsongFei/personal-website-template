@@ -57,7 +57,7 @@ export function createJ6AFoundation({run,config,tools,stock,charge,record,signal
   const plan=loadInstallPlan(config);
   assert.equal(plan.sha256,j4InstallSHA,'J6_A_FOUNDATION_PLAN');
   assert.equal(plan.entries.length,29,'J6_A_FROZEN_SQL_COUNT');
-  const driver=nativeInstallDriver({run,inputs:{binding:{tools}},stock,save:record,j6aTarget:true,takeJ6A:charge,
+  const driver=nativeInstallDriver({run,inputs:{binding:{tools}},stock,save:record,j6aTarget:true,takeJ6A:charge,businessRecoverySource:recoverySource,
     interrupted:()=>signal?.aborted===true});
   return {
     async install(){

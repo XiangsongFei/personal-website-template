@@ -11,7 +11,7 @@ import {assertCompleteRecoveryIdentities,backupShape,stageVerifiedBackup} from '
 
 // For owned, independently provisioned targets. The caller supplies a closed
 // source with full business data and owns both targets' final shutdown.
-export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,restore,psql,persist,signal,take}){
+export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,restore,psql,stock,persist,signal,take}){
   assert.ok(uuid(pointId)&&Array.isArray(siteIds)&&siteIds.length===2&&siteIds.every(uuid)&&siteIds[0]!==siteIds[1],
     'J2_C2_FULL_POINT_SCOPE');
   assert.ok(typeof persist==='function','J2_C2_FULL_EVIDENCE');
@@ -61,9 +61,10 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
   const restored=read(restore,restorePin.run,{stage:'restore-closed',cluster:restorePin.identity,snapshotSHA256:captured.snapshotSHA256});
   objects.stageRestored(restored.assets,sourceFiles);
   const restoreFiles=objects.readRestored(restored.assets);
+  const nativeBackend=sourcePin.run.startsWith('j6-c-')?objects.verifyNativeBackend(restored.assets,stock,take,signal):undefined;
   const verified=verifyJ2BusinessRecoveryPoint(binding,{before,after,restored,sourceFiles,restoreFiles,
     originalDump:checkedFile(path,shape.sha256),restoreInput:checkedFile(staged,shape.sha256)});
   await persist({stage:'restore-closed-verified',...verified,cluster:restorePin.identity,
-    snapshotSHA256:captured.snapshotSHA256,observed:closedSummary(restored)});
+    snapshotSHA256:captured.snapshotSHA256,observed:closedSummary(restored),...(nativeBackend?{nativeBackend}:{})});
   return verified;
 }

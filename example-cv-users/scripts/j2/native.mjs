@@ -109,7 +109,7 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
 export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory, takeRecovery,
-  j4Target, takeJ4, j5Target = false, takeJ5, j6aTarget = false, takeJ6A, clock = () => performance.now() }) {
+  j4Target, takeJ4, j5Target = false, takeJ5, j6aTarget = false, takeJ6A, businessRecoverySource = false, clock = () => performance.now() }) {
   const j4Foundation=j4Target!==undefined;
   assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
   assert.equal(j5Target,nativeWorkspaceRun.test(run),'J5_FOUNDATION_PROFILE');
@@ -125,6 +125,8 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   }
   assert.ok(takeRecovery===undefined||recoveryTools&&!legacy&&!j4Foundation&&!j5Target&&!j6aTarget&&
     typeof takeRecovery==='function'&&/^j2-a-[0-9a-f]{16}$/.test(run),'J2_C2_RESTORE_METER');
+  assert.ok(!businessRecoverySource||j6aTarget&&run.startsWith('j6-c-'),'J2_C2_SOURCE_ROLE_SCOPE');
+  const scopedRecovery=businessRecoverySource||takeRecovery!==undefined;
   const jointRun=j4Target==='restore'?run.slice(0,-'-restore'.length):run;
   let foundationWitness;
 
@@ -146,7 +148,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') },
     { businessRestore: takeRecovery!==undefined });
   const dedicatedFoundation=j4Foundation||j5Target||j6aTarget;
-  const observedIdentity=dedicatedFoundation?`AND current_setting('port')=${literal(String(target.port))} AND current_setting('server_version_num')='170012'
+  const observedIdentity=dedicatedFoundation||takeRecovery?`AND current_setting('port')=${literal(String(target.port))} AND current_setting('server_version_num')='170012'
     AND current_setting('data_directory')=${literal(target.data)}`:'';
   function query(db, sql, { role, kind = 'maintenanceSql', settings } = {}) {
     charge(kind);
@@ -188,8 +190,9 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const observeUpgrade = legacy && directory
     ? upgradeObserver(directory.policy, directory.stages, observeDirectory, record) : undefined;
   function closeFixtureLogins() {
-    query(database, dedicatedFoundation?fixtureCloseSql+`
-      ALTER ROLE ${authLogin} NOCREATEROLE PASSWORD NULL;`:fixtureCloseSql);
+    const closeAuth=dedicatedFoundation||scopedRecovery?`ALTER ROLE ${authLogin} NOCREATEROLE PASSWORD NULL;`:'';
+    const closeRecovery=scopedRecovery?'ALTER ROLE postgres NOCREATEROLE;':'';
+    query(database,[fixtureCloseSql,closeAuth,closeRecovery].join('\n'));
   }
   function observePendingRename() {
     const candidate = pendingRename;
@@ -389,7 +392,9 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
           AND NOT EXISTS(SELECT FROM auth.refresh_tokens)
           AND NOT EXISTS(SELECT FROM site_private.s49_ready_files)
           AND NOT EXISTS(SELECT FROM site_private.pdf_shares)
-          AND NOT EXISTS(SELECT FROM site_private.s412_ai_grants WHERE revoked_at IS NULL));`),true,'J2_C2_RESTORE_AUTHORITY');
+          AND NOT EXISTS(SELECT FROM site_private.s412_ai_grants WHERE revoked_at IS NULL)
+          AND NOT EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(authLogin)} AND (rolcanlogin OR rolcreaterole)));`),true,
+          'J2_C2_RESTORE_AUTHORITY');
       };
       function stagedRestore(stageBackup){
         assertEmptyClosed();
@@ -427,7 +432,8 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
           await attempt('independent-closed-observation', () => {
             pin(database);
             const closed = observe(database, `SELECT to_json(
-              NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN (${fixtureLogins.map(literal).join(',')}) AND rolcanlogin)
+              NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN (${fixtureLogins.map(literal).join(',')})
+                AND (rolcanlogin ${takeRecovery?'OR rolcreaterole':''}))
               AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`);
             assert.equal(closed, true);
           });

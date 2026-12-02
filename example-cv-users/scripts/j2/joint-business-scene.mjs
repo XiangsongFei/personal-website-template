@@ -26,8 +26,8 @@ const sourceBudget=Object.freeze({
 });
 const restoreBudget=Object.freeze({
   durationSeconds:{normal:420,reserve:100},
-  normal:{http:110,sql:112,storage:55,backups:1,restores:1,safetyMutations:0},
-  reserve:{http:90,sql:70,storage:8,backups:0,restores:0,safetyMutations:12},
+  normal:{http:110,sql:112,storage:55,backups:1,restores:1,backendReads:2,safetyMutations:0},
+  reserve:{http:90,sql:70,storage:8,backups:0,restores:0,backendReads:0,safetyMutations:12},
 });
 
 export const j2BusinessBudgets=Object.freeze({source:sourceBudget,restore:restoreBudget});
@@ -67,7 +67,7 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
   const plan=loadInstallPlan(config);
   assert.equal(plan.entries.length,29);
   const sourceMeter=createNativeSceneMeter(sourceBudget,['worker','auth','binding','rpc','storage','tls'],'J2_C2_SOURCE',undefined,signal);
-  const restoreMeter=createNativeSceneMeter(restoreBudget,['storage'],'J2_C2_RESTORE',undefined,signal);
+  let restoreMeter;
   const restoreTools=recoveryTools(tools.psql);
   if(expectedRecoveryTools)assert.deepEqual(restoreTools,expectedRecoveryTools,'J2_C2_RECOVERY_TOOL_DRIFT');
   const journal=formalRecord?undefined:openJ6BJournal(directory,run);
@@ -78,6 +78,7 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
       charge:sourceMeter.take,freeze:sourceMeter.freeze,record:log,recoverySource:{
         async onClosed({installed,siteIds,signal}){
           assert.ok(!signal?.aborted);
+          restoreMeter=createNativeSceneMeter(restoreBudget,['storage'],'J2_C2_RESTORE',undefined,signal);
           const sourcePin={local:true,run:sourceRun,database:installed.database,identity:installed.identity};
           const restore=nativeInstallDriver({run:restoreRun,inputs:{binding:{tools}},stock,recoveryTools:restoreTools,
             takeRecovery:restoreMeter.take,interrupted:()=>signal?.aborted===true,
@@ -95,7 +96,7 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
               restore:{...destination,restoreFoundation(stage){
                 restoreMeter.take({restores:1});
                 return destination.restoreFoundation(stage);
-              }},psql:tools.psql,signal,take:restoreMeter.take,persist:row=>log('recovery-point',row)});
+              }},psql:tools.psql,stock,signal,take:restoreMeter.take,persist:row=>log('recovery-point',row)});
             verified=true;
             return result;
           }finally{
@@ -108,9 +109,9 @@ export async function runJ2NativeBusinessScene({run,priorConfig,candidateBase,ar
         },
       }});
     return {outcome:'J2_C2_DEVELOPMENT_PASS_CLEANED',verify,sourceUsage:sourceMeter.snapshot(),
-      restoreUsage:restoreMeter.snapshot(),evidence:journal?.path};
+      restoreUsage:restoreMeter?.snapshot(),evidence:journal?.path};
   }finally{
-    try{log('recovery-usage',{source:sourceMeter.snapshot(),restore:restoreMeter.snapshot()});}
+    try{log('recovery-usage',{source:sourceMeter.snapshot(),restore:restoreMeter?.snapshot()});}
     finally{journal?.close();}
   }
 }

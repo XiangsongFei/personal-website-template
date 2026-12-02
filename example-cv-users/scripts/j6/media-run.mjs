@@ -104,7 +104,7 @@ async function main([mode,run,...args],signal){
     try{
       await executeStaged({directory,binding,snapshot,signal,run:developmentRun,mode:'DEVELOPMENT'});
       const evidence=journalPath(directory,developmentRun);
-      const result=profile.checkEvidence(readJ6BEvidence(evidence,developmentRun),buildWitness(binding),'DEVELOPMENT');
+      const result=profile.checkEvidence(readJ6BEvidence(evidence,developmentRun),buildWitness(binding),'DEVELOPMENT',profile.budgets);
       console.log(JSON.stringify({developmentRun,evidence,safariPreflight,result}));
     }finally{snapshot.close();}
     return;
@@ -147,7 +147,7 @@ async function main([mode,run,...args],signal){
     persist=createReceipt(root,approval,args[0]);
     if(binding.safariPreflight)persist({safariPreflight:binding.safariPreflight});
     await executeStaged({directory:root,binding,snapshot,signal,run,mode:'FORMAL',approvalSHA:args[0]});
-    const result=profile.checkEvidence(readJ6BEvidence(evidence,run),buildWitness(binding),'FORMAL');
+    const result=profile.checkEvidence(readJ6BEvidence(evidence,run),buildWitness(binding),'FORMAL',profile.budgets);
     signal.throwIfAborted();
     snapshot.close();
     const outcome={outcome:pass,endedAt:new Date().toISOString(),evidence,

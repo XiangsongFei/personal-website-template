@@ -6,6 +6,7 @@ import {assetKind,assetLimit,assetMime} from '../../lib/assets/contract.ts';
 import {assetObjectKey} from '../../lib/business/asset-protocol.mjs';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {safeEnv,sha256} from '../j1-a/inputs.mjs';
+import {verifyStagedStockStorage} from './stock-storage.mjs';
 import {fileBackupLimit} from '../j4/file-backup.mjs';
 
 const bucket='users-site-assets-private';
@@ -26,7 +27,7 @@ function inventory(tenant,rows){
     const mime=assetMime(kind);
     const key=assetObjectKey({site_id:siteId,asset_id:assetId,object_version:objectVersion,mime_type:mime});
     const relative=join(tenant,tenant,bucket,key,nativeVersion);
-    return {key:[siteId,assetId,objectVersion,nativeVersion].join('/'),relative,mime,size,digest};
+    return {key:[siteId,assetId,objectVersion,nativeVersion].join('/'),relative,objectName:key,nativeVersion,mime,size,digest};
   }).sort((left,right)=>left.relative.localeCompare(right.relative));
   assert.equal(new Set(files.map(file=>file.relative)).size,files.length,'J2_C2_OBJECT_DUPLICATE');
   assert.ok(files.reduce((count,file)=>count+file.size,0)<=fileBackupLimit,'J2_C2_OBJECT_CAPACITY');
@@ -68,6 +69,7 @@ export function closedObjectTransfer({sourceRoot,restoreRoot,tenant}){
   assert.ok((legacy&&legacyRestore||joint&&jointRestore)&&
     privateRoot(sourceRoot)&&privateRoot(restoreRoot),'J2_C2_OBJECT_SCOPE');
   const source=join(sourceRoot,'objects'),restore=join(restoreRoot,'objects');
+  const restoreTenant=joint?'j2-a-'+tenant.slice(-16):tenant;
   let witness;
   return {
     readSource(rows){
@@ -81,9 +83,9 @@ export function closedObjectTransfer({sourceRoot,restoreRoot,tenant}){
       assert.deepEqual(entries,witness?.entries,'J2_C2_OBJECT_SET');
       assert.equal(bytes,witness.bytes,'J2_C2_OBJECT_DESTINATION_BYTES');
       if(joint){
-        const bootstrapTenant='j2-a-'+tenant.slice(-16),bootstrap=join(restore,bootstrapTenant);
+        const bootstrap=join(restore,restoreTenant);
         assert.ok(privateRoot(restore),'J2_C2_OBJECT_DESTINATION_ROOT');
-        assert.deepEqual(readdirSync(restore),[bootstrapTenant],'J2_C2_OBJECT_DESTINATION_SCOPE');
+        assert.deepEqual(readdirSync(restore),[restoreTenant],'J2_C2_OBJECT_DESTINATION_SCOPE');
         const owner=lstatSync(bootstrap);
         assert.ok(owner.isDirectory()&&realpathSync(bootstrap)===bootstrap&&owner.uid===process.getuid(),
           'J2_C2_OBJECT_BOOTSTRAP_IDENTITY');
@@ -93,18 +95,64 @@ export function closedObjectTransfer({sourceRoot,restoreRoot,tenant}){
         mkdirSync(restore,{mode:0o700});
       }
       assert.deepEqual(observe(source,entries),{bytes:witness.bytes,attributes:witness.attributes},'J2_C2_OBJECT_SOURCE_DRIFT');
-      for(const {relative} of entries){
-        const path=join(restore,relative);
+      const destination=inventory(restoreTenant,rows);
+      for(const [index,entry] of entries.entries()){
+        assert.equal(destination[index].key,entry.key);
+        const path=join(restore,destination[index].relative);
         mkdirSync(dirname(path),{mode:0o700,recursive:true});
-        execFileSync('/bin/cp',['-p',join(source,relative),path],{env:safeEnv,timeout:5000});
+        execFileSync('/bin/cp',['-p',join(source,entry.relative),path],{env:safeEnv,timeout:5000});
       }
     },
     readRestored(rows){
       const entries=inventory(tenant,rows);
       assert.deepEqual(entries,witness?.entries,'J2_C2_OBJECT_SET');
-      const copied=observe(restore,entries);
+      const copied=observe(restore,inventory(restoreTenant,rows));
       assert.deepEqual(copied.attributes,witness.attributes,'J2_C2_OBJECT_METADATA_DRIFT');
       return copied.bytes;
+    },
+    verifyNativeBackend(rows,stock,take,signal){
+      assert.ok(joint&&stock&&typeof take==='function','J2_C2_BACKEND_READ_SCOPE');
+      const entries=inventory(restoreTenant,rows);
+      assert.equal(entries.length,1,'J2_C2_BACKEND_READ_COUNT');
+      const [{objectName,nativeVersion,mime,size,digest}]=entries;
+      const stage=verifyStagedStockStorage(stock,join(restoreRoot,'stock-storage'));
+      signal?.throwIfAborted();
+      take({backendReads:2});
+      const wrongVersion=nativeVersion==='00000000-0000-4000-8000-000000000000'?
+        '00000000-0000-4000-8000-000000000001':'00000000-0000-4000-8000-000000000000';
+      const input={objectName,nativeVersion,wrongVersion,mime,size};
+      const probe=`
+        const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+        const assert=require('node:assert/strict');
+        const {createHash}=require('node:crypto');
+        const {getConfig}=require('./dist/config.js');
+        const {FileBackend}=require('./dist/storage/backend/file.js');
+        const {TenantLocation}=require('./dist/storage/locator.js');
+        (async()=>{
+          const config=getConfig(),location=new TenantLocation(config.storageS3Bucket);
+          const object=location.getKeyLocation({tenantId:config.tenantId,bucketId:${JSON.stringify(bucket)},objectName:input.objectName});
+          const backend=new FileBackend();
+          const read=version=>backend.getObject(location.getRootLocation(),object,version,{});
+          const result=await read(input.nativeVersion);
+          assert.equal(result.httpStatusCode,200);
+          assert.equal(result.metadata.mimetype,input.mime);
+          assert.equal(result.metadata.contentLength,input.size);
+          let length=0;
+          const hash=createHash('sha256');
+          for await(const chunk of result.body){length+=chunk.length;assert.ok(length<=input.size);hash.update(chunk);}
+          assert.equal(length,input.size);
+          await assert.rejects(()=>read(input.wrongVersion),{code:'ENOENT'});
+          process.stdout.write(JSON.stringify({tenant:config.tenantId,length,sha256:hash.digest('hex'),wrongVersionDenied:true}));
+        })().catch(()=>{process.exitCode=1;});`;
+      let proof;
+      try{
+        proof=JSON.parse(execFileSync(stage.node,['-e',probe],{cwd:stage.cwd,input:JSON.stringify(input),encoding:'utf8',
+          stdio:['pipe','pipe','pipe'],maxBuffer:2048,timeout:5000,env:{...safeEnv,NODE_ENV:'production',STORAGE_BACKEND:'file',
+            STORAGE_FILE_BACKEND_PATH:restore,TENANT_ID:restoreTenant,GLOBAL_S3_BUCKET:restoreTenant,
+            TUS_USE_FILE_VERSION_SEPARATOR:'false'}}));
+      }catch{throw Error('J2_C2_BACKEND_READ');}
+      assert.deepEqual(proof,{tenant:restoreTenant,length:size,sha256:digest,wrongVersionDenied:true},'J2_C2_BACKEND_WITNESS');
+      return {version:nativeVersion,...proof};
     },
   };
 }

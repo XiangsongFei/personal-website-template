@@ -104,7 +104,7 @@ export async function confirmMediaBinding(options){
   const build={sourceHead:binding.sourceHead,...binding.pinnedRuntime.worker};
   const profile=mediaProfile(binding.run);
   assert.equal(mediaProfile(developmentRun).stage,profile.stage,'J6_MEDIA_DEVELOPMENT_PROFILE');
-  profile.checkEvidence(readJ6BEvidence(developmentEvidence,developmentRun),build,'DEVELOPMENT');
+  profile.checkEvidence(readJ6BEvidence(developmentEvidence,developmentRun),build,'DEVELOPMENT',profile.budgets);
   let safariPreflight;
   if(profile.share){
     const directory=dirname(developmentEvidence);

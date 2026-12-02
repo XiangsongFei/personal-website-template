@@ -242,7 +242,7 @@ export function j2PendingWrites(lines){
   return pending;
 }
 
-export function checkJ2BusinessEvidence(lines,build,mode){
+export function checkJ2BusinessEvidence(lines,build,mode,budgets){
   assert.equal(lines[0]?.kind,'build');
   assert.deepEqual(lines[0].data,{build,mode},'J2_C2_EVIDENCE_BUILD');
   assert.deepEqual(j2PendingWrites(lines),[],'J2_C2_PENDING_WRITES');
@@ -262,6 +262,9 @@ export function checkJ2BusinessEvidence(lines,build,mode){
   assert.deepEqual(restore.observed,source.observed,'J2_C2_DOMAIN_DRIFT');
   assertJ2ClosedBusinessState(source.observed.gates,source.observed.authority);
   assert.deepEqual([restore.domains,restore.files,restore.unknownOutbox,restore.unknownAi],[9,1,1,1]);
+  const [asset]=restore.observed.assets;
+  assert.deepEqual(restore.nativeBackend,{version:asset.nativeVersion,tenant:'j2-a-'+lines[0].run.slice(-16),
+    length:asset.size,sha256:asset.sha256,wrongVersionDenied:true},'J2_C2_NATIVE_BACKEND_PROOF');
   const outbox=lines.findLast(row=>row.kind==='recovery-outbox-hold')?.data;
   const ai=lines.findLast(row=>row.kind==='recovery-ai-hold')?.data;
   assert.ok(outbox?.state==='unknown'&&outbox.attempts===1&&outbox.localAcknowledgementWithheld&&!outbox.redispatched);
@@ -272,7 +275,19 @@ export function checkJ2BusinessEvidence(lines,build,mode){
   assert.deepEqual([restored.kind,retired.kind,usage.kind],['restore-retirement','retirement','recovery-usage']);
   assert.ok(restored.data.verified&&restored.data.removed&&restored.data.cleanup.verified&&
     retired.data.verified&&retired.data.removed&&retired.data.foundation.verified);
-  assert.deepEqual([usage.data.restore.normal.backups,usage.data.restore.normal.restores],[1,1]);
+  assert.deepEqual([usage.data.restore.normal.backups,usage.data.restore.normal.restores,usage.data.restore.normal.backendReads],
+    [1,1,2]);
+  for(const target of ['source','restore']){
+    const counters=usage.data[target],limit=budgets[target];
+    for(const phase of ['normal','reserve']){
+      for(const [key,value] of Object.entries(counters[phase])){
+        assert.ok(Number.isSafeInteger(value)&&value>=0&&value<=limit[phase][key],'J2_C2_EVIDENCE_COUNTER');
+      }
+      const elapsed=counters.elapsedMs[phase];
+      assert.ok(Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=limit.durationSeconds[phase]*1000,
+        'J2_C2_EVIDENCE_DURATION');
+    }
+  }
   return {usage:usage.data,result:{sourceCluster,restoreCluster,dumpSHA256,snapshotSHA256,domains:restore.domains,
-    files:restore.files,unknownOutbox:restore.unknownOutbox,unknownAi:restore.unknownAi}};
+    files:restore.files,unknownOutbox:restore.unknownOutbox,unknownAi:restore.unknownAi,nativeBackend:restore.nativeBackend}};
 }

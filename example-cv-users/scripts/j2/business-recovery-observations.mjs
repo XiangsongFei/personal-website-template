@@ -19,6 +19,8 @@ const tables={
   aiLedger:['site_private.s412_ai_receipts'],
 };
 
+const nativeFiles=['site_private.s49_native_runs','site_private.s49_native_permits','site_private.s49_native_commands',
+  'site_private.s49_native_leases','site_private.s49_native_creations','storage.buckets','storage.objects'];
 const qualifiers=['business_session_grants','s410_history_grants','s411_publication_grants','pdf_share_grants','s412_ai_grants'];
 const temporary=['postgres','supabase_auth_admin','supabase_storage_admin','ecv_s3_internal_api_login','ecv_s3_registration_login',
   'ecv_s411_outbox_login','ecv_s411_anonymous_login','ecv_s49_verifier_login','ecv_s49_witness_login',
@@ -40,7 +42,8 @@ export function j2BusinessRecoverySql({siteIds,cluster,exporterPid=null,importSn
   const sites='ARRAY['+siteIds.map(id=>literal(id)+'::uuid').join(',')+']';
   const rows=Object.entries(tables).flatMap(([domain,entries])=>entries.map(table=>
     `SELECT ${literal(domain)} AS domain,${literal(table)} AS relation,to_jsonb(source) AS row
-      FROM ${table} source WHERE source.site_id=ANY(${sites})`)).join('\nUNION ALL\n');
+      FROM ${table} source WHERE source.site_id=ANY(${sites})`))
+    .concat(nativeFiles.map(table=>`SELECT 'files',${literal(table)},to_jsonb(source) FROM ${table} source`)).join('\nUNION ALL\n');
   const grants=qualifiers.map(table=>`(SELECT count(*) FROM site_private.${table} WHERE revoked_at IS NULL)`).join('+');
   const names=temporary.map(literal).join(',');
   return `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -91,6 +94,7 @@ SELECT jsonb_build_object(
       FROM pg_control_system())=${literal(cluster)}
     AND current_database()='ecv_s49_r02' AND current_setting('j1a.run',true) ${marker}
     AND NOT EXISTS(SELECT FROM site_data.sites WHERE id<>ALL(${sites}))
+    AND NOT EXISTS(SELECT FROM site_private.s49_native_permits WHERE site_id<>ALL(${sites}))
     AND NOT EXISTS(SELECT FROM pg_proc f CROSS JOIN pg_roles r WHERE f.pronamespace='site_api'::regnamespace
       AND r.rolname IN ('anon','authenticated','authenticator','service_role') AND has_function_privilege(r.oid,f.oid,'EXECUTE'))
     AND (SELECT count(*) FROM storage.objects)=(SELECT count(*) FROM pinned_assets)
@@ -122,7 +126,7 @@ SELECT jsonb_build_object(
       +(SELECT count(*) FROM site_private.pdf_share_read_leases WHERE expires_at>clock_timestamp())
       +(SELECT count(*) FROM site_private.j6_media_read_leases WHERE expires_at>clock_timestamp()),
     'liveShareCredentials',(SELECT count(*) FROM site_private.pdf_shares WHERE revoked_at IS NULL AND expires_at>clock_timestamp()),
-    'temporaryRoles',(SELECT count(*) FROM pg_roles WHERE (rolname IN (${names}) AND rolcanlogin)
+    'temporaryRoles',(SELECT count(*) FROM pg_roles WHERE (rolname IN (${names}) AND (rolcanlogin OR rolcreaterole))
        OR rolname=${literal(mediaLookupRole)})
       +(SELECT count(*) FROM pg_policy WHERE polrelid='storage.buckets'::regclass AND polname=${literal(mediaLookupPolicy)}),
     'dispatchers',(SELECT count(*) FROM site_private.publication_outbox WHERE state='leased')
