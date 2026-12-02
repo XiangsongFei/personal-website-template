@@ -33,9 +33,9 @@ export function openJ6BJournal(directory,run){
   };
 }
 
-export function readJ6BEvidence(path,run){
+export function readJ6BEvidence(path,run,expectedSHA){
   assert.match(run,runPattern);
-  const lines=checkedFile(path).toString('utf8').trim().split('\n').map(JSON.parse);
+  const lines=checkedFile(path,expectedSHA).toString('utf8').trim().split('\n').map(JSON.parse);
   assert.ok(lines.length&&lines.every((row,index)=>row.run===run&&row.sequence===index+1),'J6_B_JOURNAL_SEQUENCE');
   return lines;
 }

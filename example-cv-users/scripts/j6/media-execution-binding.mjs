@@ -11,6 +11,7 @@ import {verifySafariDownloadDirectory} from '../j4/safari-download.mjs';
 import {j4InstallSHA} from '../j4/source-foundation.mjs';
 import {j5DependencyDigest} from '../j5/execution-snapshot.mjs';
 import {j5SceneFiles} from '../j5/scene-inputs.mjs';
+import {j7LegacyStopAnchor} from '../j7/explicit-retry.mjs';
 import {j7FixedInputs,j7LocalBudget,j7LocalScope} from '../j7/native-contract.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
 import {j6bBudget,j6cBudget} from './media-scene-budget.mjs';
@@ -87,7 +88,7 @@ export async function collectMediaBinding({run,priorConfig,candidateBase,workerD
 
 export async function confirmMediaBinding(options){
   const binding=await collectMediaBinding(options);
-  const {reviewPath,reviewLog,developmentRun,developmentEvidence}=options;
+  const {reviewPath,reviewLog,developmentRun,developmentEvidence,retry}=options;
   assert.match(developmentRun,mediaRun);
   assert.notEqual(developmentRun,binding.run,'J6_B_REHEARSAL_MUST_BE_INDEPENDENT');
   const reviewBytes=checkedFile(reviewPath),review=JSON.parse(reviewBytes);
@@ -98,6 +99,8 @@ export async function confirmMediaBinding(options){
   const profile=mediaProfile(binding.run);
   assert.equal(mediaProfile(developmentRun).stage,profile.stage,'J6_MEDIA_DEVELOPMENT_PROFILE');
   profile.checkEvidence(readJ6BEvidence(developmentEvidence,developmentRun),build,'DEVELOPMENT');
+  assert.ok(!retry||profile.j7,'J7_RETRY_BIND_SCOPE');
+  const explicitRetry=retry?j7LegacyStopAnchor(retry,binding.run,profile.root):undefined;
   let safariPreflight;
   if(profile.share){
     const directory=dirname(developmentEvidence);
@@ -117,5 +120,5 @@ export async function confirmMediaBinding(options){
   }
   return {...binding,reviewPath,reviewLog,reviewSHA:sha256(reviewBytes),developmentRun,developmentEvidence,
     developmentEvidenceSHA:sha256(checkedFile(developmentEvidence)),...(safariPreflight?{safariPreflight}:{}),
-    ready:'LOCAL_PREAUTHORIZATION_READY'};
+    ...(explicitRetry?{retry:explicitRetry}:{}),ready:explicitRetry?'EXPLICIT_J7_RETRY_APPROVAL_REQUIRED':'LOCAL_PREAUTHORIZATION_READY'};
 }

@@ -57,10 +57,10 @@ async function safariSystemPreflight(directory,binding,signal){
 }
 
 async function main([mode,run,...args],signal){
-  assert.ok(['--build','--rehearse','--bind','--recheck','--authorize','--execute'].includes(mode),'J6_B_EXECUTION_USAGE');
+  assert.ok(['--build','--rehearse','--bind','--bind-retry','--recheck','--authorize','--execute'].includes(mode),'J6_B_EXECUTION_USAGE');
   assert.match(run,mediaRun);
   const profile=mediaProfile(run);
-  const {root:mediaRoot,stage,ledger:ledgerStage,pass}=profile,ledgerName=ledgerStage+'-01';
+  const {root:mediaRoot,stage,ledger:ledgerStage,pass}=profile;
   const root=join(mediaRoot,run),buildDirectory=join(mediaRoot,run+'-bound-build');
   const buildRecord=join(buildDirectory,'binding.json'),approvalFile=join(root,'approval.json');
   const formalReceipt=join(root,run+'.json');
@@ -72,8 +72,9 @@ async function main([mode,run,...args],signal){
     console.log(JSON.stringify(build));
     return;
   }
-  if(mode==='--rehearse'||mode==='--bind'){
-    assert.equal(args.length,mode==='--bind'?6:2);
+  if(['--rehearse','--bind','--bind-retry'].includes(mode)){
+    assert.equal(args.length,mode==='--bind-retry'?9:mode==='--bind'?6:2);
+    assert.ok(mode!=='--bind-retry'||profile.j7,'J7_RETRY_BIND_SCOPE');
     assert.ok(!existsSync(root),'J6_B_CANDIDATE_EXISTS');
     const built=privateJson(buildRecord,buildDirectory);
     assert.equal(built.directory,join(buildDirectory,'dist'));
@@ -81,17 +82,18 @@ async function main([mode,run,...args],signal){
     checkedFile(built.log,built.logSHA256);
     const [priorConfig,candidateBase]=args.slice(0,2).map(path=>realpathSync(path));
     const options={run,priorConfig,candidateBase,workerDirectory:built.directory};
-    const binding=mode==='--bind'?await confirmMediaBinding({...options,developmentRun:args[2],
+    const retry=mode==='--bind-retry'?{firstRun:args[6],authorityPath:realpathSync(args[7]),authoritySHA:args[8]}:undefined;
+    const binding=mode!=='--rehearse'?await confirmMediaBinding({...options,developmentRun:args[2],retry,
       developmentEvidence:realpathSync(args[3]),reviewPath:realpathSync(args[4]),reviewLog:realpathSync(args[5])}):
       await collectMediaBinding(options);
     assert.equal(binding.sourceHead,built.sourceHead);
     assert.equal(binding.sourceTree,built.sourceTree);
-    if(mode==='--bind'){
+    if(mode!=='--rehearse'){
       mkdirSync(root,{mode:0o700});
       const bindingSHA=sha256(JSON.stringify(binding));
       durableMediaJson(join(root,'candidate.json'),{binding,bindingSHA,realRun:'NOT_RUN'});
       console.log(JSON.stringify({run,bindingSHA,sourceHead:binding.sourceHead,workerSHA:binding.pinnedRuntime.worker.entry,
-        inputsSHA:sha256(JSON.stringify(binding.inputs)),ready:binding.ready}));
+        inputsSHA:sha256(JSON.stringify(binding.inputs)),ready:binding.ready,...(binding.retry?{previous:binding.retry}:{})}));
       return;
     }
     const developmentRun=stage.toLowerCase()+'-'+randomBytes(8).toString('hex');
@@ -118,15 +120,16 @@ async function main([mode,run,...args],signal){
     assert.equal(args.length,2);
     const approval=makeMediaApproval(candidate,realpathSync(args[0]),args[1]);
     const ledger=verifyMediaApproval(candidate,approval);
-    assert.ok(!existsSync(join(ledger,ledgerName+'.claim.json'))&&!existsSync(join(ledger,'formal-active.json')),'J6_B_LEDGER_BUSY');
+    assert.ok(!existsSync(join(ledger,ledgerStage+'-01.claim.json'))&&!existsSync(join(ledger,'formal-active.json')),'J6_B_LEDGER_BUSY');
     console.log(durableMediaJson(approvalFile,approval));
     return;
   }
-  let approval,ledger;
+  let approval,ledger,ledgerName;
   if(mode==='--execute'){
     assert.ok(args.length===1&&/^[a-f0-9]{64}$/.test(args[0]),'J6_B_APPROVAL_REQUIRED');
     approval=privateJson(approvalFile,root,args[0]);
     ledger=verifyMediaApproval(candidate,approval);
+    ledgerName=ledgerStage+'-0'+approval.attempt;
   }else assert.equal(args.length,0);
   const snapshot=await stageJ5Execution(root,binding,{signal});
   const evidence=journalPath(root,run);
@@ -137,8 +140,9 @@ async function main([mode,run,...args],signal){
     await assertMediaTargetFresh(run);
     signal.throwIfAborted();
     verifyMediaApproval(candidate,approval);
+    assert.ok(!existsSync(join(ledger,ledgerName+'.claim.json')),'J7_RETRY_ALREADY_CONSUMED');
     const opening=join(ledger,'formal-active.json');
-    const claim={stage:ledgerStage,attempt:1,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
+    const claim={stage:ledgerStage,attempt:approval.attempt,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
       authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
     durableMediaJson(opening,claim);
     active=opening;

@@ -22,9 +22,9 @@ assert.match(basename(snapshot),/^frozen-execution\.[A-Za-z0-9]+$/);
 if(mode==='FORMAL'){
   const approval=privateJson(join(directory,'approval.json'),directory,approvalSHA);
   const candidate=privateJson(join(directory,'candidate.json'),directory);
-  const ledger=verifyMediaApproval(candidate,approval);
+  const ledger=verifyMediaApproval(candidate,approval,dirname(directory));
   const active=privateJson(join(ledger,'formal-active.json'),ledger);
-  const claim=privateJson(join(ledger,profile.ledger+'-01.claim.json'),ledger);
+  const claim=privateJson(join(ledger,profile.ledger+'-0'+approval.attempt+'.claim.json'),ledger);
   assert.deepEqual(active,claim,'J6_B_STAGED_LEDGER');
   const receipt=privateJson(join(directory,run+'.json'),directory);
   assert.equal(receipt.controllerPid,process.ppid);
@@ -32,6 +32,8 @@ if(mode==='FORMAL'){
   assert.equal(receipt.run,run);
   assert.equal(receipt.approvalSHA,approvalSHA);
   assert.equal(claim.approvalSHA,approvalSHA);
+  assert.equal(claim.attempt,approval.attempt);
+  assert.equal(claim.authorizationSource,approval.authoritySource);
   assert.equal(claim.run,run);
   assert.equal(receipt.bindingSHA,candidate.bindingSHA);
   assert.deepEqual(await mediaInputs(run),candidate.binding.inputs);
