@@ -93,15 +93,21 @@ export function checkJ6CEvidence(lines,build,mode){
     digest.test(proof.sha256)&&uuid(proof.nativeVersion)&&proof.size>0,'J6_C_EVIDENCE_BYTES');
   const originals=lines.filter(row=>row.kind==='share-original').map(row=>row.data);
   assert.deepEqual(originals.map(row=>[row.action,row.state]),
-    ['create','revoke'].flatMap(action=>[[action,'dispatching'],[undefined,'dispatching'],
+    ['create','create','revoke'].flatMap(action=>[[action,'dispatching'],[undefined,'dispatching'],
       [undefined,'acknowledged'],[action,'persisted']]));
-  assert.ok(uuid(originals[0].key)&&originals[0].key!==proof.revokeKey);
-  assert.ok(originals.slice(0,4).every(row=>row.key===originals[0].key));
-  assert.ok(originals.slice(4).every(row=>row.key===proof.revokeKey));
-  assert.deepEqual([originals[2].status,originals[6].status],[200,200]);
+  const expiry=lines.find(row=>row.kind==='natural-expiry')?.data;
+  assert.ok(expiry?.expired&&expiry.unrevoked&&uuid(expiry.shareId)&&expiry.shareId!==proof.shareId&&
+    uuid(expiry.requestId),'J6_C_EVIDENCE_NATURAL_EXPIRY');
+  assert.deepEqual([expiry.initialHTTP,expiry.finalHTTP,expiry.bytes],[200,410,0]);
+  const keys=[originals[0].key,expiry.requestId,proof.revokeKey];
+  assert.ok(keys.every(uuid)&&new Set(keys).size===3);
+  assert.deepEqual(originals.map(row=>row.key),keys.flatMap(key=>Array(4).fill(key)));
+  assert.deepEqual([originals[2].status,originals[6].status,originals[10].status],[200,200,200]);
   const browsers=lines.filter(row=>row.kind==='browser').map(row=>row.data);
   assert.deepEqual(browsers.map(({kind,download,sha256,bytes})=>[kind,download,sha256,bytes]),
-    [['chrome','browser-file',proof.sha256,proof.size],['safari','browser-blob',proof.sha256,proof.size]]);
+    [['chrome','browser-file',proof.sha256,proof.size],['safari','system-file',proof.sha256,proof.size]]);
+  const disk=lines.find(row=>row.kind==='browser-detail'&&row.data.key==='safariDiskSave')?.data.value;
+  assert.deepEqual(disk,{name:browsers[1].name,bytes:proof.size,sha256:proof.sha256},'J6_C_EVIDENCE_SAFARI_DISK');
   const audit=lines.find(row=>row.kind==='browser-audit')?.data;
   assert.ok(audit?.browsers.chrome>0&&audit.browsers.safari>0&&audit.requests===audit.scanned&&
     !audit.missing&&!audit.duplicate&&!audit.interrupted&&!audit.unreadable&&!audit.uncorrelated&&
@@ -110,5 +116,5 @@ export function checkJ6CEvidence(lines,build,mode){
     'J6_C_EVIDENCE_SESSIONS');
   const meter=lines.find(row=>row.kind==='usage')?.data;
   assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J6_C_EVIDENCE_BUDGET');
-  return {result:proof,browsers,responseCoverage:audit.browsers,usage:meter.usage};
+  return {result:proof,expiry,browsers,responseCoverage:audit.browsers,usage:meter.usage};
 }

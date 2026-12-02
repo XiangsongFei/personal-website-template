@@ -12,7 +12,7 @@ import {createJ6BSceneMeter} from './media-scene-budget.mjs';
 import {runJ6CNativeScene} from './native-share-scene.mjs';
 import {runJ6BScene} from './native-media-scene.mjs';
 
-const {run,directory,mode,build,expectedStock,approvalSHA}=JSON.parse(readFileSync(0,'utf8'));
+const {run,directory,mode,build,expectedStock,safariDownloadDirectory,approvalSHA}=JSON.parse(readFileSync(0,'utf8'));
 assert.match(run,mediaRun);
 const profile=mediaProfile(run);
 const snapshot=dirname(app);
@@ -36,6 +36,7 @@ if(mode==='FORMAL'){
   assert.deepEqual(await mediaInputs(run),candidate.binding.inputs);
   assert.deepEqual(build,{sourceHead:candidate.binding.sourceHead,...candidate.binding.pinnedRuntime.worker});
   assert.deepEqual(expectedStock,candidate.binding.stock);
+  assert.equal(safariDownloadDirectory,candidate.binding.safariDownloadDirectory);
 }else{
   assert.equal(mode,'DEVELOPMENT');
   assert.ok(approvalSHA===undefined&&basename(directory).includes('.development.'));
@@ -57,7 +58,7 @@ try{
   const scene={run,tools,stock,candidateBase:join(snapshot,'foundation'),artifact,record:journal.record,signal:controller.signal};
   if(profile.share){
     const meter=createJ6BSceneMeter({signal:scene.signal,budget:profile.budgets,stage:'J6_C'});
-    await runJ6CNativeScene({...scene,browserBinding:prior.browser,evidenceDirectory:directory,
+    await runJ6CNativeScene({...scene,browserBinding:prior.browser,evidenceDirectory:directory,safariDownloadDirectory,
       charge:meter.take,freeze:meter.freeze,meter});
     assert.equal(meter.fault(),undefined,'J6_C_STAGED_METER_FAULT');
   }else await runJ6BScene(scene);

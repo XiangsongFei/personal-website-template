@@ -6,6 +6,8 @@ import {dirname,join} from 'node:path';
 import {checkedFile,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 import {buildFromCommit} from '../j3-j4/artifact.mjs';
+import {verifySafariDownloadDirectory} from '../j4/safari-download.mjs';
+import {runJ4RestoredBrowserFixture} from '../../tests/browser/j4-restored-files.mjs';
 import {stageJ5Execution} from '../j5/execution-snapshot.mjs';
 import {createReceipt,privateJson} from '../shared/joint-local-candidate.mjs';
 import {assertMediaTargetFresh,collectMediaBinding,confirmMediaBinding,mediaProfile,mediaRun} from './media-execution-binding.mjs';
@@ -25,7 +27,7 @@ async function executeStaged({directory,binding,snapshot,signal,run,mode,approva
     cancel=()=>child.kill('SIGTERM');
     signal.addEventListener('abort',cancel,{once:true});
     child.stdin.on('error',()=>{});
-    child.stdin.end(JSON.stringify({run,directory,mode,build:buildWitness(binding),expectedStock:binding.stock,approvalSHA}));
+    child.stdin.end(JSON.stringify({run,directory,mode,build:buildWitness(binding),expectedStock:binding.stock,safariDownloadDirectory:binding.safariDownloadDirectory,approvalSHA}));
     const status=await closed;
     if(failure)throw failure;
     assert.deepEqual(status,[0,null],'J6_B_EXECUTION_STAGED_STOP');
@@ -38,6 +40,21 @@ async function executeStaged({directory,binding,snapshot,signal,run,mode,approva
 const buildWitness=binding=>({sourceHead:binding.sourceHead,...binding.pinnedRuntime.worker});
 const journalPath=(directory,run)=>join(directory,run+'-scene.jsonl');
 const readCandidate=root=>privateJson(join(root,'candidate.json'),root);
+
+async function safariSystemPreflight(directory,binding,signal){
+  if(!binding.safariDownloadDirectory)return;
+  verifySafariDownloadDirectory(binding.safariDownloadDirectory);
+  signal.throwIfAborted();
+  const out=mkdtempSync(join(directory,'safari-system-preflight.'));
+  const result=await runJ4RestoredBrowserFixture({kind:'safari',mode:'safari-system',
+    artifact:binding.workerDirectory,playwright:binding.browser.playwright.path,out,
+    safariDownloadDirectory:binding.safariDownloadDirectory});
+  assert.ok(result.passed&&result.closed,'J6_C_SAFARI_SYSTEM_PREFLIGHT');
+  verifySafariDownloadDirectory(binding.safariDownloadDirectory);
+  signal.throwIfAborted();
+  const receipt=join(out,'safari-receipt.json');
+  return {receipt,sha256:sha256(checkedFile(receipt))};
+}
 
 async function main([mode,run,...args],signal){
   assert.ok(['--build','--rehearse','--bind','--recheck','--authorize','--execute'].includes(mode),'J6_B_EXECUTION_USAGE');
@@ -81,12 +98,13 @@ async function main([mode,run,...args],signal){
     assert.notEqual(developmentRun,run);
     await assertMediaTargetFresh(developmentRun);
     const directory=mkdtempSync(join(mediaRoot,run+'.development.'));
+    const safariPreflight=await safariSystemPreflight(directory,binding,signal);
     const snapshot=await stageJ5Execution(directory,binding,{signal});
     try{
       await executeStaged({directory,binding,snapshot,signal,run:developmentRun,mode:'DEVELOPMENT'});
       const evidence=journalPath(directory,developmentRun);
       const result=profile.checkEvidence(readJ6BEvidence(evidence,developmentRun),buildWitness(binding),'DEVELOPMENT');
-      console.log(JSON.stringify({developmentRun,evidence,result}));
+      console.log(JSON.stringify({developmentRun,evidence,safariPreflight,result}));
     }finally{snapshot.close();}
     return;
   }
@@ -124,8 +142,12 @@ async function main([mode,run,...args],signal){
       authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
     durableMediaJson(opening,claim);
     active=opening;
+    const safariPreflight=await safariSystemPreflight(root,binding,signal);
+    await assertMediaTargetFresh(run);
+    verifyMediaApproval(candidate,approval);
     durableMediaJson(join(ledger,ledgerName+'.claim.json'),claim);
     persist=createReceipt(root,approval,args[0]);
+    if(safariPreflight)persist({safariPreflight});
     await executeStaged({directory:root,binding,snapshot,signal,run,mode:'FORMAL',approvalSHA:args[0]});
     const result=profile.checkEvidence(readJ6BEvidence(evidence,run),buildWitness(binding),'FORMAL');
     signal.throwIfAborted();

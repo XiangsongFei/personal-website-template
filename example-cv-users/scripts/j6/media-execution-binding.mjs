@@ -7,6 +7,7 @@ import {portClosed} from '../j1-a/target.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
 import {stockStorageInputs} from '../j2/stock-storage.mjs';
 import {browserInputs} from '../j3-j4/browser-inputs.mjs';
+import {verifySafariDownloadDirectory} from '../j4/safari-download.mjs';
 import {j4InstallSHA} from '../j4/source-foundation.mjs';
 import {j5DependencyDigest} from '../j5/execution-snapshot.mjs';
 import {j5SceneFiles} from '../j5/scene-inputs.mjs';
@@ -42,7 +43,7 @@ export async function mediaInputs(run){
   const kind=share?'pdf-en':'avatar';
   const sample=(await j5SceneFiles()).find(file=>file.kind===kind);
   const originals=['file/upload/'+kind,'file/reference/'+kind,'media-version','release/publish','release/withdraw'];
-  if(share)originals.push('share/create','share/revoke');
+  if(share)originals.push('share/create','share/expire','share/revoke');
   return {source:j6aSourceInputs(run),[share?'pdf':'avatar']:{name:sample.name,kind:sample.kind,length:sample.bytes.length,sha256:sha256(sample.bytes)},
     originals:Object.fromEntries(originals.map(label=>[label,j6aSceneId(run,label)]))};
 }
@@ -59,6 +60,8 @@ export async function collectMediaBinding({run,priorConfig,candidateBase,workerD
   const stock=stockStorageInputs(prior.storage.source);
   assert.equal(stock.binding.archiveSha,prior.storage.archiveSha,'J6_B_STORAGE_DRIFT');
   const browser=browserInputs(prior.browser.playwright.path);
+  const safariDownloadDirectory=profile.share?join(profile.root,'safari-system-download'):undefined;
+  if(profile.share)verifySafariDownloadDirectory(safariDownloadDirectory);
   const sourcePins=Object.fromEntries(git(['ls-files','-z','--','.']).split('\0').filter(Boolean)
     .map(path=>[path,sha256(checkedFile(join(app,path)))]));
   assert.equal(git(['status','--porcelain','--untracked-files=normal']).trim(),'','J6_B_DIRTY');
@@ -66,7 +69,7 @@ export async function collectMediaBinding({run,priorConfig,candidateBase,workerD
     sourceTree:git(['rev-parse','HEAD^{tree}']).trim(),sourcePins,priorConfig,priorConfigSHA:sha256(priorBytes),
     pinnedRuntime:inspected.binding,workerDirectory,workerFiles:inspected.workerFiles,
     dependenciesSHA:j5DependencyDigest(join(app,'node_modules')),candidateBase:realpathSync(candidateBase),
-    stock:stock.binding,browser,inputs:await mediaInputs(run),budgets:profile.budgets,externalRequests:0,cloudUSD:0,
+    stock:stock.binding,browser,...(profile.share?{safariDownloadDirectory}:{}),inputs:await mediaInputs(run),budgets:profile.budgets,externalRequests:0,cloudUSD:0,
     sql:{entries:plan.manifest.entries,manifestSHA:plan.sha256,extensions:[...extensions,...(profile.share?['j6/04-closed-native-share-qualification.sql']:[])].map(name=>{
       const path='supabase/candidates/'+name;
       assert.match(sourcePins[path],/^[a-f0-9]{64}$/);

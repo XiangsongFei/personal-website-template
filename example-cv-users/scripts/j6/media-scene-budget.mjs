@@ -17,7 +17,7 @@ export const j6cBudget=Object.freeze({
   durationSeconds:j6bBudget.durationSeconds,
   normal:Object.freeze({...j6bBudget.normal,sql:208,keyReads:16,worker:265,browser:160,mediaLeases:0,deliveries:0,
     outboxClaim:0,outboxRead:0,outboxStart:0,outboxFinish:0,outboxUnknown:0,
-    shareCreates:1,shareRevokes:1,shareGrants:1,shareLeases:8}),
+    shareCreates:2,shareRevokes:1,shareGrants:1,shareLeases:9}),
   reserve:Object.freeze({...j6bBudget.reserve,sql:72,browser:0,outboxRead:0,outboxUnknown:0,
     shareCreates:0,shareRevokes:0,shareGrants:0,shareLeases:0}),
 });

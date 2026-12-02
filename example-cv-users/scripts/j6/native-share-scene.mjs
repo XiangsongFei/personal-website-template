@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {sha256} from '../j1-a/inputs.mjs';
 import {issuer,literal} from '../j1-a/sql.mjs';
 import {portClosed} from '../j1-a/target.mjs';
@@ -24,7 +25,7 @@ import {captureNativeMediaRelease} from '../../tests/fixtures/j6-native-media-pu
 import {j5PublishedOwnerFixture} from '../../tests/fixtures/j5-published-owner.mjs';
 import {runtime} from '../../tests/runtime.mjs';
 
-export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact='dist',browserBinding,evidenceDirectory,charge,freeze,record,meter,signal}){
+export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact='dist',browserBinding,evidenceDirectory,safariDownloadDirectory,charge,freeze,record,meter,signal}){
   assert.match(run,/^j6-c-[a-f0-9]{16}$/,'J6_C_SCENE_RUN');
   assert.equal(typeof record,'function','J6_C_SCENE_EVIDENCE');
   const pinned=j6NativeTarget(run);
@@ -194,7 +195,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     assert.equal(foreign.status,403);
     await foreign.body?.cancel();
     const token=createShareToken();
-    const sendShare=async command=>{
+    const sendShare=async(command,{verifyReceipt=true}={})=>{
       const submit=async(path,body)=>{
         const reply=await dispatch(path,{method:'POST',headers:{...headers.alice,origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
         assert.equal(reply.status,200,'J6_C_SHARE_'+command.action+'_'+reply.status);
@@ -205,7 +206,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       const response=await submit(ownerSharePath,command);
       assert.equal(response.state,'committed');
       const fingerprint=await shareFingerprint(command);
-      assert.deepEqual(await submit(ownerSharePath+'/receipt',{key:command.key,fingerprint}),response);
+      if(verifyReceipt)assert.deepEqual(await submit(ownerSharePath+'/receipt',{key:command.key,fingerprint}),response);
       charge({keyReads:1});
       assert.equal(sql(`BEGIN READ ONLY;
         SELECT EXISTS(SELECT FROM site_private.pdf_share_receipts WHERE
@@ -219,9 +220,20 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       assetId:pdf.assetId,version:pdf.nativeVersion,digest:await tokenDigest(token),expiry:{minutes:2},memo:''});
     assert.deepEqual([created.id,created.version],[pdf.assetId,pdf.nativeVersion]);
     assert.equal(Date.parse(created.expiresAt)-Date.parse(created.createdAt),120_000);
+    const expiresToken=createShareToken();
+    const expiryId=j6aSceneId(run,'share/expire');
+    const expiring=await sendShare({action:'create',key:expiryId,assetId:pdf.assetId,version:pdf.nativeVersion,
+      digest:await tokenDigest(expiresToken),expiry:{minutes:1},memo:''},{verifyReceipt:false});
+    assert.deepEqual([expiring.id,expiring.version],[pdf.assetId,pdf.nativeVersion]);
+    assert.notEqual(expiring.shareId,created.shareId);
+    assert.equal(Date.parse(expiring.expiresAt)-Date.parse(expiring.createdAt),60_000);
+    const natural=(method)=>dispatch(recipientPdfPath,{method,headers:{Authorization:'Bearer '+expiresToken}});
+    const initial=await natural('HEAD');
+    assert.equal(initial.status,200,'J6_C_EXPIRING_LINK_INITIAL');
+    assert.equal((await initial.arrayBuffer()).byteLength,0);
     if(browserBinding){
       recipientBrowsers=await openJ6CRecipientBrowsers({root:pinned.root,origin,auth,worker,evidence:evidenceDirectory,
-        browserBinding,token,file:{kind:'pdf-en',name:created.name,sha256:pdf.sha256,size:sample.bytes.length},
+        browserBinding,safariDownloadDirectory,token,file:{kind:'pdf-en',name:created.name,sha256:pdf.sha256,bytes:sample.bytes},
         take:charge,record,signal});
       await recipientBrowsers.receive('chrome');
     }
@@ -243,6 +255,23 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       recipient({method,headers}){return dispatch(recipientPdfPath,{method,headers:{...headers,Authorization:'Bearer '+token}});},
       record:value=>record('joint-proof',value),
     });
+    const deadline=JSON.parse(sql(`BEGIN READ ONLY;
+      SELECT json_build_object('waitMs',greatest(0,ceil(extract(epoch FROM expires_at-clock_timestamp())*1000)),
+        'unrevoked',revoked_at IS NULL) FROM site_private.pdf_shares WHERE site_id=${literal(siteId)}
+        AND id=${literal(expiring.shareId)};
+      ROLLBACK;`));
+    assert.ok(deadline.unrevoked&&Number.isInteger(deadline.waitMs)&&deadline.waitMs>=0&&deadline.waitMs<=60_000);
+    await wait(deadline.waitMs+40,undefined,{signal});
+    const expired=await natural('GET');
+    assert.equal(expired.status,410,'J6_C_NATURAL_EXPIRY');
+    assert.match(expired.headers.get('cache-control'),/\bno-store\b/);
+    assert.equal((await expired.arrayBuffer()).byteLength,0);
+    const witness=JSON.parse(sql(`BEGIN READ ONLY;
+      SELECT json_build_object('expired',expires_at<=clock_timestamp(),'unrevoked',revoked_at IS NULL)
+        FROM site_private.pdf_shares WHERE site_id=${literal(siteId)} AND id=${literal(expiring.shareId)};
+      ROLLBACK;`));
+    assert.deepEqual(witness,{expired:true,unrevoked:true});
+    record('natural-expiry',{requestId:expiryId,shareId:expiring.shareId,initialHTTP:200,finalHTTP:410,bytes:0,...witness});
     assert.equal((await ingress.read(aliceHost)).status,404);
     await recipientBrowsers?.audit();
     signal?.throwIfAborted();
