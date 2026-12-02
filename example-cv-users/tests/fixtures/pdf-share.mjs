@@ -26,7 +26,7 @@ export async function syntheticResume(title,identity){
 }
 
 export async function pdfShareFixture({origin='https://localhost:8795',port,productionShape=false,clock=Date.now,recipientOrigin=origin,
-  withNativeScenario=false,budget,routeAssets,routeHistory,observeCommand,observeActor}={}){
+  withNativeScenario=false,budget,routeAssets,routeHistory,routePublicPublication,observeCommand,observeActor}={}){
   const auth=await realAuthority({now:clock,...(productionShape?{url:'https://makwjnbubmrmopjhzror.supabase.co'}:{})});
   const siteIds=new Map(Object.values(auth.ids).map(uid=>[uid,crypto.randomUUID()]));
   const service={uid:crypto.randomUUID(),sid:crypto.randomUUID()};
@@ -123,6 +123,7 @@ export async function pdfShareFixture({origin='https://localhost:8795',port,prod
       USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
       USERS_APP_ORIGIN:productionShape?'https://admin.example-cv.com':origin,
       ...(productionShape?{}:{USERS_PDF_SHARE_MODE:'candidate',USERS_PDF_SHARE_ORIGIN:recipientOrigin,USERS_PRIVATE_ASSETS_MODE:'candidate'}),
+      ...(routePublicPublication?{USERS_PUBLICATION_PUBLIC_MODE:'candidate'}:{}),
       ...(withNativeScenario?{USERS_HISTORY_MODE:'synthetic'}:{})},
     serviceBindings:{USERS_PDF_SHARE_OWNER:async request=>{
       let command;
@@ -136,6 +137,7 @@ export async function pdfShareFixture({origin='https://localhost:8795',port,prod
       return response;
     },USERS_PDF_SHARE_READER:reader,
       ...(routeHistory?{USERS_HISTORY_RPC:request=>routeHistory(request,{auth,siteIds,events})}:{}),
+      ...(routePublicPublication?{USERS_PUBLICATION_PUBLIC_RPC:routePublicPublication}:{}),
       USERS_PRIVATE_ASSETS:routeAssets?request=>routeAssets(request,{auth,siteIds,files}):request=>{
         const actor=auth.principal(request);
         if(!actor)return new Response(null,{status:403});

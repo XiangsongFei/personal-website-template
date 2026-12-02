@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {PDFDocument} from 'pdf-lib';
 import {localFileLimit,localFileMime,localImageLimit,localPdfLimit,localStorageLimit,validLocalDimensions} from '../lib/assets/local-file-contract.ts';
 import {inspectLocalImage} from '../lib/assets/local-image-structure.ts';
 import {validateStaticPdf} from '../lib/assets/static-pdf.mjs';
 import {assetLimit,assetMime,maxFiles} from '../lib/assets/contract.ts';
+import {byteInventory,fileBackupLimit} from '../scripts/j4/file-backup.mjs';
 import {fixturePdf,fixturePng} from './fixtures/private-assets.mjs';
 import {fixtureWebp,sizedPdfParts} from './fixtures/s49-local-media.mjs';
 
@@ -27,6 +29,21 @@ test('the local file contract expands only the browser workspace',()=>{
   assert.equal(validLocalDimensions(6000,4000),true);
   assert.equal(validLocalDimensions(6001,4000),false);
   assert.equal(validLocalDimensions(8193,2),false);
+});
+
+test('J4 backup budget covers the six current objects but not the matching browser limits',()=>{
+  // Include earlier versions that survive replacement, not just the final four slots.
+  const kinds=['avatar','image','pdf-zh','pdf-en','avatar','pdf-zh'];
+  const siteId=randomUUID();
+  const inventory=byteInventory('j4-0123456789abcdef',kinds.map(kind=>({kind,siteId,assetId:randomUUID(),
+    objectVersion:randomUUID(),nativeVersion:randomUUID(),size:assetLimit(kind),sha256:'f'.repeat(64)})));
+  const total=inventory.reduce((bytes,asset)=>bytes+asset.size,0);
+  assert.equal(total,15*1024*1024+192*1024);
+  assert.equal(fileBackupLimit,32*1024*1024);
+  assert.ok(total<=fileBackupLimit);
+  assert.equal(kinds.reduce((bytes,kind)=>bytes+localFileLimit(kind),0),90*1024*1024);
+  assert.ok(kinds.reduce((bytes,kind)=>bytes+(assetMime(kind)==='image/png'?localImageLimit:assetLimit(kind)),0)>fileBackupLimit);
+  assert.ok(kinds.reduce((bytes,kind)=>bytes+(assetMime(kind)==='application/pdf'?localPdfLimit:assetLimit(kind)),0)>fileBackupLimit);
 });
 
 test('image structure rejects wrong formats, truncation, damage, and animation before decode',()=>{
