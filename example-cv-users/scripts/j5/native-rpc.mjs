@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import {lstatSync,realpathSync} from 'node:fs';
-import {join} from 'node:path';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {sha256} from '../j1-a/inputs.mjs';
 import {issuer,literal} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
 import {verifyGoTrueClaims} from '../s49/native-qualification.mjs';
+import {j5CatalogFence,j5NativeTarget} from './native-target.mjs';
+export {j5NativeTarget} from './native-target.mjs';
 
 const origin='https://users.appearance.example.invalid';
-const j5Run=/^j5-[a-f0-9]{16}$/;
 const denied=(status=403,code='42501')=>Response.json({code},{status});
 const resources=Object.freeze({
   j5_owner_appearance:{reads:['read'],write:'save',relation:'j5_appearance_revisions',digest:'request_digest',max:4096},
@@ -17,13 +17,6 @@ const resources=Object.freeze({
   j5_owner_private_restore:{reads:[],write:'restore',relation:'j5_restore_receipts',digest:'request_sha',max:2_000_000},
 });
 export const j5NativeSignatures=Object.freeze(Object.keys(resources).map(name=>'site_api.'+name+'(uuid,text,jsonb)'));
-
-export function j5NativeTarget(run){
-  assert.match(run,j5Run,'J5_NATIVE_RUN');
-  const root='/private/tmp/ecv-'+run;
-  return {root,database:'ecv_s49_r02',data:join(root,'pg'),socket:join(root,'pgsock'),restSocket:join(root,'rest.sock'),
-    postgresSocketPort:55475,postgresTcpListen:false};
-}
 
 function sortedJson(value){
   if(Array.isArray(value))return '['+value.map(sortedJson).join(',')+']';
@@ -38,8 +31,6 @@ function originalKey(native,actor,command){
 // Independent observation uses PostgreSQL's own JSONB digest definition and
 // never runs the business command again. No matching row leaves the outcome unknown.
 export function j5OriginalObservation({run,identity},original,command){
-  const target=j5NativeTarget(run);
-  assert.match(identity,/^[a-f0-9]{64}$/,'J5_NATIVE_CATALOG_IDENTITY');
   assert.ok(Object.hasOwn(resources,original.native)&&['siteId','uid','sid','requestId'].every(key=>uuid(original[key])),
     'J5_NATIVE_ORIGINAL_SCOPE');
   assert.equal(command.requestId,original.requestId,'J5_NATIVE_ORIGINAL_REQUEST');
@@ -49,20 +40,7 @@ export function j5OriginalObservation({run,identity},original,command){
   const nativePayload=original.native==='j5_owner_site_version'?
     `(${payload}||jsonb_build_object('name',btrim((${payload})->>'name')))`:payload;
   return `BEGIN READ ONLY;
-SET LOCAL search_path=pg_catalog;
-DO $target$ BEGIN
-  IF current_database()<>'ecv_s49_r02' OR session_user<>'supabase_admin' OR current_user<>session_user
-    OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
-    OR current_setting('server_version_num')<>'170012'
-    OR current_setting('j1a.run',true) IS DISTINCT FROM ${literal(run)}
-    OR current_setting('port') IS DISTINCT FROM ${literal(String(target.postgresSocketPort))}
-    OR current_setting('data_directory') IS DISTINCT FROM ${literal(target.data)}
-    OR current_setting('unix_socket_directories') IS DISTINCT FROM ${literal(target.socket)}
-    OR (SELECT encode(sha256(convert_to(system_identifier::text||'/'||
-       (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system())
-        IS DISTINCT FROM ${literal(identity)}
-  THEN RAISE EXCEPTION 'J5_NATIVE_CATALOG_DRIFT' USING ERRCODE='42501'; END IF;
-END $target$;
+${j5CatalogFence({run,identity})}
 SELECT EXISTS(SELECT FROM site_private.${relation} r
   WHERE (r.site_id,r.actor_uid,r.actor_sid,r.request_id)=(${['siteId','uid','sid','requestId'].map(key=>literal(original[key])+'::uuid').join(',')})
   AND r.${digest}=encode(extensions.digest(convert_to((${nativePayload})::text,'UTF8'),'sha256'),'hex'));

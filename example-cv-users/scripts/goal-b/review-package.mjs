@@ -6,6 +6,8 @@ import {pathToFileURL} from 'node:url';
 import {app,checkedFile,nativeBinaries,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
 import {j5NativeSignatures,j5NativeTarget} from '../j5/native-rpc.mjs';
+import {j5SourceInputs} from '../j5/native-target.mjs';
+import {j5SourcePostgrestFunctions,j5SourceQualificationBudget} from '../j4/source-qualification.mjs';
 import {buildJ7ProviderCandidate} from '../j7/provider-candidate.mjs';
 
 const candidates='supabase/candidates/';
@@ -61,7 +63,7 @@ export function buildGoalBReviewPackage({foundation,artifact,priorNativeBinding}
     locallyVerifiedServiceBinaries:native,storage:{version:previous.storage.version,archiveSHA256:previous.storage.archiveSha}};
   const provider=buildJ7ProviderCandidate();
   const blockers={
-    J5:['Bind GoTrue Owner Sessions and per-phase grants to the dedicated target',
+    J5:['Open the J5-only private transaction route against the native Owner and history qualifications',
       'Wire the browser runner, verify revocation immediately before the composed transaction commits, and freeze the complete budget'],
     'J6-A':['Bind the verified address and exact projection RPC to its local ingress', 'Record normal, update, withdraw and republish with actual PostgreSQL and browser traces'],
     'J6-B':['Bind exact Storage verifier permissions and version lease for public bytes', 'Join native queue delivery receipts and current-pointer readback in the same run'],
@@ -78,14 +80,18 @@ export function buildGoalBReviewPackage({foundation,artifact,priorNativeBinding}
       postgrest:{schema:'site_api',login:'ecv_s3_internal_api_login',role:'authenticated',
         unixMode:'0600',signatures:j5NativeSignatures},
       worker:{mode:'candidate',binding:'USERS_J5_METADATA_RPC',origin:'https://users.appearance.example.invalid'},
+      qualification:{inputs:j5SourceInputs(run),budget:j5SourceQualificationBudget,historyGrantSeconds:300,
+        postgrestFunctions:j5SourcePostgrestFunctions,historyReadGate:false},
       metered:['binding','rpc','nativeWrites','keyReads','sql'],
       siteBinding:'independent-create-site-receipt',
-      sourcePins:Object.fromEntries(['scripts/j5/native-rpc.mjs','scripts/j1-a/target.mjs','scripts/j3-j4/closed-transport.mjs',
-        'scripts/j2/install-plan.mjs','scripts/j2/native.mjs'].map(path=>[path,sha256(checkedFile(join(app,path)))])),
+      sourcePins:Object.fromEntries(['scripts/j5/native-rpc.mjs','scripts/j5/native-target.mjs','scripts/j1-a/target.mjs',
+        'scripts/j3-j4/closed-transport.mjs','scripts/j2/install-plan.mjs','scripts/j2/native.mjs','scripts/j4/source-qualification.mjs',
+        'scripts/s49/grant-bootstrap.mjs','scripts/s49/native-services.mjs','scripts/s49/native-wire.mjs',
+        'scripts/s49/native-qualification.mjs'].map(path=>[path,sha256(checkedFile(join(app,path)))])),
     }:undefined;
-    const plannedOwners=['alice','bob'].map(label=>({email:run+'-'+label+'@example.invalid',
-      ...(j5Native?{uid:plannedIdentity(run,'account/'+label),siteRequestId:plannedIdentity(run,'create-site/'+label)}:
-        {siteId:plannedIdentity(run,'site/'+label)})}));
+    const source=j5Native?.qualification.inputs;
+    const plannedOwners=['alice','bob'].map(label=>source?{...source.accounts[label],siteRequestId:source.siteKeys[label]}:
+      {email:run+'-'+label+'@example.invalid',siteId:plannedIdentity(run,'site/'+label)});
     return {phase,run,stage:'PREPARATION_ONLY',head,workerSHA256:shared.artifact.workerSHA256,extensions,
       target:'new unique local isolated resources; existing environments prohibited',
       plannedOwners,

@@ -9,6 +9,8 @@ import {nativeBinaries,safeEnv,sha256} from '../scripts/j1-a/inputs.mjs';
 import {apiLogin,issuer,literal} from '../scripts/j1-a/sql.mjs';
 import {assertSocketIdentity,child,stopChild,waitForRest} from '../scripts/j1-a/target.mjs';
 import {bindJ5NativeRpc,j5NativeSignatures,j5NativeTarget,j5OriginalObservation} from '../scripts/j5/native-rpc.mjs';
+import {j5SourceInputs} from '../scripts/j5/native-target.mjs';
+import {createJ5SourceQualification,j5SourcePostgrestFunctions} from '../scripts/j4/source-qualification.mjs';
 import {applyInstallPlan,loadInstallPlan} from '../scripts/j2/install-plan.mjs';
 import {readJ2BusinessRecovery} from '../scripts/j2/business-recovery-observations.mjs';
 import {nativeInstallDriver} from '../scripts/j2/native.mjs';
@@ -84,11 +86,11 @@ async function verifyClosedPostgrest({run,tools,target,identity,database}){
 
 const titles={
   j2:'J5 and J6 candidates install over the native closed foundation with ordinary ACLs closed',
-  j5:'J5 dedicated native target rejects all owner RPCs before authority opens',
+  j5:'J5 dedicated native target verifies closed RPCs and qualifies real GoTrue sessions',
 };
 for(const [profile,title] of Object.entries(titles))test(title,{
   skip:process.platform!=='darwin'||!priorConfig||!candidateBase,timeout:150_000,
-},async()=>{
+},async t=>{
   const {binding}=JSON.parse(readFileSync(priorConfig,'utf8'));
   const tools=nativeBinaries(Object.fromEntries(Object.entries(binding.tools).map(([id,row])=>[id,row.path])));
   const stock=stockStorageInputs(binding.storage.source);
@@ -118,8 +120,10 @@ for(const [profile,title] of Object.entries(titles))test(title,{
         env:{...safeEnv,PGOPTIONS:'-c statement_timeout=8000'+Object.entries(settings).map(([key,value])=>' -c '+key+'='+value).join('')},
         timeout:12_000});
     assert.equal(sql("SELECT current_setting('j1a.run'),inet_server_addr() IS NULL;").trim(),run+'|t');
-    for(const file of ['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-service.sql','03-closed-method-pairs-service.sql',
-      '04-closed-site-version-capture.sql','05-closed-private-site-restore.sql','../j6/01-closed-public-release.sql','../j6/02-closed-public-media-lease.sql']){
+    const j5Sql=['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-service.sql','03-closed-method-pairs-service.sql',
+      '04-closed-site-version-capture.sql','05-closed-private-site-restore.sql'];
+    const j6Sql=['../j6/01-closed-public-release.sql','../j6/02-closed-public-media-lease.sql'];
+    for(const file of j5Target?j5Sql:[...j5Sql,...j6Sql]){
       const input=readFileSync(new URL('../supabase/candidates/j5/'+file,import.meta.url),'utf8');
       const stage=file.startsWith('../j6/')?'j6':'j5';
       try{sql(input,{['ecv.'+stage+'_target']:stage+'-closed-local-candidate'});}
@@ -133,17 +137,64 @@ for(const [profile,title] of Object.entries(titles))test(title,{
         AND p.proname LIKE 'j5_owner_%' AND r.rolname IN ('anon','authenticated','service_role','authenticator')
         AND has_function_privilege(r.oid,p.oid,'EXECUTE')),
       'closed',NOT EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE enabled),
-      'j6Closed',NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE owner_enabled OR read_enabled)
+      'j6Closed',${j5Target?`to_regclass('site_private.j6_runtime') IS NULL
+        AND to_regprocedure('site_api.j6_current_public_release(text)') IS NULL`:`NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE owner_enabled OR read_enabled)
         AND NOT EXISTS(SELECT FROM site_private.j6_release_material)
         AND NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE enabled OR reader_uid IS NOT NULL)
         AND NOT EXISTS(SELECT FROM site_private.j6_media_read_leases)
         AND NOT has_function_privilege('anon','site_api.j6_current_public_release(text)','EXECUTE')
-        AND NOT has_function_privilege('authenticated','site_api.j6_owner_release(uuid,text,jsonb)','EXECUTE'),
+        AND NOT has_function_privilege('authenticated','site_api.j6_owner_release(uuid,text,jsonb)','EXECUTE')`},
       'files',NOT EXISTS(SELECT FROM storage.objects),
       'sessions',NOT EXISTS(SELECT FROM auth.sessions),
       'grants',NOT EXISTS(SELECT FROM site_private.business_session_grants));`));
     assert.deepEqual(observation,{native:true,functions:4,acl:true,closed:true,j6Closed:true,files:true,sessions:true,grants:true});
-    if(foundation)await verifyClosedPostgrest({run,tools,...foundation});
+    if(foundation){
+      await verifyClosedPostgrest({run,tools,...foundation});
+      const runInputs=j5SourceInputs(run),observations=[],charges=[],metadataCharges=[];
+      const source=createJ5SourceQualification({run,foundation,tools,runInputs,siteKeys:runInputs.siteKeys,
+        postgrestFunctions:j5SourcePostgrestFunctions,take:value=>charges.push(value),freeze(){},
+        persist:value=>observations.push(structuredClone(value))});
+      try{
+        const {auth,accounts,publicKey}=await source.start();
+        for(const slot of ['alice','bob']){
+          const {email,password}=accounts[slot];
+          const response=await auth.fromWorker(new Request('https://users.auth.example.invalid/auth/v1/token?grant_type=password',
+            {method:'POST',headers:{apikey:auth.publishableKey,'content-type':'application/json'},body:JSON.stringify({email,password})}));
+          assert.equal(response.status,200,'J5_REAL_OWNER_PASSWORD');
+          await response.body?.cancel();
+        }
+        const qualification=await source.qualify(runInputs.sourceRunId);
+        assert.deepEqual(qualification.owners.map(owner=>owner.uid),['alice','bob'].map(slot=>runInputs.accounts[slot].uid));
+        assert.deepEqual(qualification.owners.map(owner=>owner.siteRequest),Object.values(runInputs.siteKeys));
+        assert.equal(qualification.observation.receipts,2);
+        assert.equal(qualification.observation.liveSessions,3);
+        const witnesses=observations.find(row=>row.services)?.services;
+        assert.equal(witnesses.auth.version,'v2.198.0');
+        assert.deepEqual(witnesses.history.map(row=>row.business_grant_id).sort(),qualification.owners.map(owner=>owner.grantId).sort());
+        assert.equal(charges.reduce((total,value)=>total+(value.historyGrants??0),0),2);
+        assert.equal(sql('SELECT NOT read_enabled AND NOT joint_qualification FROM site_private.s410_history_runtime;').trim(),'t');
+        const owners=qualification.owners.map((owner,index)=>({...owner,token:qualification.ownerTokens[index]}));
+        const metadata=bindJ5NativeRpc({run,identity:foundation.identity,socketPath:qualification.socketPath,owners,jwk:publicKey,
+          charge:value=>metadataCharges.push(value),record:()=>assert.fail('closed native metadata dispatched a write'),
+          observe:()=>assert.fail('closed native metadata read an original key')});
+        for(const owner of owners){
+          const response=await metadata.fetch(new Request('https://users.appearance.example.invalid/rpc/j5_owner_site_version',{
+            method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+owner.token},
+            body:JSON.stringify({target:owner.siteId,action:'current',command:null}),
+          }));
+          assert.deepEqual([response.status,(await response.json()).code],[403,'42501']);
+        }
+        assert.deepEqual(metadataCharges,[{binding:1},{rpc:1},{binding:1},{rpc:1}]);
+      }finally{
+        const closed=await source.close();
+        assert.deepEqual([closed.historyGrants,closed.sessions,closed.refreshTokens,closed.clients,closed.executables],[0,0,0,0,0]);
+      }
+      const opened=observations.find(row=>row.services),retired=observations.find(row=>row.closed);
+      t.diagnostic(JSON.stringify({run,devOnly:true,auth:opened.services.auth,postgrest:opened.services.postgrest,
+        committedOwners:opened.observed.rows.map(owner=>({slot:owner.slot,site:owner.siteCommit,
+          proof:owner.registerCommit,grant:owner.grantCommit})),historyGrants:opened.services.history.length,
+        usage:retired.qualificationUsage,metadataProbes:{rpc:2,denied:2},closed:retired.closed,services:retired.closedServices}));
+    }
     else{
       const cluster=sql(`SELECT encode(sha256(convert_to(system_identifier::text||'/'||
         (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system();`).trim();
@@ -157,7 +208,10 @@ for(const [profile,title] of Object.entries(titles))test(title,{
   }finally{
     const close=await target.close(verified);
     assert.equal(close.verified,true);
-    if(verified)assert.equal(existsSync(root),false);
+    if(verified){
+      assert.equal(existsSync(root),false);
+      if(j5Target)t.diagnostic(JSON.stringify({run,targetRemoved:true,foundationUsage:close.counts}));
+    }
   }
-  assert.equal(entries.length,7);
+  assert.equal(entries.length,j5Target?5:7);
 });

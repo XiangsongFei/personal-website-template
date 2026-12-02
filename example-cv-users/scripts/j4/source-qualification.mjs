@@ -10,6 +10,7 @@ import {nativeQualification} from '../s49/native-qualification.mjs';
 import {createS49NativeServices} from '../s49/native-services.mjs';
 import {createS49AuthWire} from '../s49/native-wire.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
+import {j5CatalogFence,j5NativeTarget,j5SourceInputs} from '../j5/native-target.mjs';
 
 const database='ecv_s49_r02';
 const registrar='ecv_s3_registration_login';
@@ -20,20 +21,33 @@ export const j4SourceQualificationBudget=Object.freeze({
   normal:Object.freeze({auth:24,rpc:6,sql:28,logins:3,grants:2,generations:1,nativeWrites:6,keyReads:2}),
   reserve:Object.freeze({sql:12,safetyMutations:5,keyReads:2}),
 });
+export const j5SourceQualificationBudget=Object.freeze({
+  normal:Object.freeze({...j4SourceQualificationBudget.normal,sql:30,historyGrants:2}),
+  reserve:j4SourceQualificationBudget.reserve,
+});
+export const j5SourcePostgrestFunctions=32;
 const id=value=>{
   assert.ok(uuid(value),'J4_SOURCE_QUALIFICATION_UUID');
   return literal(value)+'::uuid';
 };
-const gates=`
+const closedBusinessGates=`
   EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready
     AND project_ref=${literal(project)} AND auth_issuer=${literal(issuer)})
   AND EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
   AND EXISTS(SELECT FROM site_private.text_publication_runtime
     WHERE singleton AND NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled)
   AND NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE closed_at IS NULL)`;
+const closedJ5Gates=`${closedBusinessGates}
+  AND EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND NOT enabled)
+  AND EXISTS(SELECT FROM site_private.s410_history_runtime WHERE singleton AND NOT read_enabled AND NOT joint_qualification)
+  AND EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE singleton AND NOT enabled)`;
 
 export function j4SourceQualificationSql({run,identity}){
-  const fence=j4RecoveryFence({run,label:'source',identity});
+  return sourceQualificationSql(j4RecoveryFence({run,label:'source',identity}));
+}
+
+function sourceQualificationSql(fence,j5=false){
+  const gates=j5?closedJ5Gates:closedBusinessGates;
   const transaction=body=>'BEGIN;\n'+fence+'\n'+body+'\nCOMMIT;';
   const query=body=>'BEGIN READ ONLY;\n'+fence+'\n'+body+'\nROLLBACK;';
   const execPrivileges=`SELECT 1 FROM pg_proc p CROSS JOIN (
@@ -46,7 +60,7 @@ export function j4SourceQualificationSql({run,identity}){
         IF NOT (${gates}) OR EXISTS(${execPrivileges}) OR EXISTS(${locked})
           OR EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM auth.sessions) OR EXISTS(SELECT FROM auth.refresh_tokens)
           OR EXISTS(SELECT FROM site_data.sites) OR EXISTS(SELECT FROM site_private.business_session_grants)
-          OR EXISTS(SELECT FROM site_private.proof_generations)
+          OR EXISTS(SELECT FROM site_private.proof_generations)${j5?' OR EXISTS(SELECT FROM site_private.s410_history_grants)':''}
           OR EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid())
           OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(authLogin)}
             AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT rolinherit)
@@ -78,7 +92,8 @@ export function j4SourceQualificationSql({run,identity}){
       ALTER ROLE ${registrar} NOLOGIN PASSWORD NULL;
       UPDATE s49_bootstrap.scopes SET closed_at=clock_timestamp() WHERE closed_at IS NULL;
       UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout' WHERE revoked_at IS NULL;
-      UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
+      UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;${j5?`
+      UPDATE site_private.s410_history_grants SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;`:''}
       DELETE FROM auth.refresh_tokens;
       DELETE FROM auth.sessions;`),
     observeClosed:query(`
@@ -88,20 +103,25 @@ export function j4SourceQualificationSql({run,identity}){
         'scopes',(SELECT count(*) FROM s49_bootstrap.scopes WHERE closed_at IS NULL),
         'contexts',(SELECT count(*) FROM s49_bootstrap.contexts),
         'executables',(SELECT count(*) FROM (${execPrivileges}) acl),
-        'logins',(SELECT count(*) FROM (${locked.replace('SELECT FROM','SELECT 1 FROM')}) roles),
+        'logins',(SELECT count(*) FROM (${locked.replace('SELECT FROM','SELECT 1 FROM')}) roles),${j5?`
+        'historyGrants',(SELECT count(*) FROM site_private.s410_history_grants WHERE revoked_at IS NULL),`:''}
         'sessions',(SELECT count(*) FROM auth.sessions),'refreshTokens',(SELECT count(*) FROM auth.refresh_tokens),
         'clients',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`),
   };
 }
 
 export function observeJ4SourceOriginalKeys({run,identity},originals){
+  return observeSourceOriginalKeys(j4RecoveryFence({run,label:'source',identity}),originals);
+}
+
+function observeSourceOriginalKeys(fence,originals){
   assert.equal(originals.owners.length,2,'J4_SOURCE_ORIGINAL_OWNER_COUNT');
   assert.deepEqual(originals.owners.map(owner=>owner.slot),['alice','bob']);
   const expected=originals.owners.map(owner=>'('+[literal(owner.slot),id(owner.uid),id(owner.sid),id(owner.siteRequest),id(owner.proofId)].join(',')+')');
   return `BEGIN READ ONLY;
-  ${j4RecoveryFence({run,label:'source',identity})}
+  ${fence}
   WITH expected(slot,uid,sid,request_id,proof_id) AS (VALUES ${expected.join(',')})
-  SELECT json_build_object('gatesClosed',(${gates}),
+  SELECT json_build_object('gatesClosed',(${closedBusinessGates}),
     'sites',(SELECT count(*) FROM site_data.sites),
     'receipts',(SELECT count(*) FROM site_private.operation_requests WHERE operation='create_site'),
     'liveSessions',(SELECT count(*) FROM auth.sessions),
@@ -131,9 +151,24 @@ export function observeJ4SourceOriginalKeys({run,identity},originals){
   ROLLBACK;`;
 }
 
-export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs}){
+export function createJ4SourceQualification(options){
+  return createSourceQualification(options,false);
+}
+
+export function createJ5SourceQualification(options){
+  return createSourceQualification(options,true);
+}
+
+function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions},j5){
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
-  assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
+  if(!j5)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
+  const pinned=j5?j5NativeTarget(run):undefined;
+  const authPort=pinned?.authPort??19442;
+  const limits=j5?j5SourceQualificationBudget:j4SourceQualificationBudget;
+  if(j5){
+    assert.equal(postgrestFunctions,j5SourcePostgrestFunctions,'J5_SOURCE_SCOPE');
+    assert.deepEqual(runInputs,j5SourceInputs(run),'J5_SOURCE_ORIGINALS');
+  }
   assert.deepEqual(Object.keys(siteKeys).sort(),['alice','bob']);
   assert.ok(Object.values(siteKeys).every(uuid)&&siteKeys.alice!==siteKeys.bob);
   if(runInputs){
@@ -145,15 +180,16 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
   assert.equal(target.root,root);
   assert.equal(target.socket,join(root,'pgsock'));
   assert.equal(target.restSocket,join(root,'rest.sock'));
-  assert.equal(target.port,55474);
+  assert.equal(target.port,pinned?.postgresSocketPort??55474);
   assert.equal(foundation.database,database);
   assert.ok(foundation.closed.pinnedProject&&foundation.closed.zeroRefreshTokens&&foundation.closed.zeroFileBuckets);
   for(const name of ['auth','rest'])checkedFile(tools[name].path,tools[name].sha256);
-  const statements=j4SourceQualificationSql({run,identity});
+  const fence=j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
+  const statements=sourceQualificationSql(fence,j5);
   const used={normal:{},reserve:{}};
   let phase='normal';
   function charge(amounts){
-    const limit=j4SourceQualificationBudget[phase];
+    const limit=limits[phase];
     for(const [key,count] of Object.entries(amounts))
       assert.ok((used[phase][key]??0)+count<=limit[key],'J4_SOURCE_QUALIFICATION_COUNTER_'+key);
     take(amounts);
@@ -178,32 +214,35 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
     const body=part({alg:'ES256',kid:common.kid,typ:'JWT'})+'.'+part({role:'service_role',exp:Math.floor(Date.now()/1000)+40});
     return body+'.'+sign('sha256',Buffer.from(body),{key:keys.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
   };
+  const source={run,rest:tools.rest.path};
   const services=createS49NativeServices({root,output:root,sql:input=>sql(input,{mutation:input.startsWith('ALTER ROLE')}),
-    evidence:receipt,signal,countStartupHttp:()=>charge({auth:1}),j4Source:{run,rest:tools.rest.path},catalog:{
+    evidence:receipt,signal,countStartupHttp:()=>charge({auth:1}),...(j5?{j5Source:source}:{j4Source:source}),catalog:{
       dsn:role=>target.dsn(role,database),
       auth:{binary:tools.auth.path,cwd:root,publicKey:pub,env:{
         PATH:'/usr/bin:/bin',GOTRUE_JWT_SECRET:randomBytes(32).toString('hex'),GOTRUE_JWT_KEYS:JSON.stringify([secret]),
         GOTRUE_JWT_ISSUER:issuer,GOTRUE_JWT_EXP:'1800',GOTRUE_JWT_AUD:'authenticated',
         GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated',GOTRUE_JWT_ADMIN_ROLES:'service_role',
         GOTRUE_DB_DRIVER:'postgres',DB_NAMESPACE:'auth',DATABASE_URL:target.dsn(authLogin,database),
-        GOTRUE_SITE_URL:'http://127.0.0.1:19442',GOTRUE_API_HOST:'127.0.0.1',
+        GOTRUE_SITE_URL:'http://127.0.0.1:'+authPort,GOTRUE_API_HOST:'127.0.0.1',
         GOTRUE_EXTERNAL_EMAIL_ENABLED:'true',GOTRUE_DISABLE_SIGNUP:'true',GOTRUE_MAILER_AUTOCONFIRM:'true',
         GOTRUE_SMTP_HOST:'127.0.0.1',GOTRUE_SMTP_PORT:'1',
       }},
     }});
   function inspectOriginals(){
     assert.ok(originals);
-    return JSON.parse(sql(observeJ4SourceOriginalKeys({run,identity},originals),{extra:{keyReads:2}}));
+    return JSON.parse(sql(observeSourceOriginalKeys(fence,originals),{extra:{keyReads:2}}));
   }
   return {
     async start(){
       assert.ok(!opened&&!closing,'J4_SOURCE_IDENTITY_ALREADY_STARTED');
       signal?.throwIfAborted();
-      opened=true;
+      if(!j5)opened=true;
       sql(statements.openAuth,{mutation:true});
+      opened=true;
       const service=await services.start();
       jwks=service.jwks;
-      auth=createS49AuthWire({origin:service.authOrigin,adminToken,j4Run:run,assertListener:service.assertAuthListener,j4Accounts:runInputs?.accounts,
+      const accountBindings=j5?{j5Run:run,j5Accounts:runInputs.accounts}:{j4Run:run,j4Accounts:runInputs?.accounts};
+      auth=createS49AuthWire({origin:service.authOrigin,adminToken,assertListener:service.assertAuthListener,...accountBindings,
         budget:{http(_layer,label,...categories){
           if(issued){
             assert.ok(['user','jwks','logout'].includes(label),'J4_SOURCE_AUTH_AFTER_ISSUANCE');
@@ -221,7 +260,7 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
       const ownerTokens=['alice','bob'].map(slot=>auth.ownerToken(accounts[slot].email));
       assert.ok(ownerTokens.every(Boolean),'J4_SOURCE_OWNER_SESSION_MISSING');
       const workerToken=await auth.workerLogin(accounts.worker);
-      const socketPath=await services.startPostgrest(jwks,28);
+      const socketPath=await services.startPostgrest(jwks,j5?postgrestFunctions:28);
       const socket=assertSocketIdentity(socketPath);
       const rpc=async(name,token,args,writing=true)=>{
         assert.ok(scopes.includes(name)&&ownerTokens.includes(token),'J4_SOURCE_QUALIFICATION_RPC');
@@ -233,13 +272,13 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
       const probe={input:{schema_version:1,request_id:siteKeys.alice,slug:'s49-acceptance-alice',default_locale:'en'}};
       assert.equal((await rpc('create_site',ownerTokens[0],probe,false)).status,403,'J4_SOURCE_CLOSED_SITE_RPC');
       sql(statements.openBootstrap,{mutation:true});
-      bridge=prepareGrantBootstrap(input=>sql(input),{j4Target:{run,identity}});
+      bridge=prepareGrantBootstrap(input=>sql(input),j5?{j5Target:{run,identity}}:{j4Target:{run,identity}});
       const witness=Object.fromEntries(Object.entries({...statements,bridgeInstall:bridge.install,bridgeClose:bridge.closeOperations,
         bridgeReadPhase:bridge.readPhase}).map(([name,body])=>[name,sha256(body)]));
       await persist({sqlSHA:witness});
       try{
         sql(bridge.install,{mutation:true});
-        const qualifier=nativeQualification({jwk:jwks.keys[0],readUser:token=>auth.readUser(token),j4Run:run,
+        const qualifier=nativeQualification({jwk:jwks.keys[0],readUser:token=>auth.readUser(token),...(j5?{j5Run:run}:{j4Run:run}),
           sql:(input,role)=>sql(input,{role,mutation:true,extra:role===registrar?{nativeWrites:1}:{}}),rpc,
           admitGrant:()=>charge({grants:1}),admitGeneration:()=>charge({generations:1}),
           async observeOriginals(value){await persist({originals:value});originals=value;},
@@ -260,6 +299,10 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
         bridge=undefined;
         sql(statements.closeBootstrap,{mutation:true});
         assert.equal((await rpc('create_site',ownerTokens[0],probe,false)).status,403,'J4_SOURCE_RETIRED_SITE_RPC');
+        if(j5){
+          charge({historyGrants:2});
+          receipt.history=issueJ5HistoryGrants(sql,fence,qualified.owners);
+        }
         await persist({observed,services:receipt});
         issued=true;
         return {...qualified,ownerTokens,workerToken,socketPath,observation:observed};
@@ -293,9 +336,39 @@ export function createJ4SourceQualification({run,foundation,tools,siteKeys,take,
       }
       const observed=JSON.parse(sql(statements.observeClosed));
       assert.deepEqual(observed,{gatesClosed:true,grants:0,generations:0,scopes:0,contexts:0,executables:0,logins:0,
-        sessions:0,refreshTokens:0,clients:0},'J4_SOURCE_QUALIFICATION_RETIREMENT');
+        sessions:0,refreshTokens:0,clients:0,...(j5?{historyGrants:0}:{})},'NATIVE_SOURCE_QUALIFICATION_RETIREMENT');
       await persist({closed:observed,closedServices:receipt.closedNativeServices,qualificationUsage:structuredClone(used)});
       return observed;
     },
   };
+}
+
+function issueJ5HistoryGrants(sql,fence,owners){
+  const tuples=owners.map(owner=>'('+[owner.siteId,owner.uid,owner.sid,owner.grantId].map(id).join(',')+')').join(',');
+  const evidence=JSON.parse(sql(`BEGIN;
+    ${fence}
+    SELECT pg_advisory_xact_lock(3303,5);
+    DO $history$
+    DECLARE issued integer;
+    BEGIN
+      IF NOT (${closedJ5Gates}) OR EXISTS(SELECT FROM site_private.s410_history_grants)
+      THEN RAISE EXCEPTION 'J5_HISTORY_REQUIRES_CLOSED_SCOPE' USING ERRCODE='42501'; END IF;
+      WITH owners(site_id,uid,sid,grant_id) AS (VALUES ${tuples}), clock(at) AS (SELECT clock_timestamp())
+      INSERT INTO site_private.s410_history_grants(site_id,owner_uid,owner_sid,business_grant_id,opened_at,expires_at)
+      SELECT o.site_id,o.uid,o.sid,o.grant_id,clock.at,clock.at+interval '5 minutes'
+      FROM owners o CROSS JOIN clock
+      JOIN site_private.business_session_grants g ON (g.id,g.auth_user_id,g.auth_session_id)=(o.grant_id,o.uid,o.sid)
+      JOIN auth.sessions s ON (s.id,s.user_id)=(o.sid,o.uid)
+      JOIN site_data.sites d ON (d.id,d.owner_auth_user_id)=(o.site_id,o.uid)
+      WHERE g.purpose='business' AND g.revoked_at IS NULL
+        AND least(s.not_after,g.expires_at,g.absolute_expires_at)>clock.at+interval '5 minutes';
+      GET DIAGNOSTICS issued=ROW_COUNT;
+      IF issued<>2 THEN RAISE EXCEPTION 'J5_HISTORY_SCOPE_NOT_LIVE' USING ERRCODE='42501'; END IF;
+    END $history$;
+    SELECT json_agg(json_build_object('site_id',site_id,'owner_uid',owner_uid,'owner_sid',owner_sid,
+      'business_grant_id',business_grant_id) ORDER BY site_id) FROM site_private.s410_history_grants;
+    COMMIT;`,{mutation:true}));
+  assert.deepEqual(evidence,owners.map(owner=>({site_id:owner.siteId,owner_uid:owner.uid,owner_sid:owner.sid,
+    business_grant_id:owner.grantId})).sort((a,b)=>a.site_id.localeCompare(b.site_id)),'J5_SPECIALTY_HISTORY_GRANTS');
+  return evidence;
 }

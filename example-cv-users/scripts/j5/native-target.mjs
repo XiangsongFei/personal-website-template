@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {literal} from '../j1-a/sql.mjs';
+
+export function j5NativeTarget(run){
+  assert.match(run,/^j5-[a-f0-9]{16}$/,'J5_NATIVE_RUN');
+  const root='/private/tmp/ecv-'+run;
+  return {root,database:'ecv_s49_r02',data:join(root,'pg'),socket:join(root,'pgsock'),restSocket:join(root,'rest.sock'),
+    authPort:19542,postgresSocketPort:55475,postgresTcpListen:false};
+}
+
+export function j5SourceInputs(run){
+  j5NativeTarget(run);
+  function id(label){
+    const hash=createHash('sha256').update(run+'/'+label).digest('hex');
+    return [hash.slice(0,8),hash.slice(8,12),'4'+hash.slice(13,16),'8'+hash.slice(17,20),hash.slice(20,32)].join('-');
+  }
+  const pair=label=>Object.fromEntries(['alice','bob'].map(slot=>[slot,id(label+'/'+slot)]));
+  return {run,sourceRunId:id('source-run'),siteKeys:pair('create-site'),sourceProofIds:pair('grant-proof'),
+    accounts:Object.fromEntries(['alice','bob','worker'].map(slot=>[slot,{uid:id('account/'+slot),email:run+'-'+slot+'@example.invalid'}]))};
+}
+
+export function j5CatalogFence({run,identity}){
+  const target=j5NativeTarget(run);
+  assert.match(identity,/^[a-f0-9]{64}$/,'J5_NATIVE_CATALOG_IDENTITY');
+  return `SET LOCAL search_path=pg_catalog;
+DO $target$ BEGIN
+  IF current_database()<>${literal(target.database)} OR session_user<>'supabase_admin' OR current_user<>session_user
+    OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>''
+    OR current_setting('server_version_num')<>'170012'
+    OR current_setting('j1a.run',true) IS DISTINCT FROM ${literal(run)}
+    OR current_setting('port') IS DISTINCT FROM ${literal(String(target.postgresSocketPort))}
+    OR current_setting('data_directory') IS DISTINCT FROM ${literal(target.data)}
+    OR current_setting('unix_socket_directories') IS DISTINCT FROM ${literal(target.socket)}
+    OR (SELECT encode(sha256(convert_to(system_identifier::text||'/'||
+       (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system())
+        IS DISTINCT FROM ${literal(identity)}
+  THEN RAISE EXCEPTION 'J5_NATIVE_CATALOG_DRIFT' USING ERRCODE='42501'; END IF;
+END $target$;`;
+}
