@@ -1,6 +1,25 @@
 # Goal B 正式验收审查材料
 
-本页和机器清单用于审查。各阶段正式执行状态为 `NOT_RUN`。源码、构建、SQL 和预算草案通过 `scripts/goal-b/review-package.mjs` 生成和核对。正式授权需绑定各阶段真实运行入口、一次性批准、环境身份、服务角色和各阶段安全退场。阶段均使用独立本机靶和合成内容，按顺序执行。
+## 批次 III 本机正式验收
+
+六阶段均使用独立本机靶和合成内容，已通过正式验收及独立安全退场。批次 III 的归并验证器按原始工件和证据摘要重新核对六份回执。
+
+| 阶段 | 正式运行 | 正式结果 | 验收范围 |
+| --- | --- | --- | --- |
+| J5 | `j5-e72391862d1d574e` | `J5_NATIVE_PASS_CLEANED` | 十栏目、外观、双语方法配对、固定版本及私人草稿恢复 |
+| J6-A | `j6-a-31dbe67cdf480be2` | `J6_A_NATIVE_PASS_CLEANED` | 公开文本投影、发布、撤回及重新发布 |
+| J6-B | `j6-b-2c159f6a7347e830` | `J6_B_NATIVE_PASS_CLEANED` | 固定公开图片版本和 Outbox 本机 mTLS 投递 |
+| J6-C | `j6-c-be278878f67fb8be` | `J6_C_NATIVE_PASS_CLEANED` | PDF 版本分享、自然到期、提前撤销及原生 Safari 系统落盘 |
+| J7 Mock | `j7-61ef22e355833738` | `J7_LOCAL_MOCK_NATIVE_PASS_CLEANED` | 8 笔 AI 台账结清，Chrome 和原生 Safari 各一次显式项目保存 |
+| J2-C2 | `j2-c2-3c6ad60be3689aeb` | `J2_C2_NATIVE_PASS_CLEANED` | 九域一致点、独立恢复、指定 PDF 字节及 Outbox 与 AI 的 UNKNOWN 保留 |
+
+J7 首次正式运行保留 `STOPPED_WITH_CLOSED_PRIVATE_EVIDENCE`。收费 Provider 为 `NOT_RUN`，开发项目授权及实际出站绑定独立审查。Hosted Gate 2 保持 `NO-GO`，正式下载保持 `FORMAL_DOWNLOAD_BLOCKED`。批次 III 的合并、生产部署和业务开闸各自需要后续授权。
+
+正式回执继续绑定各自的源提交和原始工件。归并后核对应用、Worker 源码和依赖清单，并单独构建交付工件。J6-A 与 J6-B 验收后的共同资格文件扩展到 J6-C 的独立靶，J6-C 正式记录覆盖该资格版本。旧回执的工件摘要和原始状态均保持原值。
+
+## 历史候选准备快照
+
+下表记录正式运行前的准备和待办项。源码、构建、SQL 和预算草案通过 `scripts/goal-b/review-package.mjs` 生成和核对。
 
 | 阶段 | 本机开发证据 | 正式候选的剩余绑定 |
 | --- | --- | --- |
