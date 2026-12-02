@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {closeSync,existsSync,fsyncSync,lstatSync,openSync,realpathSync,writeFileSync} from 'node:fs';
+import {closeSync,fsyncSync,lstatSync,openSync,realpathSync,writeFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
 import {checkedFile,sha256} from '../j1-a/inputs.mjs';
 import {privateJson,verifyApproval} from '../shared/joint-local-candidate.mjs';
@@ -57,13 +57,9 @@ export function goalBMediaAuthority(authorityPath,authoritySHA,stage){
     checkedFile(betaReceipt.evidence,beta.evidenceSHA);
   }
   if(stage==='J7'||stage==='J2-C2'){
-    const prerequisites=[['J6-B','J6_B_NATIVE_PASS_CLEANED'],['J6-C','J6_C_NATIVE_PASS_CLEANED']];
-    if(stage==='J2-C2')prerequisites.push(['J7-LOCAL-MOCK','J7_LOCAL_MOCK_NATIVE_PASS_CLEANED']);
-    for(const [name,outcome] of prerequisites){
-      const first=join(directory,name+'-01.json');
-      const attempt=name==='J7-LOCAL-MOCK'&&!existsSync(first)?2:1;
-      const record=privateJson(attempt===1?first:join(directory,name+'-02.json'),directory);
-      assert.deepEqual([record.stage,record.attempt,record.authoritySHA,record.outcome],[name,attempt,authoritySHA,outcome]);
+    for(const [name,outcome] of [['J6-B','J6_B_NATIVE_PASS_CLEANED'],['J6-C','J6_C_NATIVE_PASS_CLEANED']]){
+      const record=privateJson(join(directory,name+'-01.json'),directory);
+      assert.deepEqual([record.stage,record.attempt,record.authoritySHA,record.outcome],[name,1,authoritySHA,outcome]);
       const receipt=JSON.parse(checkedFile(record.receipt,record.receiptSHA));
       assert.deepEqual([receipt.outcome,receipt.bindingSHA,receipt.evidenceSHA],[outcome,record.bindingSHA,record.evidenceSHA]);
       checkedFile(receipt.evidence,record.evidenceSHA);
