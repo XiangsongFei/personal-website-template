@@ -3,7 +3,6 @@ import {spawn} from 'node:child_process';
 import {closeSync,existsSync,lstatSync,mkdirSync,openSync,realpathSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {once} from 'node:events';
-import {setImmediate as settleSignals} from 'node:timers/promises';
 import {app,checkedFile,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {portClosed} from '../j1-a/target.mjs';
 import {buildFromCommit} from '../j3-j4/artifact.mjs';
@@ -97,8 +96,7 @@ async function main([mode,run,...args]){
     const controller=stopController();
     let snapshot;
     try{
-      snapshot=stageJ5Execution(root,binding);
-      await settleSignals();
+      snapshot=await stageJ5Execution(root,binding,{signal:controller.signal});
       controller.signal.throwIfAborted();
     }finally{
       controller.close();
@@ -114,8 +112,7 @@ async function main([mode,run,...args]){
   const {signal}=controller;
   let persist,snapshot;
   try{
-    snapshot=stageJ5Execution(root,binding);
-    await settleSignals();
+    snapshot=await stageJ5Execution(root,binding,{signal});
     signal.throwIfAborted();
     assert.ok(Date.parse(approval.expiresAt)>Date.now(),'J5_EXECUTION_APPROVAL_EXPIRED');
     persist=createReceipt(root,approval,args[0]);

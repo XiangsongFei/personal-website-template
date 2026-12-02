@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFile,execFileSync} from 'node:child_process';
 import {closeSync,lstatSync,mkdirSync,mkdtempSync,openSync,readlinkSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {join,sep} from 'node:path';
+import {setTimeout as allowSignals} from 'node:timers/promises';
+import {promisify} from 'node:util';
 import {app,checkedFile,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {browserInputs} from '../j3-j4/browser-inputs.mjs';
 import {j5SceneBuild} from './scene-build.mjs';
@@ -23,12 +25,16 @@ export function j5DependencyDigest(directory){
   return sha256(JSON.stringify(walk()));
 }
 
-export function stageJ5Execution(root,binding){
+const copyProcess=promisify(execFile);
+
+export async function stageJ5Execution(root,binding,{signal}={}){
+  signal?.throwIfAborted();
   const directory=mkdtempSync(join(root,'frozen-execution.'));
   const close=()=>rmSync(directory,{recursive:true,force:true});
   const staged=join(directory,'app'),artifact=join(directory,'dist'),archives=join(directory,'foundation');
-  function copy(source,destination){
-    execFileSync('/bin/cp',['-R','-P',source,destination],{cwd:directory,env:safeEnv,timeout:120_000,stdio:'pipe'});
+  async function copy(source,destination){
+    await copyProcess('/bin/cp',['-R','-P',source,destination],{cwd:directory,env:safeEnv,timeout:120_000});
+    signal?.throwIfAborted();
   }
   try{
     mkdirSync(staged,{mode:0o700});
@@ -41,9 +47,9 @@ export function stageJ5Execution(root,binding){
     execFileSync('/usr/bin/tar',['-xf',tar,'-C',staged],{cwd:directory,env:safeEnv,timeout:15000,stdio:'pipe'});
     for(const [path,digest] of Object.entries(binding.sourcePins))checkedFile(join(staged,path),digest);
     const dependencies=join(staged,'node_modules');
-    copy(join(app,'node_modules'),dependencies);
+    await copy(join(app,'node_modules'),dependencies);
     assert.equal(j5DependencyDigest(dependencies),binding.dependenciesSHA,'J5_EXECUTION_STAGED_DEPENDENCIES');
-    copy(binding.workerDirectory,artifact);
+    await copy(binding.workerDirectory,artifact);
     assert.deepEqual(j5SceneBuild(artifact,binding.sourceHead),
       {sourceHead:binding.sourceHead,...binding.pinnedRuntime.worker},'J5_EXECUTION_STAGED_ARTIFACT');
     for(const [label,filename,entry] of [['J1','01-text-publication.sql','S3.6 Text 01'],['J2','02-text-outbox.sql','S3.6 Outbox 02']]){
@@ -55,7 +61,9 @@ export function stageJ5Execution(root,binding){
     const prior=JSON.parse(checkedFile(binding.priorConfig,binding.priorConfigSHA));
     const browserDir=join(directory,'browser','node_modules');
     mkdirSync(browserDir,{recursive:true,mode:0o700});
-    for(const [name,descriptor] of Object.entries(binding.browser.playwright.packages))copy(descriptor.directory,join(browserDir,name));
+    for(const [name,descriptor] of Object.entries(binding.browser.playwright.packages)){
+      await copy(descriptor.directory,join(browserDir,name));
+    }
     const browser=browserInputs(join(browserDir,'playwright','index.mjs'));
     for(const [name,{version,count,sha256:digest}] of Object.entries(browser.playwright.packages)){
       const expected=binding.browser.playwright.packages[name];
@@ -67,6 +75,8 @@ export function stageJ5Execution(root,binding){
     prior.binding.browser=browser;
     const priorConfig=join(directory,'services.json');
     writeFileSync(priorConfig,JSON.stringify(prior)+'\n',{mode:0o600,flag:'wx'});
+    await allowSignals(20);
+    signal?.throwIfAborted();
     return {close,staged,artifact,priorConfig,candidateBase:archives};
   }catch(error){
     close();
