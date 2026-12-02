@@ -22,7 +22,7 @@ const id=crypto.randomUUID();
 const createdAt='2026-12-01T00:00:00Z';
 const baseline={introduction:'原已保存简介',profile:'原已保存姓名',palette:'default'};
 const saved={introduction:'恢复后简介',profile:'恢复后姓名',palette:'indigo'};
-const edited='回执前另行编辑';
+const edited='';
 const lost=process.argv[3]==='receipt';
 let revision=1,active=baseline,fixture;
 const writes=[],lookups=[],restoreStatuses=[],profileSaves=[];
@@ -188,6 +188,7 @@ try{
     await click('dialog[open] .history-version-actions > button');
     await click('dialog[open] .history-confirm .dashboard-action-primary');
     if(lost){
+      // A local clear must survive other sections reloading before Introduction.
       await ready('return Boolean([...document.querySelectorAll("dialog[open] [role=status]")].find(row=>/待核对|unconfirmed/.test(row.textContent)));');
       await click('dialog[open] header > button');
       await section('introduction');

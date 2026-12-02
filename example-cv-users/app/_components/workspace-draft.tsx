@@ -66,6 +66,7 @@ let textDrafts: ReadonlyMap<TextSection,TextPersistence> = new Map();
 let operationSequence=0;
 let draftEditSequence=0;
 let restoreSequence=0;
+const editsAwaitingRestoredBaseline=new Set<EditorModule>();
 let appearanceEditedLocally=false;
 
 function notify() {
@@ -83,13 +84,14 @@ function warnBeforeLeaving(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 export function clearWorkspaceDraft() {
-  if (!entry && !introduction && !textDrafts.size && !appearancePersistence && previewAppearance===defaultPreviewAppearance) return;
+  if (!entry && !introduction && !textDrafts.size && !appearancePersistence && !appearanceEditedLocally && previewAppearance===defaultPreviewAppearance) return;
   draftEditSequence++;
   entry = undefined;
   introduction = undefined;
   previewAppearance = defaultPreviewAppearance;
   appearancePersistence=undefined;
   appearanceEditedLocally=false;
+  editsAwaitingRestoredBaseline.clear();
   textDrafts = new Map();
   operationSequence++;
   window.removeEventListener('beforeunload', warnBeforeLeaving);
@@ -122,6 +124,8 @@ export function invalidateRestoredWorkspaceDraft(scope:string,before:SiteVersion
   }
   // Keep local edits made since dispatch while replacing all saved baselines.
   const previous=entry?.scope===scope?entry:undefined;
+  editsAwaitingRestoredBaseline.clear();
+  for(const module of previous?.dirtyModules??[])editsAwaitingRestoredBaseline.add(module);
   entry=previous?.dirtyModules.length?{...previous,draft:previous.dirtyModules.reduce(
     (draft,module)=>cancelModule(draft,module,previous.draft),emptyDraft)}:undefined;
   const savedAppearance=appearancePersistence?.snapshot;
@@ -214,6 +218,12 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
 const modules = Object.keys(editorModules) as EditorModule[];
 const noDirtyModules: readonly EditorModule[] = [];
 
+function draftDirtyModules(draft:LocalDraft,baseline:LocalDraft,refreshed?:EditorModule) {
+  if(refreshed)editsAwaitingRestoredBaseline.delete(refreshed);
+  // Cold cache placeholders cannot establish that a real edit was undone.
+  return modules.filter(module=>editsAwaitingRestoredBaseline.has(module)||moduleIsDirty(draft,module,baseline));
+}
+
 function updateDraftGuards() {
   if (entry || introduction || textDrafts.size) window.addEventListener('pagehide', clearWorkspaceDraft);
   if (entry?.dirtyModules.length || (introduction?.state === 'ready' && (introduction.attempt||introduction.pending)) ||
@@ -265,7 +275,7 @@ function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: I
   };
   const baseline = {...initial, introduction: confirmed};
   const next = {...draft, introduction: mergeSavedIntroduction(draft.introduction, submitted, confirmed)};
-  const dirtyModules = modules.filter(owner => moduleIsDirty(next, owner, baseline));
+  const dirtyModules = draftDirtyModules(next,baseline,'introduction');
   const introductionReviews = reviewChanges(collectEditorFields(draft, 'introduction'),
     collectEditorFields(next, 'introduction'), collectEditorFields(baseline, 'introduction'),
     reviews.introduction ?? noReviews).reviews;
@@ -292,6 +302,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
     if (code === 'IDENTITY_REQUIRED') return reloadInvalidWorkspace();
     const baseline = parseIntroduction(value);
     if (baseline) {
+      editsAwaitingRestoredBaseline.delete('introduction');
       // Other modules may have been edited while Introduction was loading.
       if (entry?.scope === scope) {
         const saved={...entry.draft,introduction:introductionText(baseline)};
@@ -469,7 +480,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
           draft=applyTextContent(draft,section,snapshot.content);
       } catch { /* Preserve invalid in-progress input for correction. */ }
       const baseline=applyTextContent(oldBaseline,section,snapshot.content);
-      const dirtyModules=modules.filter(owner=>moduleIsDirty(draft,owner,baseline));
+      const dirtyModules=draftDirtyModules(draft,baseline,section);
       const guideOverrides={...previousEntry?.guideOverrides};
       if(!dirtyModules.includes(section)) delete guideOverrides[section];
       entry=dirtyModules.length||Object.keys(guideOverrides).length?
@@ -711,7 +722,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
     const next = change(before);
     if(!next)return;
     draftEditSequence++;
-    const nextDirty = modules.filter(module => moduleIsDirty(next, module, initial));
+    const nextDirty = draftDirtyModules(next,initial,undo?owner:undefined);
     const guideOverrides = updateGuideOverrides(previous?.guideOverrides ?? noGuideOverrides, before, next, owner, undo);
     if (!nextDirty.length && !Object.keys(guideOverrides).length) {
       entry = undefined;
