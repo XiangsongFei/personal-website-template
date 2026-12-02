@@ -11,7 +11,7 @@ import {assetMime,filesPath} from '../../lib/assets/contract.ts';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
 import {sha256} from '../../scripts/j1-a/inputs.mjs';
 import {issuer} from '../../scripts/j1-a/sql.mjs';
-import {createJ4RestoreAssetService} from '../../scripts/j4/restore-asset-service.mjs';
+import {createJ4RestoreAssetService,j4RestoreAssetRoot} from '../../scripts/j4/restore-asset-service.mjs';
 import {verifyGoTrueClaims} from '../../scripts/s49/native-qualification.mjs';
 import {openS49UsersWorker} from '../../scripts/s49/users-worker.mjs';
 import {realAuthority,TEST_KEY,TEST_PASSWORD} from '../auth-fixture.mjs';
@@ -27,7 +27,8 @@ function json(response,status,value){
 
 export async function j4RestoredHttpFixture({profiles,artifact,exposeBrowser=false}){
   const run='j4-'+randomBytes(8).toString('hex');
-  const root='/private/tmp/ecv-'+run+'-restore';
+  const root=j4RestoreAssetRoot(run);
+  mkdirSync(root,{mode:0o700});
   mkdirSync(join(root,'pg/log'),{recursive:true,mode:0o700});
   const postgresLog=join(root,'pg/log/postgresql-01.json');
   const storageLog=join(root,'storage.log');

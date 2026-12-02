@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {lstatSync,realpathSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {isAbsolute,join,relative} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createNativeAssetStorage} from '../../lib/assets/native-storage.node.mjs';
@@ -29,6 +30,13 @@ function privateTarget(path,directory){
     !(info.mode&0o077)&&realpathSync(path)===path;
 }
 
+export function j4RestoreAssetRoot(run){
+  assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_RESTORE_SERVICE_RUN');
+  // Formal J4 runs on macOS; the synthetic HTTP fixture also runs in Linux CI.
+  const parent=process.platform==='darwin'?'/private/tmp':realpathSync(tmpdir());
+  return join(parent,'ecv-'+run+'-restore');
+}
+
 // The window is precomputed from two catalog observations and the restored
 // file inventory. This service checks a live account again at the Worker
 // boundary. Stock Storage independently checks the restored RLS policy.
@@ -36,8 +44,7 @@ export function createJ4RestoreAssetService({binding,window,auth,publishableKey,
   take,assertListener,sendStorage=fetch,record=()=>{},now=Date.now}){
   const run=binding.run;
   assert.equal(binding.profile,'J4','J4_RESTORE_SERVICE_PROFILE');
-  assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_RESTORE_SERVICE_RUN');
-  const root='/private/tmp/ecv-'+run+'-restore';
+  const root=j4RestoreAssetRoot(run);
   assert.equal(binding.targets.restore.root,root,'J4_RESTORE_SERVICE_ROOT');
   const port=binding.targets.restore.ports.storage;
   assert.equal(port,19443,'J4_RESTORE_SERVICE_PORT');
