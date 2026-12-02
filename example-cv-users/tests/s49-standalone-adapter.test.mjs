@@ -236,7 +236,7 @@ async function exerciseAssembly(t,{lostSeal,batchedReads=false}){
         assert.ok(contentReads.length>=3&&contentReads.every(entry=>entry.noStore));
       }else{
         await browser.native.navigate('/dashboard/files');
-        await browser.attach('上传 头像',fixturePng,'portrait.png','image/png');
+        await browser.attach('上传头像',fixturePng,'portrait.png','image/png','avatar');
         await browser.ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
         assert.equal(dispatch.length,1);
         requestId=dispatch[0].key;
