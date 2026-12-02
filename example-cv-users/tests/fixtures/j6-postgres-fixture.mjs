@@ -79,7 +79,7 @@ export function verifyJ6NativeRelease({sql,execute,operation,version,siteId,alic
     INSERT INTO site_data.site_domains VALUES (${literal(siteId)},'alice.sites.example.test','active',true,clock_timestamp());`);
   assert.throws(()=>owner('status',null),/NATIVE_PSQL/);
   sql(`UPDATE site_private.s411_publication_runtime SET enabled=true;
-    UPDATE site_private.j6_runtime SET owner_enabled=true,read_enabled=true;
+    UPDATE site_private.j6_runtime SET owner_enabled=true,read_enabled=true,closes_at=clock_timestamp()+interval '3 minutes';
     UPDATE site_private.text_publication_runtime SET public_read_enabled=true;`);
   assert.equal(owner('status',null).revision,0);
   assert.throws(()=>publicRead(),/NATIVE_PSQL/);
@@ -148,10 +148,15 @@ export function verifyJ6NativeRelease({sql,execute,operation,version,siteId,alic
   for(const table of ['operation_requests','publication_revisions','text_publication_audit'])
     assert.equal(sql('SELECT count(*) FROM site_private.'+table+';').trim(),'3');
   assert.equal(sql('SELECT count(*) FROM site_private.j6_release_material;').trim(),'1');
+  sql("UPDATE site_private.j6_runtime SET closes_at=clock_timestamp()-interval '1 second';");
+  assert.throws(()=>owner('status',null),/NATIVE_PSQL/);
+  assert.throws(()=>owner('receipt',republish),/NATIVE_PSQL/);
+  assert.throws(()=>publicRead(),/NATIVE_PSQL/);
+  assert.equal(sql('SELECT count(*) FROM site_private.operation_requests;').trim(),'3');
   sql(`REVOKE EXECUTE ON FUNCTION ${signature} FROM authenticated;
     UPDATE site_private.j6_media_runtime SET enabled=false,reader_uid=NULL,reader_sid=NULL;
     UPDATE site_private.j6_media_read_leases SET expires_at=clock_timestamp();
-    UPDATE site_private.j6_runtime SET owner_enabled=false,read_enabled=false;
+    UPDATE site_private.j6_runtime SET owner_enabled=false,read_enabled=false,closes_at=NULL;
     UPDATE site_private.s411_publication_runtime SET enabled=false;
     UPDATE site_private.text_publication_runtime SET public_read_enabled=false;`);
   assert.throws(()=>publicRead(),/NATIVE_PSQL/);

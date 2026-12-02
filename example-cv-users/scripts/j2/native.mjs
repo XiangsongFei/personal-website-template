@@ -6,6 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { freeGiB } from '../j1-a/inputs.mjs';
 import { authAcl, authLogin, bootstrap, closeTransport, issuer, literal, localBridge } from '../j1-a/sql.mjs';
 import { assertListenerOwner, child, dbTarget, freePort, portClosed, stopChild } from '../j1-a/target.mjs';
+import {j6NativeRun} from '../j6/native-target.mjs';
 import { legacyCompatibilitySql, legacyFileObserveSql, legacyFileSql, legacyObserveSql, legacySeedSql, verifyLegacyFiles, verifyLegacyUpgrade } from './legacy.mjs';
 import { directoryQuery, readDirectory, upgradeObserver } from './directory.mjs';
 import { resolveRename } from './install-plan.mjs';
@@ -107,12 +108,15 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
 export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory,
-  j4Target, takeJ4, j5Target = false, takeJ5, clock = () => performance.now() }) {
+  j4Target, takeJ4, j5Target = false, takeJ5, j6aTarget = false, takeJ6A, clock = () => performance.now() }) {
   const j4Foundation=j4Target!==undefined;
   assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
   assert.equal(j5Target,/^j5-[0-9a-f]{16}$/.test(run),'J5_FOUNDATION_PROFILE');
   assert.ok(!j5Target||!legacy&&!recoveryTools&&!directory&&!j4Foundation,'J5_FOUNDATION_OPTIONS');
   assert.ok(takeJ5===undefined||j5Target&&typeof takeJ5==='function','J5_FOUNDATION_METER');
+  assert.equal(j6aTarget,j6NativeRun.test(run),'J6_A_FOUNDATION_PROFILE');
+  assert.ok(!j6aTarget||!j4Foundation&&!j5Target&&!legacy&&!recoveryTools&&!directory,'J6_A_FOUNDATION_OPTIONS');
+  assert.ok(takeJ6A===undefined||j6aTarget&&typeof takeJ6A==='function','J6_A_FOUNDATION_METER');
   if(j4Foundation){
     assert.ok(['source','restore'].includes(j4Target)&&!legacy&&!recoveryTools&&!directory&&typeof takeJ4==='function',
       'J4_FOUNDATION_OPTIONS');
@@ -130,14 +134,14 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const meter = operationMeter(budget, counts, clock, () => !interrupted() && freeGiB('/private/tmp') >= 6);
   const charge = kind => {
     meter(phase, phaseStart, kind);
-    const takeNative=j4Foundation?takeJ4:takeJ5;
+    const takeNative=j4Foundation?takeJ4:j5Target?takeJ5:takeJ6A;
     if(takeNative){
       if(kind==='storageHealth')takeNative({storage:1});
       else takeNative({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
     }
   };
   const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
-  const dedicatedFoundation=j4Foundation||j5Target;
+  const dedicatedFoundation=j4Foundation||j5Target||j6aTarget;
   const observedIdentity=dedicatedFoundation?`AND current_setting('port')=${literal(String(target.port))} AND current_setting('server_version_num')='170012'
     AND current_setting('data_directory')=${literal(target.data)}`:'';
   function query(db, sql, { role, kind = 'maintenanceSql', settings } = {}) {
@@ -339,7 +343,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
         assert.deepEqual(closed,{pinnedProject:true,authLoginClosed:true,zeroRefreshTokens:true,zeroStorageClients:true,zeroFileBuckets:true},
           'JOINT_FOUNDATION_CLOSED_WITNESS');
         foundationWitness={identity:pinned,database,catalog,closed};
-        save(j5Target?{j5Closed:foundationWitness}:{j4Closed:foundationWitness});
+        save(j6aTarget?{j6aClosed:foundationWitness}:j5Target?{j5Closed:foundationWitness}:{j4Closed:foundationWitness});
       }
     },
     ...(dedicatedFoundation?{closedFoundation(){

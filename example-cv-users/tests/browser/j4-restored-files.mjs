@@ -10,14 +10,19 @@ import {fixturePdf,fixturePng,fixtureReplacementPng} from '../fixtures/private-a
 import {syntheticResume} from '../fixtures/pdf-share.mjs';
 import {j4RestoredHttpFixture} from '../fixtures/j4-restore-http.mjs';
 
-export async function runJ4RestoredBrowserFixture({kind,artifact,out,playwright,mode,safariDownloadDirectory}){
+export async function runJ4RestoredBrowserFixture({kind,artifact,out,playwright,mode,safariDownloadDirectory,downloadScope='J4'}){
   assert.ok(['chrome','safari'].includes(kind)&&artifact&&out&&playwright);
   if(mode==='safari-system'){
     assert.equal(kind,'safari','J4_SYSTEM_SMOKE_REAL_SAFARI');
-    assert.equal(basename(safariDownloadDirectory),'downloads','J4_SYSTEM_SMOKE_DESTINATION');
-    const parent=dirname(safariDownloadDirectory);
-    assert.match(basename(parent),/^j4-[a-f0-9]{16}$/);
-    assert.equal(dirname(parent),join(app,'.runtime/s3-s4-joint/J4'),'J4_SYSTEM_SMOKE_SCOPE');
+    if(downloadScope==='J6-C'){
+      assert.equal(safariDownloadDirectory,join(app,'.runtime/s3-s4-joint/J6-C/safari-system-download'),'J6_C_SYSTEM_SMOKE_SCOPE');
+    }else{
+      assert.equal(downloadScope,'J4','J4_SYSTEM_SMOKE_SCOPE');
+      assert.equal(basename(safariDownloadDirectory),'downloads','J4_SYSTEM_SMOKE_DESTINATION');
+      const parent=dirname(safariDownloadDirectory);
+      assert.match(basename(parent),/^j4-[a-f0-9]{16}$/);
+      assert.equal(dirname(parent),join(app,'.runtime/s3-s4-joint/J4'),'J4_SYSTEM_SMOKE_SCOPE');
+    }
     verifySafariDownloadDirectory(safariDownloadDirectory);
   }else assert.equal(safariDownloadDirectory,undefined);
   const evidence=resolve(out);

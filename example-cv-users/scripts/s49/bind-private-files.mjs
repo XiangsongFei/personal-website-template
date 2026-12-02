@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {createStandaloneAssetAdapter} from '../../lib/assets/standalone-adapter.node.mjs';
 import {openS49DatabaseTransport} from './local-database.node.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const rootFor=run=>'/private/tmp/ecv-'+run+'/pg';
 const allowedRpc=new Set([
@@ -11,28 +12,29 @@ const allowedRpc=new Set([
   's49_catalog_context','s49_content_context',
 ]);
 
-export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc,observeNativeWitness,batchedReads,j4Run,j5Run,assertListener}){
+export function bindPrivateFiles({stack,budget,usersWorker,auth,qualification,workerToken,beforeNativeCreate,recordNativeHttp,observeWrite,observeOwnerRpc,observeNativeWitness,batchedReads,j4Run,j5Run,j6FileRun,assertListener}){
   const {socketPath,endpoint,sql,output,database,pgSocket,source,label,cleanupTasks}=stack;
-  assert.ok(!j4Run||!j5Run,'S49_FILE_TARGET_AMBIGUOUS');
-  const dedicatedRun=j4Run??j5Run;
-  const j5=j5Run?j5NativeTarget(j5Run):null;
+  assert.ok([j4Run,j5Run,j6FileRun].filter(Boolean).length<=1,'S49_FILE_TARGET_AMBIGUOUS');
+  const dedicatedRun=j4Run??j5Run??j6FileRun;
+  if(j6FileRun)assert.match(j6FileRun,/^j6-[bc]-[a-f0-9]{16}$/,'J6_B_FILE_SCOPE');
+  const pinned=j6FileRun?j6NativeTarget(j6FileRun):j5Run?j5NativeTarget(j5Run):null;
   if(j4Run){
     assert.match(j4Run,/^j4-[a-f0-9]{16}$/);
     assert.equal(rootFor(j4Run),database);
     assert.equal(label,j4Run);
     assert.equal(endpoint,'http://127.0.0.1:19443');
   }
-  if(j5){
-    assert.equal(database,j5.data);
-    assert.equal(socketPath,j5.restSocket);
-    assert.equal(output,j5.root);
-    assert.equal(label,j5Run);
-    assert.equal(endpoint,'http://127.0.0.1:'+j5.storagePort);
+  if(pinned){
+    assert.equal(database,pinned.data);
+    assert.equal(socketPath,pinned.restSocket);
+    assert.equal(output,pinned.root);
+    assert.equal(label,dedicatedRun);
+    assert.equal(endpoint,'http://127.0.0.1:'+pinned.storagePort);
   }
   if(dedicatedRun)assert.equal(typeof assertListener,'function');
   const filename=sql("SELECT pg_current_logfile('jsonlog');");
   assert.match(filename,/^log\/postgresql-[0-9_-]+[.]json$/);
-  const db=openS49DatabaseTransport({socketDirectory:pgSocket,port:j5?.postgresSocketPort??(j4Run?55474:5432),storageSource:source,share:stack.mode==='share',j4Run,j5Run,
+  const db=openS49DatabaseTransport({socketDirectory:pgSocket,port:pinned?.postgresSocketPort??(j4Run?55474:5432),storageSource:source,share:stack.mode==='share',j4Run,j5Run,j6FileRun,
     admitMutation:()=>budget.take('fileVerifierMutation'),
     admitObservation:()=>budget.take('independentSqlObservations')});
   cleanupTasks.push(()=>db.close());

@@ -12,26 +12,30 @@ export const publicationHosts=Object.freeze(['alice','bob','inactive','unbound']
   name=>name+'.sites.example.test',
 ));
 
-function publicCertificate(root){
+function publicCertificate(root,hosts){
   const key=join(root,'publication-public.key');
   const cert=join(root,'publication-public.pem');
   execFileSync('/usr/bin/openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes',
-    '-days','1','-subj','/CN='+publicationHosts[0],'-keyout',key,'-out',cert,
-    '-addext','subjectAltName='+publicationHosts.map(hostname=>'DNS:'+hostname).join(',')],
+    '-days','1','-subj','/CN='+hosts[0],'-keyout',key,'-out',cert,
+    '-addext','subjectAltName='+hosts.map(hostname=>'DNS:'+hostname).join(',')],
   {cwd:root,timeout:5000,stdio:'ignore'});
   chmodSync(key,0o600);
   return {key:readFileSync(key),cert:readFileSync(cert)};
 }
 
-export async function openPublicationIngress({root,dispatch,take,record}){
-  const tls=publicCertificate(root);
+export async function openPublicationIngress({root,dispatch,take,record,hosts=publicationHosts}){
+  assert.ok(Array.isArray(hosts)&&hosts.length>0&&hosts.length<=4&&new Set(hosts).size===hosts.length&&
+    hosts.every(hostname=>typeof hostname==='string'&&/^[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$/.test(hostname)),
+    'PUBLICATION_INGRESS_HOSTS');
+  const addresses=Object.freeze([...hosts]);
+  const tls=publicCertificate(root,addresses);
   const server=createServer({...tls,minVersion:'TLSv1.2',headersTimeout:2000,requestTimeout:5000},
     async (incoming,outgoing)=>{
       try{
         assert.equal(incoming.socket.remoteAddress,'127.0.0.1');
         take();
         const {host}=incoming.headers;
-        if(!publicationHosts.includes(host)||host!==incoming.socket.servername||
+        if(!addresses.includes(host)||host!==incoming.socket.servername||
           !incoming.url?.startsWith('/')||incoming.url.startsWith('//')){
           outgoing.writeHead(421,{'Cache-Control':'no-store'});
           outgoing.end();
@@ -57,7 +61,7 @@ export async function openPublicationIngress({root,dispatch,take,record}){
   return {
     port,
     read(hostname,{path='/',headers={},method='GET'}={}){
-      assert.ok(publicationHosts.includes(hostname));
+      assert.ok(addresses.includes(hostname));
       return new Promise((resolve,reject)=>{
         const probe=request({hostname:'127.0.0.1',servername:hostname,port,path,method,
           ca:tls.cert,headers:{Host:hostname,...headers},

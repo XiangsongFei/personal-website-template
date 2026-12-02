@@ -6,6 +6,7 @@ import {jointRpcs} from './private-text-scope.mjs';
 import {project as j4Project} from '../j1-a/sql.mjs';
 import {j4RecoveryFence} from '../j4/catalog-recovery.mjs';
 import {j5CatalogFence,j5SourceInputs} from '../j5/native-target.mjs';
+import {j6CatalogFence,j6aSourceInputs} from '../j6/native-target.mjs';
 
 const bucket='users-site-assets-private';
 const fileRpc=[
@@ -27,13 +28,17 @@ const qid=value=>{
   return "'"+value+"'::uuid";
 };
 
-export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Target}){
-  assert.ok(!j4Target||!j5Target,'S49_WINDOW_TARGET_AMBIGUOUS');
-  const pinnedTarget=j5Target?j5CatalogFence(j5Target):j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
-  const project=j4Target||j5Target?j4Project:s49Project;
-  const window=j5Target?'90 seconds':j4Target?'18 minutes':'20 minutes';
-  const requiredSession=j5Target?'2 minutes':j4Target?'19 minutes':'25 minutes';
-  const sourceRun=j5Target?j5SourceInputs(j5Target.run).sourceRunId:null;
+export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Target,j6FileTarget}){
+  assert.ok([j4Target,j5Target,j6FileTarget].filter(Boolean).length<=1,'S49_WINDOW_TARGET_AMBIGUOUS');
+  if(j6FileTarget)assert.match(j6FileTarget.run,/^j6-[bc]-[a-f0-9]{16}$/,'J6_FILE_SCOPE');
+  const withShare=j6FileTarget?.run.startsWith('j6-c-');
+  const shortPhase=j5Target||j6FileTarget;
+  const pinnedTarget=j6FileTarget?j6CatalogFence(j6FileTarget):j5Target?j5CatalogFence(j5Target):
+    j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
+  const project=j4Target||shortPhase?j4Project:s49Project;
+  const window=shortPhase?'90 seconds':j4Target?'18 minutes':'20 minutes';
+  const requiredSession=shortPhase?'2 minutes':j4Target?'19 minutes':'25 minutes';
+  const sourceRun=j6FileTarget?j6aSourceInputs(j6FileTarget.run).sourceRunId:j5Target?j5SourceInputs(j5Target.run).sourceRunId:null;
   let active=false;
   const identity=JSON.parse(sql(`SELECT json_build_object('system',system_identifier::text,'db',
     (SELECT oid::text FROM pg_database WHERE datname=current_database())) FROM pg_control_system();`));
@@ -54,6 +59,10 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Ta
         OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE singleton AND NOT enabled)
         OR NOT EXISTS(SELECT FROM site_private.text_publication_runtime
           WHERE singleton AND NOT write_enabled AND NOT public_read_enabled AND NOT outbox_enabled)
+        ${j6FileTarget?`${withShare?`OR NOT EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton AND NOT owner_enabled AND NOT reader_enabled)`:
+          `OR NOT EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton AND NOT enabled
+          AND reader_uid IS NULL AND reader_sid IS NULL)`}
+          OR NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND NOT owner_enabled AND NOT read_enabled)`:''}
       THEN RAISE EXCEPTION 'S49_WINDOW_TARGET_DRIFT'; END IF;
     END $target$;`;
 
@@ -90,7 +99,7 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Ta
     },
     open({runId,worker,owners,generation,privateText=false}){
       assert.equal(active,false);
-      if(j5Target)assert.ok(runId===sourceRun&&!privateText,'J5_FILE_PHASE_SCOPE');
+      if(shortPhase)assert.ok(runId===sourceRun&&!privateText,'J5_FILE_PHASE_SCOPE');
       assert.equal(owners.length,2);
       assert.match(generation,/^s49-[a-f0-9]{20}$/);
       const ownerIds=owners.map(owner=>[owner.uid,owner.sid,owner.siteId,owner.grantId,owner.proofId].map(qid));
@@ -142,7 +151,7 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Ta
         COMMIT;`);
     },
     retireJ5FilePhase(){
-      assert.ok(j5Target&&active,'J5_FILE_PHASE_NOT_ACTIVE');
+      assert.ok(shortPhase&&active,'J5_FILE_PHASE_NOT_ACTIVE');
       sql(`${fence}
         DO $handoff$ BEGIN
           IF NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE id=${qid(sourceRun)} AND closed_at IS NULL)

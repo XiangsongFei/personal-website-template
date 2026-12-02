@@ -16,21 +16,25 @@ export const j5SceneBudget=Object.freeze({
 });
 
 export function createJ5SceneMeter({clock=()=>performance.now(),signal}={}){
+  return createNativeSceneMeter(j5SceneBudget,http,'J5',clock,signal);
+}
+
+export function createNativeSceneMeter(budget,http,stage,clock=()=>performance.now(),signal){
   const usage={normal:{},reserve:{}};
   let phase='normal',start=clock(),normalElapsed;
   return {
     take(counts){
       if(phase==='normal')signal?.throwIfAborted();
       const elapsed=clock()-start;
-      assert.ok(elapsed<=j5SceneBudget.durationSeconds[phase]*1000,'J5_SCENE_TIME_'+phase);
-      const limits=j5SceneBudget[phase];
+      assert.ok(elapsed<=budget.durationSeconds[phase]*1000,stage+'_SCENE_TIME_'+phase);
+      const limits=budget[phase];
       const used=usage[phase];
       const network=http.reduce((sum,layer)=>sum+(counts[layer]??0),0);
       for(const [key,value] of Object.entries(counts)){
-        assert.ok(key!=='http'&&Object.hasOwn(limits,key)&&Number.isSafeInteger(value)&&value>0,'J5_SCENE_COUNTER');
-        assert.ok((used[key]??0)+value<=limits[key],'J5_SCENE_LIMIT_'+phase+'_'+key);
+        assert.ok(key!=='http'&&Object.hasOwn(limits,key)&&Number.isSafeInteger(value)&&value>0,stage+'_SCENE_COUNTER');
+        assert.ok((used[key]??0)+value<=limits[key],stage+'_SCENE_LIMIT_'+phase+'_'+key);
       }
-      assert.ok((used.http??0)+network<=limits.http,'J5_SCENE_LIMIT_'+phase+'_http');
+      assert.ok((used.http??0)+network<=limits.http,stage+'_SCENE_LIMIT_'+phase+'_http');
       for(const [key,value] of Object.entries(counts))used[key]=(used[key]??0)+value;
       used.http=(used.http??0)+network;
     },

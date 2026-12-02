@@ -329,7 +329,7 @@ test('J5 PostgreSQL metadata and named versions preserve revisions, rollback and
               INSERT INTO site_data.site_publications(site_id) VALUES(${literal(site)});
               INSERT INTO site_data.site_domains VALUES(${literal(site)},'browser.sites.example.test','active',true,clock_timestamp());
               UPDATE site_private.s411_publication_runtime SET enabled=true;
-              UPDATE site_private.j6_runtime SET owner_enabled=true,read_enabled=true;
+              UPDATE site_private.j6_runtime SET owner_enabled=true,read_enabled=true,closes_at=clock_timestamp()+interval '3 minutes';
               UPDATE site_private.text_publication_runtime SET public_read_enabled=true;`);
           },
           publicRead(hostname){return JSON.parse(sql(`SELECT site_api.j6_current_public_release(${literal(hostname)});`).trim());},

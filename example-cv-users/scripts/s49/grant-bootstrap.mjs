@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 import {project as j4Project} from '../j1-a/sql.mjs';
 import {j4RecoveryFence} from '../j4/catalog-recovery.mjs';
 import {j5CatalogFence} from '../j5/native-target.mjs';
+import {j6CatalogFence} from '../j6/native-target.mjs';
 
 export const s49RunNumber=process.env.S49_ACCEPTANCE_RUN??'r03';
 assert.match(s49RunNumber,/^r(?:0[3-9]|10)$/);
@@ -99,10 +100,11 @@ function validateSources(original,j4){
   }
 }
 
-export function prepareGrantBootstrap(sql,{j4Target,j5Target}={}){
-  assert.ok(!j4Target||!j5Target,'NATIVE_BOOTSTRAP_SOURCE_PROFILE');
-  const j4=Boolean(j4Target??j5Target);
-  const pinnedTarget=j5Target?j5CatalogFence(j5Target):j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
+export function prepareGrantBootstrap(sql,{j4Target,j5Target,j6aTarget}={}){
+  assert.ok([j4Target,j5Target,j6aTarget].filter(Boolean).length<=1,'NATIVE_BOOTSTRAP_SOURCE_PROFILE');
+  const j4=Boolean(j4Target??j5Target??j6aTarget);
+  const pinnedTarget=j6aTarget?j6CatalogFence(j6aTarget):j5Target?j5CatalogFence(j5Target):
+    j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
   const initialProject=j4?j4Project:oldProject;
   const initialIssuer=j4?s49Issuer:oldIssuer;
   const identity=JSON.parse(sql(`SELECT json_build_object('system',system_identifier::text,'db',
