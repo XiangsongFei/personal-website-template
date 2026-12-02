@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {aiPath,parseAiCommand} from '../../lib/ai/contract.ts';
 import {aiFingerprint} from '../../lib/ai/fingerprint.ts';
 import {emptyFacts} from '../../lib/ai/mock.ts';
@@ -14,14 +15,22 @@ import {stockStorageInputs} from '../j2/stock-storage.mjs';
 import {j4InstallSHA} from '../j4/source-foundation.mjs';
 import {createJ5SourceQualification,j5SourcePostgrestFunctions} from '../j4/source-qualification.mjs';
 import {j5CatalogFence,j5NativeTarget,j5SceneId,j5SourceInputs} from '../j5/native-target.mjs';
+import {browserInputs} from '../j3-j4/browser-inputs.mjs';
+import {withJ3Browser} from '../j3/browser-flow.mjs';
+import {browserJoint} from '../s412/native-acceptance.mjs';
+import {freeLocalPort} from '../s49/native-services.mjs';
+import {openS49UsersWorker} from '../s49/users-worker.mjs';
+import {createShareResponseAudit} from '../s411-share/response-audit.mjs';
 import {openJ5SceneJournal} from '../j5/rpc-journal.mjs';
 import {createJ5SceneMeter} from '../j5/scene-budget.mjs';
 import {runtime} from '../../tests/runtime.mjs';
 import {bindJ7NativeAdmission,j7AdmissionWindow} from './native-admission.mjs';
+import {bindJ7NativeEditor,seedJ7Editors} from './native-editor.mjs';
+import {createJ7BrowserProvider} from './browser-provider.mjs';
 import {buildJ7ProviderCandidate} from './provider-candidate.mjs';
 import {createJ7ProviderRehearsal} from './provider-rehearsal.mjs';
 
-export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evidenceDirectory,artifact,signal}){
+export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evidenceDirectory,artifact,nativeBrowsers=false,signal}){
   assert.match(run,/^j7-[a-f0-9]{16}$/);
   const target=j5NativeTarget(run),inputs=j5SourceInputs(run);
   assert.ok(!existsSync(target.root),'J7_NATIVE_TARGET_EXISTS');
@@ -40,7 +49,7 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
   const record=journal.record,take=meter.take;
   const driver=nativeInstallDriver({run,inputs:{binding:{tools}},stock,j5Target:true,takeJ5:take,
     save:row=>record('foundation',row),interrupted:()=>signal?.aborted===true});
-  let qualification,window,worker,sql,verified=false;
+  let qualification,window,worker,sql,gateway,verified=false;
   let cleanup;
   try{
     driver.start();
@@ -76,24 +85,32 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
     const {auth,accounts}=await qualification.start();
     const providerPlan=buildJ7ProviderCandidate();
     const provider=createJ7ProviderRehearsal({planSHA:providerPlan.sha256,record:row=>record('workspace',{provider:row})});
-    let admission;
+    let admission,editor,mock=provider.fetch;
     const origin=target.workerOrigin;
     worker=runtime({bindings:{USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
       USERS_SUPABASE_URL:new URL(issuer).origin,USERS_PUBLISHABLE_KEY:auth.publishableKey,USERS_APP_ORIGIN:origin,
-      USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_AI_MODE:'mock-wire'},
+      USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_AI_MODE:'mock-wire',
+      ...(nativeBrowsers?{USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic'}:{})},
       outboundService:request=>auth.fromWorker(request),
       serviceBindings:{USERS_AI_ADMISSION:request=>admission?.(request)??new Response(null,{status:503}),
-        USERS_AI_PROVIDER_REHEARSAL:provider.fetch}},artifact);
+        USERS_AI_PROVIDER_REHEARSAL:request=>mock(request),
+        ...(nativeBrowsers?Object.fromEntries(['USERS_INTRODUCTION_RPC','USERS_RESUME_TEXT_RPC']
+          .map(binding=>[binding,request=>editor?.fetch(request)??new Response(null,{status:503})])):{})}},artifact);
     const dispatch=(path,init)=>{take({worker:1});return worker.dispatchFetch(origin+path,{redirect:'manual',...init});};
-    const actorHeaders={};
+    const actorHeaders={},browserCookies={};
     for(const slot of ['alice','bob']){
       const {email,password}=accounts[slot];
       const login=await dispatch('/api/account/login',{method:'POST',
         headers:{origin,'content-type':'application/json'},body:JSON.stringify({email,password})});
       assert.equal(login.status,200,'J7_NATIVE_LOGIN_'+login.status);
       await login.body?.cancel();
-      const cookie=login.headers.getSetCookie().filter(value=>value.startsWith('__Host-ecv-users-session'))
-        .map(value=>value.split(';',1)[0]).join('; ');
+      const cookies=login.headers.getSetCookie().filter(value=>value.startsWith('__Host-ecv-users-session'))
+        .map(value=>value.split(';',1)[0]);
+      const cookie=cookies.join('; ');
+      browserCookies[slot]=cookies.map(entry=>{
+        const eq=entry.indexOf('=');
+        return {name:entry.slice(0,eq),value:entry.slice(eq+1),domain:'localhost',path:'/',secure:true,httpOnly:true,sameSite:'Lax'};
+      });
       const head=await dispatch('/dashboard/ai',{method:'HEAD',headers:{cookie}});
       assert.equal(head.status,200,'J7_NATIVE_SCOPE_STATUS_'+head.status);
       const scope=head.headers.get(workspaceScopeHeader);
@@ -101,7 +118,7 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
       actorHeaders[slot]={origin,cookie,'content-type':'application/json',[workspaceScopeHeader]:scope};
     }
     const qualified=await qualification.qualify(inputs.sourceRunId);
-    window=j7AdmissionWindow({run,identity:foundation.identity},qualified);
+    window=j7AdmissionWindow({run,identity:foundation.identity},qualified,{browserText:nativeBrowsers});
     assert.equal(sql(window.verify),'t','J7_NATIVE_CLOSED');
     const {owners,ownerTokens,socketPath}=qualified;
     const rawReceipt=async (slot,requestId,fingerprint)=>{
@@ -112,6 +129,11 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
     const closed=await rawReceipt(0,j5SceneId(run,'ai/closed'),'0'.repeat(64));
     assert.deepEqual([closed.status,closed.body.code],[403,'42501']);
     admission=bindJ7NativeAdmission({run,qualification:qualified,take,signal,record:row=>record('workspace',{rpc:row})});
+    let projects;
+    if(nativeBrowsers){
+      projects=seedJ7Editors({run,owners,fence,sql});
+      editor=bindJ7NativeEditor({run,qualification:qualified,take,signal,record:row=>record('workspace',{text:row})});
+    }
     sql(window.open);
     const send=(slot,path,body,headers=actorHeaders[slot])=>dispatch(path,{method:'POST',headers,body:JSON.stringify(body)});
     const suite=JSON.parse(readFileSync(new URL('../../tests/fixtures/s412-eval-v3.json',import.meta.url)));
@@ -161,12 +183,65 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
       'publish',(SELECT count(*) FROM site_private.publication_outbox),
       'files',(SELECT count(*) FROM site_private.s49_file_receipts));`),{ai:4,text:0,publish:0,files:0});
     record('workspace',{verified:true,reconciled,provider:summary});
+    if(nativeBrowsers){
+      // Two manual requests per owner precede the browser. Respect the real
+      // three-per-minute admission, and never relax the native rate limit.
+      const delay=observation(`SELECT greatest(0,ceil(extract(epoch FROM max(started_at)
+        +interval '1 minute'-clock_timestamp())*1000)) FROM site_private.s412_ai_receipts;`);
+      assert.ok(Number.isInteger(delay)&&delay>=0&&delay<=60_000,'J7_NATIVE_RATE_CLOCK');
+      await wait(delay+100,undefined,{signal});
+      const network=createShareResponseAudit({recordCapture:()=>{}});
+      const browserProvider=createJ7BrowserProvider();
+      mock=browserProvider.fetch;
+      const adapter=browserInputs(binding.browser.playwright.path);
+      const browserPort=await freeLocalPort();
+      gateway=await openS49UsersWorker({root:target.root,auth,listenPort:target.workerPort,
+        makeRuntime:()=>worker,responseAudit:network,completeResponses:true,budget:{http(){}},
+        recordHttp(){},recordDispatched(){},
+        dispatch(request,forward){take({worker:1,browser:1});return forward();}});
+      assert.equal(gateway.origin,origin);
+      const hash=value=>sha256(JSON.stringify(value));
+      for(const [index,kind] of ['chrome','safari'].entries()){
+        const {slot,siteId}=owners[index];
+        const actor={site:siteId,record:projects[slot],cookies:browserCookies[slot]};
+        const readback=()=>{
+          const row=observation(`SELECT json_build_object('projectsRevision',r.revision,
+            'projectId',r.content#>>'{entries,0,id}',
+            'projectReceipts',(SELECT count(*) FROM site_private.resume_text_receipts WHERE site_id=r.site_id AND section='projects'),
+            'casBasis',(SELECT max(basis_revision) FROM site_private.resume_text_receipts WHERE site_id=r.site_id AND section='projects'),
+            'copy',json_build_object('zh',r.content#>>'{entries,0,translations,zh,title}',
+              'en',r.content#>>'{entries,0,translations,en,title}'))
+            FROM site_private.resume_text_revisions r WHERE r.site_id=${literal(siteId)}
+              AND r.section='projects' ORDER BY r.revision DESC LIMIT 1;`);
+          const {copy,...rest}=row;
+          return {...rest,projectCopyHash:hash(copy)};
+        };
+        await withJ3Browser({kind,origin,evidence:evidenceDirectory,root:target.root,tools:adapter,port:browserPort,networkAudit:network},browser=>
+          browserJoint(browser,kind,actor,{readback,mark:(check,data)=>record('workspace',{browser:kind,check,data}),
+            browserScope:actorHeaders[slot][workspaceScopeHeader]}));
+        const intent=editor.originals.get(slot);
+        assert.ok(intent,'J7_NATIVE_EXPLICIT_SAVE');
+        take({keyReads:1});
+        assert.deepEqual(observation(`SELECT json_build_object('revision',revision,'basis',basis_revision,'uid',actor_uid,'sid',actor_sid)
+          FROM site_private.resume_text_receipts WHERE site_id=${literal(siteId)} AND section='projects'
+            AND request_id=${literal(intent.requestId)};`),
+          {revision:2,basis:1,uid:owners[index].uid,sid:owners[index].sid});
+        record('workspace',{text:{...intent,state:'persisted'}});
+      }
+      const captures=await network.scan(new Set([...ownerTokens]));
+      const responseLeaks=captures.matches.filter(match=>match.surface!=='request URL or headers');
+      assert.ok(captures.browsers.chrome>0&&captures.browsers.safari>0&&captures.requests===captures.scanned&&
+        [captures.missing,captures.interrupted,captures.duplicate,captures.unreadable,captures.uncorrelated,
+          captures.browserCrosscheck.chrome.unmatched,captures.browserCrosscheck.safari.unmatched,responseLeaks.length]
+          .every(count=>count===0),'J7_NATIVE_BROWSER_CAPTURE');
+      record('workspace',{browserProvider:browserProvider.verify(),browserResponses:captures.browsers});
+    }
     signal?.throwIfAborted();
     verified=true;
   }finally{
     meter.freeze();
     const errors=[];
-    for(const retire of [()=>worker?.dispose(),()=>{
+    for(const retire of [async()=>{if(gateway)assert.ok(await gateway.close(),'J7_NATIVE_GATEWAY_RETIRED');else await worker?.dispose();},()=>{
       if(window){sql(window.close);assert.equal(sql(window.verify),'t','J7_NATIVE_REVOKED');}
     },()=>qualification?.close()]){
       try{await retire();}catch(error){errors.push(error);}

@@ -2,26 +2,29 @@ import assert from 'node:assert/strict';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {literal} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
+import {j7EditorSignatures} from './native-editor.mjs';
 import {j5CatalogFence,j5NativeTarget,j5SourceInputs} from '../j5/native-target.mjs';
 
 const signature='site_api.s412_ai_admission(text,jsonb)';
 const roleScope=role=>`has_function_privilege(${role},'${signature}','EXECUTE')`;
-const acl=(has=false)=>`NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN unnest(
+const acl=(allow=[])=>`NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN unnest(
   ARRAY['anon','authenticated','authenticator','service_role']) AS roles(role)
   WHERE p.pronamespace='site_api'::regnamespace AND has_function_privilege(roles.role,p.oid,'EXECUTE')
-  ${has?`AND (roles.role,p.oid)<>('authenticated','${signature}'::regprocedure::oid)`:''})`;
+  ${allow.length?`AND (roles.role<>'authenticated' OR p.oid NOT IN (
+    ${allow.map(name=>literal(name)+'::regprocedure::oid').join(',')}))`:''})`;
 const id=value=>{
   assert.ok(uuid(value),'J7_NATIVE_ADMISSION_ID');
   return literal(value)+'::uuid';
 };
 
-export function j7AdmissionWindow({run,identity},qualification){
+export function j7AdmissionWindow({run,identity},qualification,{browserText=false}={}){
   assert.match(run,/^j7-[a-f0-9]{16}$/,'J7_NATIVE_RUN');
   const inputs=j5SourceInputs(run);
   const {owners}=qualification;
   assert.deepEqual(owners.map(owner=>[owner.slot,owner.uid,owner.siteRequest,owner.proofId]),
     ['alice','bob'].map(slot=>[slot,inputs.accounts[slot].uid,inputs.siteKeys[slot],inputs.sourceProofIds[slot]]));
   const scope=owners.map(({siteId,uid,sid,grantId})=>'('+[siteId,uid,sid,grantId].map(id).join(',')+')').join(',');
+  const common=[signature,...(browserText?j7EditorSignatures:[])];
   const fence=j5CatalogFence({run,identity});
   const start=`BEGIN;
     ${fence}
@@ -29,9 +32,12 @@ export function j7AdmissionWindow({run,identity},qualification){
     SELECT pg_advisory_xact_lock(hashtextextended('s412-ai-admission-v1',0));`;
   const latch=`EXISTS(SELECT FROM pg_constraint WHERE conrelid='site_private.business_runtime'::regclass
     AND conname='business_runtime_proof_verifier_ready_check' AND convalidated)`;
+  const textLatch=`EXISTS(SELECT FROM pg_constraint WHERE conrelid='site_private.resume_text_runtime'::regclass
+    AND conname='resume_text_runtime_enabled_check' AND convalidated)`;
   const closed=`EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready)
     AND EXISTS(SELECT FROM site_private.s412_ai_runtime WHERE singleton AND NOT enabled)
-    AND ${latch} AND ${acl()}`;
+    AND ${latch} AND ${textLatch} AND ${acl()}
+    AND EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND NOT enabled)`;
   const unrelated=`NOT EXISTS(SELECT FROM site_private.text_publication_runtime WHERE write_enabled OR public_read_enabled OR outbox_enabled)
     AND NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE enabled)
     AND NOT EXISTS(SELECT FROM site_private.s411_publication_runtime WHERE enabled)
@@ -54,15 +60,22 @@ export function j7AdmissionWindow({run,identity},qualification){
         FROM (VALUES ${scope}) o(site,uid,sid,grant_id) CROSS JOIN (SELECT clock_timestamp() AS at) clock;
       ALTER TABLE site_private.business_runtime DROP CONSTRAINT business_runtime_proof_verifier_ready_check;
       UPDATE site_private.business_runtime SET enabled=true,proof_verifier_ready=true WHERE singleton;
-      GRANT EXECUTE ON FUNCTION ${signature} TO authenticated;
+      GRANT EXECUTE ON FUNCTION ${common.join(',')} TO authenticated;
+      ${browserText?`ALTER TABLE site_private.resume_text_runtime DROP CONSTRAINT resume_text_runtime_enabled_check;
+      UPDATE site_private.resume_text_runtime SET enabled=true WHERE singleton;
+      UPDATE site_private.text_publication_runtime SET write_enabled=true WHERE singleton;`:''}
       UPDATE site_private.s412_ai_runtime SET enabled=true WHERE singleton;
-      DO $acl$ BEGIN IF NOT (${acl(true)} AND ${roleScope("'authenticated'")}) THEN RAISE insufficient_privilege; END IF; END $acl$;
+      DO $acl$ BEGIN IF NOT (${acl(common)} AND ${roleScope("'authenticated'")}) THEN RAISE insufficient_privilege; END IF; END $acl$;
       COMMIT;`,
     close:`${start}
       UPDATE site_private.s412_ai_runtime SET enabled=false WHERE singleton;
       UPDATE site_private.business_runtime SET enabled=false,proof_verifier_ready=false WHERE singleton;
       UPDATE site_private.s412_ai_grants SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
-      REVOKE EXECUTE ON FUNCTION ${signature} FROM authenticated;
+      REVOKE EXECUTE ON FUNCTION ${common.join(',')} FROM authenticated;
+      ${browserText?`UPDATE site_private.resume_text_runtime SET enabled=false WHERE singleton;
+      UPDATE site_private.text_publication_runtime SET write_enabled=false WHERE singleton;
+      DO $text_latch$ BEGIN IF NOT (${textLatch}) THEN ALTER TABLE site_private.resume_text_runtime
+        ADD CONSTRAINT resume_text_runtime_enabled_check CHECK(NOT enabled); END IF; END $text_latch$;`:''}
       DO $latch$ BEGIN IF NOT (${latch}) THEN ALTER TABLE site_private.business_runtime
         ADD CONSTRAINT business_runtime_proof_verifier_ready_check CHECK(NOT proof_verifier_ready); END IF; END $latch$;
       COMMIT;`,
@@ -80,7 +93,7 @@ export function bindJ7NativeAdmission({run,qualification,take,record,signal}){
   assert.equal(socketPath,j5NativeTarget(run).restSocket,'J7_NATIVE_RPC_SOCKET');
   const socket=assertSocketIdentity(socketPath);
   return async function fetch(request){
-    const token=request.headers.get('authorization')?.slice(7);
+    const token=request.headers.get('authorization')?.match(/^Bearer ([\w.-]+)$/)?.[1];
     const owner=owners[ownerTokens.indexOf(token)];
     if(!owner||request.url!=='https://users.ai-admission.example.invalid/rpc/s412_ai_admission'||
       request.method!=='POST'||request.headers.has('cookie')||
