@@ -50,8 +50,9 @@ ROLLBACK;`;
 
 // The approved runner supplies only its disposable Owner credentials and its
 // owned PostgREST socket. This module creates no listeners or SQL privileges.
-export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,record,observe,workspace=false}){
+export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,record,observe,workspace=false,lostReplyKey}){
   const {root,restSocket}=j5NativeTarget(run);
+  assert.ok(lostReplyKey===undefined||workspace&&uuid(lostReplyKey),'J5_NATIVE_REPLY_LOSS_SCOPE');
   assert.match(identity,/^[a-f0-9]{64}$/,'J5_NATIVE_CATALOG_IDENTITY');
   assert.equal(socketPath,restSocket,'J5_NATIVE_SOCKET_PATH');
   assert.ok(realpathSync(root)===root&&(lstatSync(root).mode&0o777)===0o700&&lstatSync(root).uid===process.getuid(),
@@ -73,7 +74,7 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
   const onWire=new Set();
   const spent=new Set();
   const confirming=new Map();
-  let frozen=false;
+  let frozen=false,writeEpoch=0,replyDropped=false;
   function ensureSocket(){
     try{assertSocketIdentity(socketPath,socket);}
     catch(error){frozen=true;throw error;}
@@ -108,22 +109,32 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
     const prior=originals.get(key);
     if(prior&&prior.original.wireSHA256!==original.wireSHA256)return denied(409,'PT409');
     ensureSocket();
-    charge({rpc:1,...(writing?{nativeWrites:1}:readingKey?{keyReads:1}:{})});
+    const admittedEpoch=writeEpoch;
     if(writing)onWire.add(key);
     const unknown=async()=>{
       if(writing&&!uncertain.has(key)){
+        writeEpoch++;
         uncertain.set(key,original);
         spent.delete(key);
         await record({...original,state:'UNKNOWN'});
       }
     };
+    const noLongerAdmitted=()=>writing&&(frozen||admittedEpoch!==writeEpoch||request.signal.aborted);
     let recorded=false,dispatched=false;
+    const stopBeforeDispatch=async()=>{
+      recorded=false;
+      await record({...original,state:'not-dispatched'});
+      return denied(503,'PT503');
+    };
     try{
       if(writing){
         await record({...original,state:'dispatching'});
         recorded=true;
       }
+      if(noLongerAdmitted())return await stopBeforeDispatch();
+      charge({rpc:1,...(writing?{nativeWrites:1}:readingKey?{keyReads:1}:{})});
       ensureSocket();
+      if(noLongerAdmitted())return await stopBeforeDispatch();
       if(writing){
         originals.set(key,{original,command});
       }
@@ -139,6 +150,11 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
         .some(([expected,code])=>expected===status&&body?.code===code)||
         native==='j5_owner_private_restore'&&status===404&&body?.code==='PT404';
       if(writing){
+        if(outcome&&native==='j5_owner_site_version'&&!replyDropped&&original.requestId===lostReplyKey){
+          replyDropped=true;
+          await unknown();
+          return denied(503,'COMMIT_UNKNOWN');
+        }
         if(!outcome&&!rejection){
           await unknown();
           return denied(503,'COMMIT_UNKNOWN');

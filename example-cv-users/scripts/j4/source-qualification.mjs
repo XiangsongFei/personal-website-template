@@ -159,14 +159,15 @@ export function createJ5SourceQualification(options){
   return createSourceQualification(options,true);
 }
 
-function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions},j5){
+function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions,developmentBaseline=false},j5){
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
   if(!j5)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
   const pinned=j5?j5NativeTarget(run):undefined;
   const authPort=pinned?.authPort??19442;
   const limits=j5?j5SourceQualificationBudget:j4SourceQualificationBudget;
   if(j5){
-    assert.equal(postgrestFunctions,j5SourcePostgrestFunctions,'J5_SOURCE_SCOPE');
+    assert.equal(typeof developmentBaseline,'boolean','J5_SOURCE_SCOPE');
+    assert.equal(postgrestFunctions,j5SourcePostgrestFunctions+Number(developmentBaseline),'J5_SOURCE_SCOPE');
     assert.deepEqual(runInputs,j5SourceInputs(run),'J5_SOURCE_ORIGINALS');
   }
   assert.deepEqual(Object.keys(siteKeys).sort(),['alice','bob']);

@@ -12,25 +12,35 @@ import {createS49RunControl} from '../s49/run-control.mjs';
 import {createWriteJournal} from '../s49/write-journal.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
 import {createJ4SourceText} from './source-text.mjs';
+import {j5CatalogFence,j5NativeTarget,j5SourceInputs} from '../j5/native-target.mjs';
 
 const database='ecv_s49_r02';
-const port=19443;
-const origin='https://localhost:19441';
-const endpoint='http://127.0.0.1:'+port;
 const originalPath=/^\/api\/files\/operations\/([a-f0-9-]+)$/;
 const privateOrigin='https://users.assets.example.invalid';
 
 // The source uses the reviewed S4.9 file, Permit and Verifier contracts. Its
 // database, socket, Stock tree and role are owned by the closed J4 foundation.
-export function createJ4SourceFiles({run,foundation,qualification,runId,auth,publicKey,take,freeze,persist,readHttp,credentialFor,signal}){
-  assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_FILES_RUN');
+export function createJ4SourceFiles(options){
+  assert.match(options.run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_FILES_RUN');
+  return createSourceFiles(options);
+}
+
+export function createJ5SourceFiles(options){
+  return createSourceFiles(options,j5NativeTarget(options.run));
+}
+
+function createSourceFiles({run,foundation,qualification,runId,auth,publicKey,take,freeze,persist,readHttp,credentialFor,signal},j5){
   assert.ok(uuid(runId)&&[take,freeze,persist,readHttp,credentialFor].every(fn=>typeof fn==='function'),'J4_SOURCE_FILES_BINDING');
+  if(j5)assert.equal(runId,j5SourceInputs(run).sourceRunId,'J5_FILE_SCOPE_RUN');
+  const port=j5?.storagePort??19443;
+  const origin=j5?.workerOrigin??'https://localhost:19441';
+  const endpoint='http://127.0.0.1:'+port;
   const root='/private/tmp/ecv-'+run;
   const {target,stage,identity}=foundation;
   assert.equal(foundation.database,database);
   assert.equal(target.root,root);
   assert.equal(target.socket,join(root,'pgsock'));
-  assert.equal(target.port,55474);
+  assert.equal(target.port,j5?.postgresSocketPort??55474);
   assert.equal(target.data,join(root,'pg'));
   assert.equal(qualification.socketPath,target.restSocket);
   assert.equal(stage.cwd,join(root,'stock-storage'));
@@ -42,8 +52,8 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
   assert.ok(qualification.observation.gatesClosed&&qualification.observation.receipts===2&&qualification.owners.length===2);
   assert.match(qualification.workerToken,/^[\w-]+[.][\w-]+[.][\w-]+$/);
   const safeKey=Object.fromEntries(['kid','kty','crv','alg','use','x','y'].map(key=>[key,publicKey[key]]));
-  const fence=j4RecoveryFence({run,label:'source',identity});
-  let phase='closed',stock,stockLoginAttempt=false,control,assetHandler,text,started=false,closing=false;
+  const fence=j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
+  let phase='closed',stock,stockLoginAttempt=false,control,assetHandler,text,started=false,closing=false,retired=false;
   const pending=new Set(),originals=new Set(),cleanupTasks=[];
   const reserve=()=>{freeze();};
   const sql=input=>{
@@ -124,7 +134,9 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
     async open({beforeNativeCreate,privateText=false}={}){
       assert.ok(!started&&!closing,'J4_SOURCE_FILES_ALREADY_USED');
       started=true;
-      control=createS49RunControl({sql,readOnly,countObservation:observation,j4Target:{run,identity}});
+      if(j5)assert.ok(!privateText,'J5_FILE_PHASE_REQUIRES_TEXT_CLOSED');
+      control=createS49RunControl({sql,readOnly,countObservation:observation,
+        ...(j5?{j5Target:{run,identity}}:{j4Target:{run,identity}})});
       if(privateText){
         text=createJ4SourceText({qualification,take,record,readOnly,isActive:()=>phase==='active'});
         await text.verifyClosedRpc();
@@ -133,7 +145,8 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
       await startStorage();
       bindPrivateFiles({stack:{label:run,endpoint,sql,database:target.data,output:root,pgSocket:target.socket,
         socketPath:target.restSocket,source:stage.cwd,cleanupTasks},
-      budget,auth,qualification,workerToken:qualification.workerToken,j4Run:run,assertListener,beforeNativeCreate,batchedReads:privateText,
+      budget,auth,qualification,workerToken:qualification.workerToken,...(j5?{j5Run:run}:{j4Run:run}),
+      assertListener,beforeNativeCreate,batchedReads:privateText,
       usersWorker:{bindAssets(handler){assetHandler=handler;}},
       observeWrite(details){
         const result=journal.observeWrite(details);
@@ -186,6 +199,17 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
       // reserved phase admits GET receipts for that ID and no new mutations.
       return journal.reconcile(error);
     },
+    ...(j5?{async retireForWorkspace(){
+      assert.ok(phase==='active'&&!closing&&!retired&&pending.size===0,'J5_FILE_HANDOFF_BUSY');
+      journal.assertSettled();
+      phase='closed';
+      for(const close of cleanupTasks.splice(0))await close();
+      control.retireJ5FilePhase();
+      await stopChild(stock);
+      assert.ok(await portClosed(port),'J5_FILE_HANDOFF_LISTENER');
+      record('fileNativeTraffic',diagnostics);
+      retired=true;
+    }}:{}),
     async close(){
       phase='closed';
       closing=true;
@@ -206,7 +230,7 @@ export function createJ4SourceFiles({run,foundation,qualification,runId,auth,pub
         const results=await Promise.allSettled(cleanupTasks.map(task=>task()));
         assert.ok(results.every(result=>result.status==='fulfilled'));
       });
-      await finish('file-permissions',()=>control?.revoke());
+      await finish('file-permissions',()=>{if(!retired)control?.revoke();});
       await finish('stop-stock',()=>stopChild(stock));
       await finish('storage-role',()=>{
         if(stockLoginAttempt)sql(`BEGIN; ${fence} ALTER ROLE ${storageLogin} NOLOGIN PASSWORD NULL; COMMIT;`);

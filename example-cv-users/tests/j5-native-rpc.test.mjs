@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,randomBytes,randomUUID,sign} from 'node:crypto';
 import {once} from 'node:events';
-import {chmodSync,mkdirSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
+import {chmodSync,mkdirSync,readFileSync,realpathSync,renameSync,rmSync,unlinkSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {issuer} from '../scripts/j1-a/sql.mjs';
 import {bindJ5NativeRpc,j5OriginalObservation} from '../scripts/j5/native-rpc.mjs';
+import {openJ5RpcJournal} from '../scripts/j5/rpc-journal.mjs';
 
 const native='j5_owner_site_version';
 const unixRoot=realpathSync('/tmp');
@@ -31,7 +32,7 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
   const [alice,bob]=owners;
   const evidence=[],charges=[],requests=[],queries=[];
   const command={requestId:randomUUID(),name:" Alice's closed version ",expected:{siteId:alice.siteId}};
-  let lost=false,visible=false,persistEvidence=false,changeSocket=false;
+  let lost=false,visible=false,persistEvidence=false,changeSocket=false,lostRequest;
   const server=createServer(async(req,res)=>{
     let body='';
     for await(const chunk of req)body+=chunk;
@@ -43,7 +44,7 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
       res.end(JSON.stringify({code:'PT404'}));
       return;
     }
-    if(args.action==='create'&&!lost){
+    if(args.action==='create'&&(!lost||args.command.requestId===lostRequest)){
       lost=true;
       req.socket.destroy();
       return;
@@ -118,6 +119,51 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
       sql.includes(`FROM site_private.j5_site_versions`)&&sql.includes(`btrim(`)&&sql.includes("Alice''s")));
     assert.ok(queries.every(sql=>owners.every(owner=>!sql.includes(owner.token))));
     assert.throws(()=>j5OriginalObservation({run,identity},original,{...command,name:'changed'}),/J5_NATIVE_ORIGINAL_DIGEST/);
+
+    unlinkSync(socketPath);
+    renameSync(join(root,'moved.sock'),socketPath);
+    for(const reason of ['freeze','UNKNOWN']){
+      const directory=join(root,reason);
+      mkdirSync(directory,{mode:0o700});
+      const journal=openJ5RpcJournal({directory,run});
+      assert.throws(()=>openJ5RpcJournal({directory,run}),{code:'EEXIST'});
+      const paused={...command,requestId:randomUUID()};
+      const entered=Promise.withResolvers(),release=Promise.withResolvers(),meter=[];
+      const race=bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge:cost=>meter.push(cost),observe:()=>true,
+        async record(event){
+          journal.record(event);
+          if(event.state==='dispatching'&&event.requestId===paused.requestId){
+            entered.resolve();
+            await release.promise;
+          }
+        }});
+      const submit=body=>race.fetch(new Request('https://users.appearance.example.invalid/rpc/'+native,
+        {method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+alice.token},
+          body:JSON.stringify({target:alice.siteId,action:'create',command:body})}));
+      const before=requests.length,waiting=submit(paused);
+      try{
+        await entered.promise;
+        if(reason==='freeze')race.freeze();
+        else{
+          lostRequest=randomUUID();
+          await assert.rejects(submit({...command,requestId:lostRequest}));
+          assert.equal(await race.confirm(race.pending()[0]),true);
+          assert.deepEqual(race.pending(),[]);
+        }
+        release.resolve();
+        assert.equal((await waiting).status,503);
+        const lines=readFileSync(journal.path,'utf8').trimEnd().split('\n').map(JSON.parse);
+        assert.deepEqual(lines.map(row=>row.sequence),lines.map((_,index)=>index+1));
+        assert.deepEqual(lines.filter(row=>row.requestId===paused.requestId).map(row=>row.state),['dispatching','not-dispatched']);
+        assert.equal(requests.length-before,reason==='freeze'?0:1);
+        assert.equal(meter.filter(cost=>cost.nativeWrites).length,reason==='freeze'?0:1);
+        assert.ok(lines.every(row=>!Object.hasOwn(row,'token')));
+      }finally{
+        release.resolve();
+        await waiting.catch(()=>{});
+        journal.close();
+      }
+    }
   }finally{
     await new Promise(resolve=>server.close(resolve));
     rmSync(root,{recursive:true});

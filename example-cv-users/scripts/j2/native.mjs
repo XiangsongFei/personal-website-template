@@ -107,11 +107,12 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
 export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory,
-  j4Target, takeJ4, j5Target = false, clock = () => performance.now() }) {
+  j4Target, takeJ4, j5Target = false, takeJ5, clock = () => performance.now() }) {
   const j4Foundation=j4Target!==undefined;
   assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
   assert.equal(j5Target,/^j5-[0-9a-f]{16}$/.test(run),'J5_FOUNDATION_PROFILE');
   assert.ok(!j5Target||!legacy&&!recoveryTools&&!directory&&!j4Foundation,'J5_FOUNDATION_OPTIONS');
+  assert.ok(takeJ5===undefined||j5Target&&typeof takeJ5==='function','J5_FOUNDATION_METER');
   if(j4Foundation){
     assert.ok(['source','restore'].includes(j4Target)&&!legacy&&!recoveryTools&&!directory&&typeof takeJ4==='function',
       'J4_FOUNDATION_OPTIONS');
@@ -129,9 +130,10 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const meter = operationMeter(budget, counts, clock, () => !interrupted() && freeGiB('/private/tmp') >= 6);
   const charge = kind => {
     meter(phase, phaseStart, kind);
-    if(j4Foundation){
-      if(kind==='storageHealth')takeJ4({storage:1});
-      else takeJ4({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
+    const takeNative=j4Foundation?takeJ4:takeJ5;
+    if(takeNative){
+      if(kind==='storageHealth')takeNative({storage:1});
+      else takeNative({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
     }
   };
   const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
@@ -277,7 +279,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       port = j4Foundation?19443:await freePort();
       if(j4Foundation)assert.ok(await portClosed(port),'J4_FOUNDATION_STORAGE_PORT_BUSY');
       storage = await child({ path: stage.node }, stage.cwd, [stage.entry],
-        {...stockMigrationEnv(target,database,jointRun,port),...(j4Foundation?{TUS_USE_FILE_VERSION_SEPARATOR:'false'}:{})},'storage');
+        {...stockMigrationEnv(target,database,jointRun,port),...(dedicatedFoundation?{TUS_USE_FILE_VERSION_SEPARATOR:'false'}:{})},'storage');
       try {
         let healthy = false;
         for (let i = 0; i < limits.normal.storageHealth; i++) {

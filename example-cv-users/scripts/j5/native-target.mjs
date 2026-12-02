@@ -7,18 +7,23 @@ export function j5NativeTarget(run){
   assert.match(run,/^j5-[a-f0-9]{16}$/,'J5_NATIVE_RUN');
   const root='/private/tmp/ecv-'+run;
   return {root,database:'ecv_s49_r02',data:join(root,'pg'),socket:join(root,'pgsock'),restSocket:join(root,'rest.sock'),
-    authPort:19542,postgresSocketPort:55475,postgresTcpListen:false};
+    workerPort:19541,workerOrigin:'https://localhost:19541',authPort:19542,storagePort:19543,
+    postgresSocketPort:55475,postgresTcpListen:false};
 }
 
 export function j5SourceInputs(run){
   j5NativeTarget(run);
-  function id(label){
-    const hash=createHash('sha256').update(run+'/'+label).digest('hex');
-    return [hash.slice(0,8),hash.slice(8,12),'4'+hash.slice(13,16),'8'+hash.slice(17,20),hash.slice(20,32)].join('-');
-  }
+  const id=label=>j5SceneId(run,label);
   const pair=label=>Object.fromEntries(['alice','bob'].map(slot=>[slot,id(label+'/'+slot)]));
-  return {run,sourceRunId:id('source-run'),siteKeys:pair('create-site'),sourceProofIds:pair('grant-proof'),
+  return {run,sourceRunId:id('source-run'),workspaceRunId:id('private-workspace'),siteKeys:pair('create-site'),sourceProofIds:pair('grant-proof'),
     accounts:Object.fromEntries(['alice','bob','worker'].map(slot=>[slot,{uid:id('account/'+slot),email:run+'-'+slot+'@example.invalid'}]))};
+}
+
+export function j5SceneId(run,label){
+  j5NativeTarget(run);
+  assert.match(label,/^[a-z][a-z0-9/-]{0,95}$/,'J5_SCENE_KEY');
+  const hash=createHash('sha256').update(run+'/'+label).digest('hex');
+  return [hash.slice(0,8),hash.slice(8,12),'4'+hash.slice(13,16),'8'+hash.slice(17,20),hash.slice(20,32)].join('-');
 }
 
 export function j5CatalogFence({run,identity}){

@@ -5,6 +5,7 @@ import {s49StorageServiceRole} from './closed-policy-catalog.mjs';
 import {jointRpcs} from './private-text-scope.mjs';
 import {project as j4Project} from '../j1-a/sql.mjs';
 import {j4RecoveryFence} from '../j4/catalog-recovery.mjs';
+import {j5CatalogFence,j5SourceInputs} from '../j5/native-target.mjs';
 
 const bucket='users-site-assets-private';
 const fileRpc=[
@@ -26,11 +27,13 @@ const qid=value=>{
   return "'"+value+"'::uuid";
 };
 
-export function createS49RunControl({sql,readOnly,countObservation,j4Target}){
-  const pinnedTarget=j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
-  const project=j4Target?j4Project:s49Project;
-  const window=j4Target?'18 minutes':'20 minutes';
-  const requiredSession=j4Target?'19 minutes':'25 minutes';
+export function createS49RunControl({sql,readOnly,countObservation,j4Target,j5Target}){
+  assert.ok(!j4Target||!j5Target,'S49_WINDOW_TARGET_AMBIGUOUS');
+  const pinnedTarget=j5Target?j5CatalogFence(j5Target):j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
+  const project=j4Target||j5Target?j4Project:s49Project;
+  const window=j5Target?'90 seconds':j4Target?'18 minutes':'20 minutes';
+  const requiredSession=j5Target?'2 minutes':j4Target?'19 minutes':'25 minutes';
+  const sourceRun=j5Target?j5SourceInputs(j5Target.run).sourceRunId:null;
   let active=false;
   const identity=JSON.parse(sql(`SELECT json_build_object('system',system_identifier::text,'db',
     (SELECT oid::text FROM pg_database WHERE datname=current_database())) FROM pg_control_system();`));
@@ -54,6 +57,19 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target}){
       THEN RAISE EXCEPTION 'S49_WINDOW_TARGET_DRIFT'; END IF;
     END $target$;`;
 
+  const closeScope=`
+    REVOKE EXECUTE ON FUNCTION ${fileRpc.join(',\n')} FROM authenticated;
+    REVOKE EXECUTE ON FUNCTION ${verifierRpc.join(',\n')} FROM ecv_s49_verifier_login;
+    REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_object(text,text,text,boolean) FROM authenticated;
+    REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text),
+      s49_storage_gate.attest_registry_insert(text,text,text,text),s49_storage_gate.allow_bucket_settings(text,boolean) FROM ${s49StorageServiceRole};
+    REVOKE ALL ON storage.objects FROM ${s49StorageServiceRole};
+    REVOKE SELECT(id,public,file_size_limit,allowed_mime_types,versioning_status),UPDATE(versioning_status)
+      ON storage.buckets FROM ${s49StorageServiceRole};
+    REVOKE USAGE ON SCHEMA storage,s49_storage_gate FROM ${s49StorageServiceRole};
+    REVOKE ${s49StorageServiceRole} FROM supabase_storage_admin;
+    ${temporaryLogins.map(role=>'ALTER ROLE '+role+' NOLOGIN;').join('\n')}`;
+
   return {
     prepareBucket(){
       sql(`${fence}
@@ -74,6 +90,7 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target}){
     },
     open({runId,worker,owners,generation,privateText=false}){
       assert.equal(active,false);
+      if(j5Target)assert.ok(runId===sourceRun&&!privateText,'J5_FILE_PHASE_SCOPE');
       assert.equal(owners.length,2);
       assert.match(generation,/^s49-[a-f0-9]{20}$/);
       const ownerIds=owners.map(owner=>[owner.uid,owner.sid,owner.siteId,owner.grantId,owner.proofId].map(qid));
@@ -124,6 +141,23 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target}){
         UPDATE site_private.s49_native_runs SET closed_at=clock_timestamp() WHERE id=${qid(runId)} AND closed_at IS NULL;
         COMMIT;`);
     },
+    retireJ5FilePhase(){
+      assert.ok(j5Target&&active,'J5_FILE_PHASE_NOT_ACTIVE');
+      sql(`${fence}
+        DO $handoff$ BEGIN
+          IF NOT EXISTS(SELECT FROM site_private.s49_native_runs WHERE id=${qid(sourceRun)} AND closed_at IS NULL)
+            OR EXISTS(SELECT FROM site_private.s49_native_runs WHERE id<>${qid(sourceRun)})
+            OR EXISTS(SELECT FROM s49_text_bridge.windows)
+            OR EXISTS(SELECT FROM s49_text_bridge.contexts)
+          THEN RAISE EXCEPTION 'J5_FILE_PHASE_SCOPE' USING ERRCODE='42501'; END IF;
+        END $handoff$;
+        UPDATE site_private.s49_native_runs SET closed_at=clock_timestamp() WHERE id=${qid(sourceRun)};
+        UPDATE site_private.s49_native_permits SET revoked_at=clock_timestamp() WHERE run_id=${qid(sourceRun)} AND revoked_at IS NULL;
+        ${closeScope}
+        ALTER ROLE supabase_storage_admin NOLOGIN PASSWORD NULL;
+        COMMIT;`);
+      active=false;
+    },
     revoke(){
       sql(`${fence}
         UPDATE site_private.s49_native_runs SET closed_at=clock_timestamp() WHERE closed_at IS NULL;
@@ -137,17 +171,7 @@ export function createS49RunControl({sql,readOnly,countObservation,j4Target}){
         UPDATE site_private.s49_native_permits SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
         UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout' WHERE revoked_at IS NULL;
         UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
-        REVOKE EXECUTE ON FUNCTION ${fileRpc.join(',\n')} FROM authenticated;
-        REVOKE EXECUTE ON FUNCTION ${verifierRpc.join(',\n')} FROM ecv_s49_verifier_login;
-        REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_object(text,text,text,boolean) FROM authenticated;
-        REVOKE EXECUTE ON FUNCTION s49_storage_gate.allow_registry_create(text,text,text),
-          s49_storage_gate.attest_registry_insert(text,text,text,text),s49_storage_gate.allow_bucket_settings(text,boolean) FROM ${s49StorageServiceRole};
-        REVOKE ALL ON storage.objects FROM ${s49StorageServiceRole};
-        REVOKE SELECT(id,public,file_size_limit,allowed_mime_types,versioning_status),UPDATE(versioning_status)
-          ON storage.buckets FROM ${s49StorageServiceRole};
-        REVOKE USAGE ON SCHEMA storage,s49_storage_gate FROM ${s49StorageServiceRole};
-        REVOKE ${s49StorageServiceRole} FROM supabase_storage_admin;
-        ${temporaryLogins.map(role=>'ALTER ROLE '+role+' NOLOGIN;').join('\n')}
+        ${closeScope}
         UPDATE auth.refresh_tokens SET revoked=true WHERE revoked IS DISTINCT FROM true;
         DELETE FROM auth.sessions;
         COMMIT;`);

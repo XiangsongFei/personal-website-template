@@ -2,6 +2,7 @@ import {createRequire} from 'node:module';
 import {lstatSync,realpathSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {s49StockSource} from './isolated-stack.mjs';
+import {j5NativeTarget} from '../j5/native-target.mjs';
 
 const witnessRole='ecv_s49_witness_login';
 const verifierRole='ecv_s49_verifier_login';
@@ -19,17 +20,25 @@ function privateDirectory(path){
     throw Error('S49_SOCKET_NOT_PRIVATE');
 }
 
-export function openS49DatabaseTransport({socketDirectory,port,storageSource,admitObservation,admitMutation,share=false,j4Run}){
+export function openS49DatabaseTransport({socketDirectory,port,storageSource,admitObservation,admitMutation,share=false,j4Run,j5Run}){
+  if(j4Run!==undefined&&j5Run!==undefined)throw Error('S49_DATABASE_TRANSPORT_AMBIGUOUS');
   if(j4Run!==undefined){
     if(!/^j4-[a-f0-9]{16}$/.test(j4Run)||share||port!==55474||typeof admitMutation!=='function'||
       socketDirectory!=='/private/tmp/ecv-'+j4Run+'/pgsock'||storageSource!=='/private/tmp/ecv-'+j4Run+'/stock-storage')
       throw Error('J4_DATABASE_TRANSPORT_NOT_PINNED');
-    privateDirectory(storageSource);
   }
+  if(j5Run!==undefined){
+    const target=j5NativeTarget(j5Run);
+    if(share||port!==target.postgresSocketPort||typeof admitMutation!=='function'||
+      socketDirectory!==target.socket||storageSource!==join(target.root,'stock-storage'))
+      throw Error('J5_DATABASE_TRANSPORT_NOT_PINNED');
+  }
+  const dedicatedRun=j4Run??j5Run;
+  if(dedicatedRun)privateDirectory(storageSource);
   privateDirectory(socketDirectory);
   if(!Number.isInteger(port)||port<1024||port>65535||typeof admitObservation!=='function')
     throw Error('S49_DATABASE_TRANSPORT_UNBOUND');
-  const authorizedSource=j4Run?storageSource:s49StockSource(share?'share':undefined);
+  const authorizedSource=dedicatedRun?storageSource:s49StockSource(share?'share':undefined);
   if(authorizedSource!==storageSource)throw Error('S49_POSTGRES_DRIVER_NOT_PINNED');
   const require=createRequire(join(authorizedSource,'package.json'));
   const {Pool}=require('pg');
@@ -38,7 +47,7 @@ export function openS49DatabaseTransport({socketDirectory,port,storageSource,adm
     max:1,connectionTimeoutMillis:2000,idleTimeoutMillis:2000,
     statement_timeout:4000,lock_timeout:2000,idle_in_transaction_session_timeout:6000,
   };
-  const attestSql=j4Run?attestBase+`, current_setting('j1a.run',true) AS run_marker,
+  const attestSql=dedicatedRun?attestBase+`, current_setting('j1a.run',true) AS run_marker,
     current_setting('port') AS port, current_setting('server_version_num') AS server_version`:attestBase;
   const witness=new Pool({...options,user:witnessRole,application_name:'s49-independent-witness'});
   const verifier=new Pool({...options,user:verifierRole,application_name:'s49-independent-verifier'});
@@ -50,7 +59,7 @@ export function openS49DatabaseTransport({socketDirectory,port,storageSource,adm
   async function transaction(pool,role,readOnly,sql,params,signal){
     signal?.throwIfAborted();
     if(readOnly||role===shareReaderRole)await admitObservation();
-    else if(j4Run)await admitMutation();
+    else if(dedicatedRun)await admitMutation();
     const client=await pool.connect();
     let finished=false;
     let discard=false;
@@ -59,7 +68,7 @@ export function openS49DatabaseTransport({socketDirectory,port,storageSource,adm
       const {rows:[binding]}=await client.query(attestSql);
       if(binding?.database!==targetDatabase||binding.login!==role||binding.role!==role||
         binding.unix_socket!==true||binding.tcp_closed!==true||binding.read_only!==readOnly||
-        (j4Run&&(binding.run_marker!==j4Run||binding.port!=='55474'||binding.server_version!=='170012')))
+        (dedicatedRun&&(binding.run_marker!==dedicatedRun||binding.port!==String(port)||binding.server_version!=='170012')))
         throw Error('S49_DATABASE_CONNECTION_MISMATCH');
       signal?.throwIfAborted();
       const {rows}=await client.query(sql,params);

@@ -7,6 +7,7 @@ import {app,checkedFile,nativeBinaries,safeEnv,sha256} from '../j1-a/inputs.mjs'
 import {loadInstallPlan} from '../j2/install-plan.mjs';
 import {j5NativeSignatures,j5NativeTarget,j5WorkspaceSignature} from '../j5/native-rpc.mjs';
 import {j5SourceInputs} from '../j5/native-target.mjs';
+import {j5SceneBudget} from '../j5/scene-budget.mjs';
 import {j5SourcePostgrestFunctions,j5SourceQualificationBudget} from '../j4/source-qualification.mjs';
 import {buildJ7ProviderCandidate} from '../j7/provider-candidate.mjs';
 
@@ -15,7 +16,9 @@ const j5=['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-se
   '04-closed-site-version-capture.sql','05-closed-private-site-restore.sql','06-closed-private-workspace.sql'].map(file=>candidates+'j5/'+file);
 const j6=['01-closed-public-release.sql','02-closed-public-media-lease.sql'].map(file=>candidates+'j6/'+file);
 const estimates={
-  J5:{businessMinutes:30,protectedHttp:2400,reserveHttp:320,sql:280,reserveSql:72,originalKeys:24,reserveKeys:8,logins:6},
+  J5:{businessMinutes:6,protectedHttp:j5SceneBudget.normal.http+j5SceneBudget.reserve.http,reserveHttp:j5SceneBudget.reserve.http,
+    sql:j5SceneBudget.normal.sql+j5SceneBudget.reserve.sql,reserveSql:j5SceneBudget.reserve.sql,
+    originalKeys:j5SceneBudget.normal.keyReads+j5SceneBudget.reserve.keyReads,reserveKeys:j5SceneBudget.reserve.keyReads,logins:3},
   'J6-A':{businessMinutes:25,protectedHttp:1500,reserveHttp:250,sql:200,reserveSql:56,originalKeys:24,reserveKeys:8,logins:4},
   'J6-B':{businessMinutes:30,protectedHttp:2800,reserveHttp:440,sql:330,reserveSql:88,originalKeys:36,reserveKeys:12,logins:6,objects:4,byteReads:56,deliveries:4},
   'J6-C':{businessMinutes:30,protectedHttp:1900,reserveHttp:320,sql:280,reserveSql:72,originalKeys:28,reserveKeys:12,logins:6,objects:2,byteReads:40,sharesPerAction:6},
@@ -63,8 +66,7 @@ export function buildGoalBReviewPackage({foundation,artifact,priorNativeBinding}
     locallyVerifiedServiceBinaries:native,storage:{version:previous.storage.version,archiveSHA256:previous.storage.archiveSha}};
   const provider=buildJ7ProviderCandidate();
   const blockers={
-    J5:['Wire the native private entry and qualification into the browser runner',
-      'Exercise changed Introduction and native file references, repeat final transaction revocation, and freeze the complete budget'],
+    J5:['Use the separate J5 run candidate for exact approval'],
     'J6-A':['Bind the verified address and exact projection RPC to its local ingress', 'Record normal, update, withdraw and republish with actual PostgreSQL and browser traces'],
     'J6-B':['Bind exact Storage verifier permissions and version lease for public bytes', 'Join native queue delivery receipts and current-pointer readback in the same run'],
     'J6-C':['Bind native private share role and cross-phase public withdrawal', 'Capture native browser responses and PDF download proof for the joint artifact'],
@@ -82,7 +84,8 @@ export function buildGoalBReviewPackage({foundation,artifact,priorNativeBinding}
       worker:{mode:'candidate',binding:'USERS_J5_METADATA_RPC',origin:'https://users.appearance.example.invalid'},
       qualification:{inputs:j5SourceInputs(run),budget:j5SourceQualificationBudget,historyGrantSeconds:300,
         postgrestFunctions:j5SourcePostgrestFunctions,historyReadGate:false},
-      privateDevelopmentWindowSeconds:90,
+      privateDevelopmentWindowSeconds:200,
+      executionEntry:'scripts/j5/run.mjs',
       metered:['binding','rpc','nativeWrites','keyReads','sql'],
       siteBinding:'independent-create-site-receipt',
       sourcePins:Object.fromEntries(['scripts/j5/native-rpc.mjs','scripts/j5/native-target.mjs','scripts/j1-a/target.mjs',
@@ -93,7 +96,7 @@ export function buildGoalBReviewPackage({foundation,artifact,priorNativeBinding}
     const source=j5Native?.qualification.inputs;
     const plannedOwners=['alice','bob'].map(label=>source?{...source.accounts[label],siteRequestId:source.siteKeys[label]}:
       {email:run+'-'+label+'@example.invalid',siteId:plannedIdentity(run,'site/'+label)});
-    return {phase,run,stage:'PREPARATION_ONLY',head,workerSHA256:shared.artifact.workerSHA256,extensions,
+    return {phase,run,stage:phase==='J5'?'DEDICATED_J5_CANDIDATE_REQUIRED':'PREPARATION_ONLY',head,workerSHA256:shared.artifact.workerSHA256,extensions,
       target:'new unique local isolated resources; existing environments prohibited',
       plannedOwners,
       operatorWindow:{startWithinMinutes:60,...estimate},
