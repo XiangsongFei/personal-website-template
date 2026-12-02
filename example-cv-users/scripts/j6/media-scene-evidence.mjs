@@ -161,15 +161,64 @@ export function checkJ7Evidence(lines,build,mode){
   assert.ok(browser?.settled.length===8&&browser.browserProvider.externalCalls===0&&browser.browserProvider.responses.length===4,
     'J7_EVIDENCE_BROWSER_MOCK');
   assert.ok(browser.browserResponses.chrome>0&&browser.browserResponses.safari>0);
-  const owners=lines.find(row=>row.kind==='qualification'&&row.data.observed?.rows)?.data.observed.rows;
-  assert.deepEqual(owners?.map(row=>[row.slot,row.uid]),['alice','bob'].map(slot=>[slot,fixed.source.accounts[slot].uid]));
-  const expected=owners.flatMap(({siteId,slot})=>[
-    ...fixed.manual.filter(row=>row.slot===slot).map(row=>row.requestId),fixed.browser[slot].project,fixed.browser[slot].profile]
-    .map(requestId=>({requestId,siteId,state:'complete',units:576}))).sort((a,b)=>a.requestId.localeCompare(b.requestId));
+  const qualification=lines.find(row=>row.kind==='qualification'&&row.data.observed?.rows)?.data.observed;
+  const owners=qualification?.rows;
+  assert.deepEqual([qualification?.sites,qualification?.receipts,qualification?.liveSessions],[2,2,3]);
+  assert.deepEqual(owners?.map(row=>[row.slot,row.uid,row.siteRequest,row.proofId]),
+    ['alice','bob'].map(slot=>[slot,fixed.source.accounts[slot].uid,fixed.source.siteKeys[slot],fixed.source.sourceProofIds[slot]]),
+    'J7_EVIDENCE_FROZEN_OWNER_ORIGINALS');
+  for(const field of ['siteId','sid','grantId']){
+    assert.ok(owners.every(owner=>uuid(owner[field]))&&new Set(owners.map(owner=>owner[field])).size===2,
+      'J7_EVIDENCE_DISTINCT_OWNER_BINDINGS');
+  }
+  assert.ok(owners.every(owner=>owner.owner&&owner.originalReceipt&&owner.proofBound&&
+    [owner.siteCommit,owner.registerCommit,owner.grantCommit].every(state=>state==='committed')),'J7_EVIDENCE_OWNER_PERSISTENCE');
+  const lookup=new Map(),browserSaves=new Map();
+  for(const owner of owners){
+    const {slot}=owner;
+    const keys=[...fixed.manual.filter(row=>row.slot===slot).map(row=>row.requestId),fixed.browser[slot].project,fixed.browser[slot].profile];
+    for(const key of keys)lookup.set(key,owner);
+    browserSaves.set(fixed.browser[slot].save,owner);
+  }
+  for(const {original,rpc,text} of workspace){
+    if(original){
+      const matching=fixed.manual.find(row=>row.requestId===original.requestId);
+      assert.ok(matching&&matching.slot===original.slot,'J7_EVIDENCE_MANUAL_JOURNAL_SCOPE');
+    }
+    if(rpc){
+      const owner=lookup.get(rpc.requestId);
+      assert.ok(owner&&['reserve','finish'].includes(rpc.action)&&rpc.siteId===owner.siteId&&
+        rpc.uid===owner.uid&&rpc.sid===owner.sid,'J7_EVIDENCE_RPC_JOURNAL_SCOPE');
+    }
+    if(text){
+      const owner=browserSaves.get(text.requestId);
+      assert.ok(owner&&text.siteId===owner.siteId&&text.slot===owner.slot&&text.expectedRevision===1,
+        'J7_EVIDENCE_TEXT_JOURNAL_SCOPE');
+    }
+  }
+  const manualKeys=new Set(fixed.manual.map(row=>row.requestId));
+  for(const [key] of lookup){
+    const calls=workspace.filter(row=>row.rpc?.requestId===key).map(row=>row.rpc);
+    const expectedCalls=[['reserve','dispatching',undefined,undefined],['reserve','observed',200,'reserved'],
+      ['finish','dispatching',undefined,undefined],['finish','observed',200,'settled']];
+    if(manualKeys.has(key)){
+      expectedCalls.push(['reserve','dispatching',undefined,undefined],['reserve','observed',200,'complete']);
+      const original=workspace.filter(row=>row.original?.requestId===key).map(row=>row.original);
+      assert.deepEqual(original.map(row=>row.state),['dispatching','persisted'],'J7_EVIDENCE_MANUAL_INTENT_SEQUENCE');
+      assert.ok(digest.test(original[0].fingerprint)&&original[1].units===576,'J7_EVIDENCE_MANUAL_PAYLOAD');
+    }
+    assert.deepEqual(calls.map(row=>[row.action,row.state,row.http,row.result]),expectedCalls,'J7_EVIDENCE_AI_RPC_SEQUENCE');
+  }
+  const expected=[...lookup].map(([requestId,owner])=>({requestId,siteId:owner.siteId,state:'complete',units:576}))
+    .sort((a,b)=>a.requestId.localeCompare(b.requestId));
   assert.deepEqual(browser.settled,expected,'J7_EVIDENCE_LEDGER_ORIGINALS');
-  const saves=workspace.filter(row=>row.text?.state==='persisted').map(row=>row.text);
-  assert.deepEqual(saves.map(({slot,requestId,siteId})=>[slot,requestId,siteId]),
-    owners.map(({slot,siteId})=>[slot,fixed.browser[slot].save,siteId]),'J7_EVIDENCE_SAVES');
+  const saves=[];
+  for(const [key] of browserSaves){
+    const records=workspace.filter(row=>row.text?.requestId===key).map(row=>row.text);
+    assert.deepEqual(records.map(row=>[row.state,row.http]),
+      [['dispatching',undefined],['acknowledged',200],['persisted',undefined]],'J7_EVIDENCE_NATIVE_SAVE_SEQUENCE');
+    saves.push(records.at(-1));
+  }
   assert.ok(lines.some(row=>row.kind==='qualification'&&row.data.closed?.sessions===0&&row.data.closed?.refreshTokens===0),
     'J7_EVIDENCE_SESSIONS');
   const meter=lines.find(row=>row.kind==='usage')?.data;
