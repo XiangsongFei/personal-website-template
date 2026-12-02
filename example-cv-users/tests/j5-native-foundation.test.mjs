@@ -1,29 +1,104 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {randomBytes,randomUUID} from 'node:crypto';
-import {existsSync,lstatSync,readFileSync} from 'node:fs';
+import {generateKeyPairSync,randomBytes,randomUUID,sign} from 'node:crypto';
+import {existsSync,lstatSync,readFileSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {setTimeout as wait} from 'node:timers/promises';
 import {nativeBinaries,safeEnv,sha256} from '../scripts/j1-a/inputs.mjs';
-import {literal} from '../scripts/j1-a/sql.mjs';
+import {apiLogin,issuer,literal} from '../scripts/j1-a/sql.mjs';
+import {assertSocketIdentity,child,stopChild,waitForRest} from '../scripts/j1-a/target.mjs';
+import {bindJ5NativeRpc,j5NativeSignatures,j5NativeTarget,j5OriginalObservation} from '../scripts/j5/native-rpc.mjs';
 import {applyInstallPlan,loadInstallPlan} from '../scripts/j2/install-plan.mjs';
 import {readJ2BusinessRecovery} from '../scripts/j2/business-recovery-observations.mjs';
 import {nativeInstallDriver} from '../scripts/j2/native.mjs';
 import {stockStorageInputs} from '../scripts/j2/stock-storage.mjs';
+import {localSocketClosed} from '../scripts/s49/native-services.mjs';
 
 const priorConfig=process.env.J5_TEST_PG_TOOLS;
 const candidateBase=process.env.J5_TEST_FROZEN_SQL_ROOT;
-test('J5 and J6 candidates install over the native closed foundation with ordinary ACLs closed', {
-  skip:process.platform!=='darwin'||!priorConfig||!candidateBase,timeout:110_000,
+
+async function verifyClosedPostgrest({run,tools,target,identity,database}){
+  const sql=input=>target.queryDatabase(database,input).trim();
+  const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const jwk={...publicKey.export({format:'jwk'}),kid:run,alg:'ES256',use:'sig'};
+  const part=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
+  const owners=Array.from({length:2},()=>{
+    const uid=randomUUID(),sid=randomUUID(),siteId=randomUUID();
+    const payload={sub:uid,session_id:sid,iss:issuer,aud:'authenticated',role:'authenticated',is_anonymous:false,
+      exp:Math.floor(Date.now()/1000)+60};
+    const input=part({alg:'ES256',kid:run})+'.'+part(payload);
+    return {uid,sid,siteId,token:input+'.'+sign('sha256',Buffer.from(input),
+      {key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url')};
+  });
+  let rest,socketIdentity;
+  try{
+    sql(`ALTER ROLE ${apiLogin} LOGIN PASSWORD NULL;`);
+    rest=await child(tools.rest,target.root,[],{
+      PGRST_DB_URI:target.dsn(apiLogin,database),PGRST_DB_SCHEMAS:'site_api',PGRST_DB_CONFIG:'false',
+      PGRST_DB_CHANNEL_ENABLED:'false',PGRST_DB_POOL:'1',PGRST_OPENAPI_MODE:'disabled',PGRST_JWT_AUD:'authenticated',
+      PGRST_JWT_SECRET:JSON.stringify({keys:[jwk]}),PGRST_SERVER_UNIX_SOCKET:target.restSocket,
+      PGRST_SERVER_UNIX_SOCKET_MODE:'600',PGRST_LOG_LEVEL:'info',
+    },'j5-closed-postgrest');
+    const log=join(target.root,'j5-closed-postgrest.log');
+    let loaded;
+    for(let i=0;i<60&&!loaded;i++){
+      assert.equal(rest.exitCode,null,'J5_CLOSED_POSTGREST_EXITED');
+      loaded=readFileSync(log,'utf8').match(/Schema cache loaded \d+ Relations?[,;] \d+ Relationships?[,;] (\d+) (?:Functions?|RPCs?)/i);
+      if(!loaded)await wait(100);
+    }
+    assert.ok(Number(loaded?.[1])>=j5NativeSignatures.length,'J5_CLOSED_POSTGREST_SCHEMA');
+    socketIdentity=await waitForRest(rest,target.restSocket);
+    const charges=[];
+    const rpc=bindJ5NativeRpc({run,identity,socketPath:target.restSocket,owners,jwk,
+      charge:cost=>charges.push(cost),record:()=>{assert.fail('closed preflight dispatched a write');},
+      observe:statement=>sql(statement)==='t'});
+    const [owner]=owners;
+    for(const [signature,action] of j5NativeSignatures.map((name,i)=>[name,['read','read','current','receipt'][i]])){
+      const path=signature.slice('site_api.'.length).split('(')[0];
+      const body={target:owner.siteId,action,command:action==='receipt'?{requestId:randomUUID()}:null};
+      const response=await rpc.fetch(new Request('https://users.appearance.example.invalid/rpc/'+path,{method:'POST',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+owner.token},body:JSON.stringify(body)}));
+      assert.deepEqual([response.status,(await response.json()).code],[403,'42501'],path);
+    }
+    assert.equal(charges.filter(row=>row.rpc===1).length,4);
+    assert.equal(charges.filter(row=>row.keyReads===1).length,1);
+    assert.deepEqual(rpc.pending(),[]);
+    const command={requestId:randomUUID()},original={native:'j5_owner_private_restore',requestId:command.requestId,
+      siteId:owner.siteId,uid:owner.uid,sid:owner.sid,wireSHA256:sha256(JSON.stringify(command))};
+    assert.equal(sql(j5OriginalObservation({run,identity},original,command)),'f');
+    assert.throws(()=>sql(j5OriginalObservation({run,identity:'0'.repeat(64)},original,command)),/J1_A_NATIVE_PSQL/);
+  }finally{
+    try{await stopChild(rest);}
+    finally{sql(`ALTER ROLE ${apiLogin} NOLOGIN PASSWORD NULL;`);}
+    assert.ok(await localSocketClosed({path:target.restSocket}));
+    if(socketIdentity&&existsSync(target.restSocket)){
+      assertSocketIdentity(target.restSocket,socketIdentity);
+      unlinkSync(target.restSocket);
+    }
+  }
+  assert.equal(existsSync(target.restSocket),false);
+  assert.equal(sql(`SELECT to_json(NOT (SELECT rolcanlogin FROM pg_roles WHERE rolname=${literal(apiLogin)})
+    AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`),'true');
+}
+
+const titles={
+  j2:'J5 and J6 candidates install over the native closed foundation with ordinary ACLs closed',
+  j5:'J5 dedicated native target rejects all owner RPCs before authority opens',
+};
+for(const [profile,title] of Object.entries(titles))test(title,{
+  skip:process.platform!=='darwin'||!priorConfig||!candidateBase,timeout:150_000,
 },async()=>{
   const {binding}=JSON.parse(readFileSync(priorConfig,'utf8'));
   const tools=nativeBinaries(Object.fromEntries(Object.entries(binding.tools).map(([id,row])=>[id,row.path])));
   const stock=stockStorageInputs(binding.storage.source);
   assert.equal(stock.binding.archiveSha,binding.storage.archiveSha);
-  const run='j2-a-'+randomBytes(8).toString('hex');
+  const j5Target=profile==='j5';
+  const run=(j5Target?'j5-':'j2-a-')+randomBytes(8).toString('hex');
   const entries=[];
   let root;
   const target=nativeInstallDriver({run,inputs:{binding:{tools}},stock,interrupted:()=>false,
+    j5Target,
     save:changes=>{if(changes.targetRoot)root=changes.targetRoot;},
   });
   let verified=false;
@@ -31,21 +106,24 @@ test('J5 and J6 candidates install over the native closed foundation with ordina
     target.start();
     const plan=loadInstallPlan({text:join(candidateBase,'J1/01-text-publication.sql'),outbox:join(candidateBase,'J2/02-text-outbox.sql')});
     assert.equal(plan.manifest.entries.length,29);
-    await applyInstallPlan(plan,target);
-    assert.match(root,/^\/private\/tmp\/ecv-j2a-[A-Za-z0-9]+$/);
-    assert.ok(lstatSync(join(root,'.s.PGSQL.55471')).isSocket());
-    const sql=(input,settings='')=>execFileSync(tools.psql.path,['-XqAt','-v','ON_ERROR_STOP=1','-w','-d','ecv_s49_r02',
-      '-U','supabase_admin','-h',root,'-p','55471'],{encoding:'utf8',cwd:root,input,stdio:['pipe','pipe','pipe'],
-      env:{...safeEnv,PGOPTIONS:'-c statement_timeout=8000'+settings},timeout:12_000});
+    await applyInstallPlan(plan,target,{j5Target});
+    const foundation=j5Target?target.closedFoundation():null;
+    const {socket,postgresSocketPort}=j5Target?j5NativeTarget(run):{socket:root,postgresSocketPort:55471};
+    if(j5Target)assert.equal(root,j5NativeTarget(run).root);
+    else assert.match(root,/^\/private\/tmp\/ecv-j2a-[A-Za-z0-9]+$/);
+    assert.ok(lstatSync(join(socket,'.s.PGSQL.'+postgresSocketPort)).isSocket());
+    const sql=(input,settings={})=>foundation?foundation.target.queryDatabase(foundation.database,input,'supabase_admin',settings):
+      execFileSync(tools.psql.path,['-XqAt','-v','ON_ERROR_STOP=1','-w','-d','ecv_s49_r02','-U','supabase_admin',
+        '-h',socket,'-p',String(postgresSocketPort)],{encoding:'utf8',cwd:root,input,stdio:['pipe','pipe','pipe'],
+        env:{...safeEnv,PGOPTIONS:'-c statement_timeout=8000'+Object.entries(settings).map(([key,value])=>' -c '+key+'='+value).join('')},
+        timeout:12_000});
     assert.equal(sql("SELECT current_setting('j1a.run'),inet_server_addr() IS NULL;").trim(),run+'|t');
     for(const file of ['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-service.sql','03-closed-method-pairs-service.sql',
       '04-closed-site-version-capture.sql','05-closed-private-site-restore.sql','../j6/01-closed-public-release.sql','../j6/02-closed-public-media-lease.sql']){
       const input=readFileSync(new URL('../supabase/candidates/j5/'+file,import.meta.url),'utf8');
       const stage=file.startsWith('../j6/')?'j6':'j5';
-      try{sql(input,' -c ecv.'+stage+'_target='+stage+'-closed-local-candidate');}catch(error){
-        const first=String(error.stderr).split('\n').find(line=>line.includes('ERROR'));
-        throw Error(file+': '+(first??'install failed'));
-      }
+      try{sql(input,{['ecv.'+stage+'_target']:stage+'-closed-local-candidate'});}
+      catch(error){throw Error(file+': install failed',{cause:error});}
       entries.push({file,sha256:sha256(input)});
     }
     const observation=JSON.parse(sql(`SELECT json_build_object(
@@ -65,13 +143,16 @@ test('J5 and J6 candidates install over the native closed foundation with ordina
       'sessions',NOT EXISTS(SELECT FROM auth.sessions),
       'grants',NOT EXISTS(SELECT FROM site_private.business_session_grants));`));
     assert.deepEqual(observation,{native:true,functions:4,acl:true,closed:true,j6Closed:true,files:true,sessions:true,grants:true});
-    const cluster=sql(`SELECT encode(sha256(convert_to(system_identifier::text||'/'||
-      (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system();`).trim();
-    const proof=readJ2BusinessRecovery({observe:sql,pointId:randomUUID(),cluster,
-      snapshotSHA256:sha256('empty observer integration '+run),siteIds:[randomUUID(),randomUUID()],stage:'source-before'});
-    assert.equal(Object.keys(proof.gates).length,9);
-    assert.deepEqual(proof.domains,{});
-    assert.deepEqual(proof.assets,[]);
+    if(foundation)await verifyClosedPostgrest({run,tools,...foundation});
+    else{
+      const cluster=sql(`SELECT encode(sha256(convert_to(system_identifier::text||'/'||
+        (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex') FROM pg_control_system();`).trim();
+      const proof=readJ2BusinessRecovery({observe:sql,pointId:randomUUID(),cluster,
+        snapshotSHA256:sha256('empty observer integration '+run),siteIds:[randomUUID(),randomUUID()],stage:'source-before'});
+      assert.equal(Object.keys(proof.gates).length,9);
+      assert.deepEqual(proof.domains,{});
+      assert.deepEqual(proof.assets,[]);
+    }
     verified=true;
   }finally{
     const close=await target.close(verified);

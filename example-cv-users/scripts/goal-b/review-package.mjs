@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {app,checkedFile,nativeBinaries,safeEnv,sha256} from '../j1-a/inputs.mjs';
 import {loadInstallPlan} from '../j2/install-plan.mjs';
+import {j5NativeSignatures,j5NativeTarget} from '../j5/native-rpc.mjs';
 import {buildJ7ProviderCandidate} from '../j7/provider-candidate.mjs';
 
 const candidates='supabase/candidates/';
@@ -60,7 +61,8 @@ export function buildGoalBReviewPackage({foundation,artifact,priorNativeBinding}
     locallyVerifiedServiceBinaries:native,storage:{version:previous.storage.version,archiveSHA256:previous.storage.archiveSha}};
   const provider=buildJ7ProviderCandidate();
   const blockers={
-    J5:['Bind live native Owner Sessions and per-phase grants', 'Repeat revocation immediately before the composed transaction commits'],
+    J5:['Bind GoTrue Owner Sessions and per-phase grants to the dedicated target',
+      'Wire the browser runner, verify revocation immediately before the composed transaction commits, and freeze the complete budget'],
     'J6-A':['Bind the verified address and exact projection RPC to its local ingress', 'Record normal, update, withdraw and republish with actual PostgreSQL and browser traces'],
     'J6-B':['Bind exact Storage verifier permissions and version lease for public bytes', 'Join native queue delivery receipts and current-pointer readback in the same run'],
     'J6-C':['Bind native private share role and cross-phase public withdrawal', 'Capture native browser responses and PDF download proof for the joint artifact'],
@@ -71,15 +73,28 @@ export function buildGoalBReviewPackage({foundation,artifact,priorNativeBinding}
     const run=phase.toLowerCase()+'-'+sha256(head+'/'+phase).slice(0,16);
     const extensions=phase==='J6-B'||phase==='J2-C2'?extras:phase.startsWith('J6')?extras.slice(0,j5.length+1):
       phase==='J5'?extras.slice(0,j5.length):[];
+    const j5Native=phase==='J5'?{
+      target:j5NativeTarget(run),
+      postgrest:{schema:'site_api',login:'ecv_s3_internal_api_login',role:'authenticated',
+        unixMode:'0600',signatures:j5NativeSignatures},
+      worker:{mode:'candidate',binding:'USERS_J5_METADATA_RPC',origin:'https://users.appearance.example.invalid'},
+      metered:['binding','rpc','nativeWrites','keyReads','sql'],
+      siteBinding:'independent-create-site-receipt',
+      sourcePins:Object.fromEntries(['scripts/j5/native-rpc.mjs','scripts/j1-a/target.mjs','scripts/j3-j4/closed-transport.mjs',
+        'scripts/j2/install-plan.mjs','scripts/j2/native.mjs'].map(path=>[path,sha256(checkedFile(join(app,path)))])),
+    }:undefined;
+    const plannedOwners=['alice','bob'].map(label=>({email:run+'-'+label+'@example.invalid',
+      ...(j5Native?{uid:plannedIdentity(run,'account/'+label),siteRequestId:plannedIdentity(run,'create-site/'+label)}:
+        {siteId:plannedIdentity(run,'site/'+label)})}));
     return {phase,run,stage:'PREPARATION_ONLY',head,workerSHA256:shared.artifact.workerSHA256,extensions,
       target:'new unique local isolated resources; existing environments prohibited',
-      plannedOwners:['alice','bob'].map(label=>({email:run+'-'+label+'@example.invalid',
-        siteId:plannedIdentity(run,'site/'+label)})),
+      plannedOwners,
       operatorWindow:{startWithinMinutes:60,...estimate},
       spendLimitUsd:phase==='J7'?0.30:0,
       reserveIncludedInTotal:true,blockers:blockers[phase],
       releaseStop:['unknown-write-with-unproven-isolation','cross-tenant-leak','authorization-drift','unverified-cleanup'],
       cleanup:['close gates','revoke scoped grants, sessions, permits and leases','independent database observation','stop owned listeners'],
+      ...(j5Native?{j5Native}:{}),
       ...(phase==='J7'?{provider,developmentProjectId:process.env.GOAL_B_J7_PROJECT_ID??null}:{}),actualFormalRuns:0};
   });
   return {status:'LOCAL_REVIEW_PACKAGE_ONLY',shared,files:outputs,reviews};

@@ -29,10 +29,11 @@ export async function portClosed(port) {
 
 export function dbTarget(run, tools, meter) {
   const fileAcceptance = /^j4-[0-9a-f]{16}(?:-restore)?$/.test(run);
-  assert.ok(fileAcceptance || /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/.test(run), 'JOINT_TARGET_RUN');
+  const historyAcceptance = /^j5-[0-9a-f]{16}$/.test(run);
+  assert.ok(fileAcceptance || historyAcceptance || /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/.test(run), 'JOINT_TARGET_RUN');
   const textAcceptance = run.startsWith('j3-');
-  const dedicated = textAcceptance || fileAcceptance;
-  const jointMigration = /^j2-[ab]-/.test(run) || fileAcceptance;
+  const dedicated = textAcceptance || fileAcceptance || historyAcceptance;
+  const jointMigration = /^j2-[ab]-/.test(run) || fileAcceptance || historyAcceptance;
   const prefix = '/private/tmp/ecv-' + run.slice(0, 4).replace('-', '') + '-';
   const root = dedicated ? '/private/tmp/ecv-' + run : mkdtempSync(prefix);
   const socket = dedicated ? join(root, 'pgsock') : root;
@@ -43,7 +44,7 @@ export function dbTarget(run, tools, meter) {
   assert.equal(lstatSync(root).mode & 0o777, 0o700);
   const data = join(root, 'pg');
   const restSocket = join(root, 'rest.sock');
-  const port = fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
+  const port = historyAcceptance ? 55475 : fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
   let mayBeStarted = false;
   function execute(tool, args, { input, env = {}, timeout = 30_000, maxBuffer } = {}) {
     // Do not copy DB stderr or child environment into a receipt.
@@ -97,7 +98,7 @@ export function dbTarget(run, tools, meter) {
       execute('initdb', ['-D', data, '-U', 'supabase_admin', '--auth-local=trust', '--auth-host=reject',
         '--no-locale', '--encoding=UTF8']);
       mayBeStarted = true;
-      const storageLogging = fileAcceptance
+      const storageLogging = fileAcceptance || historyAcceptance
         ? ' -c logging_collector=on -c log_destination=jsonlog -c log_directory=log -c log_file_mode=0600 -c log_connections=on'
         : '';
       execute('pg_ctl', ['-D', data, '-l', join(root, 'postgres.log'), '-o',
@@ -173,7 +174,8 @@ export async function waitForRest(proc, path) {
   throw Error('J1_A_REST_NOT_READY');
 }
 
-export function unixRpc(socketPath, name, args, token, profile = 'site_api', dispatchSignal) {
+export function unixRpc(socketPath, name, args, token, profile = 'site_api', dispatchSignal, maxBytes = 65536) {
+  assert.ok(Number.isSafeInteger(maxBytes) && maxBytes > 0 && maxBytes <= 2_001_024, 'J1_A_RPC_RESPONSE_LIMIT');
   const payload = JSON.stringify(args);
   const timeout = AbortSignal.timeout(4500);
   return new Promise((resolve, reject) => {
@@ -190,7 +192,7 @@ export function unixRpc(socketPath, name, args, token, profile = 'site_api', dis
         let size = 0;
         for await (const chunk of response) {
           size += chunk.length;
-          assert.ok(size <= 65536, 'J1_A_RPC_LIMIT');
+          assert.ok(size <= maxBytes, 'J1_A_RPC_LIMIT');
           chunks.push(chunk);
         }
         assert.ok(response.complete);

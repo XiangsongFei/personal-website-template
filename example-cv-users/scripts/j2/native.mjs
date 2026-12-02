@@ -107,16 +107,18 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
 export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory,
-  j4Target, takeJ4, clock = () => performance.now() }) {
+  j4Target, takeJ4, j5Target = false, clock = () => performance.now() }) {
   const j4Foundation=j4Target!==undefined;
   assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
+  assert.equal(j5Target,/^j5-[0-9a-f]{16}$/.test(run),'J5_FOUNDATION_PROFILE');
+  assert.ok(!j5Target||!legacy&&!recoveryTools&&!directory&&!j4Foundation,'J5_FOUNDATION_OPTIONS');
   if(j4Foundation){
     assert.ok(['source','restore'].includes(j4Target)&&!legacy&&!recoveryTools&&!directory&&typeof takeJ4==='function',
       'J4_FOUNDATION_OPTIONS');
     assert.match(run,j4Target==='restore'?/^j4-[0-9a-f]{16}-restore$/:/^j4-[0-9a-f]{16}$/,'J4_FOUNDATION_MARKER');
   }
   const jointRun=j4Target==='restore'?run.slice(0,-'-restore'.length):run;
-  let j4Closed;
+  let foundationWitness;
 
   let phase = 'normal', phaseStart = clock(), database = 'postgres', storage, port, pinned, stage, pendingRename;
   let legacySitesBefore, legacyFilesBefore;
@@ -133,7 +135,8 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     }
   };
   const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
-  const observedIdentity=j4Foundation?`AND current_setting('port')='55474' AND current_setting('server_version_num')='170012'
+  const dedicatedFoundation=j4Foundation||j5Target;
+  const observedIdentity=dedicatedFoundation?`AND current_setting('port')=${literal(String(target.port))} AND current_setting('server_version_num')='170012'
     AND current_setting('data_directory')=${literal(target.data)}`:'';
   function query(db, sql, { role, kind = 'maintenanceSql', settings } = {}) {
     charge(kind);
@@ -175,7 +178,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const observeUpgrade = legacy && directory
     ? upgradeObserver(directory.policy, directory.stages, observeDirectory, record) : undefined;
   function closeFixtureLogins() {
-    query(database, j4Foundation?fixtureCloseSql+`
+    query(database, dedicatedFoundation?fixtureCloseSql+`
       ALTER ROLE ${authLogin} NOCREATEROLE PASSWORD NULL;`:fixtureCloseSql);
   }
   function observePendingRename() {
@@ -214,7 +217,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     grantFoundationUsage() { query(database, 'GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;'); },
     grantRuntimeObservation() { query(database, 'GRANT SELECT ON site_private.business_runtime TO postgres;'); },
     async installLocalAuthBridge(entries) {
-      if(j4Foundation){
+      if(dedicatedFoundation){
         const {closedTransport}=await import('../j3-j4/closed-transport.mjs');
         const bridge=closedTransport(entries,jointRun,target.socket,j4Target);
         query(database,bridge.sql);
@@ -258,7 +261,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
         current_setting('unix_socket_directories') IS DISTINCT FROM ${literal(target.socket)} OR
         (SELECT encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||d.oid::text,'UTF8')),'hex')
          FROM pg_database d WHERE d.datname=${literal(from)}) IS DISTINCT FROM ${literal(pinned)}
-        ${j4Foundation?`OR current_setting('port')<>'55474' OR current_setting('data_directory')<>${literal(target.data)}`:''}
+        ${dedicatedFoundation?`OR current_setting('port')<>${literal(String(target.port))} OR current_setting('data_directory')<>${literal(target.data)}`:''}
         OR EXISTS(SELECT FROM pg_stat_activity WHERE datname=${literal(from)} AND backend_type='client backend')
         THEN RAISE EXCEPTION 'J2_RENAME_TARGET'; END IF; END $guard$;
         ALTER DATABASE ${from} RENAME TO ${to};`);
@@ -312,7 +315,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       const catalog = observe(db, closedCatalog(legacy));
       assert.ok(Object.keys(catalog).length >= 14 && Object.values(catalog).every(Boolean), 'J2_CLOSED_CATALOG');
       save({ closedCatalog: catalog });
-      if(j4Foundation){
+      if(dedicatedFoundation){
         const closed=observe(db,`SELECT json_build_object(
           'pinnedProject',(SELECT project_ref=${literal('isolated-users')} AND auth_issuer=${literal(issuer)} FROM site_private.business_runtime),
           'authLoginClosed',(SELECT NOT rolcanlogin AND NOT rolcreaterole FROM pg_roles WHERE rolname=${literal(authLogin)}),
@@ -320,14 +323,14 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
           'zeroStorageClients',NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()),
           'zeroFileBuckets',NOT EXISTS(SELECT FROM storage.buckets));`);
         assert.deepEqual(closed,{pinnedProject:true,authLoginClosed:true,zeroRefreshTokens:true,zeroStorageClients:true,zeroFileBuckets:true},
-          'J4_FOUNDATION_CLOSED_WITNESS');
-        j4Closed={identity:pinned,database,catalog,closed};
-        save({j4Closed});
+          'JOINT_FOUNDATION_CLOSED_WITNESS');
+        foundationWitness={identity:pinned,database,catalog,closed};
+        save(j5Target?{j5Closed:foundationWitness}:{j4Closed:foundationWitness});
       }
     },
-    ...(j4Foundation?{closedFoundation(){
-      assert.ok(phase==='normal'&&j4Closed,'J4_FOUNDATION_NOT_VERIFIED');
-      return {...j4Closed,target,stage};
+    ...(dedicatedFoundation?{closedFoundation(){
+      assert.ok(phase==='normal'&&foundationWitness,'JOINT_FOUNDATION_NOT_VERIFIED');
+      return {...foundationWitness,target,stage};
     }}:{}),
     recoveryPin() {
       assert.ok(recoveryTools && database === 'ecv_s49_r02', 'J2_RECOVERY_SCOPE');
