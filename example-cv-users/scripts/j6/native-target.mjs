@@ -13,7 +13,15 @@ export function j6NativeTarget(run){
     restSocket:join(root,'rest.sock'),authPort:withShare?19557:withMedia?19554:19552,
     postgresSocketPort:withShare?55478:withMedia?55477:55476,postgresTcpListen:false,
     ...(withShare?{workerPort:19556,workerOrigin:'https://localhost:19556',storagePort:19558}:
-      withMedia?{workerPort:19553,workerOrigin:'https://localhost:19553',storagePort:19555}:{})};
+      withMedia?{workerPort:19553,workerOrigin:'https://localhost:19553',storagePort:19555}:
+        {workerPort:19551,workerOrigin:'https://localhost:19551'})};
+}
+
+export const j6aNativeRun=/^j6-a-[a-f0-9]{16}$/;
+
+export function j6aNativeTarget(run){
+  assert.match(run,j6aNativeRun,'J6_A_NATIVE_RUN');
+  return j6NativeTarget(run);
 }
 
 export function j6aSourceInputs(run){

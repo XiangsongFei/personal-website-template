@@ -9,7 +9,7 @@ const git = (args,options={}) => execFileSync('/usr/bin/git',args,{
 });
 
 export function createBoundBuildDirectory(run,workspace=app){
-  assert.match(run,/^(?:j[3457]|j6-[bc]|j2-c2)-[a-f0-9]{16}$/,'JOINT_BUILD_RUN');
+  assert.match(run,/^(?:j[3457]|j6-[abc]|j2-c2)-[a-f0-9]{16}$/,'JOINT_BUILD_RUN');
   assert.equal(realpathSync(workspace),workspace,'JOINT_BUILD_WORKSPACE');
   const stage=run.startsWith('j2-c2-')?'J2-C2':run.startsWith('j6-')?run.slice(0,4).toUpperCase():run.startsWith('j7-')?'J7':run.startsWith('j5-')?'J5':'J3';
   const parent=join(workspace,'.runtime/s3-s4-joint',stage);
