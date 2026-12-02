@@ -20,8 +20,8 @@ export interface UsersEnv {
     USERS_RESUME_TEXT_MODE?: string;
     USERS_RESUME_TEXT_RPC?: Fetcher;
     USERS_RESUME_TEXT_PREVIEW_MODE?: string;
-    USERS_APPEARANCE_MODE?: string;
-    USERS_APPEARANCE_RPC?: Fetcher;
+    USERS_J5_METADATA_MODE?: string;
+    USERS_J5_METADATA_RPC?: Fetcher;
     USERS_AI_MODE?: string;
     USERS_AI_ADMISSION?: Fetcher;
     USERS_HISTORY_MODE?: string;

@@ -6,6 +6,7 @@ export const requestContext = new AsyncLocalStorage<{
     dashboard?: boolean;
     introduction?: boolean;
     resumeText?: boolean;
+    draftMetadata?: boolean;
     privateAssets?: boolean;
     fileExperience?: boolean;
     pdfShareOwner?: boolean;

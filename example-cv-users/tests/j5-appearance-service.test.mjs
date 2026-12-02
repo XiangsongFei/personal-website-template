@@ -9,11 +9,12 @@ import {defaultPreviewAppearance} from '../lib/editor/preview-appearance.ts';
 
 const base = readFileSync(new URL('../supabase/candidates/j5/20261202071330_j5_closed_draft_metadata.sql',import.meta.url),'utf8');
 const service = readFileSync(new URL('../supabase/candidates/j5/02-closed-appearance-service.sql',import.meta.url),'utf8');
+const pairsService = readFileSync(new URL('../supabase/candidates/j5/03-closed-method-pairs-service.sql',import.meta.url),'utf8');
 const toolBindingPath=process.env.J5_TEST_PG_TOOLS;
 const database='ecv_s49_r02';
 const candidateSettings={'ecv.j5_target':'j5-closed-local-candidate'};
 
-test('J5 PostgreSQL appearance service preserves revisions, rollback and session-scoped receipts',
+test('J5 PostgreSQL appearance and pair services preserve revisions, rollback and session-scoped receipts',
   {skip:process.platform!=='darwin'||!toolBindingPath,timeout:60_000},()=>{
     const {binding}=JSON.parse(readFileSync(toolBindingPath,'utf8'));
     const tools=nativeBinaries(Object.fromEntries(Object.entries(binding.tools).map(([key,entry])=>[key,entry.path])));
@@ -47,6 +48,7 @@ test('J5 PostgreSQL appearance service preserves revisions, rollback and session
         GRANT USAGE ON SCHEMA site_data,site_private,site_api,extensions TO ecv_s3_command_writer;
         GRANT SELECT,UPDATE ON site_data.sites TO ecv_s3_command_writer;
         GRANT SELECT ON site_private.resume_text_runtime TO ecv_s3_command_writer;
+        GRANT SELECT ON site_private.resume_text_revisions TO ecv_s3_command_writer;
         CREATE FUNCTION site_private.request_uid() RETURNS uuid LANGUAGE sql STABLE
           AS 'SELECT nullif(current_setting(''ecv.test_uid'',true),'''')::uuid';
         CREATE FUNCTION site_private.business_site_complete(target uuid) RETURNS boolean LANGUAGE sql STABLE
@@ -70,6 +72,7 @@ test('J5 PostgreSQL appearance service preserves revisions, rollback and session
       sql(base,candidateSettings);
       assert.throws(()=>sql(service),/NATIVE_PSQL/);
       sql(service,candidateSettings);
+      sql(pairsService,candidateSettings);
       assert.equal(sql("SELECT has_function_privilege('authenticated','site_api.j5_owner_appearance(uuid,text,jsonb)','execute');").trim(),'f');
       const aliceAuth={'ecv.test_uid':alice,'ecv.test_sid':aliceSession,'ecv.test_qualified':'yes'};
       const otherAuth={'ecv.test_uid':bob,'ecv.test_sid':bobSession,'ecv.test_qualified':'yes'};
@@ -103,6 +106,33 @@ test('J5 PostgreSQL appearance service preserves revisions, rollback and session
       execute(operation('save',{...command,requestId:randomUUID(),expectedRevision:1}),aliceAuth,'ROLLBACK');
       assert.deepEqual(call('read',null),saved.snapshot);
       assert.equal(sql('SELECT count(*) FROM site_private.j5_appearance_revisions;').trim(),'1');
+
+      const [project,firstZh,secondZh,firstEn,secondEn,pair]=Array.from({length:6},()=>randomUUID());
+      const value=(zh,en)=>({entries:[{id:project,methods:{zh:zh.map(id=>({id})),en:en.map(id=>({id}))}}]});
+      const writeProjects=(revision,content,site=aliceSite)=>sql(`INSERT INTO site_private.resume_text_revisions
+        VALUES(${literal(site)},'projects',${revision},${literal(JSON.stringify(content))}::jsonb);`);
+      const pairCall=(op,body,auth=aliceAuth,site=aliceSite)=>JSON.parse(execute(
+        operation(op,body,site).replace('j5_owner_appearance','j5_owner_method_pairs'),auth).trim());
+      writeProjects(1,value([firstZh,secondZh],[firstEn,secondEn]));
+      assert.deepEqual(pairCall('read',null),{siteId:aliceSite,revision:0,projectRevision:1,pairs:[]});
+      const links=[{id:pair,projectId:project,zhMethodId:secondZh,enMethodId:firstEn}];
+      const pairsCommand={requestId:randomUUID(),expectedRevision:0,projectRevision:1,pairs:links};
+      assert.deepEqual(pairCall('receipt',pairsCommand),{state:'unknown'});
+      const paired=pairCall('save',pairsCommand);
+      assert.deepEqual(paired.snapshot,{siteId:aliceSite,revision:1,projectRevision:1,pairs:links});
+      assert.deepEqual(pairCall('save',pairsCommand),paired);
+      assert.throws(()=>pairCall('receipt',pairsCommand,newAuth),/NATIVE_PSQL/);
+      assert.throws(()=>pairCall('read',null,otherAuth),/NATIVE_PSQL/);
+      writeProjects(2,value([secondZh,firstZh],[secondEn,firstEn]));
+      assert.deepEqual(pairCall('read',null),{siteId:aliceSite,revision:1,projectRevision:2,pairs:links});
+      assert.throws(()=>pairCall('save',{...pairsCommand,expectedRevision:1,requestId:randomUUID()}),/NATIVE_PSQL/);
+      writeProjects(3,value([secondZh,firstZh],[secondEn]));
+      assert.deepEqual(pairCall('read',null),{siteId:aliceSite,revision:1,projectRevision:3,pairs:[]});
+      assert.deepEqual(pairCall('receipt',pairsCommand),paired);
+      assert.throws(()=>pairCall('save',{...pairsCommand,requestId:randomUUID(),expectedRevision:1,projectRevision:3}),/NATIVE_PSQL/);
+      const unpair={...pairsCommand,requestId:randomUUID(),expectedRevision:1,projectRevision:3,pairs:[]};
+      assert.equal(pairCall('save',unpair).snapshot.revision,2);
+      assert.equal(sql('SELECT count(*) FROM site_private.j5_method_pair_revisions;').trim(),'2');
     } finally {
       target.stop();
       target.remove();

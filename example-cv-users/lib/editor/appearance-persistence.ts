@@ -1,10 +1,12 @@
-import {deny,exact} from '../business/protocol.mjs';
+import {deny,exact,uuid} from '../business/protocol.mjs';
 import {
   optionalPreviewSections, previewChineseFonts, previewEnglishFonts, previewFonts, previewHeadingFonts,
   previewHex, previewLayouts, previewPalettes, type PreviewAppearance,
 } from './preview-appearance';
 
 export const appearancePath='/api/appearance';
+export type AppearanceSnapshot={siteId:string;revision:number;appearance:PreviewAppearance|null};
+export type AppearanceCommand={siteId:string;requestId:string;expectedRevision:number;appearance:PreviewAppearance};
 
 function choice<T extends string>(choices:readonly T[],value:unknown):T {
   const found=choices.find(item=>item===value);
@@ -28,4 +30,19 @@ export function parsePersistedAppearance(value:unknown):PreviewAppearance {
       heading:choice(previewHeadingFonts,fonts.heading),
     },
   };
+}
+
+export function parseAppearanceSnapshot(value:unknown):AppearanceSnapshot {
+  const data=exact(value,['siteId','revision','appearance']);
+  if(!uuid(data.siteId)||!Number.isSafeInteger(data.revision)||data.revision<0||
+    ((data.revision===0)!==(data.appearance===null)))return deny('INVALID_INPUT',400);
+  return {siteId:data.siteId,revision:data.revision,appearance:data.appearance===null?null:parsePersistedAppearance(data.appearance)};
+}
+
+export function parseAppearanceCommand(value:unknown):AppearanceCommand {
+  const data=exact(value,['siteId','requestId','expectedRevision','appearance']);
+  if(!uuid(data.siteId)||!uuid(data.requestId)||!Number.isSafeInteger(data.expectedRevision)||data.expectedRevision<0||
+    data.expectedRevision>=Number.MAX_SAFE_INTEGER)return deny('INVALID_INPUT',400);
+  return {siteId:data.siteId,requestId:data.requestId,expectedRevision:data.expectedRevision,
+    appearance:parsePersistedAppearance(data.appearance)};
 }

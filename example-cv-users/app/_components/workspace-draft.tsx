@@ -11,6 +11,10 @@ import {cancelModule, editorModules, emptyDraft, moduleIsDirty, type EditorModul
 import {guideFieldCleared, updateGuideOverrides, type GuideOverrides} from '../../lib/editor/preview-model';
 import {guidePlaceholder} from '../../lib/editor/filling-guide';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
+import {appearancePath,parseAppearanceCommand,parseAppearanceSnapshot,parsePersistedAppearance,
+  type AppearanceCommand,type AppearanceSnapshot} from '../../lib/editor/appearance-persistence';
+import {requestDraftMetadata} from '../../lib/editor/draft-metadata-client';
+import {methodPairMarker} from '../../lib/editor/method-pair-persistence';
 import {introductionPath, introductionText, mergeSavedIntroduction, parseIntroduction, parseSaveReceipt,
   prepareIntroduction, workspaceScopeHeader, type Introduction, type SaveAttempt} from '../../lib/editor/introduction-dto';
 
@@ -28,7 +32,7 @@ type DraftEntry = {
 const noReviews: Reviews = new Map();
 const noGuideOverrides: GuideOverrides = {};
 const DraftScope = createContext<string | undefined>(undefined);
-type PreviewCapabilities={introduction?:boolean;text?:boolean;privateAssets?:boolean;fileExperience?:boolean};
+type PreviewCapabilities={introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
 const ShareNavigationContext=createContext(false);
 const AiModeContext=createContext<'closed'|'example'|'mock'>('closed');
@@ -39,6 +43,12 @@ const listeners = new Set<() => void>();
 let currentScope: string | undefined;
 let entry: DraftEntry | undefined;
 let previewAppearance = defaultPreviewAppearance;
+type AppearancePersistence={
+  phase:'loading'|'ready'|'saving'|'unknown'|'conflict'|'failure';
+  snapshot?:AppearanceSnapshot;
+  attempt?:AppearanceCommand;
+};
+let appearancePersistence:AppearancePersistence|undefined;
 type IntroductionState = {scope: string} & (
   {state: 'loading' | 'no-site' | 'read-error' | 'session-expiring' | 'unavailable' | 'denied' | 'unsupported'} |
   {state: 'ready'; baseline: Introduction;
@@ -63,11 +73,12 @@ function warnBeforeLeaving(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 export function clearWorkspaceDraft() {
-  if (!entry && !introduction && !textDrafts.size && previewAppearance===defaultPreviewAppearance) return;
+  if (!entry && !introduction && !textDrafts.size && !appearancePersistence && previewAppearance===defaultPreviewAppearance) return;
   draftEditSequence++;
   entry = undefined;
   introduction = undefined;
   previewAppearance = defaultPreviewAppearance;
+  appearancePersistence=undefined;
   textDrafts = new Map();
   operationSequence++;
   window.removeEventListener('beforeunload', warnBeforeLeaving);
@@ -76,7 +87,11 @@ export function clearWorkspaceDraft() {
 }
 
 function forgetTextScope(scope?: string) {
-  if (scope) try {removePendingScope(window.localStorage,scope);} catch { /* Storage may be disabled. */ }
+  if (scope) {
+    try {removePendingScope(window.localStorage,scope);} catch { /* Storage may be disabled. */ }
+    try {window.sessionStorage.removeItem(appearanceMarker(scope));} catch { /* Storage may be disabled. */ }
+    try {window.sessionStorage.removeItem(methodPairMarker(scope));} catch { /* Storage may be disabled. */ }
+  }
 }
 export function leaveWorkspace() {
   clearFileExperience();
@@ -478,16 +493,90 @@ export function useWorkspaceTitles(loadSaved = false) {
   return useMemo(()=>local?.draft??(text&&savedStates?withSavedText(emptyDraft,savedStates):undefined),[local,text,savedStates]);
 }
 
+const appearanceMarker=(scope:string)=>'ecv:j5-appearance:'+scope;
+
+function setAppearancePersistence(next:AppearancePersistence) {
+  appearancePersistence=next;
+  notify();
+}
+
 export function useWorkspaceAppearance() {
   const scope=useWorkspaceScope();
+  const {draftMetadata}=usePreviewCapabilities();
   const appearance=useSyncExternalStore(subscribe,
     ()=>scope&&scope===currentScope?previewAppearance:defaultPreviewAppearance,()=>defaultPreviewAppearance);
+  const state=useSyncExternalStore(subscribe,
+    ()=>scope&&scope===currentScope&&draftMetadata?appearancePersistence:undefined,()=>undefined);
   const setAppearance=(next:PreviewAppearance)=>{
     if(!scope||scope!==currentScope||next===previewAppearance)return;
     previewAppearance=next;
     notify();
   };
-  return [appearance,setAppearance] as const;
+  async function refresh() {
+    if(!draftMetadata||!scope||scope!==currentScope||appearancePersistence?.phase==='loading'||
+      appearancePersistence?.phase==='saving'||appearancePersistence?.attempt)return;
+    const generation=operationSequence, previous=previewAppearance;
+    setAppearancePersistence({phase:'loading'});
+    const result=await requestDraftMetadata(scope,appearancePath);
+    if(scope!==currentScope||generation!==operationSequence)return;
+    if(result.value?.code==='WORKSPACE_CHANGED'||result.status===401)return reloadInvalidWorkspace();
+    try {
+      if(result.status!==200||!result.match)throw Error('APPEARANCE_READ');
+      const snapshot=parseAppearanceSnapshot(result.value);
+      let attempt;
+      try {
+        const raw=sessionStorage.getItem(appearanceMarker(scope));
+        if(raw)attempt=parseAppearanceCommand(JSON.parse(raw));
+      } catch { /* Invalid local metadata is never dispatched. */ }
+      if(previewAppearance===previous)previewAppearance=snapshot.appearance??defaultPreviewAppearance;
+      setAppearancePersistence({phase:attempt?.siteId===snapshot.siteId?'unknown':'ready',snapshot,
+        attempt:attempt?.siteId===snapshot.siteId?attempt:undefined});
+    } catch {setAppearancePersistence({phase:'failure'});}
+  }
+  const load=useEffectEvent(()=>{if(draftMetadata&&!appearancePersistence)void refresh();});
+  useEffect(()=>{load();},[scope,draftMetadata]);
+
+  async function save() {
+    const previous=appearancePersistence;
+    const snapshot=previous?.snapshot;
+    if(!draftMetadata||!scope||scope!==currentScope||!snapshot||previous.phase==='saving'||previous.phase==='conflict')return;
+    const generation=operationSequence;
+    const submitted=previewAppearance;
+    let command=previous.attempt;
+    const lookup=!!command;
+    if(!command) {
+      try {
+        const normalized=parsePersistedAppearance(submitted);
+        if(JSON.stringify(normalized)===JSON.stringify(snapshot.appearance??defaultPreviewAppearance))return;
+        command=parseAppearanceCommand({siteId:snapshot.siteId,requestId:crypto.randomUUID(),
+          expectedRevision:snapshot.revision,appearance:normalized});
+        sessionStorage.setItem(appearanceMarker(scope),JSON.stringify(command));
+      } catch {return setAppearancePersistence({phase:'failure',snapshot});}
+    }
+    setAppearancePersistence({phase:'saving',snapshot,attempt:command});
+    const result=await requestDraftMetadata(scope,appearancePath,lookup?'/receipt':'',command);
+    if(scope!==currentScope||generation!==operationSequence)return;
+    if(result.value?.code==='WORKSPACE_CHANGED'||result.status===401)return reloadInvalidWorkspace();
+    if(result.status===200&&result.match&&result.value?.state==='saved'&&result.value.requestId===command.requestId) {
+      try {
+        const next=parseAppearanceSnapshot(result.value.snapshot);
+        if(next.siteId!==command.siteId||next.revision!==command.expectedRevision+1||
+          JSON.stringify(next.appearance)!==JSON.stringify(command.appearance))throw Error('APPEARANCE_RECEIPT');
+        sessionStorage.removeItem(appearanceMarker(scope));
+        const confirmed=next.revision<snapshot.revision?snapshot:next;
+        if(previewAppearance===submitted&&!lookup)previewAppearance=confirmed.appearance??defaultPreviewAppearance;
+        return setAppearancePersistence({phase:'ready',snapshot:confirmed});
+      } catch { /* Retain the original operation for a later check. */ }
+    }
+    if(!lookup&&result.status===409&&result.match) {
+      try {sessionStorage.removeItem(appearanceMarker(scope));} catch { /* Keep local preference if removal fails. */ }
+      return setAppearancePersistence({phase:'conflict',snapshot});
+    }
+    setAppearancePersistence({phase:'unknown',snapshot,attempt:command});
+  }
+  const dirty=!!state?.snapshot&&JSON.stringify(appearance)!==JSON.stringify(state.snapshot.appearance??defaultPreviewAppearance);
+  const persistence=draftMetadata?{phase:state?.phase??'loading',dirty,save,refresh,hasAttempt:!!state?.attempt}:undefined;
+  return [appearance,setAppearance,persistence] as const;
 }
 
 function acknowledgeWorkspaceReview(scope: string | undefined, owner: EditorModule, field: FieldKey) {
