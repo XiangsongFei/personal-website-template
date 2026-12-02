@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {literal} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
+import {j6aSourceInputs,j6CatalogFence,j6NativeTarget} from '../j6/native-target.mjs';
 import {j7EditorSignatures} from './native-editor.mjs';
 import {j5CatalogFence,j5NativeTarget,j5SourceInputs} from '../j5/native-target.mjs';
 
@@ -17,15 +18,16 @@ const id=value=>{
   return literal(value)+'::uuid';
 };
 
-export function j7AdmissionWindow({run,identity},qualification,{browserText=false}={}){
-  assert.match(run,/^j7-[a-f0-9]{16}$/,'J7_NATIVE_RUN');
-  const inputs=j5SourceInputs(run);
+export function j7AdmissionWindow({run,identity},qualification,{browserText=false,recoverySource=false}={}){
+  assert.match(run,recoverySource?/^j6-c-[a-f0-9]{16}$/:/^j7-[a-f0-9]{16}$/,'J7_NATIVE_RUN');
+  assert.ok(!recoverySource||!browserText,'J2_C2_AI_CLOSED_TEXT');
+  const inputs=recoverySource?j6aSourceInputs(run):j5SourceInputs(run);
   const {owners}=qualification;
   assert.deepEqual(owners.map(owner=>[owner.slot,owner.uid,owner.siteRequest,owner.proofId]),
     ['alice','bob'].map(slot=>[slot,inputs.accounts[slot].uid,inputs.siteKeys[slot],inputs.sourceProofIds[slot]]));
   const scope=owners.map(({siteId,uid,sid,grantId})=>'('+[siteId,uid,sid,grantId].map(id).join(',')+')').join(',');
   const common=[signature,...(browserText?j7EditorSignatures:[])];
-  const fence=j5CatalogFence({run,identity});
+  const fence=(recoverySource?j6CatalogFence:j5CatalogFence)({run,identity});
   const start=`BEGIN;
     ${fence}
     SELECT pg_advisory_xact_lock(3303,5);
@@ -87,10 +89,10 @@ export function j7AdmissionWindow({run,identity},qualification,{browserText=fals
   };
 }
 
-export function bindJ7NativeAdmission({run,qualification,take,record,signal,allowedOriginals}){
-  assert.match(run,/^j7-[a-f0-9]{16}$/,'J7_NATIVE_RUN');
+export function bindJ7NativeAdmission({run,qualification,take,record,signal,allowedOriginals,recoverySource=false}){
+  assert.match(run,recoverySource?/^j6-c-[a-f0-9]{16}$/:/^j7-[a-f0-9]{16}$/,'J7_NATIVE_RUN');
   const {owners,ownerTokens,socketPath}=qualification;
-  assert.equal(socketPath,j5NativeTarget(run).restSocket,'J7_NATIVE_RPC_SOCKET');
+  assert.equal(socketPath,(recoverySource?j6NativeTarget(run):j5NativeTarget(run)).restSocket,'J7_NATIVE_RPC_SOCKET');
   const socket=assertSocketIdentity(socketPath);
   return async function fetch(request){
     const token=request.headers.get('authorization')?.match(/^Bearer ([\w.-]+)$/)?.[1];

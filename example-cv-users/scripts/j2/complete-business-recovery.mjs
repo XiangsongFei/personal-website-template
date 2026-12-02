@@ -11,7 +11,7 @@ import {assertCompleteRecoveryIdentities,backupShape,stageVerifiedBackup} from '
 
 // For owned, independently provisioned targets. The caller supplies a closed
 // source with full business data and owns both targets' final shutdown.
-export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,restore,psql,persist,signal}){
+export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,restore,psql,persist,signal,take}){
   assert.ok(uuid(pointId)&&Array.isArray(siteIds)&&siteIds.length===2&&siteIds.every(uuid)&&siteIds[0]!==siteIds[1],
     'J2_C2_FULL_POINT_SCOPE');
   assert.ok(typeof persist==='function','J2_C2_FULL_EVIDENCE');
@@ -22,11 +22,13 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
   const objects=closedObjectTransfer({sourceRoot:source.target.root,restoreRoot:restore.target.root,tenant:sourcePin.run});
   const read=(target,expectedRun,values)=>readJ2BusinessRecovery({...values,pointId,siteIds,expectedRun,observe:target.observe});
   signal?.throwIfAborted();
+  take?.({sql:1});
   const captured=await exportClosedBusinessSnapshot({target:recoverySource.target,sourceRun:sourcePin.run,psql,observe:values=>read(recoverySource,sourcePin.run,values)},witness=>{
     assert.equal(witness.cluster,sourcePin.identity,'J2_C2_FULL_SOURCE_TARGET');
     const before=witness.observe('source-before');
     const sourceFiles=objects.readSource(before.assets);
     signal?.throwIfAborted();
+    take?.({backups:1});
     const dump=witness.dump(),after=witness.observe('source-after');
     assert.deepEqual(after,{...before,stage:'source-after'},'J2_C2_FULL_SOURCE_SNAPSHOT_DRIFT');
     return {before,after,dump,sourceFiles};

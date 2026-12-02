@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {retainJ2RecoveryAI} from '../j2/joint-ai-hold.mjs';
 import {retainJ2RecoveryOutbox} from '../j2/joint-outbox-hold.mjs';
 import {tokenHits} from '../s411-share/response-audit.mjs';
 import {sha256} from '../j1-a/inputs.mjs';
@@ -31,8 +32,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
   assert.match(run,/^j6-c-[a-f0-9]{16}$/,'J6_C_SCENE_RUN');
   assert.equal(typeof record,'function','J6_C_SCENE_EVIDENCE');
   if(recoverySource){
-    assert.ok(!browserBinding&&typeof recoverySource.populateLedger==='function'&&
-      typeof recoverySource.onClosed==='function','J2_C2_JOINT_SOURCE_ADAPTER');
+    assert.ok(!browserBinding&&typeof recoverySource.onClosed==='function','J2_C2_JOINT_SOURCE_ADAPTER');
   }
   const pinned=j6NativeTarget(run);
   assert.ok(!existsSync(pinned.root),'J6_C_SCENE_TARGET_EXISTS');
@@ -42,7 +42,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
   const source=createJ6AFoundation({run,config,tools,stock,charge,signal,recoverySource:Boolean(recoverySource),record:row=>record('foundation',row)});
   let verified=false;
   let installed,siteIds,restored;
-  let qualification,release,share,sql,worker,files,anonymous,ingress,shareTransport,releaseWrites,ownerReads,recipientBrowsers;
+  let qualification,release,share,sql,worker,files,anonymous,ingress,shareTransport,releaseWrites,ownerReads,recipientBrowsers,recoveryAi;
   try{
     installed=await source.install();
     assert.equal(installed.pins.at(-1)?.name,recoverySource?'02-closed-public-media-lease.sql':'01-closed-public-release.sql');
@@ -63,14 +63,19 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     worker=runtime({bindings:{USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
       USERS_SUPABASE_URL:new URL(issuer).origin,USERS_PUBLISHABLE_KEY:auth.publishableKey,USERS_APP_ORIGIN:origin,
       USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_PRIVATE_ASSETS_MODE:'candidate',
-      USERS_PDF_SHARE_MODE:'candidate',USERS_INTRODUCTION_MODE:'synthetic',USERS_J6_OWNER_MODE:'candidate',USERS_PUBLICATION_PUBLIC_MODE:'j6-candidate'},
+      USERS_PDF_SHARE_MODE:'candidate',USERS_INTRODUCTION_MODE:'synthetic',USERS_J6_OWNER_MODE:'candidate',USERS_PUBLICATION_PUBLIC_MODE:'j6-candidate',
+      ...(recoverySource?{USERS_AI_MODE:'mock-wire'}:{})},
     outboundService:request=>auth.fromWorker(request),
     serviceBindings:{USERS_PRIVATE_ASSETS:request=>files?.handle(request)??new Response(null,{status:403}),
       USERS_INTRODUCTION_RPC:request=>ownerReads?.(request)??new Response(null,{status:403}),
       USERS_J6_OWNER_RPC:request=>releaseWrites?.fetch(request)??new Response(null,{status:403}),
       USERS_J6_PUBLIC_RELEASE:request=>anonymous?.fetch(request)??new Response(null,{status:404}),
       USERS_PDF_SHARE_OWNER:request=>shareTransport?.owner(request)??new Response(null,{status:404}),
-      USERS_PDF_SHARE_READER:request=>shareTransport?.reader(request)??new Response(null,{status:404})}},artifact);
+      USERS_PDF_SHARE_READER:request=>shareTransport?.reader(request)??new Response(null,{status:404}),
+      ...(recoverySource?{USERS_AI_ADMISSION:request=>{
+        charge({binding:1});
+        return recoveryAi?.admission(request)??new Response(null,{status:403});
+      },USERS_AI_PROVIDER_REHEARSAL:request=>recoveryAi?.provider(request)??new Response(null,{status:403})}:{})}},artifact);
     const dispatch=(path,options)=>{charge({worker:1});return worker.dispatchFetch(origin+path,{redirect:'manual',...options});};
     for(const slot of ['alice','bob']){
       const {email,password}=accounts[slot];
@@ -181,7 +186,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
         return body;
       };
       const result=await send('/api/sites/publication/releases');
-      assert.deepEqual(await send('/api/sites/publication/releases/receipt'),result);
+      if(!recoverySource)assert.deepEqual(await send('/api/sites/publication/releases/receipt'),result);
       return result.receipt.pointer;
     };
     const [aliceHost,bobHost]=release.addresses.map(row=>row.hostname);
@@ -226,7 +231,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       const response=await submit(ownerSharePath,command);
       assert.equal(response.state,'committed');
       const fingerprint=await shareFingerprint(command);
-      if(verifyReceipt)assert.deepEqual(await submit(ownerSharePath+'/receipt',{key:command.key,fingerprint}),response);
+      if(verifyReceipt&&!recoverySource)assert.deepEqual(await submit(ownerSharePath+'/receipt',{key:command.key,fingerprint}),response);
       charge({keyReads:1});
       assert.equal(sql(`BEGIN READ ONLY;
         SELECT EXISTS(SELECT FROM site_private.pdf_share_receipts WHERE
@@ -241,15 +246,18 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     assert.deepEqual([created.id,created.version],[pdf.assetId,pdf.nativeVersion]);
     assert.equal(Date.parse(created.expiresAt)-Date.parse(created.createdAt),120_000);
     const expiryId=j6aSceneId(run,'share/expire');
-    const expiring=await sendShare({action:'create',key:expiryId,assetId:pdf.assetId,version:pdf.nativeVersion,
-      digest:await tokenDigest(expiresToken),expiry:{minutes:1},memo:''},{verifyReceipt:false});
-    assert.deepEqual([expiring.id,expiring.version],[pdf.assetId,pdf.nativeVersion]);
-    assert.notEqual(expiring.shareId,created.shareId);
-    assert.equal(Date.parse(expiring.expiresAt)-Date.parse(expiring.createdAt),60_000);
     const natural=(method)=>shareRequest(recipientPdfPath,{method,headers:{Authorization:'Bearer '+expiresToken}});
-    const initial=await natural('HEAD');
-    assert.equal(initial.status,200,'J6_C_EXPIRING_LINK_INITIAL');
-    assert.equal((await initial.arrayBuffer()).byteLength,0);
+    let expiring;
+    if(!recoverySource){
+      expiring=await sendShare({action:'create',key:expiryId,assetId:pdf.assetId,version:pdf.nativeVersion,
+        digest:await tokenDigest(expiresToken),expiry:{minutes:1},memo:''},{verifyReceipt:false});
+      assert.deepEqual([expiring.id,expiring.version],[pdf.assetId,pdf.nativeVersion]);
+      assert.notEqual(expiring.shareId,created.shareId);
+      assert.equal(Date.parse(expiring.expiresAt)-Date.parse(expiring.createdAt),60_000);
+      const initial=await natural('HEAD');
+      assert.equal(initial.status,200,'J6_C_EXPIRING_LINK_INITIAL');
+      assert.equal((await initial.arrayBuffer()).byteLength,0);
+    }
     if(browserBinding){
       recipientBrowsers=await openJ6CRecipientBrowsers({root:pinned.root,origin,auth,worker,evidence:evidenceDirectory,
         browserBinding,safariDownloadDirectory,token,expiresToken,file:{kind:'pdf-en',name:created.name,sha256:pdf.sha256,bytes:sample.bytes},
@@ -275,23 +283,25 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       recipient({method,headers}){return shareRequest(recipientPdfPath,{method,headers:{...headers,Authorization:'Bearer '+token}});},
       record:value=>record('joint-proof',value),
     });
-    const deadline=JSON.parse(sql(`BEGIN READ ONLY;
-      SELECT json_build_object('waitMs',greatest(0,ceil(extract(epoch FROM expires_at-clock_timestamp())*1000)),
-        'unrevoked',revoked_at IS NULL) FROM site_private.pdf_shares WHERE site_id=${literal(siteId)}
-        AND id=${literal(expiring.shareId)};
-      ROLLBACK;`));
-    assert.ok(deadline.unrevoked&&Number.isInteger(deadline.waitMs)&&deadline.waitMs>=0&&deadline.waitMs<=60_000);
-    await wait(deadline.waitMs+40,undefined,{signal});
-    const expired=await natural('GET');
-    assert.equal(expired.status,410,'J6_C_NATURAL_EXPIRY');
-    assert.match(expired.headers.get('cache-control'),/\bno-store\b/);
-    assert.equal((await expired.arrayBuffer()).byteLength,0);
-    const witness=JSON.parse(sql(`BEGIN READ ONLY;
-      SELECT json_build_object('expired',expires_at<=clock_timestamp(),'unrevoked',revoked_at IS NULL)
-        FROM site_private.pdf_shares WHERE site_id=${literal(siteId)} AND id=${literal(expiring.shareId)};
-      ROLLBACK;`));
-    assert.deepEqual(witness,{expired:true,unrevoked:true});
-    record('natural-expiry',{requestId:expiryId,shareId:expiring.shareId,initialHTTP:200,finalHTTP:410,bytes:0,...witness});
+    if(expiring){
+      const deadline=JSON.parse(sql(`BEGIN READ ONLY;
+        SELECT json_build_object('waitMs',greatest(0,ceil(extract(epoch FROM expires_at-clock_timestamp())*1000)),
+          'unrevoked',revoked_at IS NULL) FROM site_private.pdf_shares WHERE site_id=${literal(siteId)}
+          AND id=${literal(expiring.shareId)};
+        ROLLBACK;`));
+      assert.ok(deadline.unrevoked&&Number.isInteger(deadline.waitMs)&&deadline.waitMs>=0&&deadline.waitMs<=60_000);
+      await wait(deadline.waitMs+40,undefined,{signal});
+      const expired=await natural('GET');
+      assert.equal(expired.status,410,'J6_C_NATURAL_EXPIRY');
+      assert.match(expired.headers.get('cache-control'),/\bno-store\b/);
+      assert.equal((await expired.arrayBuffer()).byteLength,0);
+      const witness=JSON.parse(sql(`BEGIN READ ONLY;
+        SELECT json_build_object('expired',expires_at<=clock_timestamp(),'unrevoked',revoked_at IS NULL)
+          FROM site_private.pdf_shares WHERE site_id=${literal(siteId)} AND id=${literal(expiring.shareId)};
+        ROLLBACK;`));
+      assert.deepEqual(witness,{expired:true,unrevoked:true});
+      record('natural-expiry',{requestId:expiryId,shareId:expiring.shareId,initialHTTP:200,finalHTTP:410,bytes:0,...witness});
+    }
     assert.equal((await ingress.read(aliceHost)).status,404);
     record('direct-share-audit',{tokensChecked:shareTokens.size,complete:directShareResponses,matches:0});
     await recipientBrowsers?.audit();
@@ -306,7 +316,9 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       sql(release.close);
       assert.equal(sql(release.observeClosed),'t');
       release=undefined;
-      await recoverySource.populateLedger({run,installed,qualified,siteId,take:charge,sql,record,signal});
+      await retainJ2RecoveryAI({run,installed,qualified,take:charge,sql,record,signal,
+        bind:service=>{recoveryAi=service;},send:(path,json)=>dispatch(path,{method:'POST',
+          headers:{...headers.alice,origin,'Content-Type':'application/json'},body:JSON.stringify(json)})});
     }
     signal?.throwIfAborted();
     verified=true;

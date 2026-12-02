@@ -108,7 +108,7 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants)
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
-export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory,
+export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory, takeRecovery,
   j4Target, takeJ4, j5Target = false, takeJ5, j6aTarget = false, takeJ6A, clock = () => performance.now() }) {
   const j4Foundation=j4Target!==undefined;
   assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
@@ -123,6 +123,8 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       'J4_FOUNDATION_OPTIONS');
     assert.match(run,j4Target==='restore'?/^j4-[0-9a-f]{16}-restore$/:/^j4-[0-9a-f]{16}$/,'J4_FOUNDATION_MARKER');
   }
+  assert.ok(takeRecovery===undefined||recoveryTools&&!legacy&&!j4Foundation&&!j5Target&&!j6aTarget&&
+    typeof takeRecovery==='function'&&/^j2-a-[0-9a-f]{16}$/.test(run),'J2_C2_RESTORE_METER');
   const jointRun=j4Target==='restore'?run.slice(0,-'-restore'.length):run;
   let foundationWitness;
 
@@ -135,7 +137,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const meter = operationMeter(budget, counts, clock, () => !interrupted() && freeGiB('/private/tmp') >= 6);
   const charge = kind => {
     meter(phase, phaseStart, kind);
-    const takeNative=j4Foundation?takeJ4:j5Target?takeJ5:takeJ6A;
+    const takeNative=j4Foundation?takeJ4:j5Target?takeJ5:takeJ6A??takeRecovery;
     if(takeNative){
       if(kind==='storageHealth')takeNative({storage:1});
       else takeNative({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
@@ -372,7 +374,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       return backup;
     },
     restoreFoundation,
-    completeRecoveryDestination(){
+    completeRecoveryDestination({jointMedia=false}={}){
       assert.ok(recoveryTools&&!legacy&&database==='ecv_s49_r02'&&/^j2-a-[0-9a-f]{16}$/.test(run),
         'J2_C2_RESTORE_DESTINATION');
       const recoveryPin=()=>pin(database);
@@ -387,7 +389,19 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
           AND NOT EXISTS(SELECT FROM site_private.pdf_shares)
           AND NOT EXISTS(SELECT FROM site_private.s412_ai_grants WHERE revoked_at IS NULL));`),true,'J2_C2_RESTORE_AUTHORITY');
       };
-      return {target,recoveryPin,assertEmptyClosed,restoreFoundation,
+      function stagedRestore(stageBackup){
+        assertEmptyClosed();
+        if(jointMedia){
+          query(database,`BEGIN;
+            DO $closed$ BEGIN
+              IF to_regrole('ecv_j6_media_reader') IS NOT NULL THEN RAISE insufficient_privilege; END IF;
+            END $closed$;
+            CREATE ROLE ecv_j6_media_reader NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
+            COMMIT;`);
+        }
+        restoreFoundation(stageBackup);
+      }
+      return {target,recoveryPin,assertEmptyClosed,restoreFoundation:stagedRestore,
         observe:statement=>query(database,statement,{kind:'observeSql'})};
     },
     verifyRecovery({ sites, fileRefs }) {
