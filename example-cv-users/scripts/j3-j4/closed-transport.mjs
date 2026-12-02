@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {replaceOnce,sha256} from '../j1-a/inputs.mjs';
 import {literal,localBridge} from '../j1-a/sql.mjs';
+import {j6aNativeRun} from '../j6/native-target.mjs';
 
 // Derive the same closed Auth bridge with an exact target marker. Business
 // activation, qualification issuance and service startup have separate gates.
 export function closedTransport(entries,run,socket,label='source') {
-  assert.match(run,/^j[345]-[0-9a-f]{16}$/,'JOINT_BRIDGE_RUN');
+  assert.ok(/^j[345]-[0-9a-f]{16}$/.test(run)||j6aNativeRun.test(run),'JOINT_BRIDGE_RUN');
   assert.ok(label==='source'||label==='restore'&&run.startsWith('j4-'),'JOINT_BRIDGE_TARGET');
   const marker=label==='source'?run:run+'-restore';
   const root='/private/tmp/ecv-'+marker;

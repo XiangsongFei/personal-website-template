@@ -3,16 +3,16 @@ import {lstatSync,realpathSync} from 'node:fs';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {literal} from '../j1-a/sql.mjs';
 import {openPublicationIngress} from '../s411/public-ingress.mjs';
+import {j6aNativeTarget} from './native-target.mjs';
 
-const runPattern=/^j6-a-[a-f0-9]{16}$/;
 const hostnamePattern=/^[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$/;
 
 // Verify the two public addresses through an independent connection before
 // admitting either host at the TLS or Worker boundary.
 export async function openJ6NativePublicIngress({run,identity,owners,observe,root,dispatch,take,record}){
-  assert.match(run,runPattern,'J6_PUBLIC_ADDRESS_RUN');
+  const target=j6aNativeTarget(run);
   assert.match(identity,/^[a-f0-9]{64}$/,'J6_PUBLIC_ADDRESS_CATALOG');
-  assert.equal(root,'/private/tmp/ecv-'+run,'J6_PUBLIC_ADDRESS_ROOT');
+  assert.equal(root,target.root,'J6_PUBLIC_ADDRESS_ROOT');
   const workspace=lstatSync(root);
   assert.ok(realpathSync(root)===root&&workspace.isDirectory()&&workspace.uid===process.getuid()&&(workspace.mode&0o777)===0o700,
     'J6_PUBLIC_ADDRESS_PRIVATE_ROOT');
@@ -28,6 +28,8 @@ export async function openJ6NativePublicIngress({run,identity,owners,observe,roo
       'pinned',session_user='supabase_admin' AND current_user=session_user
         AND current_database()='ecv_s49_r02' AND inet_server_addr() IS NULL AND current_setting('listen_addresses')=''
         AND current_setting('j1a.run',true)=${literal(run)}
+        AND current_setting('port')=${literal(String(target.postgresSocketPort))}
+        AND current_setting('server_version_num')='170012'
         AND current_setting('data_directory')=${literal(root+'/pg')}
         AND current_setting('unix_socket_directories')=${literal(root+'/pgsock')}
         AND (SELECT encode(sha256(convert_to(system_identifier::text||'/'||

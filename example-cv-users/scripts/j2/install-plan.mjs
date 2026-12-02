@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, checkedFile, loadSql, privateRoot, sha256 } from '../j1-a/inputs.mjs';
+import {j6aNativeRun} from '../j6/native-target.mjs';
 
 const jointRuntime = join(app, '.runtime/s3-s4-joint');
 const candidates = 'supabase/candidates/';
@@ -77,14 +78,15 @@ export function loadInstallPlan({ text = join(privateRoot, '01-text-publication.
 
 // The driver owns an isolated cluster and meters its operations. This function
 // deliberately has no CLI or ambient database connection.
-export async function applyInstallPlan(plan, driver, { legacy = false, j4Target, j5Target = false } = {}) {
+export async function applyInstallPlan(plan, driver, { legacy = false, j4Target, j5Target = false, j6aTarget = false } = {}) {
   assert.ok(j4Target===undefined||!legacy&&['source','restore'].includes(j4Target),'J4_FOUNDATION_PROFILE');
   assert.ok(!j5Target||!legacy&&j4Target===undefined,'J5_FOUNDATION_PROFILE');
+  assert.ok(!j6aTarget||!legacy&&!j5Target&&j4Target===undefined,'J6_A_FOUNDATION_PROFILE');
   let database = 'postgres';
   const initial = await driver.pin(database);
   assert.equal(initial.database, database);
   assert.match(initial.identity, /^[a-f0-9]{64}$/);
-  const pattern=j5Target?/^j5-[0-9a-f]{16}$/:{source:/^j4-[0-9a-f]{16}$/,restore:/^j4-[0-9a-f]{16}-restore$/}[j4Target]??
+  const pattern=j6aTarget?j6aNativeRun:j5Target?/^j5-[0-9a-f]{16}$/:{source:/^j4-[0-9a-f]{16}$/,restore:/^j4-[0-9a-f]{16}-restore$/}[j4Target]??
     (legacy?/^j2-b-[0-9a-f]{16}$/:/^j2-a-[0-9a-f]{16}$/);
   assert.match(initial.run,pattern,'J2_RUN_PROFILE');
   assert.equal(initial.local, true);
