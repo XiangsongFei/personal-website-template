@@ -196,11 +196,11 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
     async replaceReference(kind,file){
       return inBrowser(kind,true,async browser=>{
         await browser.native.navigate('/dashboard/files');
-        await browser.selectFile(file.name);
-        const selected='return [...document.querySelectorAll(".private-assets-slot select")].some(e=>!e.disabled&&e.selectedOptions[0]?.textContent===arguments[0]);';
-        await browser.ready(selected,file.name);
+        await browser.selectFile(file.name,file.kind);
+        const selected='return [...document.querySelectorAll("[data-media-slot]")].some(slot=>slot.dataset.mediaSlot===arguments[0]&&slot.dataset.assetId===arguments[1]);';
+        await browser.ready(selected,file.kind,file.id);
         await browser.native.reload();
-        await browser.ready(selected,file.name);
+        await browser.ready(selected,file.kind,file.id);
       });
     },
     receive(kind,link,{locale,previewOnly=false,revoke}){

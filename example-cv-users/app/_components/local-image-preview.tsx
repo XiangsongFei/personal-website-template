@@ -35,7 +35,7 @@ export function LocalImagePreviewButton({asset,lifetime,download,label}:{
 
 export function ImagePreviewDialog({name,mime,lifetime,read,acquire,release,dismiss,download}:{
   name:string;mime:ExperienceAsset['mime'];lifetime:AbortController;
-  read:()=>Blob|undefined;
+  read:(signal:AbortSignal)=>Blob|undefined|Promise<Blob|undefined>;
   acquire:(blob:Blob)=>string|undefined;release:(url:string)=>void;dismiss:()=>void;download:ReactNode;
 }){
   const {locale}=useUiLocale(),text=(zh:string,en:string)=>locale==='zh'?zh:en;
@@ -57,7 +57,8 @@ export function ImagePreviewDialog({name,mime,lifetime,read,acquire,release,dism
     let url:string|undefined;
     void (async()=>{
       try{
-        const input=read();
+        const input=await read(signal);
+        signal.throwIfAborted();
         if(!input)throw Error('Image unavailable');
         const {createImagePreview}=await import('../../lib/assets/local-file-validation');
         const decoded=await createImagePreview(input,mime,3072,signal);
@@ -114,7 +115,8 @@ export function ImagePreviewDialog({name,mime,lifetime,read,acquire,release,dism
         event.currentTarget.scrollTop=start.top+start.y-event.clientY;
       }}
       onLostPointerCapture={event=>{drag.current=null;delete event.currentTarget.dataset.dragging;}}>
-      {failure?<p role="alert">{text('无法查看这张图片。你仍可下载原文件。','This image cannot be viewed. You can still download the original.')}</p>:
+      {failure?<p role="alert">{download?text('无法查看这张图片。你仍可下载原文件。','This image cannot be viewed. You can still download the original.'):
+        text('无法查看这张图片。','This image cannot be viewed.')}</p>:
         !ready?<p role="status">{text('正在读取图片…','Loading image…')}</p>:
           <div className="local-image-stage">
             {/* eslint-disable-next-line @next/next/no-img-element -- Private Blob URLs are rendered locally. */}

@@ -106,7 +106,18 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants)
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
-export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory, clock = () => performance.now() }) {
+export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory,
+  j4Target, takeJ4, clock = () => performance.now() }) {
+  const j4Foundation=j4Target!==undefined;
+  assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
+  if(j4Foundation){
+    assert.ok(['source','restore'].includes(j4Target)&&!legacy&&!recoveryTools&&!directory&&typeof takeJ4==='function',
+      'J4_FOUNDATION_OPTIONS');
+    assert.match(run,j4Target==='restore'?/^j4-[0-9a-f]{16}-restore$/:/^j4-[0-9a-f]{16}$/,'J4_FOUNDATION_MARKER');
+  }
+  const jointRun=j4Target==='restore'?run.slice(0,-'-restore'.length):run;
+  let j4Closed;
+
   let phase = 'normal', phaseStart = clock(), database = 'postgres', storage, port, pinned, stage, pendingRename;
   let legacySitesBefore, legacyFilesBefore;
   const applied = [];
@@ -114,8 +125,16 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const profile = recoveryTools ? (legacy ? 'recovery-source' : 'recovery-restore') : (legacy ? 'legacy' : 'empty');
   const budget = profileLimits(profile);
   const meter = operationMeter(budget, counts, clock, () => !interrupted() && freeGiB('/private/tmp') >= 6);
-  const charge = kind => meter(phase, phaseStart, kind);
+  const charge = kind => {
+    meter(phase, phaseStart, kind);
+    if(j4Foundation){
+      if(kind==='storageHealth')takeJ4({storage:1});
+      else takeJ4({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
+    }
+  };
   const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
+  const observedIdentity=j4Foundation?`AND current_setting('port')='55474' AND current_setting('server_version_num')='170012'
+    AND current_setting('data_directory')=${literal(target.data)}`:'';
   function query(db, sql, { role, kind = 'maintenanceSql', settings } = {}) {
     charge(kind);
     return target.queryDatabase(db, sql, role, settings);
@@ -128,7 +147,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     const value = observe(db, `SELECT json_build_object(
       'database',current_database(),'run',current_setting('j1a.run'),
       'local',inet_server_addr() IS NULL AND current_setting('listen_addresses')=''
-        AND current_setting('unix_socket_directories')=${literal(target.root)}
+        AND current_setting('unix_socket_directories')=${literal(target.socket)} ${observedIdentity}
         AND current_user='supabase_admin' AND session_user=current_user
         AND EXISTS(SELECT FROM pg_roles WHERE oid=10 AND rolname=current_user AND rolsuper),
       'identity',encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||
@@ -156,7 +175,8 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const observeUpgrade = legacy && directory
     ? upgradeObserver(directory.policy, directory.stages, observeDirectory, record) : undefined;
   function closeFixtureLogins() {
-    query(database, fixtureCloseSql);
+    query(database, j4Foundation?fixtureCloseSql+`
+      ALTER ROLE ${authLogin} NOCREATEROLE PASSWORD NULL;`:fixtureCloseSql);
   }
   function observePendingRename() {
     const candidate = pendingRename;
@@ -164,7 +184,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||d.oid::text,'UTF8')),'hex'))),'[]'::json)
       FROM pg_database d WHERE d.datname IN (${literal(candidate.from)},${literal(candidate.to)})
       AND current_setting('j1a.run')=${literal(run)}
-      AND current_setting('unix_socket_directories')=${literal(target.root)}
+      AND current_setting('unix_socket_directories')=${literal(target.socket)}
       AND inet_server_addr() IS NULL AND current_setting('listen_addresses')='';`);
     database = resolveRename(candidate, observed);
     save({ database, renameInFlight: null, renameObservation: { ...candidate, observed: database } });
@@ -193,7 +213,14 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     },
     grantFoundationUsage() { query(database, 'GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;'); },
     grantRuntimeObservation() { query(database, 'GRANT SELECT ON site_private.business_runtime TO postgres;'); },
-    installLocalAuthBridge(entries) { query(database, localBridge(entries, legacy ? 'j2-b' : 'j2-a')); },
+    async installLocalAuthBridge(entries) {
+      if(j4Foundation){
+        const {closedTransport}=await import('../j3-j4/closed-transport.mjs');
+        const bridge=closedTransport(entries,jointRun,target.socket,j4Target);
+        query(database,bridge.sql);
+        save({closedAuthBridge:bridge.sha256});
+      }else query(database,localBridge(entries,legacy?'j2-b':'j2-a'));
+    },
     seedLegacySites() {
       assert.ok(legacy && database === 'postgres');
       query(database, legacySeedSql(run));
@@ -228,9 +255,10 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       try {
         target.queryDatabase('template1', `DO $guard$ BEGIN IF current_setting('j1a.run') IS DISTINCT FROM ${literal(run)}
         OR inet_server_addr() IS NOT NULL OR current_setting('listen_addresses')<>'' OR
-        current_setting('unix_socket_directories') IS DISTINCT FROM ${literal(target.root)} OR
+        current_setting('unix_socket_directories') IS DISTINCT FROM ${literal(target.socket)} OR
         (SELECT encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||d.oid::text,'UTF8')),'hex')
          FROM pg_database d WHERE d.datname=${literal(from)}) IS DISTINCT FROM ${literal(pinned)}
+        ${j4Foundation?`OR current_setting('port')<>'55474' OR current_setting('data_directory')<>${literal(target.data)}`:''}
         OR EXISTS(SELECT FROM pg_stat_activity WHERE datname=${literal(from)} AND backend_type='client backend')
         THEN RAISE EXCEPTION 'J2_RENAME_TARGET'; END IF; END $guard$;
         ALTER DATABASE ${from} RENAME TO ${to};`);
@@ -243,16 +271,19 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     async installStockStorage() {
       assert.equal(database, 'ecv_s49_r02');
       query(database, stockBootstrapSql);
-      port = await freePort();
+      port = j4Foundation?19443:await freePort();
+      if(j4Foundation)assert.ok(await portClosed(port),'J4_FOUNDATION_STORAGE_PORT_BUSY');
       storage = await child({ path: stage.node }, stage.cwd, [stage.entry],
-        stockMigrationEnv(target, database, run, port), 'storage');
+        {...stockMigrationEnv(target,database,jointRun,port),...(j4Foundation?{TUS_USE_FILE_VERSION_SEPARATOR:'false'}:{})},'storage');
       try {
         let healthy = false;
         for (let i = 0; i < limits.normal.storageHealth; i++) {
           assert.ok(storage.exitCode === null && storage.signalCode === null, 'J2_STORAGE_EXITED');
-          charge('storageHealth');
+          if(!j4Foundation)charge('storageHealth');
+          try { assertListenerOwner(storage,port); }
+          catch { await wait(150); continue; }
+          if(j4Foundation)charge('storageHealth');
           try {
-            assertListenerOwner(storage, port);
             const response = await fetch('http://127.0.0.1:' + port + '/status', { redirect: 'error', signal: AbortSignal.timeout(400) });
             await response.body?.cancel();
             healthy = response.status === 200;
@@ -281,7 +312,23 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       const catalog = observe(db, closedCatalog(legacy));
       assert.ok(Object.keys(catalog).length >= 14 && Object.values(catalog).every(Boolean), 'J2_CLOSED_CATALOG');
       save({ closedCatalog: catalog });
+      if(j4Foundation){
+        const closed=observe(db,`SELECT json_build_object(
+          'pinnedProject',(SELECT project_ref=${literal('isolated-users')} AND auth_issuer=${literal(issuer)} FROM site_private.business_runtime),
+          'authLoginClosed',(SELECT NOT rolcanlogin AND NOT rolcreaterole FROM pg_roles WHERE rolname=${literal(authLogin)}),
+          'zeroRefreshTokens',NOT EXISTS(SELECT FROM auth.refresh_tokens),
+          'zeroStorageClients',NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()),
+          'zeroFileBuckets',NOT EXISTS(SELECT FROM storage.buckets));`);
+        assert.deepEqual(closed,{pinnedProject:true,authLoginClosed:true,zeroRefreshTokens:true,zeroStorageClients:true,zeroFileBuckets:true},
+          'J4_FOUNDATION_CLOSED_WITNESS');
+        j4Closed={identity:pinned,database,catalog,closed};
+        save({j4Closed});
+      }
     },
+    ...(j4Foundation?{closedFoundation(){
+      assert.ok(phase==='normal'&&j4Closed,'J4_FOUNDATION_NOT_VERIFIED');
+      return {...j4Closed,target,stage};
+    }}:{}),
     recoveryPin() {
       assert.ok(recoveryTools && database === 'ecv_s49_r02', 'J2_RECOVERY_SCOPE');
       return pin(database);

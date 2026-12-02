@@ -4,7 +4,7 @@ import {realAuthority,TEST_KEY} from '../auth-fixture.mjs';
 import {createResumeTextRpc} from './resume-text-rpc.mjs';
 import {runtime} from '../runtime.mjs';
 
-export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false,textSeed,jointRehearsal=false,targetedRehearsal=false,history,withRuntime={}}={}){
+export async function aiFixture({origin='https://localhost:8795',production=false,now,sessionLifetime,withEditor=false,textSeed,jointRehearsal=false,targetedRehearsal=false,history,withRuntime={},artifact}={}){
   const project=production?'makwjnbubmrmopjhzror':'isolated-users';
   const authUrl=production?'https://'+project+'.supabase.co':'https://users.auth.example.invalid';
   const auth=await realAuthority({url:authUrl,now,sessionLifetime});
@@ -62,6 +62,6 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
     }},
     outboundService:request=>auth.fetch(request),
     ...withRuntime,
-  });
+  },artifact);
   return {mf,auth,sites,controls,events,receipts,editor};
 }

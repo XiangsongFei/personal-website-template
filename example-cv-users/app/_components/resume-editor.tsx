@@ -104,6 +104,7 @@ function EditorPanel({children, subNavigation, mode, module, dirtyModules, title
       </div>
     </>}>
       {subNavigation}
+      {/* Input bubbles so preview focus cannot reset the control before React processes its edit. */}
       <div className="editor-pane-body" ref={body}><div className="editor-form-grid"
         onPointerDownCapture={event=>{
           const target=event.target;
@@ -113,7 +114,7 @@ function EditorPanel({children, subNavigation, mode, module, dirtyModules, title
           requestAnimationFrame(()=>{if(pointerField.current===control)pointerField.current=null;});
         }}
         onFocusCapture={event=>{if(tabbing.current||event.target===pointerField.current)revealField(event);}}
-        onClickCapture={revealField} onInputCapture={revealField} onBlurCapture={event => {
+        onClickCapture={revealField} onInput={revealField} onBlurCapture={event => {
         if (event.target.dataset.editField) setFocused();
       }}>{children}</div></div>
     </DraftDeletionScope>
@@ -352,7 +353,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               {assets&&<AssetNotice workspace={assets}/>}
             </>}
             {assets&&module==='profile'&&<AssetSlot workspace={assets} slot="avatar" initials={draft.profile.shared.avatarInitials}/>}
-            {assets&&module==='site-text'&&<div className={assets.mode==='experience'?'media-resumes-editor':'private-assets-grid'}>
+            {assets&&module==='site-text'&&<div className="media-resumes-editor">
               <AssetSlot workspace={assets} slot="pdf-zh"/><AssetSlot workspace={assets} slot="pdf-en"/>
             </div>}
             {module === 'profile' ? <ProfileFields profile={draft.profile} disabled={usesText&&!textReady} footerCopy={footerCopy}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, lstatSync, openSync, closeSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, openSync, closeSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
@@ -28,14 +28,22 @@ export async function portClosed(port) {
 }
 
 export function dbTarget(run, tools, meter) {
-  assert.match(run, /^(j1-a|j1-b|j2-a|j2-b)-[0-9a-f]{16}$/);
-  const jointMigration = /^j2-[ab]-/.test(run);
+  const fileAcceptance = /^j4-[0-9a-f]{16}(?:-restore)?$/.test(run);
+  assert.ok(fileAcceptance || /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/.test(run), 'JOINT_TARGET_RUN');
+  const textAcceptance = run.startsWith('j3-');
+  const dedicated = textAcceptance || fileAcceptance;
+  const jointMigration = /^j2-[ab]-/.test(run) || fileAcceptance;
   const prefix = '/private/tmp/ecv-' + run.slice(0, 4).replace('-', '') + '-';
-  const root = mkdtempSync(prefix);
+  const root = dedicated ? '/private/tmp/ecv-' + run : mkdtempSync(prefix);
+  const socket = dedicated ? join(root, 'pgsock') : root;
+  if (dedicated) {
+    mkdirSync(root, { mode: 0o700 });
+    mkdirSync(socket, { mode: 0o700 });
+  }
   assert.equal(lstatSync(root).mode & 0o777, 0o700);
   const data = join(root, 'pg');
   const restSocket = join(root, 'rest.sock');
-  const port = 55471;
+  const port = fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
   let mayBeStarted = false;
   function execute(tool, args, { input, env = {}, timeout = 30_000, maxBuffer } = {}) {
     // Do not copy DB stderr or child environment into a receipt.
@@ -56,7 +64,7 @@ export function dbTarget(run, tools, meter) {
     assert.ok(options.length === 0 || (jointMigration && options.every(([key, value]) =>
       /^ecv\.[a-z0-9_]+_target$/.test(key) && /^[a-z0-9-]+-local-candidate$/.test(value))), 'J1_A_DB_SETTINGS');
     return execute('psql', ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-w',
-      '-h', root, '-p', String(port), '-d', database, '-U', role], {
+      '-h', socket, '-p', String(port), '-d', database, '-U', role], {
       input: text, env: { PGOPTIONS: (directory ? '-c statement_timeout=20000' : '-c statement_timeout=5000') + ' -c lock_timeout=3000'
         + options.map(([key, value]) => ' -c ' + key + '=' + value).join('') }, timeout: directory ? 30_000 : 8000, maxBuffer: directory ? 32 * 1024 ** 2 : undefined,
     });
@@ -67,23 +75,33 @@ export function dbTarget(run, tools, meter) {
     return JSON.parse(query('BEGIN READ ONLY;\n' + text + '\nROLLBACK;'));
   };
   return {
-    root, data, restSocket, query, queryDatabase, observe, execute,
+    root, data, restSocket, socket, port, query, queryDatabase, observe, execute,
     dsn(role, database = 'postgres') {
       assert.ok(database === 'postgres' || (jointMigration && database === 'ecv_s49_r02'), 'J1_A_DB_SCOPE');
-      return `postgresql://${role}@localhost:${port}/${database}?host=${encodeURIComponent(root)}&sslmode=disable`;
+      return `postgresql://${role}@localhost:${port}/${database}?host=${encodeURIComponent(socket)}&sslmode=disable`;
     },
     recoveryCommand(tool, database, extra) {
       assert.ok(mayBeStarted && jointMigration && database === 'ecv_s49_r02' &&
         ['pg_dump', 'pg_restore'].includes(tool) && Object.hasOwn(tools, tool), 'J2_RECOVERY_SCOPE');
-      return execute(tool, ['--no-password', '--host=' + root, '--port=' + port, '--username=supabase_admin',
+      if (fileAcceptance) {
+        const restore = run.endsWith('-restore');
+        assert.equal(tool, restore ? 'pg_restore' : 'pg_dump', 'J4_RECOVERY_COMMAND');
+        const exact = restore ? ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', join(root, 'restore.dump')]
+          : ['--format=custom', '--file=' + join(root, 'foundation.dump')];
+        assert.deepEqual(extra, exact, 'J4_RECOVERY_ARGUMENTS');
+      }
+      return execute(tool, ['--no-password', '--host=' + socket, '--port=' + port, '--username=supabase_admin',
         '--dbname=' + database, ...extra], { timeout: 45_000 });
     },
     start() {
       execute('initdb', ['-D', data, '-U', 'supabase_admin', '--auth-local=trust', '--auth-host=reject',
         '--no-locale', '--encoding=UTF8']);
       mayBeStarted = true;
+      const storageLogging = fileAcceptance
+        ? ' -c logging_collector=on -c log_destination=jsonlog -c log_directory=log -c log_file_mode=0600 -c log_connections=on'
+        : '';
       execute('pg_ctl', ['-D', data, '-l', join(root, 'postgres.log'), '-o',
-        `-c listen_addresses='' -k ${root} -p ${port} -c unix_socket_permissions=0700 -c j1a.run=${run}`,
+        `-c listen_addresses='' -k ${socket} -p ${port} -c unix_socket_permissions=0700 -c j1a.run=${run}${storageLogging}`,
         '-t', '15', '-w', 'start']);
       const pin = observe(`
 SELECT json_build_object('run',current_setting('j1a.run'),'socket',current_setting('unix_socket_directories'),
@@ -92,14 +110,14 @@ SELECT json_build_object('run',current_setting('j1a.run'),'socket',current_setti
     AND EXISTS(SELECT FROM pg_roles WHERE oid=10 AND rolname=current_user AND rolsuper),
  'identity',encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||
     (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex'));`);
-      assert.deepEqual({ ...pin, identity: undefined }, { run, socket: root, local: true, admin: true, identity: undefined });
+      assert.deepEqual({ ...pin, identity: undefined }, { run, socket, local: true, admin: true, identity: undefined });
       assert.match(pin.identity, /^[a-f0-9]{64}$/);
       return pin.identity;
     },
     stop() {
       if (mayBeStarted && existsSync(join(data, 'postmaster.pid')))
         execute('pg_ctl', ['-D', data, '-m', 'fast', '-t', '15', '-w', 'stop']);
-      assert.ok(!existsSync(join(data, 'postmaster.pid')) && !existsSync(join(root, '.s.PGSQL.' + port)), 'J1_A_PG_SURVIVED');
+      assert.ok(!existsSync(join(data, 'postmaster.pid')) && !existsSync(join(socket, '.s.PGSQL.' + port)), 'J1_A_PG_SURVIVED');
       mayBeStarted = false;
     },
     remove() {

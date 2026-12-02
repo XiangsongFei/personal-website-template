@@ -54,9 +54,10 @@ async function completeBody(stream){
   }
 }
 
-export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,responseAudit,completeResponses=false,makeRuntime=runtime}){
+export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,responseAudit,completeResponses=false,makeRuntime=runtime,listenPort,dispatch}){
   const auditedCapture=strictLocalTls||completeResponses;
-  const port=await freeLocalPort();
+  const port=listenPort??await freeLocalPort();
+  assert.ok(Number.isSafeInteger(port)&&port>1024&&port<=65535);
   const origin='https://localhost:'+port;
   const shareOrigin=share?'https://127.0.0.1:'+port:undefined;
   let tls;
@@ -91,7 +92,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
     state.active++;
     out.once('finish',()=>{state.finished++;state.active--;});
     out.once('close',()=>{if(!out.writableFinished)state.active--;});
-    let browser,requestId,registeredResponse=false;
+    let browser,requestId,registeredResponse=false,streamingResponse=false,upstreamFailed=false,stage='request';
     try{
       if(responseAudit){
         const agent=incoming.headers['user-agent']??'';
@@ -121,8 +122,12 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
           if(uuid(key))recordDispatched({label,key});
         }
       }
-      const response=await mf.dispatchFetch(url.toString(),{method:incoming.method,headers,redirect:'manual',
-        ...(!['GET','HEAD'].includes(incoming.method)?{body:Readable.toWeb(incoming),duplex:'half'}:{})});
+      const requestInit={method:incoming.method,headers,redirect:'manual',
+        ...(!['GET','HEAD'].includes(incoming.method)?{body:Readable.toWeb(incoming),duplex:'half'}:{})};
+      const forward=body=>mf.dispatchFetch(url.toString(),body===undefined?requestInit:{...requestInit,body});
+      stage='dispatch';
+      const response=await (dispatch?dispatch({url,method:incoming.method,headers,body:requestInit.body},forward):forward());
+      stage='response';
       if(label)recordHttp({layer:'worker',route:label,status:response.status,
         ...(recipient?{recipient:true,accountCookie:headers.has('cookie')}:{}),
         noStore:/\bno-store\b/.test(response.headers.get('cache-control')??'')});
@@ -147,13 +152,25 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
         tap=responseAudit.response({requestId,route:auditRoute,status:out.statusCode,headers:out.getHeaders(),browser,hasBody:sendBody});
         registeredResponse=true;
       }
-      if(sendBody)await pipeline(Readable.fromWeb(response.body),...(tap?[tap]:[]),out);
-      else{
+      if(sendBody){
+        if(dispatch&&!responseAudit&&(out.closed||out.destroyed)){
+          await response.body.cancel().catch(()=>{});
+          recordHttp({layer:'worker',route:'local_failure',status:response.status,
+            stage:'response',code:'CLIENT_CLOSED_BEFORE_PIPE',clientClosed:true});
+          return;
+        }
+        streamingResponse=true;
+        const source=Readable.fromWeb(response.body);
+        source.once('error',()=>{upstreamFailed=!out.destroyed;});
+        await pipeline(source,...(tap?[tap]:[]),out);
+      }else{
         out.end();
         await response.body?.cancel().catch(()=>{});
       }
     }catch(error){
-      if(out.headersSent)out.destroy();
+      const clientClosed=streamingResponse&&!upstreamFailed&&out.destroyed&&
+        ['ERR_STREAM_PREMATURE_CLOSE','ECONNRESET','ABORT_ERR'].includes(error.code);
+      if(out.headersSent||clientClosed)out.destroy();
       else{
         out.statusCode=503;
         out.setHeader('content-type','application/json');
@@ -165,7 +182,8 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
           await pipeline(Readable.from([failure]),tap,out).catch(()=>out.destroy());
         }else out.end(failure);
       }
-      recordHttp({layer:'worker',route:'local_failure',status:503,error:error.name});
+      recordHttp({layer:'worker',route:'local_failure',status:503,error:error.name,stage,
+        ...(typeof error.code==='string'&&/^[A-Z_]+$/.test(error.code)?{code:error.code}:{}),...(clientClosed?{clientClosed:true}:{})});
     }
   });
   if(responseAudit&&auditedCapture){

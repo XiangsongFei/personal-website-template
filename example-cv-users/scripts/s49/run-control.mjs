@@ -3,6 +3,8 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {s49StorageServiceRole} from './closed-policy-catalog.mjs';
 import {jointRpcs} from './private-text-scope.mjs';
+import {project as j4Project} from '../j1-a/sql.mjs';
+import {j4RecoveryFence} from '../j4/catalog-recovery.mjs';
 
 const bucket='users-site-assets-private';
 const fileRpc=[
@@ -24,7 +26,11 @@ const qid=value=>{
   return "'"+value+"'::uuid";
 };
 
-export function createS49RunControl({sql,readOnly,countObservation}){
+export function createS49RunControl({sql,readOnly,countObservation,j4Target}){
+  const pinnedTarget=j4Target?j4RecoveryFence({...j4Target,label:'source'}):'';
+  const project=j4Target?j4Project:s49Project;
+  const window=j4Target?'18 minutes':'20 minutes';
+  const requiredSession=j4Target?'19 minutes':'25 minutes';
   let active=false;
   const identity=JSON.parse(sql(`SELECT json_build_object('system',system_identifier::text,'db',
     (SELECT oid::text FROM pg_database WHERE datname=current_database())) FROM pg_control_system();`));
@@ -34,6 +40,7 @@ export function createS49RunControl({sql,readOnly,countObservation}){
     return JSON.parse(readOnly(query));
   };
   const fence=`BEGIN; SET LOCAL search_path=pg_catalog;
+    ${pinnedTarget}
     SELECT pg_advisory_xact_lock(3303,5);
     DO $target$ BEGIN
       IF session_user<>'supabase_admin' OR current_user<>session_user OR current_database()<>'ecv_s49_r02'
@@ -73,16 +80,16 @@ export function createS49RunControl({sql,readOnly,countObservation}){
       sql(`${fence}
         DO $arm$ BEGIN
           IF EXISTS(SELECT FROM site_private.s49_native_runs)
-            OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE project_ref='${s49Project}' AND auth_issuer='${s49Issuer}')
+            OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE project_ref='${project}' AND auth_issuer='${s49Issuer}')
             OR (SELECT count(*) FROM s49_bootstrap.scopes WHERE run_id=${qid(runId)} AND generation='${generation}'
               AND closed_at IS NOT NULL AND pg_xact_status(site_xid)='committed'
               AND pg_xact_status(register_xid)='committed' AND pg_xact_status(issue_xid)='committed'
               AND (owner_uid,owner_sid,site_id,grant_id,proof_id) IN
                 (${ownerIds.map(values=>'('+values.join(',')+')').join(',')}))<>2
             OR (SELECT count(*) FROM site_private.business_session_grants WHERE id IN (${ownerIds.map(values=>values[3]).join(',')})
-              AND revoked_at IS NULL AND least(expires_at,absolute_expires_at)>clock_timestamp()+interval '25 minutes')<>2
+              AND revoked_at IS NULL AND least(expires_at,absolute_expires_at)>clock_timestamp()+interval '${requiredSession}')<>2
             OR (SELECT count(*) FROM auth.sessions WHERE id IN (${[...ownerIds.map(values=>values[1]),qid(worker.sid)].join(',')})
-              AND not_after>clock_timestamp()+interval '25 minutes')<>3
+              AND not_after>clock_timestamp()+interval '${requiredSession}')<>3
             OR NOT EXISTS(SELECT FROM auth.sessions WHERE (user_id,id)=(${qid(worker.uid)},${qid(worker.sid)}))
             OR (SELECT count(*) FROM storage.buckets WHERE id='${bucket}' AND NOT public AND versioning_status='ENABLED')<>1
             OR EXISTS(SELECT FROM storage.objects)
@@ -92,7 +99,7 @@ export function createS49RunControl({sql,readOnly,countObservation}){
         END $arm$;
         WITH wall(at) AS (SELECT clock_timestamp())
         INSERT INTO site_private.s49_native_runs(id,project_ref,auth_issuer,opens_at,expires_at,generation,worker_uid,worker_sid)
-          SELECT ${qid(runId)},'${s49Project}','${s49Issuer}',at,at+interval '20 minutes','${generation}',${qid(worker.uid)},${qid(worker.sid)} FROM wall;
+          SELECT ${qid(runId)},'${project}','${s49Issuer}',at,at+interval '${window}','${generation}',${qid(worker.uid)},${qid(worker.sid)} FROM wall;
         INSERT INTO site_private.s49_run_owners(run_id,owner_uid,owner_sid,site_id,grant_id,issued_proof_id)
           VALUES ${ownerIds.map(values=>'('+[qid(runId),...values].join(',')+')').join(',')};
         GRANT EXECUTE ON FUNCTION ${fileRpc.join(',\n')} TO authenticated;

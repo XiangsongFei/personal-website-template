@@ -1,17 +1,10 @@
 .private-assets-workspace { display: grid; gap: 16px; }
-.private-assets-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
-.private-assets-slot { display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid var(--dashboard-line,#ddd); }
-.private-assets-slot label { margin: 0; }
-.private-assets-slot select { min-height: 32px; margin-inline-start: 8px; max-width: 100%; }
-.private-assets-slot input[type=file] { height: auto; min-height: 32px; padding: 4px; }
-.private-assets-upload { display: grid; gap: 3px; overflow-wrap:anywhere; }
 .private-assets-notice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .private-assets-list { display:grid; gap:8px; padding:0; list-style:none; overflow-wrap:anywhere; }
 .private-assets-list li { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:8px; border-bottom:1px solid var(--dashboard-line,#ddd); }
-.private-assets-slot .private-asset-image, .private-assets-list .private-asset-image { width: 72px; height: 72px; object-fit: cover; }
 .public-entry-copy > .private-asset-image { width: min(100%,420px); height: auto; display: block; margin-block: 8px; }
 
-/* Browser-local media workspace and the media controls reused in the editor. */
+/* Media workspace shared by browser-local, native and read-only states. */
 .media-workspace {
   --media-border: var(--dashboard-line, #e3e8e4);
   --media-muted: #59665e;
@@ -24,6 +17,8 @@
 .media-session { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 .media-session p, .media-local-note, .media-feedback { color: var(--media-muted, #59665e); font-size: .82rem; line-height: 1.55; }
 .media-workspace .media-feedback { margin-block: -16px 0; color: var(--media-accent); }
+.media-workspace .private-assets-notice { color: var(--media-muted); font-size: .82rem; line-height: 1.55; }
+.media-page-heading > .media-native-note { margin-block-end: 0; }
 .media-section { display: grid; gap: 14px; padding-block-start: 21px; border-block-start: 1px solid var(--media-border, #e3e8e4); }
 .media-section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; }
 .media-section h2 { font-size: 1.04rem; font-weight: 650; }
@@ -138,8 +133,6 @@
 }
 .media-workspace .media-file-list .media-thumbnail .private-asset-image { width: 100%; height: 100%; }
 .media-use { min-width: 0; color: var(--media-muted, #59665e); font-size: .82rem; overflow-wrap: anywhere; }
-.media-inspection { grid-column: 1 / -1; }
-.media-workspace .media-file-list .media-inspection .private-asset-image { width: min(360px, 100%); height: auto; display: block; }
 .media-workspace .media-section > .media-local-note { margin-block: -8px 0; }
 .editor-fields ~ .media-session, .editor-panel .media-session { margin-block: 6px; }
 

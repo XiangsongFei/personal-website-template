@@ -12,8 +12,9 @@ import {fixturePdf} from '../fixtures/private-assets.mjs';
 import {emptyLinks} from '../../lib/editor/site-links.ts';
 
 const kind=process.argv[2],evidence=resolve(process.argv[3]),stage=process.argv[4]??'baseline';
+const artifact=process.argv[5]&&resolve(process.argv[5]);
 assert.ok(['chrome','safari'].includes(kind));
-assert.ok(['baseline','overview','editor','tools','preview','regression','hotfix-editor','hotfix-tools','hotfix-pdf','hotfix02-editor','hotfix02-tools','hotfix02-history'].includes(stage));
+assert.ok(['baseline','overview','editor','tools','preview','regression','visual-parity','hotfix-editor','hotfix-tools','hotfix-pdf','hotfix02-editor','hotfix02-tools','hotfix02-history'].includes(stage));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s4-ui-final-browser-'));
 const referenceOrigin='https://admin.example-cv.com';
@@ -46,7 +47,7 @@ async function login(account='a'){
     await navigate('/login','input[name=email]');
   }
   await browser.ready('return !!document.querySelector(".account-form button[type=submit]")&&!document.querySelector(".dashboard");');
-  if(kind==='safari'&&stage.startsWith('hotfix')){
+  if(kind==='safari'&&(stage.startsWith('hotfix')||stage==='visual-parity')){
     await browser.exec(`void fetch('/api/account/login',{method:'POST',headers:{'content-type':'application/json'},
       body:JSON.stringify({email:arguments[0],password:arguments[1]})}).then(response=>{
         document.documentElement.dataset.fixtureLogin=String(response.status);
@@ -78,7 +79,7 @@ async function category(label) {
 }
 async function uiLanguage(language){
   const selector='.ui-locale-switch button:nth-of-type('+(language==='zh'?1:2)+')';
-  if(stage.startsWith('hotfix'))await browser.ready('return !!document.querySelector(".dashboard[data-settings-ready]");');
+  if(stage.startsWith('hotfix')||stage==='visual-parity')await browser.ready('return !!document.querySelector(".dashboard[data-settings-ready]");');
   if(!await browser.exec('return document.querySelector(arguments[0])?.getAttribute("aria-pressed")==="true";',selector))
     await visibleClick(selector);
   await browser.ready('return document.querySelector(arguments[0])?.getAttribute("aria-pressed")==="true";',selector);
@@ -1164,14 +1165,35 @@ async function checkFinalWorkspace(){
     await uiLanguage(language);
     for(const [key,path,selector] of screensByRoute){
       await navigate(path,selector);
+      if(stage==='visual-parity'&&key==='files'){
+        await browser.ready('return !!document.querySelector(".media-directory")&&!document.querySelector(".media-workspace [role=status]");');
+      }
+      if(stage==='visual-parity'&&selector==='.editor-pane'){
+        await browser.ready('return document.querySelector(".editor-pane")?.dataset.mode===arguments[0];',width===1440?'split':'edit');
+        if(['profile','projects','site-text'].includes(key)){
+          await browser.ready('return !!document.querySelector(".editor-pane .media-session > .media-local-note:not([role=status])");');
+        }
+      }
       await browser.ready('return document.querySelector(".ui-locale-switch button[aria-pressed=true]")?.textContent===arguments[0];',language==='zh'?'中文':'English');
       const page=await browser.exec(`const content=document.querySelector(arguments[0]);
-        return {key:arguments[1],viewport:innerWidth,pageWidth:document.documentElement.scrollWidth,
-          heading:content.querySelector('h1,h2')?.textContent??content.getAttribute('aria-label')??content.textContent.trim().slice(0,60)};`,selector,key);
+        const style=el=>{if(!el)return null;const r=el.getBoundingClientRect(), c=getComputedStyle(el);
+          return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height),
+            size:c.fontSize,font:c.fontFamily,color:c.color,padding:c.padding,gap:c.gap};};
+        const heading=content.matches('h1,h2')?content:content.querySelector('h1,h2');
+        const privacy=[...document.querySelectorAll('.dashboard-sidebar nav a,.dashboard-sidebar nav [aria-disabled]')]
+          .find(el=>/求职与隐私|Career & privacy/.test(el.textContent));
+        return {key:arguments[1],viewport:innerWidth,dpr:devicePixelRatio,pageWidth:document.documentElement.scrollWidth,
+          title:heading?.textContent??content.getAttribute('aria-label'),content:style(content),heading:style(heading),
+          sidebar:style(document.querySelector('.dashboard-sidebar')),header:style(document.querySelector('.dashboard-header')),
+          privacy:privacy&&{tag:privacy.tagName,href:privacy.getAttribute('href'),disabled:privacy.getAttribute('aria-disabled')}};`,selector,key);
       assert.ok(page.pageWidth<=page.viewport+1,JSON.stringify(page));
       measured.push({language,...page});
-      if(['overview','website','files','shares','account','settings','preview'].includes(key))await shot(key+'-'+language+'-'+width);
+      if(stage==='visual-parity'||['overview','website','files','shares','account','settings','preview'].includes(key))await shot(key+'-'+language+'-'+width);
     }
+  }
+  if(stage==='visual-parity'){
+    writeFileSync(join(evidence,kind+'-routes.json'),JSON.stringify(measured,null,2)+'\n',{mode:0o600});
+    return;
   }
   await navigate('/dashboard','.dashboard-overview-intro h1');
   await browser.native.pointerClick('.dashboard-menu-toggle');
@@ -1229,7 +1251,7 @@ try {
         {siteId:id,section:'links',revision:1,content:{...emptyLinks,translations:{zh:{linkedInHref:firstUrl},
           ...(index===0?{en:{linkedInHref:secondUrl}}:{})}}},
       ]):undefined;
-      const fixture=aiFixture({origin,production:!isolated,withEditor:true,textSeed,history:stage==='hotfix02-history'?historyFixture:undefined});
+      const fixture=aiFixture({origin,production:!isolated,withEditor:true,textSeed,history:stage==='hotfix02-history'?historyFixture:undefined,artifact});
       return {ready:fixture.then(f=>{authority=f;return f.mf.ready;}),dispose:async()=>{await (await fixture).mf.dispose();},
         async dispatchFetch(target,init){
           const url=new URL(target),headers=new Headers(init.headers);
@@ -1260,7 +1282,7 @@ try {
     await checkTools();
   }else if(stage==='preview'){
     await checkPreview();
-  }else if(stage==='regression'){
+  }else if(stage==='regression'||stage==='visual-parity'){
     await checkFinalWorkspace();
   }else{
   for(const [name,path,selector] of [

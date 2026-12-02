@@ -2,6 +2,8 @@
 
 18 项实现及浏览器证据见 [需求追踪矩阵](REQUIREMENTS-MATRIX.zh.md)。部署回执独立记录正式 PR、最终审查、合并提交、构建工件、Cloudflare 版本及双网络请求证据，保存在本机 `example-cv-users/.runtime/s4-ui-final/delivery/`。
 
+Version 38 为后续开发的唯一已确认视觉基准。后续变更和验收遵循 [Admin 界面兼容合同](UI-COMPATIBILITY.zh.md)。
+
 ## 用户界面验收路线
 
 1. 从概览检查双语标签、网站与简历状态和工具入口，再进入我的网站查看状态、地址与管理入口。

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {approvedShareRunName} from '../s411-share/run-label.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {project as j4Project} from '../j1-a/sql.mjs';
+import {j4RecoveryFence} from '../j4/catalog-recovery.mjs';
 
 export const s49RunNumber=process.env.S49_ACCEPTANCE_RUN??'r03';
 assert.match(s49RunNumber,/^r(?:0[3-9]|10)$/);
@@ -44,15 +46,24 @@ const update=(def,marker,substitute)=>{
 };
 const enter=(stage,arg)=>" PERFORM s49_bootstrap.enter('"+stage+"',"+arg+");\n";
 const finish=(stage,arg)=>" PERFORM s49_bootstrap.finish('"+stage+"',"+arg+");\n";
-const changes={
-  [authorityName]:def=>update(def,oldIssuer,s49Issuer),
-  'site_private.business_identity()':def=>update(def,'WHERE singleton AND enabled) THEN',
-    "WHERE singleton AND enabled) AND coalesce(s49_bootstrap.current_stage(),'') NOT IN ('site','issue') THEN"),
-  'site_private.lock_proof_configuration()':def=>update(def,'AND enabled AND proof_verifier_ready) THEN',
-    'AND enabled AND proof_verifier_ready) AND s49_bootstrap.current_stage() IS NULL THEN'),
+const qualificationGuards={
+  'site_private.business_identity()':'WHERE singleton AND enabled)',
+  'site_private.lock_proof_configuration()':'WHERE singleton AND enabled AND proof_verifier_ready)',
+};
+const textScopeGuard=' AND s49_text_bridge.current_site() IS NULL';
+const bootstrapGuard=(definition,name,condition,j4)=>{
+  const before=qualificationGuards[name]+(j4?textScopeGuard:'');
+  return update(definition,before+' THEN',before+condition+' THEN');
+};
+const changesFor=j4=>({
+  [authorityName]:def=>j4?def:update(def,oldIssuer,s49Issuer),
+  'site_private.business_identity()':def=>bootstrapGuard(def,'site_private.business_identity()',
+    " AND coalesce(s49_bootstrap.current_stage(),'') NOT IN ('site','issue')",j4),
+  'site_private.lock_proof_configuration()':def=>bootstrapGuard(def,'site_private.lock_proof_configuration()',
+    ' AND s49_bootstrap.current_stage() IS NULL',j4),
   'site_private.business_qualified()':def=>update(def,'BEGIN\n',
     "BEGIN\n IF s49_bootstrap.current_stage()='site' THEN\n  PERFORM 1 FROM site_private.business_identity();\n  RETURN true;\n END IF;\n"),
-  'site_private.check_ticket_claims(jsonb)':def=>update(def,oldProject,s49Project),
+  'site_private.check_ticket_claims(jsonb)':def=>j4?def:update(def,oldProject,s49Project),
   'site_api.create_site(jsonb)':def=>update(update(def,'BEGIN\n','BEGIN\n'+enter('site','input')),
     ' RETURN response;',finish('site','site')+' RETURN response;'),
   'site_private.register_business_ticket(jsonb)':def=>update(update(def,
@@ -64,34 +75,47 @@ const changes={
       "least(t+interval '30 minutes',s49_bootstrap.deadline()),least(t+interval '12 hours',s49_bootstrap.deadline())");
     return update(timed,' RETURN result;',finish('issue','g.id')+' RETURN result;');
   },
-};
+});
 
 const metadata=`encode(sha256(convert_to(jsonb_build_array(
   oid,pronamespace,proowner,proacl,proconfig,prosecdef,provolatile,proisstrict,proparallel,proleakproof,
   prokind,prolang,prorettype,proretset,proargtypes)::text,'UTF8')),'hex')`;
 
-function validateSources(original){
+function validateSources(original,j4){
   for(const name of names){
     const file=readFileSync(new URL('../../supabase/migrations/'+sourceFiles[name],import.meta.url),'utf8');
     const qualified=name.slice(0,name.indexOf('(')).replace('.','[.]');
     const definitions=[...file.matchAll(new RegExp('^CREATE (?:OR REPLACE )?FUNCTION '+qualified+'[(][\\s\\S]*?[$]fn[$]([\\s\\S]*?)[$]fn[$];','gm'))];
     assert.equal(definitions.length,1,name);
-    assert.equal(bodyOf(original[name]),definitions[0][1],name);
+    let expected=definitions[0][1];
+    if(j4&&name===authorityName)expected=update(expected,oldIssuer,s49Issuer);
+    if(j4&&name==='site_private.check_ticket_claims(jsonb)')expected=update(expected,oldProject,j4Project);
+    if(j4&&Object.hasOwn(qualificationGuards,name)){
+      const guard=qualificationGuards[name];
+      expected=update(expected,guard+' THEN',guard+textScopeGuard+' THEN');
+    }
+    assert.equal(bodyOf(original[name]),expected,name);
   }
 }
 
-export function prepareGrantBootstrap(sql){
+export function prepareGrantBootstrap(sql,{j4Target}={}){
+  const j4=Boolean(j4Target);
+  const pinnedTarget=j4?j4RecoveryFence({...j4Target,label:'source'}):'';
+  const initialProject=j4?j4Project:oldProject;
+  const initialIssuer=j4?s49Issuer:oldIssuer;
   const identity=JSON.parse(sql(`SELECT json_build_object('system',system_identifier::text,'db',
     (SELECT oid::text FROM pg_database WHERE datname=current_database())) FROM pg_control_system();`));
   for(const value of [identity.system,identity.db])assert.match(value,/^[1-9][0-9]{0,19}$/);
   const inventory=JSON.parse(sql(`SELECT json_object_agg(n.name,json_build_object('definition',pg_get_functiondef(p.oid),'seal',${metadata}))
     FROM (VALUES ${names.map(name=>"('"+name+"')").join(',')}) n(name) JOIN pg_proc p ON p.oid=to_regprocedure(n.name);`));
   const original=Object.fromEntries(names.map(name=>[name,inventory[name].definition]));
-  validateSources(original);
+  validateSources(original,j4);
+  const changes=changesFor(j4);
   const patched=Object.fromEntries(names.map(name=>[name,changes[name](original[name])]));
   const retained={...original,[authorityName]:patched[authorityName]};
   const fence=`BEGIN;
   SET LOCAL search_path=pg_catalog;
+  ${pinnedTarget}
   SELECT pg_advisory_xact_lock(3303,5);
   DO $target$ BEGIN
     IF session_user<>'supabase_admin' OR current_user<>'supabase_admin' OR current_database()<>'ecv_s49_r02'
@@ -124,14 +148,14 @@ export function prepareGrantBootstrap(sql){
     install:`${fence}
       ${verify(original)}
       DO $empty$ BEGIN
-        IF NOT EXISTS(SELECT FROM site_private.business_runtime WHERE project_ref='${oldProject}' AND auth_issuer='${oldIssuer}')
+        IF NOT EXISTS(SELECT FROM site_private.business_runtime WHERE project_ref='${initialProject}' AND auth_issuer='${initialIssuer}')
           OR EXISTS(SELECT FROM s49_bootstrap.scopes) OR EXISTS(SELECT FROM s49_bootstrap.contexts)
           OR EXISTS(SELECT FROM site_data.sites) OR EXISTS(SELECT FROM site_private.proof_generations)
           OR EXISTS(SELECT FROM site_private.s49_native_runs)
           OR NOT EXISTS(SELECT FROM site_private.s49_asset_runtime WHERE NOT enabled)
         THEN RAISE EXCEPTION 'S49_BOOTSTRAP_NOT_EMPTY'; END IF;
       END $empty$;
-      ${configuration(s49Project,s49Issuer)}
+      ${j4?'':configuration(s49Project,s49Issuer)}
       ${format(patched)}
       ${verify(patched)}
       COMMIT;`,
@@ -152,10 +176,18 @@ export function prepareGrantBootstrap(sql){
           OR EXISTS(SELECT FROM s49_bootstrap.contexts)
         THEN RAISE EXCEPTION 'S49_BOOTSTRAP_CLOSE_REQUIRED'; END IF;
       END $close$;
-      ${configuration(oldProject,oldIssuer)}
+      ${j4?'':configuration(oldProject,oldIssuer)}
       ${format(original)}
       ${verify(original)}
       COMMIT;`,
+    ...(j4?{readPhase:`BEGIN READ ONLY;
+      ${pinnedTarget}
+      SELECT CASE WHEN ${names.map(name=>`EXISTS(SELECT FROM pg_proc WHERE oid='${name}'::regprocedure
+        AND encode(sha256(convert_to(prosrc,'UTF8')),'hex')='${sha(bodyOf(original[name]))}' AND ${metadata}='${inventory[name].seal}')`).join(' AND ')}
+        THEN 'original' WHEN ${names.map(name=>`EXISTS(SELECT FROM pg_proc WHERE oid='${name}'::regprocedure
+        AND encode(sha256(convert_to(prosrc,'UTF8')),'hex')='${sha(bodyOf(patched[name]))}' AND ${metadata}='${inventory[name].seal}')`).join(' AND ')}
+        THEN 'patched' ELSE 'drift' END;
+      ROLLBACK;`}:{}),
     originalBodiesSha256:sha(JSON.stringify(names.map(name=>[name,sha(bodyOf(original[name]))]))),
   };
 }

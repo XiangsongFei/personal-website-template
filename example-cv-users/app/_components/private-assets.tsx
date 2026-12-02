@@ -11,9 +11,9 @@ import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {assignExperienceFile,endFileExperience,experienceBlob,experienceProjectIds,experienceUrl,fileExperiencePhase,
   readFileExperience,releaseExperienceUrl,removeExperienceFile,removeFailedExperienceFile,resetFileExperience,selectExperienceFile,subscribeFileExperience,verifyFileExperience,type ExperienceAsset} from '../../lib/assets/local-experience';
 import {readWorkspaceSnapshot,useWorkspaceSnapshot} from './workspace-draft';
-import {LocalPdfPreviewButton} from './local-pdf-preview';
-import {LocalImagePreviewButton} from './local-image-preview';
-import {MediaMenu} from './media-menu';
+import {LocalPdfPreviewButton,PdfPreviewDialog} from './local-pdf-preview';
+import {ImagePreviewDialog,LocalImagePreviewButton} from './local-image-preview';
+import {MediaMenu,useMediaMenuFocus} from './media-menu';
 import {WorkspaceLink} from './workspace-link';
 import {FileConfirmation,FileDialog,useFileDialog} from './local-file-dialog';
 import {isLocalPdf,localFileAccept,localFileFitsSlot,localStorageLimit,type LocalFileFailure,type LocalFileKind} from '../../lib/assets/local-file-contract';
@@ -119,7 +119,7 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
     }
   };
   const upload=(kind:AssetKind,file:File)=>{
-    if(!scope||!visible||visible.pending)return;
+    if(!scope||!visible||visible.pending||!canUpload(visible.catalog,kind))return;
     const name=filename(file.name);
     if(!name||file.type!==assetMime(kind)||file.size<1||file.size>assetLimit(kind)){
       setState({...visible,notice:'failed'});
@@ -131,7 +131,7 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
     }});
   };
   const assign=(slot:string,asset:string|null)=>{
-    if(!visible?.catalog||!slotKind(slot))return;
+    if(!visible?.catalog||visible.catalog.capabilities.reference===false||!slotKind(slot))return;
     const requestId=crypto.randomUUID();
     return submit('/reference',requestId,{method:'POST',headers:{'content-type':'application/json'},
       body:JSON.stringify({requestId,slot,assetId:asset,expectedRevision:visible.catalog.revision})});
@@ -347,50 +347,106 @@ export function AssetNotice({workspace}:{workspace:AssetWorkspace}){
   </div>;
 }
 
-function UploadFile({workspace,kind}:{workspace:RealWorkspace;kind:AssetKind}){
-  const {t,labels}=useAssetCopy();
-  const capabilities=workspace.catalog?.capabilities;
-  const enabled=!!capabilities&&(isPdf(kind)?capabilities.pdf:capabilities.png);
-  const action=t('上传','Upload');
-  return <label className="private-assets-upload">{action} {labels[kind]}
-    <span>{isPdf(kind)?t('静态 PDF · 5 MiB · 最多 20 页','Static PDF · 5 MiB · Up to 20 pages'):'PNG · 64 KiB'}</span>
-    <input type="file" accept={assetMime(kind)} aria-label={action+' '+labels[kind]}
-      disabled={!enabled||!!workspace.pending} onChange={event=>{
-        const file=event.currentTarget.files?.[0];
-        if(file)void workspace.upload(kind,file);
-        event.currentTarget.value='';
-      }}/>
-  </label>;
+function canUpload(catalog:Catalog|undefined,kind:AssetKind){
+  return !!catalog&&(isPdf(kind)?catalog.capabilities.pdf:catalog.capabilities.png);
+}
+
+function NativeLimits({kind}:{kind:AssetKind}){
+  const {t}=useAssetCopy();
+  return <small className="media-format">{isPdf(kind)?
+    t('静态 PDF · 5 MiB · 最多 20 页','Static PDF · 5 MiB · Up to 20 pages'):'PNG · 64 KiB'}</small>;
+}
+
+function NativeFilePicker({workspace,kind,label,primary=false}:{
+  workspace:RealWorkspace;kind:AssetKind;label:string;primary?:boolean;
+}){
+  return <MediaFilePicker accept={assetMime(kind)} label={label} primary={primary}
+    disabled={!canUpload(workspace.catalog,kind)||!!workspace.pending}
+    onSelect={file=>void workspace.upload(kind,file)}/>;
+}
+
+function NativePreviewButton({scope,asset,download,label}:{
+  scope:string;asset:Asset;download?:ReactNode;label:string;
+}){
+  const {t}=useAssetCopy(),focusMenu=useMediaMenuFocus();
+  const trigger=useRef<HTMLButtonElement>(null);
+  const [lifetime,setLifetime]=useState<AbortController>();
+  const dismiss=useCallback(()=>{
+    lifetime?.abort();
+    setLifetime(undefined);
+    if(focusMenu)focusMenu();
+    else trigger.current?.focus();
+  },[focusMenu,lifetime]);
+  useEffect(()=>{
+    if(!lifetime)return;
+    const stop=watchAccountSession(()=>{lifetime.abort();setLifetime(undefined);});
+    return ()=>{stop?.();lifetime.abort();};
+  },[scope,asset.id,lifetime]);
+  const mime=assetMime(asset.kind);
+  const read=useCallback(async(signal:AbortSignal)=>{
+    const response=await requestAssets(scope,'/'+asset.id+'/content',{signal});
+    if(!response.ok||response.headers.get('content-type')!==mime){
+      await response.body?.cancel();
+      return;
+    }
+    const blob=await response.blob();
+    return blob.size===asset.size?blob:undefined;
+  },[scope,asset.id,asset.size,mime]);
+  const pdf=isPdf(asset.kind);
+  return <>
+    <button ref={trigger} className="media-button" type="button" aria-haspopup="dialog"
+      aria-label={(pdf?t('查看 PDF：','View PDF: '):t('查看图片 ','View image '))+asset.name}
+      onClick={()=>setLifetime(new AbortController())}>{label}</button>
+    {lifetime&&(pdf?
+      <PdfPreviewDialog name={asset.name} lifetime={lifetime} read={read} dismiss={dismiss} download={download}/>:
+      <ImagePreviewDialog name={asset.name} mime={mime} lifetime={lifetime} read={read}
+        acquire={URL.createObjectURL} release={URL.revokeObjectURL} dismiss={dismiss} download={download}/>)}
+  </>;
 }
 
 export function AssetSlot({workspace,slot,initials}:{workspace:AssetWorkspace;slot:string;initials?:string}){
   if(workspace.mode==='experience')return <LocalAssetSlot workspace={workspace} slot={slot} initials={initials}/>;
-  return <RealAssetSlot workspace={workspace} slot={slot}/>;
+  return <RealAssetSlot workspace={workspace} slot={slot} initials={initials} showProjectThumbnail/>;
 }
 
-function RealAssetSlot({workspace,slot}:{workspace:RealWorkspace;slot:string}){
-  const {t,labels}=useAssetCopy();
+function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=false}:{workspace:RealWorkspace;slot:string;
+  initials?:string;heading?:string;showProjectThumbnail?:boolean}){
+  const {t,locale,labels}=useAssetCopy();
   const kind=slotKind(slot);
   if(!kind)return null;
-  if(kind==='image'&&!workspace.catalog?.projectIds.includes(slot.slice(8)))return <p>{t('保存项目后可关联图片。','Save the project before attaching an image.')}</p>;
-  const file=referencedAsset(workspace,slot);
-  const changing=!!workspace.pending;
+  if(kind==='image'&&!workspace.catalog?.projectIds.includes(slot.slice(8)))
+    return <p className="media-empty">{t('保存项目后可关联图片。','Save the project before attaching an image.')}</p>;
+  const pdf=isPdf(kind),portrait=kind==='avatar',project=kind==='image';
+  const title=heading??(project?t('项目图片','Project image'):labels[kind]);
+  const file=workspace.catalog?.files.find(asset=>asset.id===workspace.catalog?.references[slot]&&asset.state==='ready');
   const options=workspace.catalog?.files.filter(asset=>asset.state==='ready'&&asset.kind===kind)??[];
-  return <section className="private-assets-slot" aria-label={labels[kind]}>
-    <h3>{labels[kind]}</h3>
-    {file&&!isPdf(kind)&&<PrivateAssetImage key={file.id} scope={workspace.scope} asset={file} alt={file.name}/>}
-    {file&&isPdf(kind)&&workspace.scope&&<PrivatePdfDownload scope={workspace.scope} asset={file} label={t('私有下载','Private download')}/>}
-    <label>{t('选择已验证文件','Choose a verified file')}
-      <select value={file?.id??''} disabled={!workspace.catalog||changing||(!options.length&&!file)}
-        onChange={event=>void workspace.assign(slot,event.target.value||null)}>
-        <option value="">{t('无引用','No reference')}</option>
-        {options.map(asset=><option key={asset.id} value={asset.id}>{asset.name}</option>)}
-      </select>
-    </label>
-    {file&&<button type="button" className="dashboard-action" disabled={changing}
-      onClick={()=>void workspace.assign(slot,null)}>{t('移除引用','Remove reference')}</button>}
-    <UploadFile workspace={workspace} kind={kind}/>
-  </section>;
+  const changing=!!workspace.pending||!workspace.catalog||workspace.catalog.capabilities.reference===false;
+  const uploadLabel=portrait?t('上传头像','Upload portrait'):project?t('从设备上传','Upload from device'):t('上传文件','Upload file');
+  const pick=<NativeFilePicker workspace={workspace} kind={kind} label={uploadLabel} primary={portrait||!file&&!project}/>;
+  const library=<MediaLibraryPicker title={title} options={options} selected={file?.id} disabled={changing}
+    onSelect={id=>void workspace.assign(slot,id)}
+    thumbnail={()=> <span className="media-thumbnail"><PreviewIcon kind="file"/></span>}/>;
+  const remove=file&&<button type="button" className="media-button media-button-subtle" disabled={changing}
+    onClick={()=>void workspace.assign(slot,null)}>{portrait?t('移除头像','Remove portrait'):
+      project?t('移除图片','Remove image'):t('移除简历','Remove résumé')}</button>;
+  const download=file&&pdf&&<PrivatePdfDownload scope={workspace.scope} asset={file} label={t('下载','Download')} buttonClass="media-button"/>;
+  const view=file&&workspace.scope&&<NativePreviewButton key={file.id} scope={workspace.scope} asset={file}
+    download={download} label={pdf?t('查看','View'):t('查看图片','View image')}/>;
+  const placeholder=portrait?<span aria-hidden="true">{initials?.trim()||'—'}</span>:<PreviewIcon kind="file"/>;
+  return <MediaSlotLayout slot={slot} title={title} portrait={portrait} assetId={file?.id}
+    thumbnail={<span className={portrait?'media-thumbnail media-portrait':'media-thumbnail'}>
+      {(portrait||project&&showProjectThumbnail)&&file?
+        <PrivateAssetImage scope={workspace.scope} asset={file} alt={file.name} fallback={placeholder}/>:placeholder}
+    </span>}
+    detail={<>
+      {file?<><strong title={file.name}>{file.name}</strong><small>{localType[assetMime(file.kind)]} · {displaySize(file.size,locale)}</small></>:
+        (pdf||project)&&<small>{pdf?t('尚未选择文件','No file selected'):t('尚未关联图片','No image assigned')}</small>}
+      {!file&&!project&&<NativeLimits kind={kind}/>}
+    </>}>
+    <MediaSlotActions project={project} pdf={pdf} hasFile={!!file} actions={<>
+      {pick}{library}{project&&view}{remove}
+    </>}>{pdf&&<>{view}{download}</>}</MediaSlotActions>
+  </MediaSlotLayout>;
 }
 
 export function FilesWorkspace({scope,enabled,experience,share}:{scope:string|undefined;enabled:boolean;experience:boolean;share:boolean}){
@@ -398,39 +454,127 @@ export function FilesWorkspace({scope,enabled,experience,share}:{scope:string|un
   const projects=draft?.projects??[];
   const workspace=useAssetWorkspace(scope,enabled,experience,experienceProjectIds(projects));
   if(experience&&!enabled)return <LocalFilesWorkspace scope={scope} workspace={workspace?.mode==='experience'?workspace:undefined} projects={projects} initials={draft?.profile.shared.avatarInitials}/>;
-  return <RealFilesWorkspace workspace={workspace?.mode==='real'?workspace:undefined} share={share}/>;
+  return <RealFilesWorkspace workspace={workspace?.mode==='real'?workspace:undefined} share={share}
+    projects={projects} initials={draft?.profile.shared.avatarInitials}/>;
 }
 
-function RealFilesWorkspace({workspace,share}:{workspace?:RealWorkspace;share:boolean}){
-  const [inspecting,inspect]=useState<string>();
-  const {t,labels}=useAssetCopy();
-  return <div className="private-assets-workspace">
+type FileFilter='all'|'images'|'pdf';
+
+function FileFilterMenu({filter,onChange}:{filter:FileFilter;onChange:(filter:FileFilter)=>void}){
+  const {t}=useAssetCopy();
+  const labels={all:t('全部文件','All files'),images:t('图片','Images'),pdf:'PDF'};
+  return <MediaMenu label={labels[filter]} accessibleLabel={t('筛选文件类型','Filter by file type')+' · '+labels[filter]}>
+    {(Object.keys(labels) as FileFilter[]).map(key=>
+      <button type="button" className="media-button" key={key} aria-pressed={key===filter}
+        onClick={()=>onChange(key)}>{labels[key]}</button>)}
+  </MediaMenu>;
+}
+
+function MediaHeading({children}:{children?:ReactNode}){
+  const {t}=useAssetCopy();
+  return <header className="media-page-heading">
     <h1>{t('文件管理','File management')}</h1>
-    {workspace&&<>
-      <AssetNotice workspace={workspace}/>
-      <div className="private-assets-grid">
-        <RealAssetSlot workspace={workspace} slot="avatar"/>
-        <RealAssetSlot workspace={workspace} slot="pdf-zh"/>
-        <RealAssetSlot workspace={workspace} slot="pdf-en"/>
-        <section className="private-assets-slot"><h3>{labels.image}</h3><UploadFile workspace={workspace} kind="image"/></section>
-      </div>
-      <ul className="private-assets-list">{workspace.catalog?.files.map(asset=><li key={asset.id}>
-        <strong>{asset.name}</strong> <span>{labels[asset.kind]} · {asset.size} B · {
-          {ready:t('可用','Ready'),pending:t('待验证','Awaiting verification'),failed:t('失败','Failed')}[asset.state]}</span>
-        <span>{Object.values(workspace.catalog?.references??{}).includes(asset.id)?t('已被当前草稿引用','Referenced by current draft'):t('未被当前草稿引用','No current draft reference')}</span>
-        {asset.state==='ready'&&workspace.scope&&(isPdf(asset.kind)
-          ?<div className="media-directory-actions">
-            {share&&<ShareFileLink id={asset.id} name={asset.name}/>}
-            <PrivatePdfDownload scope={workspace.scope} asset={asset} label={t('私有下载','Private download')}/>
-          </div>
-          :<div>
-            <button type="button" className="dashboard-action" aria-expanded={inspecting===asset.id}
-              aria-label={t('查看图片','View image')+' '+asset.name}
-              onClick={()=>inspect(current=>current===asset.id?undefined:asset.id)}>{t('查看图片','View image')}</button>
-            {inspecting===asset.id&&<PrivateAssetImage scope={workspace.scope} asset={asset} alt={asset.name}/>}
-          </div>)}
-      </li>)}</ul>
-    </>}
+    <p>{t('在这里管理头像、项目图片和中英文简历。','Manage your portrait, project images, and résumés.')}</p>
+    {children}
+  </header>;
+}
+
+function MediaSections({portrait,resumes,projects,imageLimits,library}:{portrait:ReactNode;resumes:ReactNode;
+  projects?:ReactNode;imageLimits:ReactNode;library:ReactNode}){
+  const {t}=useAssetCopy();
+  return <>
+    {portrait}
+    <section className="media-section" aria-labelledby="media-resumes">
+      <h2 id="media-resumes">{t('简历文件','Résumés')}</h2>
+      <div className="media-resumes">{resumes}</div>
+    </section>
+    <section className="media-section" aria-labelledby="media-projects">
+      <header className="media-section-heading"><h2 id="media-projects">{t('项目图片','Project images')}</h2></header>
+      <div className="media-file-copy media-project-limits">{imageLimits}</div>
+      {projects?<div className="media-projects">{projects}</div>:
+        <p className="media-empty">{t('添加项目后，可在这里将素材关联到项目。','Add a project to attach an image from your library.')}</p>}
+    </section>
+    <section className="media-section media-directory" aria-labelledby="media-directory">{library}</section>
+  </>;
+}
+
+function MediaDirectoryHeading({summary,children}:{summary:ReactNode;children:ReactNode}){
+  const {t}=useAssetCopy();
+  return <header className="media-section-heading">
+    <div><h2 id="media-directory" tabIndex={-1}>{t('文件目录','File directory')}</h2><p>{summary}</p></div>
+    <div className="media-directory-actions">{children}</div>
+  </header>;
+}
+
+function MediaDirectoryEmpty({hasFiles}:{hasFiles:boolean}){
+  const {t}=useAssetCopy();
+  return <p className="media-empty">{hasFiles?t('此分类暂无文件。','No files match this filter.'):
+    t('选择头像、简历或项目图片后，文件会显示在这里。','Portraits, résumés, and project images appear here once selected.')}</p>;
+}
+
+function MediaDirectoryRow({file,thumbnail,detail,positions,children}:{file:DisplayAsset;thumbnail:ReactNode;detail:string;
+  positions:readonly string[];children:ReactNode}){
+  const {t}=useAssetCopy();
+  return <li>
+    <div className="media-directory-file">{thumbnail}
+      <div className="media-file-copy"><strong title={file.name}>{file.name}</strong><small>{detail}</small></div>
+    </div>
+    <span className="media-use">{positions.length?positions.join(' · '):t('未引用','Unused')}</span>
+    <div className="media-directory-actions">{children}</div>
+  </li>;
+}
+
+function RealFilesWorkspace({workspace,share,projects,initials}:{workspace?:RealWorkspace;share:boolean;
+  projects:readonly ProjectDraft[];initials?:string}){
+  const [filter,setFilter]=useState<FileFilter>('all');
+  const {t,locale,labels}=useAssetCopy();
+  const catalog=workspace?.catalog;
+  const caps=catalog?.capabilities;
+  const readOnly=caps?.reference===false&&!caps.png&&!caps.pdf;
+  const files=catalog?.files??[];
+  const shown=files.filter(asset=>filter==='all'||isPdf(asset.kind)===(filter==='pdf'));
+  const names=new Map(projects.filter(row=>row.clientId.startsWith('local-')).map(row=>[row.clientId.slice(6),
+    row.translations[locale]?.title?.trim()||row.translations[locale==='zh'?'en':'zh']?.title?.trim()]));
+  const usage=(slot:string)=>slot.startsWith('project:')?names.get(slot.slice(8))||t('项目图片','Project image'):
+    labels[slot as 'avatar'|'pdf-zh'|'pdf-en'];
+  return <div className="private-assets-workspace media-workspace">
+    <MediaHeading>{readOnly?<p className="media-local-note media-native-note" role="status">
+      {t('文件目录为只读，可以查看图片和简历并下载 PDF。','The file directory is read-only. You can view images and résumés and download PDFs.')}
+    </p>:catalog&&caps?.reference!==false&&(caps?.png||caps?.pdf)&&<p className="media-local-note media-native-note">
+      {t('文件上传并验证后，可从素材库选择并关联。','After uploading and verifying a file, choose it from the library to attach it.')}
+    </p>}</MediaHeading>
+    {workspace&&<AssetNotice workspace={workspace}/>}
+    {workspace&&catalog&&<MediaSections
+      portrait={<RealAssetSlot workspace={workspace} slot="avatar" initials={initials}/>}
+      resumes={<><RealAssetSlot workspace={workspace} slot="pdf-zh"/><RealAssetSlot workspace={workspace} slot="pdf-en"/></>}
+      projects={catalog.projectIds.length?catalog.projectIds.map((id,index)=><RealAssetSlot key={id} workspace={workspace}
+        slot={'project:'+id} heading={names.get(id)||t('项目','Project')+' '+(index+1)}/>):undefined}
+      imageLimits={<NativeLimits kind="image"/>}
+      library={<>
+        <MediaDirectoryHeading summary={files.length+' / '+maxFiles+' '+t('个文件','files')}>
+          {(caps?.png||caps?.pdf)&&<MediaMenu label={t('添加素材','Add to library')}>
+            <NativeFilePicker workspace={workspace} kind="image" label={t('添加图片','Add image')}/>
+            <NativeFilePicker workspace={workspace} kind="pdf-zh" label={t('添加中文 PDF','Add Chinese PDF')}/>
+            <NativeFilePicker workspace={workspace} kind="pdf-en" label={t('添加英文 PDF','Add English PDF')}/>
+          </MediaMenu>}
+          <FileFilterMenu filter={filter} onChange={setFilter}/>
+        </MediaDirectoryHeading>
+        {shown.length?<ul className="private-assets-list media-file-list">{shown.map(file=>{
+          const pdf=isPdf(file.kind);
+          const positions=Object.entries(catalog.references).filter(([,id])=>id===file.id).map(([slot])=>usage(slot)).filter(Boolean);
+          const download=pdf&&<PrivatePdfDownload scope={workspace.scope} asset={file} label={t('下载','Download')} buttonClass="media-button"/>;
+          return <MediaDirectoryRow key={file.id} file={file} positions={positions}
+            thumbnail={<span className="media-thumbnail"><PreviewIcon kind="file"/></span>}
+            detail={localType[assetMime(file.kind)]+' · '+displaySize(file.size,locale)
+              +(file.state==='pending'?' · '+t('待验证','Awaiting verification'):file.state==='failed'?' · '+t('失败','Failed'):'')}>
+            {file.state==='ready'&&workspace.scope&&<>
+              {pdf&&share&&<ShareFileLink id={file.id} name={file.name}/>}
+              <NativePreviewButton scope={workspace.scope} asset={file} label={t('查看','View')} download={download}/>
+              {download}
+            </>}
+          </MediaDirectoryRow>;
+        })}</ul>:<MediaDirectoryEmpty hasFiles={files.length>0}/>}
+      </>}/>}
   </div>;
 }
 
@@ -485,15 +629,21 @@ function MediaThumbnail({workspace,file,initials,deferred=false}:{
 function LocalFilePicker({workspace,kind,slot,label,primary=false,retry}:{
   workspace:LocalWorkspace;kind:LocalFileKind;slot?:string;label:string;primary?:boolean;retry?:string;
 }){
+  return <MediaFilePicker accept={localFileAccept(kind)} label={label} primary={primary}
+    disabled={workspace.notice==='checking'} onSelect={file=>void workspace.upload(kind,file,slot,retry)}/>;
+}
+
+function MediaFilePicker({accept,label,primary,disabled,onSelect}:{
+  accept:string;label:string;primary:boolean;disabled:boolean;onSelect:(file:File)=>void;
+}){
   const field=useRef<HTMLInputElement>(null);
-  const disabled=workspace.notice==='checking';
   return <>
     <button type="button" className={primary?'media-button media-button-primary':'media-button'} disabled={disabled}
       onClick={()=>field.current?.click()}>{label}</button>
-    <input className="media-file-input" type="file" ref={field} hidden disabled={disabled} accept={localFileAccept(kind)} aria-label={label}
+    <input className="media-file-input" type="file" ref={field} hidden disabled={disabled} accept={accept} aria-label={label}
       onChange={event=>{
         const file=event.currentTarget.files?.[0];
-        if(file)void workspace.upload(kind,file,slot,retry);
+        if(file)onSelect(file);
         event.currentTarget.value='';
       }}/>
   </>;
@@ -502,9 +652,16 @@ function LocalFilePicker({workspace,kind,slot,label,primary=false,retry}:{
 function LocalLibraryPicker({workspace,slot,title,kind,selected,disabled}:{
   workspace:LocalWorkspace;slot:string;title:string;kind:AssetKind;selected?:string;disabled:boolean;
 }){
+  return <MediaLibraryPicker title={title} options={workspace.catalog.files.filter(file=>localFileFitsSlot(file.kind,kind))}
+    selected={selected} disabled={disabled} onSelect={id=>workspace.assign(slot,id)}
+    thumbnail={file=><MediaThumbnail workspace={workspace} file={file} deferred/>}/>;
+}
+
+function MediaLibraryPicker<File extends DisplayAsset>({title,options,selected,disabled,onSelect,thumbnail}:{
+  title:string;options:readonly File[];selected?:string;disabled:boolean;onSelect:(id:string)=>void;thumbnail:(file:File)=>ReactNode;
+}){
   const {t,locale}=useAssetCopy(),dialog=useFileDialog();
   const label=t('从素材库选择','Choose from library');
-  const options=workspace.catalog.files.filter(file=>localFileFitsSlot(file.kind,kind));
   function moveFocus(event:KeyboardEvent<HTMLButtonElement>,index:number){
     const next=({ArrowDown:index+1,ArrowUp:index-1,Home:0,End:options.length-1} as Record<string,number>)[event.key];
     if(next===undefined||event.altKey||event.ctrlKey||event.metaKey)return;
@@ -521,10 +678,10 @@ function LocalLibraryPicker({workspace,slot,title,kind,selected,disabled}:{
         className="media-library-item" aria-pressed={file.id===selected}
         onKeyDown={event=>moveFocus(event,index)}
         data-dialog-focus={file.id===selected||!selected&&index===0?'':undefined}
-        onClick={()=>{workspace.assign(slot,file.id);dialog.close();}}>
-        <MediaThumbnail workspace={workspace} file={file} deferred/>
+        onClick={()=>{onSelect(file.id);dialog.close();}}>
+        {thumbnail(file)}
         <span className="media-file-copy"><strong title={file.name}>{file.name}</strong>
-          <small>{localType[file.mime]} · {displaySize(file.size,locale)}</small></span>
+          <small>{localType[file.state==='local'?file.mime:assetMime(file.kind)]} · {displaySize(file.size,locale)}</small></span>
         {file.id===selected&&<span className="media-library-selected">{t('当前','Current')}</span>}
       </button>)}</div>
       <div className="record-confirm-actions">
@@ -553,30 +710,43 @@ function LocalAssetSlot({workspace,slot,initials,heading}:{
       project?t('移除图片','Remove image'):t('移除简历','Remove résumé')}</button>;
   const download=file&&<PrivatePdfDownload asset={file} lifetime={workspace.lifetime}
     label={t('下载','Download')} buttonClass="media-button"/>;
-  return <section className={'media-slot'+(portrait?' media-slot-portrait':'')} aria-label={title} data-media-slot={slot}>
-    <div className="media-slot-identity">
-      <MediaThumbnail workspace={workspace} file={file} initials={portrait?initials??'':undefined}/>
-      <div className="media-file-copy">
-        <h3>{title}</h3>
-        {file?<><strong title={file.name}>{file.name}</strong>
-          <small>{localType[file.mime]} · {displaySize(file.size,locale)}</small></>
-          :(pdf||project)&&<small>{pdf?t('尚未选择文件','No file selected'):t('尚未关联图片','No image assigned')}</small>}
-        {!file&&!project&&(pdf?<small className="media-format">{t('静态 PDF · 20 MiB · 最多 20 页','Static PDF · 20 MiB · Up to 20 pages')}</small>:<ImageLimits/>)}
-      </div>
+  return <MediaSlotLayout slot={slot} title={title} portrait={portrait}
+    thumbnail={<MediaThumbnail workspace={workspace} file={file} initials={portrait?initials??'':undefined}/>}
+    detail={<>
+      {file?<><strong title={file.name}>{file.name}</strong>
+        <small>{localType[file.mime]} · {displaySize(file.size,locale)}</small></>:
+        (pdf||project)&&<small>{pdf?t('尚未选择文件','No file selected'):t('尚未关联图片','No image assigned')}</small>}
+      {!file&&!project&&(pdf?<small className="media-format">{t('静态 PDF · 20 MiB · 最多 20 页','Static PDF · 20 MiB · Up to 20 pages')}</small>:<ImageLimits/>)}
+    </>}>
+    <MediaSlotActions project={project} pdf={pdf} hasFile={!!file} actions={<>
+      {pick}{library}
+      {project&&file&&<LocalImagePreviewButton asset={file} lifetime={workspace.lifetime}
+        download={download} label={t('查看图片','View image')}/>}
+      {remove}
+    </>}>
+      {pdf&&file&&<><LocalPdfPreviewButton id={file.id} name={file.name} lifetime={workspace.lifetime} download={download}/>{download}</>}
+    </MediaSlotActions>
+  </MediaSlotLayout>;
+}
+
+function MediaSlotLayout({slot,title,portrait,thumbnail,detail,assetId,children}:{slot:string;title:string;portrait:boolean;
+  thumbnail:ReactNode;detail:ReactNode;assetId?:string;children:ReactNode}){
+  return <section className={'media-slot'+(portrait?' media-slot-portrait':'')} aria-label={title} data-media-slot={slot} data-asset-id={assetId}>
+    <div className="media-slot-identity">{thumbnail}
+      <div className="media-file-copy"><h3>{title}</h3>{detail}</div>
     </div>
-    <div className="media-slot-actions">
-      {pdf&&file&&<>
-        <LocalPdfPreviewButton id={file.id} name={file.name} lifetime={workspace.lifetime} download={download}/>
-        {download}
-      </>}
-      {(project||pdf&&file)?<MediaMenu label={project?(file?t('管理图片','Manage image'):t('添加项目图片','Add project image')):t('更多操作','More actions')}>
-        {pick}{library}
-        {project&&file&&<LocalImagePreviewButton asset={file} lifetime={workspace.lifetime}
-          download={download} label={t('查看图片','View image')}/>}
-        {remove}
-      </MediaMenu>:<>{pick}{library}{remove}</>}
-    </div>
+    {children}
   </section>;
+}
+
+function MediaSlotActions({project,pdf,hasFile,actions,children}:{project:boolean;pdf:boolean;hasFile:boolean;
+  actions:ReactNode;children:ReactNode}){
+  const {t}=useAssetCopy();
+  return <div className="media-slot-actions">
+    {children}
+    {(project||pdf&&hasFile)?<MediaMenu label={project?(hasFile?t('管理图片','Manage image'):t('添加项目图片','Add project image')):
+      t('更多操作','More actions')}>{actions}</MediaMenu>:actions}
+  </div>;
 }
 
 function ShareFileLink({id,name}:{id:string;name:string}){
@@ -589,54 +759,32 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
   scope?:string;workspace?:LocalWorkspace;projects:readonly ProjectDraft[];initials?:string;
 }){
   const {t,locale,labels}=useAssetCopy();
-  const [filter,setFilter]=useState<'all'|'images'|'pdf'>('all');
+  const [filter,setFilter]=useState<FileFilter>('all');
   const records=projects.filter(row=>row.clientId.startsWith('local-')&&workspace?.catalog.projectIds.includes(row.clientId.slice(6)));
   const names=new Map(records.map((row,index)=>[row.clientId.slice(6),row.translations[locale]?.title?.trim()||
     row.translations[locale==='zh'?'en':'zh']?.title?.trim()||t('项目','Project')+' '+(index+1)]));
   const usage=(slot:string)=>slot.startsWith('project:')?names.get(slot.slice(8)):labels[slot as 'avatar'|'pdf-zh'|'pdf-en'];
-  const filterLabels={all:t('全部文件','All files'),images:t('图片','Images'),pdf:'PDF'};
   const files=workspace?.catalog.files??[];
   const shown=files.filter(asset=>filter==='all'||isLocalPdf(asset.kind)===(filter==='pdf'));
   return <div className="private-assets-workspace media-workspace">
-    <header className="media-page-heading">
-      <h1>{t('文件管理','File management')}</h1>
-      <p>{t('在这里管理头像、项目图片和中英文简历。','Manage your portrait, project images, and résumés.')}</p>
-      <FileExperienceControls scope={scope}/>
-    </header>
+    <MediaHeading><FileExperienceControls scope={scope}/></MediaHeading>
     {workspace&&<>
       <AssetNotice workspace={workspace}/>
-      <LocalAssetSlot workspace={workspace} slot="avatar" initials={initials}/>
-      <section className="media-section" aria-labelledby="media-resumes">
-        <h2 id="media-resumes">{t('简历文件','Résumés')}</h2>
-        <div className="media-resumes">
-          <LocalAssetSlot workspace={workspace} slot="pdf-zh"/>
-          <LocalAssetSlot workspace={workspace} slot="pdf-en"/>
-        </div>
-      </section>
-      <section className="media-section" aria-labelledby="media-projects">
-        <header className="media-section-heading">
-          <h2 id="media-projects">{t('项目图片','Project images')}</h2>
-        </header>
-        <div className="media-file-copy media-project-limits"><ImageLimits/></div>
-        {records.length?<div className="media-projects">{records.map(row=>{
+      <MediaSections
+        portrait={<LocalAssetSlot workspace={workspace} slot="avatar" initials={initials}/>}
+        resumes={<><LocalAssetSlot workspace={workspace} slot="pdf-zh"/><LocalAssetSlot workspace={workspace} slot="pdf-en"/></>}
+        projects={records.length?records.map(row=>{
           const id=row.clientId.slice(6);
           return <LocalAssetSlot key={id} workspace={workspace} slot={'project:'+id} heading={names.get(id)}/>;
-        })}</div>:<p className="media-empty">{t('添加项目后，可在这里将素材关联到项目。','Add a project to attach an image from your library.')}</p>}
-      </section>
-      <section className="media-section media-directory" aria-labelledby="media-directory">
-        <header className="media-section-heading">
-          <div><h2 id="media-directory" tabIndex={-1}>{t('文件目录','File directory')}</h2>
-            <p>{files.length} / {maxFiles} {t('个文件','files')} · {displaySize(workspace.bytes,locale)} / {displaySize(localStorageLimit,locale)}</p></div>
-          <div className="media-directory-actions">
+        }):undefined}
+        imageLimits={<ImageLimits/>}
+        library={<>
+          <MediaDirectoryHeading summary={<>{files.length} / {maxFiles} {t('个文件','files')} · {displaySize(workspace.bytes,locale)} / {displaySize(localStorageLimit,locale)}</>}>
             <MediaMenu label={t('添加素材','Add to library')}>
               <LocalFilePicker workspace={workspace} kind="image" label={t('添加图片','Add image')}/>
               <LocalFilePicker workspace={workspace} kind="pdf" label={t('添加 PDF 文件','Add PDF file')}/>
             </MediaMenu>
-            <MediaMenu label={filterLabels[filter]} accessibleLabel={t('筛选文件类型','Filter by file type')+' · '+filterLabels[filter]}>
-              {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map(key=>
-                <button type="button" className="media-button" key={key} aria-pressed={key===filter}
-                  onClick={()=>setFilter(key)}>{filterLabels[key]}</button>)}
-            </MediaMenu>
+            <FileFilterMenu filter={filter} onChange={setFilter}/>
             <MediaMenu compact label={t('本地文件管理','Manage local files')}>
               <FileConfirmation label={t('清除本地文件','Clear local files')}
                 title={t('清除全部本地文件？','Clear all local files?')}
@@ -644,20 +792,14 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
                 confirmLabel={t('确认清除','Clear all')} onConfirm={workspace.clear}/>
               <button className="media-button" type="button" onClick={workspace.end}>{t('结束本地文件会话','End local file session')}</button>
             </MediaMenu>
-          </div>
-        </header>
+          </MediaDirectoryHeading>
         {shown.length?<ul className="private-assets-list media-file-list">{shown.map(file=>{
           const slots=Object.entries(workspace.catalog.references).filter(([,id])=>id===file.id).map(([slot])=>slot);
           const positions=slots.map(slot=>usage(slot)??t('项目图片','Project image'));
           const download=<PrivatePdfDownload asset={file} lifetime={workspace.lifetime} label={t('下载','Download')} buttonClass="media-button"/>;
-          return <li key={file.id}>
-            <div className="media-directory-file">
-              <MediaThumbnail workspace={workspace} file={file} deferred/>
-              <div className="media-file-copy"><strong title={file.name}>{file.name}</strong>
-                <small>{localType[file.mime]} · {displaySize(file.size,locale)}</small></div>
-            </div>
-            <span className="media-use">{positions.length?positions.join(' · '):t('未引用','Unused')}</span>
-            <div className="media-directory-actions">
+          return <MediaDirectoryRow key={file.id} file={file} positions={positions}
+            thumbnail={<MediaThumbnail workspace={workspace} file={file} deferred/>}
+            detail={localType[file.mime]+' · '+displaySize(file.size,locale)}>
               {isLocalPdf(file.kind)&&<button type="button" className="media-button" disabled aria-describedby="local-pdf-share-state">
                 {t('分享','Share')}
               </button>}
@@ -671,10 +813,8 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
                 confirmLabel={t('确认删除','Delete file')} onConfirm={()=>workspace.remove(file.id,slots)}>
                 {!!positions.length&&<ul className="media-delete-positions">{positions.map((position,index)=><li key={slots[index]}>{position}</li>)}</ul>}
               </FileConfirmation>
-            </div>
-          </li>;
-        })}</ul>:<p className="media-empty">{files.length?t('此分类暂无文件。','No files match this filter.'):
-          t('选择头像、简历或项目图片后，文件会显示在这里。','Portraits, résumés, and project images appear here once selected.')}</p>}
+          </MediaDirectoryRow>;
+        })}</ul>:<MediaDirectoryEmpty hasFiles={files.length>0}/>}
         {!!workspace.failures.length&&<section className="media-failures" aria-labelledby="media-failures">
           <h3 id="media-failures">{t('添加失败','Failed additions')}</h3>
           <ul className="private-assets-list media-file-list">{workspace.failures.map(file=>{
@@ -696,7 +836,7 @@ function LocalFilesWorkspace({scope,workspace,projects,initials}:{
           })}</ul>
         </section>}
         {files.some(file=>isLocalPdf(file.kind))&&<p className="media-empty" id="local-pdf-share-state">{t('本地 PDF 保留在此浏览器。正式分享须等上传和验证服务开放后才能使用。','Local PDFs stay in this browser. Sharing them requires the online upload and verification service.')}</p>}
-      </section>
+      </>}/>
     </>}
     <footer className="media-licenses"><a href={decoderNotices} download="heif-decoder-licenses.txt">
       {t('开源软件许可','Open-source licenses')}

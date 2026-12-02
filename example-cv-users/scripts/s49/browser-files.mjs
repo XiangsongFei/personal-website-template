@@ -20,9 +20,9 @@ export async function verifySeparatePdfs({stage,readOnly,saveEvidence}){
   const cases=[{label:'中文简历 PDF',name:'本机验收中文简历.pdf',kind:'pdf-zh',pdf:pdfZh},
     {label:'英文简历 PDF',name:'Local acceptance resume.pdf',kind:'pdf-en',pdf:pdfEn}];
   for(const row of cases){
-    await aliceBrowser.attach('上传 '+row.label,row.pdf,row.name,'application/pdf');
-    await aliceBrowser.selectFile(row.name);
-    await aliceBrowser.ready('return [...document.querySelectorAll(".private-assets-slot")].some(s=>s.getAttribute("aria-label")===arguments[0]&&s.querySelector("button")?.textContent==="私有下载")',row.label);
+    await aliceBrowser.attach('上传文件',row.pdf,row.name,'application/pdf',row.kind);
+    await aliceBrowser.selectFile(row.name,row.kind);
+    await aliceBrowser.ready('return [...document.querySelectorAll(".media-slot")].some(s=>s.getAttribute("aria-label")===arguments[0]&&[...s.querySelectorAll("button")].some(button=>button.textContent==="下载"))',row.label);
   }
   const catalogResponse=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
   assert.equal(catalogResponse.status,200);
@@ -85,11 +85,11 @@ export async function replacePdfFromBrowser({browser,origin,ownerHeaders,origina
   const name='更新后的中文简历.pdf';
   const bytes=Buffer.from(await fixturePdf(false,'S4.9 Revised Chinese résumé'));
   assert.notEqual(hash(bytes),hash(originalBytes));
-  await browser.attach('上传 中文简历 PDF',bytes,name,'application/pdf');
-  await browser.selectFile(name);
+  await browser.attach('上传文件',bytes,name,'application/pdf','pdf-zh');
+  await browser.selectFile(name,'pdf-zh');
 
   // Recover the fresh reference from the actual page and verify it again on reload.
-  const chosen='return [...document.querySelectorAll(".private-assets-slot")].some(s=>s.getAttribute("aria-label")==="中文简历 PDF"&&s.querySelector("select")?.selectedOptions[0]?.textContent===arguments[0]&&!s.querySelector("select").disabled)';
+  const chosen='return [...document.querySelectorAll(".media-slot")].some(s=>s.getAttribute("aria-label")==="中文简历 PDF"&&s.querySelector("strong")?.textContent===arguments[0])';
   await browser.ready(chosen,name);
   const after=await catalog();
   const replacement=after.references['pdf-zh'];
@@ -176,8 +176,8 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence,scr
   const {ownerHeaders,usersWorker,png,budget}=stage;
   const {origin}=usersWorker;
   const name='Safari 替换头像.png';
-  await safari.attach('上传 头像',fixtureReplacementPng,name,'image/png');
-  await safari.selectFile(name);
+  await safari.attach('上传头像',fixtureReplacementPng,name,'image/png');
+  await safari.selectFile(name,'avatar');
   await safari.ready(loaded,name,48);
   await safari.screenshot(screenshotPrefix+'-portrait-replaced');
   await safari.native.navigate('/dashboard/editor#profile');
@@ -203,12 +203,12 @@ export async function verifySafariAvatar({stage,safari,readOnly,saveEvidence,scr
   await safari.ready('return !document.querySelector("dialog[open]")');
   await safari.ready(loaded,name,48);
   await safari.exec(
-    `return [...document.querySelectorAll('.private-assets-slot[aria-label="头像"] button')].find(e=>e.textContent==="移除引用").click()`,
+    `return [...document.querySelectorAll('.media-slot[aria-label="头像"] button')].find(e=>e.textContent==="移除头像").click()`,
   );
-  await safari.ready(`return !document.querySelector('.private-assets-slot[aria-label="头像"] img.private-asset-image') && document.body.textContent.includes('文件目录已核对')`);
+  await safari.ready(`return !document.querySelector('.media-slot[aria-label="头像"] img.private-asset-image') && document.body.textContent.includes('文件目录已核对')`);
   await safari.native.reload();
   await safari.ready(`return document.body.textContent.includes('文件目录已核对') &&
-    !document.querySelector('.private-assets-slot[aria-label="头像"] img.private-asset-image')`);
+    !document.querySelector('.media-slot[aria-label="头像"] img.private-asset-image')`);
   const current=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
   assert.equal(current.status,200);
   const removed=JSON.parse(current.body.toString('utf8'));

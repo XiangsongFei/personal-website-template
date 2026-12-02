@@ -1,0 +1,13 @@
+{
+  "profile": ["en:avatarLabel", "en:emailActionLabel", "en:graduationLabel", "en:name", "en:navAboutLabel", "en:updatedAtLabel", "shared:shared:avatarInitials", "shared:shared:copyright", "shared:shared:footerName", "shared:shared:graduationValue", "zh:avatarLabel", "zh:emailActionLabel", "zh:graduationLabel", "zh:name", "zh:navAboutLabel", "zh:updatedAtLabel"],
+  "introduction": ["en:introduction", "zh:introduction"],
+  "education": ["en:customCategoryLabel", "en:educationLabel", "en:grade", "en:period", "en:program", "en:title", "zh:customCategoryLabel", "zh:educationLabel", "zh:grade", "zh:period", "zh:program", "zh:title"],
+  "education:summerSchool": ["en:courseDescription", "en:courseTitle", "en:educationLabel", "en:grade", "en:period", "en:program", "en:title", "zh:courseDescription", "zh:courseTitle", "zh:educationLabel", "zh:grade", "zh:period", "zh:program", "zh:title"],
+  "experience": ["en:description", "en:experienceLabel", "en:location", "en:organization", "en:period", "en:title", "zh:description", "zh:experienceLabel", "zh:location", "zh:organization", "zh:period", "zh:title"],
+  "projects": ["en:description", "en:kaggleLabel", "en:method", "en:period", "en:projectHeading", "en:subtitle", "en:title", "shared:shared:href", "zh:description", "zh:kaggleLabel", "zh:method", "zh:period", "zh:projectHeading", "zh:subtitle", "zh:title"],
+  "skills": ["en:items", "en:skillsLabel", "en:title", "zh:items", "zh:skillsLabel", "zh:title"],
+  "awards": ["en:honorsLabel", "en:name", "shared:shared:year", "zh:honorsLabel", "zh:name"],
+  "contact": ["en:availability", "en:contactFocusHeading", "en:contactLabel", "en:contactStatusHeading", "en:detail", "en:detail", "en:title", "en:title", "zh:availability", "zh:contactFocusHeading", "zh:contactLabel", "zh:contactStatusHeading", "zh:detail", "zh:detail", "zh:title", "zh:title"],
+  "links": ["en:linkedInLabel", "shared:shared:email", "shared:shared:emailLabel", "shared:shared:github", "shared:shared:githubLabel", "shared:shared:linkedInDisplayName", "shared:shared:linkedInHref", "shared:shared:linkedInLabel", "zh:linkedInLabel"],
+  "site-text": ["en:nav:awards", "en:nav:contact", "en:nav:experience", "en:nav:projects", "en:nav:skills", "en:portfolioLabel", "zh:nav:awards", "zh:nav:contact", "zh:nav:experience", "zh:nav:projects", "zh:nav:skills", "zh:portfolioLabel"]
+}

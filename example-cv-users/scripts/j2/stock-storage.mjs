@@ -44,3 +44,19 @@ export function stageStockStorage(inputs, destination) {
   stageWorkerArtifact(inputs.source, destination, inputs.files, inputs.executables);
   return { node: join(destination, stockNode), entry: join(destination, entry), cwd: destination };
 }
+
+// Verify the installer-owned copy again before a second, read-only launch.
+export function verifyStagedStockStorage(inputs,destination){
+  const info=lstatSync(destination);
+  assert.ok(info.isDirectory()&&info.uid===process.getuid()&&!(info.mode&0o077)&&realpathSync(destination)===destination,
+    'J2_STORAGE_STAGE_DIRECTORY');
+  const names=readdirSync(destination).sort();
+  const log=join(destination,'storage.log');
+  const runtimeLog=lstatSync(log);
+  assert.ok(runtimeLog.isFile()&&runtimeLog.uid===process.getuid()&&!(runtimeLog.mode&0o077),'J2_STORAGE_STAGE_LOG');
+  const records=names.filter(name=>name!=='storage.log').flatMap(path=>tree(destination,path));
+  assert.deepEqual(Object.fromEntries(records.map(([path,digest])=>[path,digest])),inputs.files,'J2_STORAGE_STAGE_DRIFT');
+  assert.deepEqual(records.filter(([, ,executable])=>executable).map(([path])=>path).sort(),
+    [...inputs.executables].sort(),'J2_STORAGE_STAGE_EXECUTABLES');
+  return {node:join(destination,stockNode),entry:join(destination,entry),cwd:destination};
+}

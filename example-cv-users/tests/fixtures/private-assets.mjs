@@ -27,7 +27,7 @@ export function privateAssetsFixture({auth, accounts, siteIds, now = Date.now, p
     projects:new Set([crypto.randomUUID()]),
   }]));
   const objects = new Map();
-  const controls = {lost:false, hold:false, corrupt:false, rollback:false, pdf:true, changedCatalogRead:0};
+  const controls = {lost:false, hold:false, corrupt:false, rollback:false, pdf:true, changedCatalogRead:0, readOnly:false};
   const hits = [];
   function get(actor) {
     const site = sites.get(actor.uid);
@@ -51,7 +51,8 @@ export function privateAssetsFixture({auth, accounts, siteIds, now = Date.now, p
         slotKind(slot) !== 'image' || site.projects.has(slot.slice(8))));
       const changed = controls.changedCatalogRead > 0 && --controls.changedCatalogRead === 0;
       return {siteId:site.siteId, revision:site.revision + Number(changed), projectIds, references,
-        files:[...site.files.values()].filter(file => file.state === 'ready'), capabilities:{png:true,pdf:controls.pdf}};
+        files:[...site.files.values()].filter(file => file.state === 'ready'),
+        capabilities:controls.readOnly?{png:false,pdf:false,reference:false}:{png:true,pdf:controls.pdf}};
     },
     confirmCurrent: get,
     async ready(actor, id) {
@@ -65,6 +66,7 @@ export function privateAssetsFixture({auth, accounts, siteIds, now = Date.now, p
     },
     async admitUpload(actor, input) {
       const site = get(actor);
+      if(controls.readOnly)deny();
       const prior = original(site, actor, input.requestId, input.fingerprint);
       if (prior) return {receipt:prior};
       if (assetMime(input.kind) === 'application/pdf' && !controls.pdf) deny();
@@ -102,6 +104,7 @@ export function privateAssetsFixture({auth, accounts, siteIds, now = Date.now, p
     async reference(actor, command, fingerprint) {
       const {requestId, slot, assetId, expectedRevision} = command;
       const site = get(actor);
+      if(controls.readOnly)deny();
       const previous = original(site, actor, requestId, fingerprint);
       if (previous) return previous;
       if (expectedRevision !== site.revision) conflict();
