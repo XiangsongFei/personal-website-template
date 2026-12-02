@@ -31,14 +31,14 @@ export async function exportClosedBusinessSnapshot({target,psql,observe},inspect
   const stop=setTimeout(()=>process.kill('SIGKILL'),45_000);
   try {
     process.stdin.write(`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
-      SELECT json_build_object('name',pg_export_snapshot(),'run',current_setting('j1a.run'),
+      SELECT json_build_object('name',pg_export_snapshot(),'pid',pg_backend_pid(),'run',current_setting('j1a.run'),
         'local',inet_server_addr() IS NULL AND current_setting('listen_addresses')='',
         'id',encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||
           (SELECT oid::text FROM pg_database WHERE datname=current_database()),'UTF8')),'hex'));\n`);
     const entry=await nextLine.next();
     assert.ok(!entry.done,'J2_C2_EXPORT_SNAPSHOT');
-    const {name,run,local,id}=JSON.parse(entry.value);
-    assert.ok(snapshotName.test(name)&&runSetting.test(run)&&local===true&&/^[0-9a-f]{64}$/.test(id),'J2_C2_EXPORT_IDENTITY');
+    const {name,run,local,id,pid}=JSON.parse(entry.value);
+    assert.ok(snapshotName.test(name)&&runSetting.test(run)&&local===true&&Number.isSafeInteger(pid)&&pid>1&&/^[0-9a-f]{64}$/.test(id),'J2_C2_EXPORT_IDENTITY');
     const snapshotSHA256=sha256(run+'/'+id+'/'+name);
     let dumped=false;
 
@@ -49,7 +49,7 @@ export async function exportClosedBusinessSnapshot({target,psql,observe},inspect
         // Capture inventory inside the exported snapshot, then check the live
         // closed source independently after the dump to detect source drift.
         const importSnapshot=stage==='source-before'?`SET TRANSACTION SNAPSHOT ${literal(name)};`:'';
-        return observe({stage,cluster:id,snapshotSHA256,importSnapshot});
+        return observe({stage,cluster:id,snapshotSHA256,importSnapshot,exporterPid:pid});
       },
       dump(){
         assert.equal(dumped,false,'J2_C2_EXPORT_USED');

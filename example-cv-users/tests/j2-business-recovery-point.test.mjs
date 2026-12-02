@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
-import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {dirname,join} from 'node:path';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {textSections} from '../lib/editor/resume-text.ts';
-import {nativeBinaries,sha256} from '../scripts/j1-a/inputs.mjs';
+import {assetObjectKey} from '../lib/business/asset-protocol.mjs';
+import {assetMime} from '../lib/assets/contract.ts';
+import {nativeBinaries,safeEnv,sha256} from '../scripts/j1-a/inputs.mjs';
 import {dbTarget} from '../scripts/j1-a/target.mjs';
 import {literal} from '../scripts/j1-a/sql.mjs';
 import {recoveryTools,stageVerifiedBackup} from '../scripts/j2/native-recovery.mjs';
+import {closedObjectTransfer} from '../scripts/j2/closed-object-transfer.mjs';
 import {exportClosedBusinessSnapshot} from '../scripts/j2/business-recovery-snapshot.mjs';
 import {verifyJ2BusinessRecoveryPoint} from '../scripts/j2/business-recovery-point.mjs';
 
@@ -204,5 +208,37 @@ test('J2-C2 development adapter uses the exported PostgreSQL snapshot for observ
     assert.deepEqual(verified,{pointId:point.id,dumpSHA256:backup.sha256,domains:9,files:2,unknownOutbox:1,unknownAi:1});
   }finally{
     for(const target of [restore,source]){target.stop();target.remove();}
+  }
+});
+
+
+test('J2-C2 closed object transfer preserves exactly the native bytes and content type', {
+  skip:process.platform!=='darwin',
+},()=>{
+  const sourceRoot=mkdtempSync('/private/tmp/ecv-j2b-');
+  const restoreRoot=mkdtempSync('/private/tmp/ecv-j2a-');
+  const tenant='j2-b-'+randomBytes(8).toString('hex');
+  const {evidence}=fixture();
+  const rows=evidence.before.assets;
+  const findKey=row=>[row.siteId,row.assetId,row.objectVersion,row.nativeVersion].join('/');
+  try{
+    for(const row of rows){
+      const mime=assetMime(row.kind);
+      const object=assetObjectKey({site_id:row.siteId,asset_id:row.assetId,object_version:row.objectVersion,mime_type:mime});
+      const path=join(sourceRoot,'objects',tenant,tenant,'users-site-assets-private',object,row.nativeVersion);
+      mkdirSync(dirname(path),{recursive:true,mode:0o700});
+      writeFileSync(path,evidence.sourceFiles.get(findKey(row)),{flag:'wx',mode:0o600});
+      execFileSync('/usr/bin/xattr',['-w','com.apple.metadata.supabase.content-type',mime,path],
+        {env:safeEnv,timeout:2000});
+    }
+    const transfer=closedObjectTransfer({sourceRoot,restoreRoot,tenant});
+    const source=transfer.readSource(rows);
+    assert.deepEqual(source,evidence.sourceFiles);
+    transfer.stageRestored(rows,source);
+    assert.deepEqual(transfer.readRestored(rows),source);
+    assert.throws(()=>transfer.stageRestored(rows,source),/J2_C2_OBJECT_DESTINATION/);
+  }finally{
+    rmSync(sourceRoot,{recursive:true,force:true});
+    rmSync(restoreRoot,{recursive:true,force:true});
   }
 });
