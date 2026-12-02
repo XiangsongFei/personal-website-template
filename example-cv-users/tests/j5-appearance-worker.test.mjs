@@ -11,7 +11,7 @@ const path='/api/appearance';
 const scopeHeader='X-Workspace-Draft-Scope';
 
 test('J5 Worker keeps metadata private and reconciles the same appearance key after a lost response',async t=>{
-  let authority,loseResponse=false,malformed=false;
+  let authority,loseResponse=false,malformed=false,restoreCode='PT404';
   const storedVersions=new Map();
   let wireCalls=0;
   const data=new Map();
@@ -22,13 +22,18 @@ test('J5 Worker keeps metadata private and reconciles the same appearance key af
         serviceBindings:{...options.serviceBindings,USERS_J5_METADATA_RPC:async request=>{
           const url=new URL(request.url);
           assert.equal(url.origin,'https://users.appearance.example.invalid');
-          assert.ok(['/rpc/j5_owner_appearance','/rpc/j5_owner_method_pairs','/rpc/j5_owner_site_version'].includes(url.pathname));
+          assert.ok(['/rpc/j5_owner_appearance','/rpc/j5_owner_method_pairs','/rpc/j5_owner_site_version',
+            '/rpc/j5_owner_private_restore'].includes(url.pathname));
           const pairs=url.pathname.endsWith('j5_owner_method_pairs');
           const principal=authority.principal(request);
           const {target,action,command}=await request.json();
           wireCalls++;
           if(principal?.id!==(target===siteA?auth.ids.A:auth.ids.B))
             return Response.json({code:'42501'},{status:403});
+          if(url.pathname.endsWith('/j5_owner_private_restore')){
+            assert.equal(action,'restore');
+            return Response.json({code:restoreCode},{status:404});
+          }
           if(url.pathname.endsWith('/j5_owner_site_version')){
             const basis={siteId:target,introduction:0,sections:Object.fromEntries(textSections.map(key=>[key,0])),
               appearance:0,methodPairs:0,files:0};
@@ -131,4 +136,11 @@ test('J5 Worker keeps metadata private and reconciles the same appearance key af
   assert.equal(detail.name,create.name);
   assert.deepEqual(detail.text,currentValue.text);
   assert.equal((await call(bob,'/'+confirmed.versionId,null,{},versions)).status,404);
+  const restore={siteId:siteA,requestId:crypto.randomUUID(),sourceVersionId:crypto.randomUUID(),expected:currentValue.basis};
+  const missing=await call(alice,'/restore',restore,{},versions);
+  assert.equal(missing.headers.get(scopeHeader),alice.scope);
+  assert.deepEqual([missing.status,(await missing.json()).code],[404,'NOT_FOUND']);
+  restoreCode='PGRST202';
+  const unavailable=await call(alice,'/restore',{...restore,requestId:crypto.randomUUID()},{},versions);
+  assert.deepEqual([unavailable.status,(await unavailable.json()).code],[503,'COMMIT_UNKNOWN']);
 });

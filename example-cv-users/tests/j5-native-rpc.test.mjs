@@ -31,13 +31,18 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
   const [alice,bob]=owners;
   const evidence=[],charges=[],requests=[],queries=[];
   const command={requestId:randomUUID(),name:" Alice's closed version ",expected:{siteId:alice.siteId}};
-  let lost=false,visible=false;
+  let lost=false,visible=false,persistEvidence=false;
   const server=createServer(async(req,res)=>{
     let body='';
     for await(const chunk of req)body+=chunk;
     const args=JSON.parse(body);
     requests.push({path:req.url,profile:req.headers['content-profile'],auth:req.headers.authorization===('Bearer '+alice.token),
       action:args.action,target:args.target});
+    if(req.url==='/rpc/j5_owner_private_restore'){
+      res.writeHead(404,{'content-type':'application/json'});
+      res.end(JSON.stringify({code:'PT404'}));
+      return;
+    }
     if(args.action==='create'&&!lost){
       lost=true;
       req.socket.destroy();
@@ -52,7 +57,10 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
     await once(server,'listening');
     chmodSync(socketPath,0o600);
     const bridge=bindJ5NativeRpc({run,identity,socketPath,owners,jwk,
-      charge:cost=>charges.push(cost),record:value=>evidence.push(value),
+      charge:cost=>charges.push(cost),async record(value){
+        if(value.state==='persisted'&&!persistEvidence)throw Error('J5_TEST_EVIDENCE_WRITE');
+        evidence.push(value);
+      },
       observe:sql=>{queries.push(sql);return visible;}});
     const call=(action,body=command,{actor=alice,target=alice.siteId,path=native,cookie}={})=>
       bridge.fetch(new Request('https://users.appearance.example.invalid/rpc/'+path,{method:'POST',
@@ -72,20 +80,31 @@ test('J5 owned Unix transport confines RPCs and requires an independent original
     assert.equal((await call('receipt')).status,503);
     assert.deepEqual(bridge.pending(),[original]);
     visible=true;
+    await assert.rejects(call('receipt'),/J5_TEST_EVIDENCE_WRITE/);
+    assert.deepEqual(bridge.pending(),[original]);
+    assert.equal((await call('create',{...command,requestId:randomUUID()})).status,503);
+    persistEvidence=true;
     assert.equal((await call('receipt',{expected:command.expected,name:command.name,requestId:command.requestId})).status,200);
     assert.deepEqual(bridge.pending(),[]);
     assert.equal(await bridge.confirm(original),true);
+    const missing={requestId:randomUUID(),sourceVersionId:randomUUID(),expected:command.expected};
+    const rejection=await call('restore',missing,{path:'j5_owner_private_restore'});
+    assert.deepEqual([rejection.status,(await rejection.json()).code],[404,'PT404']);
+    assert.deepEqual(bridge.pending(),[]);
     bridge.freeze();
     assert.equal((await call('create')).status,503);
     assert.deepEqual(requests,[
       {path:'/rpc/'+native,profile:'site_api',auth:true,action:'create',target:alice.siteId},
       {path:'/rpc/'+native,profile:'site_api',auth:true,action:'receipt',target:alice.siteId},
       {path:'/rpc/'+native,profile:'site_api',auth:true,action:'receipt',target:alice.siteId},
+      {path:'/rpc/'+native,profile:'site_api',auth:true,action:'receipt',target:alice.siteId},
+      {path:'/rpc/j5_owner_private_restore',profile:'site_api',auth:true,action:'restore',target:alice.siteId},
     ]);
     assert.deepEqual(charges.filter(row=>row.rpc||row.sql),[
       {rpc:1,nativeWrites:1},{rpc:1,keyReads:1},{sql:1,keyReads:1},{rpc:1,keyReads:1},{sql:1,keyReads:1},
+      {rpc:1,keyReads:1},{sql:1,keyReads:1},{rpc:1,nativeWrites:1},
     ]);
-    assert.deepEqual(evidence.map(row=>row.state),['dispatching','UNKNOWN','persisted']);
+    assert.deepEqual(evidence.map(row=>row.state),['dispatching','UNKNOWN','persisted','dispatching','rejected']);
     assert.ok(queries.every(sql=>sql.startsWith('BEGIN READ ONLY;')&&sql.includes(root+'/pgsock')&&
       sql.includes(`FROM site_private.j5_site_versions`)&&sql.includes(`btrim(`)&&sql.includes("Alice''s")));
     assert.ok(queries.every(sql=>owners.every(owner=>!sql.includes(owner.token))));

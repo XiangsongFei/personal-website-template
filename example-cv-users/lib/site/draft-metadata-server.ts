@@ -150,7 +150,7 @@ export async function draftMetadataAPI(request:Request,env:UsersEnv) {
     const binding=createBusinessBinding(settings);
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint,identity:auth.identity,
       mtls:env.USERS_J5_METADATA_RPC!,enabled:true,checkRpc(name:string){if(name!==rpcName)deny('INVALID_INPUT',400);},
-      rpcResponseLimit:()=>limit+1024});
+      rpcResponseLimit:()=>limit+1024,knownNotFound:version?.restore===true});
     if(version)return await siteVersionReply(request,siteId,version,
       (action,command)=>rpc(auth.handle,rpcName,{target:siteId,action,command}),headers);
     if(action==='read') {

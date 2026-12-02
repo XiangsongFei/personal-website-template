@@ -93,6 +93,7 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
   const uncertain=new Map();
   const onWire=new Set();
   const spent=new Set();
+  const confirming=new Map();
   let frozen=false;
 
   async function fetch(request){
@@ -126,16 +127,17 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
     assertSocketIdentity(socketPath,socket);
     charge({rpc:1,...(writing?{nativeWrites:1}:readingKey?{keyReads:1}:{})});
     if(writing)onWire.add(key);
-    const unknown=()=>{
-      if(writing){
+    const unknown=async()=>{
+      if(writing&&!uncertain.has(key)){
         uncertain.set(key,original);
-        record({...original,state:'UNKNOWN'});
+        spent.delete(key);
+        await record({...original,state:'UNKNOWN'});
       }
     };
     let dispatched=false;
     try{
       if(writing){
-        record({...original,state:'dispatching'});
+        await record({...original,state:'dispatching'});
         originals.set(key,{original,command});
       }
       dispatched=true;
@@ -145,20 +147,21 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
         body?.state==='confirmed'&&body.siteId===actor.siteId;
       const outcome=status===200&&body?.requestId===original?.requestId&&shape;
       const rejection=[[400,'22023'],[403,'42501'],[409,'PT409'],[503,'PT503']]
-        .some(([expected,code])=>expected===status&&body?.code===code);
+        .some(([expected,code])=>expected===status&&body?.code===code)||
+        native==='j5_owner_private_restore'&&status===404&&body?.code==='PT404';
       if(writing){
         if(!outcome&&!rejection){
-          unknown();
+          await unknown();
           return denied(503,'COMMIT_UNKNOWN');
         }
-        record({...original,state:outcome?'acknowledged':'rejected',status});
+        await record({...original,state:outcome?'acknowledged':'rejected',status});
       }
       if(readingKey&&uncertain.has(key)&&outcome){
         if(!await independentlyConfirm(key))return denied(503,'COMMIT_UNKNOWN');
       }
       return Response.json(body,{status});
     }catch(error){
-      if(dispatched)unknown();
+      if(dispatched)await unknown();
       throw error;
     }finally{
       if(writing)onWire.delete(key);
@@ -168,15 +171,21 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
     const row=originals.get(key);
     assert.ok(row&&!onWire.has(key),'J5_NATIVE_ORIGINAL_NOT_SETTLED');
     if(spent.has(key))return true;
-    charge({sql:1,keyReads:1});
-    const confirmed=await observe(j5OriginalObservation({run,identity},row.original,row.command));
-    assert.equal(typeof confirmed,'boolean','J5_NATIVE_OBSERVER_RESULT');
-    if(confirmed){
-      uncertain.delete(key);
-      spent.add(key);
-      record({...row.original,state:'persisted'});
-    }
-    return confirmed;
+    if(confirming.has(key))return confirming.get(key);
+    const operation=(async()=>{
+      charge({sql:1,keyReads:1});
+      const confirmed=await observe(j5OriginalObservation({run,identity},row.original,row.command));
+      assert.equal(typeof confirmed,'boolean','J5_NATIVE_OBSERVER_RESULT');
+      if(confirmed){
+        await record({...row.original,state:'persisted'});
+        uncertain.delete(key);
+        spent.add(key);
+      }
+      return confirmed;
+    })();
+    confirming.set(key,operation);
+    try{return await operation;}
+    finally{confirming.delete(key);}
   }
   return {
     fetch,
