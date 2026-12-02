@@ -56,6 +56,15 @@ export function goalBMediaAuthority(authorityPath,authoritySHA,stage){
       [beta.outcome,beta.bindingSHA,beta.evidenceSHA]);
     checkedFile(betaReceipt.evidence,beta.evidenceSHA);
   }
+  if(stage==='J7'){
+    for(const [name,outcome] of [['J6-B','J6_B_NATIVE_PASS_CLEANED'],['J6-C','J6_C_NATIVE_PASS_CLEANED']]){
+      const record=privateJson(join(directory,name+'-01.json'),directory);
+      assert.deepEqual([record.stage,record.attempt,record.authoritySHA,record.outcome],[name,1,authoritySHA,outcome]);
+      const receipt=JSON.parse(checkedFile(record.receipt,record.receiptSHA));
+      assert.deepEqual([receipt.outcome,receipt.bindingSHA,receipt.evidenceSHA],[outcome,record.bindingSHA,record.evidenceSHA]);
+      checkedFile(receipt.evidence,record.evidenceSHA);
+    }
+  }
   return directory;
 }
 

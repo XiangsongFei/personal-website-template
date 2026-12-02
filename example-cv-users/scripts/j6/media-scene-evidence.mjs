@@ -5,7 +5,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {checkedFile} from '../j1-a/inputs.mjs';
 
 const digest=/^[a-f0-9]{64}$/;
-const runPattern=/^j6-[bc]-[a-f0-9]{16}$/;
+const runPattern=/^(?:j6-[bc]|j7)-[a-f0-9]{16}$/;
 
 export function openJ6BJournal(directory,run){
   assert.match(run,runPattern);
@@ -122,4 +122,49 @@ export function checkJ6CEvidence(lines,build,mode){
   const meter=lines.find(row=>row.kind==='usage')?.data;
   assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J6_C_EVIDENCE_BUDGET');
   return {result:proof,expiry,browsers,responseCoverage:audit.browsers,usage:meter.usage};
+}
+
+
+export function j7PendingWrites(lines){
+  const pending=new Map();
+  for(const row of lines.filter(row=>row.kind==='workspace')){
+    const {original,text,rpc}=row.data;
+    if(original||text){
+      const {requestId,state}=original??text;
+      if(uuid(requestId))pending.set(requestId,state);
+    }else if(rpc&&uuid(rpc.requestId)&&rpc.action!=='receipt'){
+      const prior=pending.get(rpc.requestId);
+      if(!['settled','persisted'].includes(prior)){
+        if(rpc.state==='dispatching'||rpc.result==='reserved')pending.set(rpc.requestId,'dispatching');
+        else if(rpc.result==='settled'||rpc.result==='complete')pending.set(rpc.requestId,'settled');
+        else if(rpc.http>=500||rpc.result==='unknown')pending.set(rpc.requestId,'UNKNOWN');
+        else if(rpc.http>=400)pending.set(rpc.requestId,'rejected');
+      }
+    }
+  }
+  return [...pending].filter(([,state])=>['UNKNOWN','dispatching','acknowledged'].includes(state)).map(([key])=>key);
+}
+
+export function checkJ7Evidence(lines,build,mode){
+  assert.deepEqual(lines[0]?.data,{build,mode},'J7_EVIDENCE_BUILD');
+  assert.deepEqual(j7PendingWrites(lines),[],'J7_EVIDENCE_ORIGINALS');
+  const final=lines.at(-1);
+  assert.equal(final.kind,'retirement');
+  assert.ok(final.data.verified&&final.data.removed&&final.data.foundation.verified,'J7_EVIDENCE_RETIREMENT');
+  const workspace=lines.filter(row=>row.kind==='workspace').map(row=>row.data);
+  const manual=workspace.find(row=>row.verified===true);
+  assert.equal(manual?.reconciled.length,4,'J7_EVIDENCE_MANUAL_ORIGINALS');
+  assert.equal(manual.provider.externalCalls,0);
+  const browser=workspace.find(row=>row.browserProvider);
+  assert.ok(browser?.settled.length===8&&browser.browserProvider.externalCalls===0&&browser.browserProvider.responses.length===4,
+    'J7_EVIDENCE_BROWSER_MOCK');
+  assert.ok(browser.browserResponses.chrome>0&&browser.browserResponses.safari>0);
+  const saves=workspace.filter(row=>row.text?.state==='persisted').map(row=>row.text);
+  assert.deepEqual(saves.map(row=>row.slot),['alice','bob'],'J7_EVIDENCE_SAVES');
+  assert.ok(lines.some(row=>row.kind==='qualification'&&row.data.closed?.sessions===0&&row.data.closed?.refreshTokens===0),
+    'J7_EVIDENCE_SESSIONS');
+  const meter=lines.find(row=>row.kind==='usage')?.data;
+  assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J7_EVIDENCE_BUDGET');
+  return {manualOriginals:manual.reconciled,settled:browser.settled,saves,
+    browsers:browser.browserResponses,externalProviderCalls:0,usage:meter.usage};
 }

@@ -87,7 +87,7 @@ export function j7AdmissionWindow({run,identity},qualification,{browserText=fals
   };
 }
 
-export function bindJ7NativeAdmission({run,qualification,take,record,signal}){
+export function bindJ7NativeAdmission({run,qualification,take,record,signal,allowedOriginals}){
   assert.match(run,/^j7-[a-f0-9]{16}$/,'J7_NATIVE_RUN');
   const {owners,ownerTokens,socketPath}=qualification;
   assert.equal(socketPath,j5NativeTarget(run).restSocket,'J7_NATIVE_RPC_SOCKET');
@@ -102,6 +102,8 @@ export function bindJ7NativeAdmission({run,qualification,take,record,signal}){
     }
     const {action,args}=await request.json();
     assert.ok(['reserve','receipt','finish'].includes(action)&&uuid(args?.requestId),'J7_NATIVE_RPC_COMMAND');
+    if(allowedOriginals&&!allowedOriginals[owner.slot]?.includes(args.requestId))
+      return Response.json({code:'42501'},{status:403});
     if(args.binding?.siteId!==undefined&&args.binding.siteId!==owner.siteId)
       return Response.json({code:'42501'},{status:403});
     signal?.throwIfAborted();

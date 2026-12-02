@@ -12,7 +12,7 @@ import {stageJ5Execution} from '../j5/execution-snapshot.mjs';
 import {createReceipt,privateJson} from '../shared/joint-local-candidate.mjs';
 import {assertMediaTargetFresh,collectMediaBinding,confirmMediaBinding,mediaProfile,mediaRun} from './media-execution-binding.mjs';
 import {durableMediaJson,makeMediaApproval,verifyMediaApproval} from './media-preauthorization.mjs';
-import {j6BPendingWrites,readJ6BEvidence} from './media-scene-evidence.mjs';
+import {readJ6BEvidence} from './media-scene-evidence.mjs';
 
 async function executeStaged({directory,binding,snapshot,signal,run,mode,approvalSHA}){
   signal.throwIfAborted();
@@ -60,7 +60,7 @@ async function main([mode,run,...args],signal){
   assert.ok(['--build','--rehearse','--bind','--recheck','--authorize','--execute'].includes(mode),'J6_B_EXECUTION_USAGE');
   assert.match(run,mediaRun);
   const profile=mediaProfile(run);
-  const mediaRoot=profile.root,stage=profile.stage,ledgerName=stage+'-01',pass=stage.replace('-','_')+'_NATIVE_PASS_CLEANED';
+  const {root:mediaRoot,stage,ledger:ledgerStage,pass}=profile,ledgerName=ledgerStage+'-01';
   const root=join(mediaRoot,run),buildDirectory=join(mediaRoot,run+'-bound-build');
   const buildRecord=join(buildDirectory,'binding.json'),approvalFile=join(root,'approval.json');
   const formalReceipt=join(root,run+'.json');
@@ -138,7 +138,7 @@ async function main([mode,run,...args],signal){
     signal.throwIfAborted();
     verifyMediaApproval(candidate,approval);
     const opening=join(ledger,'formal-active.json');
-    const claim={stage,attempt:1,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
+    const claim={stage:ledgerStage,attempt:1,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
       authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
     durableMediaJson(opening,claim);
     active=opening;
@@ -162,7 +162,7 @@ async function main([mode,run,...args],signal){
     let unknown=true,closed=false;
     try{
       const lines=readJ6BEvidence(evidence,run);
-      unknown=j6BPendingWrites(lines).length!==0;
+      unknown=profile.pendingWrites(lines).length!==0;
       closed=lines.at(-1)?.kind==='retirement'&&lines.at(-1).data.verified===true;
     }catch{/* A missing journal cannot settle original writes or cleanup. */}
     const target=binding.target;
@@ -181,7 +181,7 @@ process.on('SIGINT',stop);
 process.on('SIGTERM',stop);
 try{await main(process.argv.slice(2),controller.signal);}
 catch(error){
-  process.stderr.write((/^J6_(?:B|C|MEDIA)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_EXECUTION_STOP')+'\n');
+  process.stderr.write((/^(?:J6_(?:B|C|MEDIA)|J7)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_EXECUTION_STOP')+'\n');
   process.exitCode=1;
 }finally{
   process.off('SIGINT',stop);

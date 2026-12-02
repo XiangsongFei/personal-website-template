@@ -48,7 +48,7 @@ export function seedJ7Editors({run,owners,fence,sql}){
   return projects;
 }
 
-export function bindJ7NativeEditor({run,qualification,take,record,signal}){
+export function bindJ7NativeEditor({run,qualification,take,record,signal,expectedSaves}){
   assert.match(run,/^j7-[a-f0-9]{16}$/);
   const {owners,ownerTokens,socketPath}=qualification;
   assert.equal(socketPath,j5NativeTarget(run).restSocket);
@@ -71,7 +71,7 @@ export function bindJ7NativeEditor({run,qualification,take,record,signal}){
       if(name==='save_resume_text'){
         const {input}=args;
         if(input?.siteId!==owner.siteId||input?.section!=='projects'||input.expectedRevision!==1||
-          !uuid(input?.requestId)||originals.has(owner.slot))return deny();
+          !uuid(input?.requestId)||originals.has(owner.slot)||expectedSaves&&expectedSaves[owner.slot]!==input.requestId)return deny();
         original={siteId:owner.siteId,slot:owner.slot,requestId:input.requestId,expectedRevision:1};
       }
       if(name==='read_resume_text_operation'&&(args.section_key!=='projects'||

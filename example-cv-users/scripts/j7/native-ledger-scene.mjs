@@ -27,10 +27,11 @@ import {runtime} from '../../tests/runtime.mjs';
 import {bindJ7NativeAdmission,j7AdmissionWindow} from './native-admission.mjs';
 import {bindJ7NativeEditor,seedJ7Editors} from './native-editor.mjs';
 import {createJ7BrowserProvider} from './browser-provider.mjs';
+import {j7FixedInputs} from './native-contract.mjs';
 import {buildJ7ProviderCandidate} from './provider-candidate.mjs';
 import {createJ7ProviderRehearsal} from './provider-rehearsal.mjs';
 
-export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evidenceDirectory,artifact,nativeBrowsers=false,signal}){
+export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evidenceDirectory,artifact,nativeBrowsers=false,signal,formalRecord,formalMeter}){
   assert.match(run,/^j7-[a-f0-9]{16}$/);
   const target=j5NativeTarget(run),inputs=j5SourceInputs(run);
   assert.ok(!existsSync(target.root),'J7_NATIVE_TARGET_EXISTS');
@@ -44,9 +45,12 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
   assert.equal(stock.binding.archiveSha,binding.storage.archiveSha,'J7_NATIVE_STORAGE');
   const plan=loadInstallPlan({text:join(candidateBase,'J1/01-text-publication.sql'),outbox:join(candidateBase,'J2/02-text-outbox.sql')});
   assert.equal(plan.sha256,j4InstallSHA);
-  const meter=createJ5SceneMeter({signal});
-  const journal=openJ5SceneJournal({directory:evidenceDirectory,run});
-  const record=journal.record,take=meter.take;
+  assert.equal(Boolean(formalMeter),Boolean(formalRecord),'J7_NATIVE_RUN_CONTROL');
+  const fixed=formalMeter?j7FixedInputs(run):null;
+  assert.ok(!fixed||nativeBrowsers,'J7_NATIVE_BROWSERS_REQUIRED');
+  const meter=formalMeter??createJ5SceneMeter({signal});
+  const journal=fixed?null:openJ5SceneJournal({directory:evidenceDirectory,run});
+  const record=formalRecord??journal.record,take=meter.take;
   const driver=nativeInstallDriver({run,inputs:{binding:{tools}},stock,j5Target:true,takeJ5:take,
     save:row=>record('foundation',row),interrupted:()=>signal?.aborted===true});
   let qualification,window,worker,sql,gateway,verified=false;
@@ -85,17 +89,24 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
     const {auth,accounts}=await qualification.start();
     const providerPlan=buildJ7ProviderCandidate();
     const provider=createJ7ProviderRehearsal({planSHA:providerPlan.sha256,record:row=>record('workspace',{provider:row})});
-    let admission,editor,mock=provider.fetch;
+    let admission,editor,mock=provider.fetch,providerBudget='manualProviderResponses';
     const origin=target.workerOrigin;
     worker=runtime({bindings:{USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
       USERS_SUPABASE_URL:new URL(issuer).origin,USERS_PUBLISHABLE_KEY:auth.publishableKey,USERS_APP_ORIGIN:origin,
       USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_AI_MODE:'mock-wire',
       ...(nativeBrowsers?{USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic'}:{})},
       outboundService:request=>auth.fromWorker(request),
-      serviceBindings:{USERS_AI_ADMISSION:request=>admission?.(request)??new Response(null,{status:503}),
-        USERS_AI_PROVIDER_REHEARSAL:request=>mock(request),
-        ...(nativeBrowsers?Object.fromEntries(['USERS_INTRODUCTION_RPC','USERS_RESUME_TEXT_RPC']
-          .map(binding=>[binding,request=>editor?.fetch(request)??new Response(null,{status:503})])):{})}},artifact);
+      serviceBindings:{USERS_AI_ADMISSION:request=>{
+        if(fixed)take({binding:1});
+        return admission?.(request)??new Response(null,{status:503});
+      },USERS_AI_PROVIDER_REHEARSAL:request=>{
+        if(fixed)take({binding:1,[providerBudget]:1});
+        return mock(request);
+      },...(nativeBrowsers?Object.fromEntries(['USERS_INTRODUCTION_RPC','USERS_RESUME_TEXT_RPC']
+        .map(binding=>[binding,request=>{
+          if(fixed)take({binding:1});
+          return editor?.fetch(request)??new Response(null,{status:503});
+        }])):{})}},artifact);
     const dispatch=(path,init)=>{take({worker:1});return worker.dispatchFetch(origin+path,{redirect:'manual',...init});};
     const actorHeaders={},browserCookies={};
     for(const slot of ['alice','bob']){
@@ -126,13 +137,20 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
       return unixRpc(socketPath,'s412_ai_admission',{action:'receipt',args:{requestId,fingerprint}},
         ownerTokens[slot],'site_api',signal);
     };
-    const closed=await rawReceipt(0,j5SceneId(run,'ai/closed'),'0'.repeat(64));
-    assert.deepEqual([closed.status,closed.body.code],[403,'42501']);
-    admission=bindJ7NativeAdmission({run,qualification:qualified,take,signal,record:row=>record('workspace',{rpc:row})});
+    if(!fixed){
+      const closed=await rawReceipt(0,j5SceneId(run,'ai/closed'),'0'.repeat(64));
+      assert.deepEqual([closed.status,closed.body.code],[403,'42501']);
+    }
+    const allowedOriginals=fixed?Object.fromEntries(['alice','bob'].map(slot=>[slot,[
+      ...fixed.manual.filter(row=>row.slot===slot).map(row=>row.requestId),fixed.browser[slot].project,fixed.browser[slot].profile]])):undefined;
+    admission=bindJ7NativeAdmission({run,qualification:qualified,take,signal,allowedOriginals,
+      record:row=>record('workspace',{rpc:row})});
     let projects;
     if(nativeBrowsers){
       projects=seedJ7Editors({run,owners,fence,sql});
-      editor=bindJ7NativeEditor({run,qualification:qualified,take,signal,record:row=>record('workspace',{text:row})});
+      const expectedSaves=fixed?Object.fromEntries(['alice','bob'].map(slot=>[slot,fixed.browser[slot].save])):undefined;
+      editor=bindJ7NativeEditor({run,qualification:qualified,take,signal,expectedSaves,
+        record:row=>record('workspace',{text:row})});
     }
     sql(window.open);
     const send=(slot,path,body,headers=actorHeaders[slot])=>dispatch(path,{method:'POST',headers,body:JSON.stringify(body)});
@@ -156,9 +174,11 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
       assert.match(response.headers.get('cache-control'),/\bno-store\b/);
       const result=await response.json();
       assert.deepEqual([result.state,result.synthetic,result.requestId],['ready',true,requestId]);
-      const fromWorker=await send(slot,aiPath+'/receipt',original);
-      assert.equal(fromWorker.status,200,'J7_NATIVE_RECEIPT_'+fromWorker.status);
-      assert.deepEqual(await fromWorker.json(),{requestId,state:'complete'});
+      if(!fixed){
+        const fromWorker=await send(slot,aiPath+'/receipt',original);
+        assert.equal(fromWorker.status,200,'J7_NATIVE_RECEIPT_'+fromWorker.status);
+        assert.deepEqual(await fromWorker.json(),{requestId,state:'complete'});
+      }
       take({keyReads:1});
       const independent=ledger(requestId);
       assert.deepEqual(independent,{siteId:owner.siteId,uid:owner.uid,sid:owner.sid,state:'complete',fingerprint,units:576});
@@ -171,8 +191,10 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
     const summary=provider.usage();
     assert.deepEqual(summary.counts,providerPlan.plan.maxRequests);
     assert.equal(summary.externalCalls,0);
-    const moved=await rawReceipt(1,reconciled[0],'0'.repeat(64));
-    assert.deepEqual([moved.status,moved.body.state],[200,'unknown']);
+    if(!fixed){
+      const moved=await rawReceipt(1,reconciled[0],'0'.repeat(64));
+      assert.deepEqual([moved.status,moved.body.state],[200,'unknown']);
+    }
     const denied=await send('alice',aiPath+'/receipt',{requestId:reconciled[0],fingerprint:'0'.repeat(64)},
       {...actorHeaders.alice,[workspaceScopeHeader]:actorHeaders.bob[workspaceScopeHeader]});
     assert.equal(denied.status,409);
@@ -193,6 +215,7 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
       const network=createShareResponseAudit({recordCapture:()=>{}});
       const browserProvider=createJ7BrowserProvider();
       mock=browserProvider.fetch;
+      providerBudget='browserProviderResponses';
       const adapter=browserInputs(binding.browser.playwright.path);
       const browserPort=await freeLocalPort();
       gateway=await openS49UsersWorker({root:target.root,auth,listenPort:target.workerPort,
@@ -218,7 +241,7 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
         };
         await withJ3Browser({kind,origin,evidence:evidenceDirectory,root:target.root,tools:adapter,port:browserPort,networkAudit:network},browser=>
           browserJoint(browser,kind,actor,{readback,mark:(check,data)=>record('workspace',{browser:kind,check,data}),
-            browserScope:actorHeaders[slot][workspaceScopeHeader]}));
+            browserScope:actorHeaders[slot][workspaceScopeHeader],fixedKeys:fixed?.browser[slot]}));
         const intent=editor.originals.get(slot);
         assert.ok(intent,'J7_NATIVE_EXPLICIT_SAVE');
         take({keyReads:1});
@@ -234,7 +257,16 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
         [captures.missing,captures.interrupted,captures.duplicate,captures.unreadable,captures.uncorrelated,
           captures.browserCrosscheck.chrome.unmatched,captures.browserCrosscheck.safari.unmatched,responseLeaks.length]
           .every(count=>count===0),'J7_NATIVE_BROWSER_CAPTURE');
-      record('workspace',{browserProvider:browserProvider.verify(),browserResponses:captures.browsers});
+      const settled=observation(`SELECT json_agg(json_build_object('requestId',request_id,'siteId',site_id,'state',state,'units',units)
+        ORDER BY request_id) FROM site_private.s412_ai_receipts;`);
+      assert.equal(settled.length,8,'J7_NATIVE_LEDGER_COUNT');
+      assert.ok(settled.every(row=>row.state==='complete'&&row.units===576),'J7_NATIVE_LEDGER_SETTLED');
+      if(fixed){
+        const expected=owners.flatMap(({slot,siteId})=>allowedOriginals[slot].map(requestId=>({requestId,siteId})));
+        assert.deepEqual(settled.map(({requestId,siteId})=>({requestId,siteId})),
+          expected.sort((a,b)=>a.requestId.localeCompare(b.requestId)),'J7_NATIVE_FROZEN_BROWSER_ORIGINALS');
+      }
+      record('workspace',{browserProvider:browserProvider.verify(),browserResponses:captures.browsers,settled});
     }
     signal?.throwIfAborted();
     verified=true;
@@ -248,11 +280,11 @@ export async function runJ7NativeLedgerScene({run,priorConfig,candidateBase,evid
     }
     try{
       cleanup=await driver.close(verified&&errors.length===0);
-      record('usage',meter.snapshot());
+      record('usage',fixed?{usage:meter.snapshot(),fault:meter.fault()}:meter.snapshot());
       record('retirement',{verified:cleanup.verified&&errors.length===0,removed:!existsSync(target.root),foundation:cleanup,
         errors:errors.map(error=>error.code??error.name)});
-    }finally{journal.close();}
+    }finally{journal?.close();}
     assert.ok(cleanup.verified&&errors.length===0,'J7_NATIVE_RETIREMENT');
   }
-  return {evidence:journal.path,usage:meter.snapshot(),cleanup};
+  return {evidence:journal?.path,usage:meter.snapshot(),cleanup};
 }
