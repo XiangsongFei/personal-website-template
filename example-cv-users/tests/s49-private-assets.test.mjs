@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {assetMime, pngLimit} from '../lib/assets/contract.ts';
+import {assetMime,pdfLimit,pngLimit} from '../lib/assets/contract.ts';
 import {createNativeAssetStorage} from '../lib/assets/native-storage.node.mjs';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {sha256} from '../lib/business/protocol.mjs';
@@ -9,6 +9,7 @@ import {request} from './helpers.mjs';
 import {runtime} from './runtime.mjs';
 import {introductionRuntime} from './fixtures/introduction-rpc.mjs';
 import {fixturePdf,fixturePng,privateAssetsFixture} from './fixtures/private-assets.mjs';
+import {fixtureWebp,sizedPdfParts} from './fixtures/s49-local-media.mjs';
 
 const id = () => crypto.randomUUID();
 const cookie = jar => [...jar].map(([key,value])=>key+'='+value).join('; ');
@@ -35,6 +36,30 @@ function associate(fixture,actor,slot,assetId,expectedRevision,requestId=id()){
   return hit(fixture,actor,'/reference',{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({slot,assetId,expectedRevision,requestId})});
 }
+
+test('private Worker rejects local-only image content and above-limit bilingual PDFs without creating an intent',async t=>{
+  const fixture=await introductionRuntime({receiptRecovery:true,combinedText:true,privateAssets:privateAssetsFixture});
+  t.after(()=>fixture.mf.dispose());
+  const actor=await login(fixture,'a');
+  const {sites,objects}=fixture.assetFixture;
+  const {before,contentLength,after}=sizedPdfParts(pdfLimit+1);
+  const pdf=Buffer.concat([Buffer.from(before),Buffer.alloc(contentLength,32),Buffer.from(after)]);
+  assert.equal(pdf.length,pdfLimit+1);
+  const tests=[
+    ['image',fixtureWebp,'image.webp',{'content-type':'image/webp'},400],
+    ['image',fixtureWebp,'image.png',{},400],
+    ['pdf-zh',pdf,'简历.pdf',{},413],
+    ['pdf-en',pdf,'resume.pdf',{},413],
+  ];
+  for(const [kind,bytes,name,headers,status] of tests){
+    const response=await upload(fixture,actor,kind,bytes,name,id(),headers);
+    assert.equal(response.status,status,kind);
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+    await response.body?.cancel();
+  }
+  const site=sites.get(fixture.auth.ids.A);
+  assert.deepEqual([site.revision,site.files.size,site.operations.size,objects.size],[0,0,0,0]);
+});
 
 test('S4.9 built Worker contracts, immutable asset lifecycle, reference history and isolation',async t=>{
   const fixture = await introductionRuntime({receiptRecovery:true,combinedText:true,privateAssets:privateAssetsFixture});
