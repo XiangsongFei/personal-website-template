@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { safeEnv } from './inputs.mjs';
 import { literal } from './sql.mjs';
+import {j5NativeTarget,nativeWorkspaceRun} from '../j5/native-target.mjs';
 
 export async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
@@ -29,7 +30,7 @@ export async function portClosed(port) {
 
 export function dbTarget(run, tools, meter) {
   const fileAcceptance = /^j4-[0-9a-f]{16}(?:-restore)?$/.test(run);
-  const historyAcceptance = /^j5-[0-9a-f]{16}$/.test(run);
+  const historyAcceptance = nativeWorkspaceRun.test(run);
   assert.ok(fileAcceptance || historyAcceptance || /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/.test(run), 'JOINT_TARGET_RUN');
   const textAcceptance = run.startsWith('j3-');
   const dedicated = textAcceptance || fileAcceptance || historyAcceptance;
@@ -44,7 +45,7 @@ export function dbTarget(run, tools, meter) {
   assert.equal(lstatSync(root).mode & 0o777, 0o700);
   const data = join(root, 'pg');
   const restSocket = join(root, 'rest.sock');
-  const port = historyAcceptance ? 55475 : fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
+  const port = historyAcceptance ? j5NativeTarget(run).postgresSocketPort : fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
   let mayBeStarted = false;
   function execute(tool, args, { input, env = {}, timeout = 30_000, maxBuffer } = {}) {
     // Do not copy DB stderr or child environment into a receipt.

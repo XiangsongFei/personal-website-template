@@ -3,12 +3,15 @@ import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {literal} from '../j1-a/sql.mjs';
 
+export const nativeWorkspaceRun=/^j[57]-[a-f0-9]{16}$/;
+
 export function j5NativeTarget(run){
-  assert.match(run,/^j5-[a-f0-9]{16}$/,'J5_NATIVE_RUN');
+  assert.match(run,nativeWorkspaceRun,'J5_NATIVE_RUN');
+  const ai=run.startsWith('j7-');
   const root='/private/tmp/ecv-'+run;
   return {root,database:'ecv_s49_r02',data:join(root,'pg'),socket:join(root,'pgsock'),restSocket:join(root,'rest.sock'),
-    workerPort:19541,workerOrigin:'https://localhost:19541',authPort:19542,storagePort:19543,
-    postgresSocketPort:55475,postgresTcpListen:false};
+    workerPort:ai?19561:19541,workerOrigin:ai?'https://localhost:19561':'https://localhost:19541',
+    authPort:ai?19562:19542,storagePort:ai?19563:19543,postgresSocketPort:ai?55479:55475,postgresTcpListen:false};
 }
 
 export function j5SourceInputs(run){
