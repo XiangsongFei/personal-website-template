@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {basename,dirname,join} from 'node:path';
+import {app,checkedFile,nativeBinaries} from '../j1-a/inputs.mjs';
+import {stockStorageInputs} from '../j2/stock-storage.mjs';
+import {j5SceneBuild} from '../j5/scene-build.mjs';
+import {privateJson} from '../shared/joint-local-candidate.mjs';
+import {mediaInputs,mediaRun} from './media-execution-binding.mjs';
+import {verifyMediaApproval} from './media-preauthorization.mjs';
+import {openJ6BJournal} from './media-scene-evidence.mjs';
+import {runJ6BScene} from './native-media-scene.mjs';
+
+const {run,directory,mode,build,expectedStock,approvalSHA}=JSON.parse(readFileSync(0,'utf8'));
+assert.match(run,mediaRun);
+const snapshot=dirname(app);
+assert.equal(dirname(snapshot),directory,'J6_B_STAGED_LOCATION');
+assert.match(basename(snapshot),/^frozen-execution\.[A-Za-z0-9]+$/);
+if(mode==='FORMAL'){
+  const approval=privateJson(join(directory,'approval.json'),directory,approvalSHA);
+  const candidate=privateJson(join(directory,'candidate.json'),directory);
+  const ledger=verifyMediaApproval(candidate,approval);
+  const active=privateJson(join(ledger,'formal-active.json'),ledger);
+  const claim=privateJson(join(ledger,'J6-B-01.claim.json'),ledger);
+  assert.deepEqual(active,claim,'J6_B_STAGED_LEDGER');
+  const receipt=privateJson(join(directory,run+'.json'),directory);
+  assert.equal(receipt.controllerPid,process.ppid);
+  assert.equal(receipt.outcome,'IN_PROGRESS');
+  assert.equal(receipt.run,run);
+  assert.equal(receipt.approvalSHA,approvalSHA);
+  assert.equal(claim.approvalSHA,approvalSHA);
+  assert.equal(claim.run,run);
+  assert.equal(receipt.bindingSHA,candidate.bindingSHA);
+  assert.deepEqual(await mediaInputs(run),candidate.binding.inputs);
+  assert.deepEqual(build,{sourceHead:candidate.binding.sourceHead,...candidate.binding.pinnedRuntime.worker});
+  assert.deepEqual(expectedStock,candidate.binding.stock);
+}else{
+  assert.equal(mode,'DEVELOPMENT');
+  assert.ok(approvalSHA===undefined&&basename(directory).includes('.development.'));
+}
+const controller=new AbortController();
+const stop=()=>controller.abort();
+process.on('SIGINT',stop);
+process.on('SIGTERM',stop);
+let journal;
+try{
+  const artifact=join(snapshot,'dist');
+  assert.deepEqual(j5SceneBuild(artifact,build.sourceHead),build);
+  const {binding:prior}=JSON.parse(checkedFile(join(snapshot,'services.json')));
+  const tools=nativeBinaries(Object.fromEntries(Object.entries(prior.tools).map(([name,tool])=>[name,tool.path])));
+  const stock=stockStorageInputs(prior.storage.source);
+  assert.deepEqual(stock.binding,expectedStock);
+  journal=openJ6BJournal(directory,run);
+  journal.record('build',{build,mode});
+  await runJ6BScene({run,tools,stock,candidateBase:join(snapshot,'foundation'),artifact,record:journal.record,signal:controller.signal});
+  controller.signal.throwIfAborted();
+}catch(error){
+  process.stderr.write((/^J6_B_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_STAGED_STOP')+'\n');
+  process.exitCode=1;
+}finally{
+  journal?.close();
+  process.off('SIGINT',stop);
+  process.off('SIGTERM',stop);
+}

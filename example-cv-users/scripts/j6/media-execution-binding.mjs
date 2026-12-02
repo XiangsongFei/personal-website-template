@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync,realpathSync} from 'node:fs';
+import {join} from 'node:path';
+import {app,checkedFile,inspect,safeEnv,sha256} from '../j1-a/inputs.mjs';
+import {portClosed} from '../j1-a/target.mjs';
+import {loadInstallPlan} from '../j2/install-plan.mjs';
+import {stockStorageInputs} from '../j2/stock-storage.mjs';
+import {browserInputs} from '../j3-j4/browser-inputs.mjs';
+import {j4InstallSHA} from '../j4/source-foundation.mjs';
+import {j5DependencyDigest} from '../j5/execution-snapshot.mjs';
+import {j5SceneFiles} from '../j5/scene-inputs.mjs';
+import {j6bBudget} from './media-scene-budget.mjs';
+import {checkJ6BEvidence,readJ6BEvidence} from './media-scene-evidence.mjs';
+import {j6aSceneId,j6aSourceInputs,j6NativeTarget} from './native-target.mjs';
+
+export const mediaRun=/^j6-b-[a-f0-9]{16}$/;
+export const mediaRoot=join(app,'.runtime/s3-s4-joint/J6-B');
+export const mediaScope='J6-B-LOCAL-PUBLIC-IMAGE-OUTBOX';
+const git=args=>execFileSync('/usr/bin/git',args,{cwd:app,env:safeEnv,timeout:8000}).toString();
+const extensions=['j5/20261202071330_j5_closed_draft_metadata.sql','j5/02-closed-appearance-service.sql',
+  'j5/03-closed-method-pairs-service.sql','j5/04-closed-site-version-capture.sql','j5/05-closed-private-site-restore.sql',
+  'j5/06-closed-private-workspace.sql','j6/01-closed-public-release.sql','j6/02-closed-public-media-lease.sql',
+  'j6/03-closed-native-release-qualification.sql'];
+
+export async function assertMediaTargetFresh(run){
+  assert.match(run,mediaRun);
+  const target=j6NativeTarget(run);
+  assert.ok(!existsSync(target.root),'J6_B_TARGET_EXISTS');
+  for(const port of [target.workerPort,target.authPort,target.storagePort])assert.ok(await portClosed(port),'J6_B_PORT_OCCUPIED');
+}
+
+export async function mediaInputs(run){
+  assert.match(run,mediaRun);
+  const [sample]=await j5SceneFiles();
+  const originals=['file/upload/avatar','file/reference/avatar','media-version','release/publish','release/withdraw'];
+  return {source:j6aSourceInputs(run),avatar:{name:sample.name,kind:sample.kind,length:sample.bytes.length,sha256:sha256(sample.bytes)},
+    originals:Object.fromEntries(originals.map(label=>[label,j6aSceneId(run,label)]))};
+}
+
+export async function collectMediaBinding({run,priorConfig,candidateBase,workerDirectory}){
+  await assertMediaTargetFresh(run);
+  assert.equal(git(['symbolic-ref','--short','HEAD']).trim(),'codex/s3-s4-goal-b-j6-b','J6_B_BRANCH');
+  const priorBytes=checkedFile(priorConfig),{binding:prior}=JSON.parse(priorBytes);
+  const config={text:join(candidateBase,'J1/01-text-publication.sql'),outbox:join(candidateBase,'J2/02-text-outbox.sql'),
+    tools:Object.fromEntries(Object.entries(prior.tools).map(([name,tool])=>[name,tool.path]))};
+  const inspected=inspect(config,{workerDirectory}),plan=loadInstallPlan(config);
+  assert.ok(plan.sha256===j4InstallSHA&&plan.entries.length===29,'J6_B_FOUNDATION');
+  const stock=stockStorageInputs(prior.storage.source);
+  assert.equal(stock.binding.archiveSha,prior.storage.archiveSha,'J6_B_STORAGE_DRIFT');
+  const browser=browserInputs(prior.browser.playwright.path);
+  const sourcePins=Object.fromEntries(git(['ls-files','-z','--','.']).split('\0').filter(Boolean)
+    .map(path=>[path,sha256(checkedFile(join(app,path)))]));
+  assert.equal(git(['status','--porcelain','--untracked-files=normal']).trim(),'','J6_B_DIRTY');
+  return {version:1,profile:'J6-B',scope:mediaScope,run,target:j6NativeTarget(run),sourceHead:inspected.binding.head,
+    sourceTree:git(['rev-parse','HEAD^{tree}']).trim(),sourcePins,priorConfig,priorConfigSHA:sha256(priorBytes),
+    pinnedRuntime:inspected.binding,workerDirectory,workerFiles:inspected.workerFiles,
+    dependenciesSHA:j5DependencyDigest(join(app,'node_modules')),candidateBase:realpathSync(candidateBase),
+    stock:stock.binding,browser,inputs:await mediaInputs(run),budgets:j6bBudget,externalRequests:0,cloudUSD:0,
+    sql:{entries:plan.manifest.entries,manifestSHA:plan.sha256,extensions:extensions.map(name=>{
+      const path='supabase/candidates/'+name;
+      assert.match(sourcePins[path],/^[a-f0-9]{64}$/);
+      return {path,sha256:sourcePins[path]};
+    })}};
+}
+
+export async function confirmMediaBinding(options){
+  const binding=await collectMediaBinding(options);
+  const {reviewPath,reviewLog,developmentRun,developmentEvidence}=options;
+  assert.match(developmentRun,mediaRun);
+  assert.notEqual(developmentRun,binding.run,'J6_B_REHEARSAL_MUST_BE_INDEPENDENT');
+  const reviewBytes=checkedFile(reviewPath),review=JSON.parse(reviewBytes);
+  assert.equal(review.sourceHead,binding.sourceHead,'J6_B_REVIEW_HEAD');
+  assert.equal(review.outcome,'NO_ACTIONABLE_FINDINGS','J6_B_REVIEW_STATUS');
+  checkedFile(reviewLog,review.logSHA);
+  const build={sourceHead:binding.sourceHead,...binding.pinnedRuntime.worker};
+  checkJ6BEvidence(readJ6BEvidence(developmentEvidence,developmentRun),build,'DEVELOPMENT');
+  return {...binding,reviewPath,reviewLog,reviewSHA:sha256(reviewBytes),developmentRun,developmentEvidence,
+    developmentEvidenceSHA:sha256(checkedFile(developmentEvidence)),ready:'LOCAL_PREAUTHORIZATION_READY'};
+}

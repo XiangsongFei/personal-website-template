@@ -5,7 +5,7 @@ import {bilingualSections} from '../../scripts/j5/native-scene.mjs';
 import {j5PrivateWindowSql} from '../../scripts/j5/private-window.mjs';
 import {j6aSceneId} from '../../scripts/j6/native-target.mjs';
 
-export async function captureNativeMediaRelease({run,identity,qualified,source,fixture,photo,sql,take}){
+export async function captureNativeMediaRelease({run,identity,qualified,source,fixture,photo,sql,take,record}){
   const owner={...qualified.owners[0],token:qualified.ownerTokens[0]};
   const id=label=>j6aSceneId(run,label);
   const draft=j5PrivateWindowSql({run,identity},qualified,{afterFiles:true,releasePreparation:true,durationSeconds:100});
@@ -29,6 +29,7 @@ export async function captureNativeMediaRelease({run,identity,qualified,source,f
     for(const [section,content] of Object.entries(sections))await writer.section(section,before.basis.sections[section],content);
     const saved=await call('current');
     const command={requestId:id('media-version'),name:'Native media version',expected:saved.basis};
+    record('version',{state:'dispatching',requestId:command.requestId});
     const version=await call('create',command);
     assert.equal(version.state,'confirmed');
     assert.deepEqual(await call('receipt',command),version);
@@ -41,6 +42,7 @@ export async function captureNativeMediaRelease({run,identity,qualified,source,f
             AND (file->>'assetId',file->>'nativeVersion',file->>'sha256')=
               (${[photo.assetId,photo.nativeVersion,photo.sha256].map(literal).join(',')})));
       ROLLBACK;`),'t','J6_B_VERSION_FILE_PROVENANCE');
+    record('version',{state:'persisted',requestId:command.requestId,versionId:version.versionId,nativeVersion:photo.nativeVersion});
     return version.versionId;
   }finally{
     try{writer.close();}

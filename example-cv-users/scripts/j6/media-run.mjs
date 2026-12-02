@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {closeSync,existsSync,mkdirSync,mkdtempSync,openSync,realpathSync,unlinkSync} from 'node:fs';
+import {dirname,join} from 'node:path';
+import {checkedFile,safeEnv,sha256} from '../j1-a/inputs.mjs';
+import {portClosed} from '../j1-a/target.mjs';
+import {buildFromCommit} from '../j3-j4/artifact.mjs';
+import {stageJ5Execution} from '../j5/execution-snapshot.mjs';
+import {createReceipt,privateJson} from '../shared/joint-local-candidate.mjs';
+import {assertMediaTargetFresh,collectMediaBinding,confirmMediaBinding,mediaRoot,mediaRun} from './media-execution-binding.mjs';
+import {durableMediaJson,makeMediaApproval,verifyMediaApproval} from './media-preauthorization.mjs';
+import {checkJ6BEvidence,j6BPendingWrites,readJ6BEvidence} from './media-scene-evidence.mjs';
+
+async function executeStaged({directory,binding,snapshot,signal,run,mode,approvalSHA}){
+  signal.throwIfAborted();
+  const log=openSync(join(directory,'native-execution.log'),'wx',0o600);
+  let cancel;
+  try{
+    const child=spawn(process.execPath,['scripts/j6/media-staged-run.mjs'],{cwd:snapshot.staged,
+      env:{...safeEnv,PATH:dirname(process.execPath)+':/usr/bin:/bin'},stdio:['pipe',log,log]});
+    let failure;
+    child.once('error',error=>{failure=error;});
+    const closed=new Promise(resolve=>child.once('close',(...result)=>resolve(result)));
+    cancel=()=>child.kill('SIGTERM');
+    signal.addEventListener('abort',cancel,{once:true});
+    child.stdin.on('error',()=>{});
+    child.stdin.end(JSON.stringify({run,directory,mode,build:buildWitness(binding),expectedStock:binding.stock,approvalSHA}));
+    const status=await closed;
+    if(failure)throw failure;
+    assert.deepEqual(status,[0,null],'J6_B_EXECUTION_STAGED_STOP');
+  }finally{
+    if(cancel)signal.removeEventListener('abort',cancel);
+    closeSync(log);
+  }
+}
+
+const buildWitness=binding=>({sourceHead:binding.sourceHead,...binding.pinnedRuntime.worker});
+const journalPath=(directory,run)=>join(directory,run+'-scene.jsonl');
+const readCandidate=root=>privateJson(join(root,'candidate.json'),root);
+
+async function main([mode,run,...args],signal){
+  assert.ok(['--build','--rehearse','--bind','--recheck','--authorize','--execute'].includes(mode),'J6_B_EXECUTION_USAGE');
+  assert.match(run,mediaRun);
+  const root=join(mediaRoot,run),buildDirectory=join(mediaRoot,run+'-bound-build');
+  const buildRecord=join(buildDirectory,'binding.json'),approvalFile=join(root,'approval.json');
+  const formalReceipt=join(root,run+'.json');
+  if(mode==='--build'){
+    assert.equal(args.length,0);
+    assert.ok(!existsSync(root),'J6_B_CANDIDATE_EXISTS');
+    const build=buildFromCommit(run);
+    durableMediaJson(buildRecord,build);
+    console.log(JSON.stringify(build));
+    return;
+  }
+  if(mode==='--rehearse'||mode==='--bind'){
+    assert.equal(args.length,mode==='--bind'?6:2);
+    assert.ok(!existsSync(root),'J6_B_CANDIDATE_EXISTS');
+    const built=privateJson(buildRecord,buildDirectory);
+    assert.equal(built.directory,join(buildDirectory,'dist'));
+    assert.equal(built.log,join(buildDirectory,'build.log'));
+    checkedFile(built.log,built.logSHA256);
+    const [priorConfig,candidateBase]=args.slice(0,2).map(path=>realpathSync(path));
+    const options={run,priorConfig,candidateBase,workerDirectory:built.directory};
+    const binding=mode==='--bind'?await confirmMediaBinding({...options,developmentRun:args[2],
+      developmentEvidence:realpathSync(args[3]),reviewPath:realpathSync(args[4]),reviewLog:realpathSync(args[5])}):
+      await collectMediaBinding(options);
+    assert.equal(binding.sourceHead,built.sourceHead);
+    assert.equal(binding.sourceTree,built.sourceTree);
+    if(mode==='--bind'){
+      mkdirSync(root,{mode:0o700});
+      const bindingSHA=sha256(JSON.stringify(binding));
+      durableMediaJson(join(root,'candidate.json'),{binding,bindingSHA,realRun:'NOT_RUN'});
+      console.log(JSON.stringify({run,bindingSHA,sourceHead:binding.sourceHead,workerSHA:binding.pinnedRuntime.worker.entry,
+        inputsSHA:sha256(JSON.stringify(binding.inputs)),ready:binding.ready}));
+      return;
+    }
+    const developmentRun='j6-b-'+randomBytes(8).toString('hex');
+    assert.notEqual(developmentRun,run);
+    await assertMediaTargetFresh(developmentRun);
+    const directory=mkdtempSync(join(mediaRoot,run+'.development.'));
+    const snapshot=await stageJ5Execution(directory,binding,{signal});
+    try{
+      await executeStaged({directory,binding,snapshot,signal,run:developmentRun,mode:'DEVELOPMENT'});
+      const evidence=journalPath(directory,developmentRun);
+      const result=checkJ6BEvidence(readJ6BEvidence(evidence,developmentRun),buildWitness(binding),'DEVELOPMENT');
+      console.log(JSON.stringify({developmentRun,evidence,result}));
+    }finally{snapshot.close();}
+    return;
+  }
+
+  const candidate=readCandidate(root),{binding,bindingSHA}=candidate;
+  assert.equal(binding.run,run);
+  assert.equal(bindingSHA,sha256(JSON.stringify(binding)),'J6_B_CANDIDATE_DIGEST');
+  assert.ok(!existsSync(formalReceipt),'J6_B_ALREADY_STARTED');
+  assert.deepEqual(await confirmMediaBinding(binding),binding,'J6_B_CANDIDATE_DRIFT');
+  if(mode==='--authorize'){
+    assert.equal(args.length,2);
+    const approval=makeMediaApproval(candidate,realpathSync(args[0]),args[1]);
+    const ledger=verifyMediaApproval(candidate,approval);
+    assert.ok(!existsSync(join(ledger,'J6-B-01.claim.json'))&&!existsSync(join(ledger,'formal-active.json')),'J6_B_LEDGER_BUSY');
+    console.log(durableMediaJson(approvalFile,approval));
+    return;
+  }
+  let approval,ledger;
+  if(mode==='--execute'){
+    assert.ok(args.length===1&&/^[a-f0-9]{64}$/.test(args[0]),'J6_B_APPROVAL_REQUIRED');
+    approval=privateJson(approvalFile,root,args[0]);
+    ledger=verifyMediaApproval(candidate,approval);
+  }else assert.equal(args.length,0);
+  const snapshot=await stageJ5Execution(root,binding,{signal});
+  const evidence=journalPath(root,run);
+  let persist,active,terminalRecorded=false;
+  try{
+    signal.throwIfAborted();
+    if(mode==='--recheck'){console.log('J6_B_CLOSED_BINDINGS_CONFIRMED');return;}
+    await assertMediaTargetFresh(run);
+    signal.throwIfAborted();
+    verifyMediaApproval(candidate,approval);
+    const opening=join(ledger,'formal-active.json');
+    const claim={stage:'J6-B',attempt:1,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
+      authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
+    durableMediaJson(opening,claim);
+    active=opening;
+    durableMediaJson(join(ledger,'J6-B-01.claim.json'),claim);
+    persist=createReceipt(root,approval,args[0]);
+    await executeStaged({directory:root,binding,snapshot,signal,run,mode:'FORMAL',approvalSHA:args[0]});
+    const result=checkJ6BEvidence(readJ6BEvidence(evidence,run),buildWitness(binding),'FORMAL');
+    signal.throwIfAborted();
+    snapshot.close();
+    const outcome={outcome:'J6_B_NATIVE_PASS_CLEANED',endedAt:new Date().toISOString(),evidence,
+      evidenceSHA:sha256(checkedFile(evidence)),...result};
+    persist(outcome);
+    terminalRecorded=true;
+    durableMediaJson(join(ledger,'J6-B-01.json'),{...claim,...outcome,receipt:formalReceipt,receiptSHA:sha256(checkedFile(formalReceipt))});
+    unlinkSync(active);
+    console.log(outcome.outcome);
+  }catch(error){
+    if(terminalRecorded)throw error;
+    if(!persist){if(active)unlinkSync(active);throw error;}
+    let unknown=true,closed=false;
+    try{
+      const lines=readJ6BEvidence(evidence,run);
+      unknown=j6BPendingWrites(lines).length!==0;
+      closed=lines.at(-1)?.kind==='retirement'&&lines.at(-1).data.verified===true;
+    }catch{/* A missing journal cannot settle original writes or cleanup. */}
+    const target=binding.target;
+    const ports=(await Promise.all([target.authPort,target.workerPort,target.storagePort].map(portClosed))).every(Boolean);
+    const removed=!existsSync(target.root);
+    const outcome=(unknown?'UNKNOWN':'STOPPED')+(closed&&ports?(removed?'_AND_CLEANED':'_WITH_CLOSED_PRIVATE_EVIDENCE'):'_CLEANUP_UNVERIFIED');
+    persist({outcome,closed,ports,removed,endedAt:new Date().toISOString(),evidence});
+    if(closed&&ports)unlinkSync(active);
+    process.exitCode=1;
+  }finally{snapshot.close();}
+}
+
+const controller=new AbortController();
+const stop=()=>controller.abort();
+process.on('SIGINT',stop);
+process.on('SIGTERM',stop);
+try{await main(process.argv.slice(2),controller.signal);}
+catch(error){
+  process.stderr.write((/^J6_B_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_EXECUTION_STOP')+'\n');
+  process.exitCode=1;
+}finally{
+  process.off('SIGINT',stop);
+  process.off('SIGTERM',stop);
+}

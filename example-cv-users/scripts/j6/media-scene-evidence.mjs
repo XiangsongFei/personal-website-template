@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import {closeSync,fsyncSync,lstatSync,openSync,realpathSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {uuid} from '../../lib/business/protocol.mjs';
+import {checkedFile} from '../j1-a/inputs.mjs';
+
+const digest=/^[a-f0-9]{64}$/;
+const runPattern=/^j6-b-[a-f0-9]{16}$/;
+
+export function openJ6BJournal(directory,run){
+  assert.match(run,runPattern);
+  const info=lstatSync(directory);
+  assert.ok(info.isDirectory()&&info.uid===process.getuid()&&(info.mode&0o777)===0o700&&realpathSync(directory)===directory,
+    'J6_B_JOURNAL_PRIVATE');
+  const path=join(directory,run+'-scene.jsonl');
+  const descriptor=openSync(path,'ax',0o600);
+  try{
+    const parent=openSync(directory,'r');
+    try{fsyncSync(parent);}finally{closeSync(parent);}
+  }catch(error){closeSync(descriptor);throw error;}
+  let sequence=0;
+  return {path,
+    record(kind,data){
+      const line=JSON.stringify({run,sequence:sequence+1,kind,data});
+      assert.ok(!/"(?:authorization|cookie|password|access_token|refresh_token|ownerTokens|workerToken|token)":/i.test(line)&&
+        !/[\w-]{24,}\.[\w-]{25,}\.[\w-]{30,}/.test(line),'J6_B_JOURNAL_SENSITIVE');
+      writeFileSync(descriptor,line+'\n');
+      fsyncSync(descriptor);
+      sequence++;
+    },
+    close(){closeSync(descriptor);},
+  };
+}
+
+export function readJ6BEvidence(path,run){
+  assert.match(run,runPattern);
+  const lines=checkedFile(path).toString('utf8').trim().split('\n').map(JSON.parse);
+  assert.ok(lines.length&&lines.every((row,index)=>row.run===run&&row.sequence===index+1),'J6_B_JOURNAL_SEQUENCE');
+  return lines;
+}
+
+export function j6BPendingWrites(lines){
+  const observations=new Map();
+  for(const {kind,data} of lines){
+    if(['draft','release-write','version','outbox'].includes(kind)){
+      const key=data.requestId??data.eventId;
+      if(uuid(key)&&(observations.get(key)!=='UNKNOWN'||data.state==='persisted'))observations.set(key,data.state);
+    }else if(kind==='file'){
+      for(const row of data.writeIntents??[])observations.set(row.intent.requestId,row.state);
+      const verified=data.writeReconciliation;
+      if(verified?.state==='COMMITTED_ORIGINAL_KEY')observations.set(verified.request,'persisted');
+      if(verified?.state==='UNKNOWN')observations.set(verified.request,'UNKNOWN');
+    }
+  }
+  return [...observations].filter(([,state])=>['UNKNOWN','unknown','in-flight','dispatching','acknowledged'].includes(state))
+    .map(([key])=>key);
+}
+
+export function checkJ6BEvidence(lines,build,mode){
+  assert.deepEqual(lines[0]?.data,{build,mode},'J6_B_EVIDENCE_BUILD');
+  assert.deepEqual(j6BPendingWrites(lines),[],'J6_B_EVIDENCE_ORIGINALS');
+  const final=lines.at(-1);
+  assert.equal(final.kind,'retirement');
+  assert.ok(final.data.verified&&final.data.removed&&final.data.foundation.verified,'J6_B_EVIDENCE_RETIREMENT');
+  const result=lines.find(row=>row.kind==='result')?.data;
+  assert.ok(result?.publicBytes&&result.crossSiteDenied&&result.withdrawalDenied&&digest.test(result.sha256)&&
+    uuid(result.nativeVersion)&&result.length>0,'J6_B_EVIDENCE_PUBLIC_BYTES');
+  const media=lines.filter(row=>row.kind==='media').map(row=>row.data);
+  assert.deepEqual(media.map(row=>[row.kind,row.status]),[['lease',200],['storage',200]]);
+  assert.ok(media[0].traceId===media[1].traceId&&media[0].version===result.nativeVersion,'J6_B_EVIDENCE_READ_TRACE');
+  const outbox=lines.filter(row=>row.kind==='outbox').map(row=>row.data);
+  assert.deepEqual(outbox.map(row=>row.state),['superseded','dispatching','delivered']);
+  const delivery=outbox.at(-1);
+  assert.ok(delivery.mutualTLS&&delivery.publicationRevision===2&&digest.test(delivery.bodySHA256),'J6_B_EVIDENCE_OUTBOX');
+  assert.ok(lines.some(row=>row.kind==='qualification'&&row.data.closed?.sessions===0&&row.data.closed?.refreshTokens===0),
+    'J6_B_EVIDENCE_SESSIONS');
+  const meter=lines.find(row=>row.kind==='usage')?.data;
+  assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J6_B_EVIDENCE_BUDGET');
+  return {result,delivery,usage:meter.usage};
+}
