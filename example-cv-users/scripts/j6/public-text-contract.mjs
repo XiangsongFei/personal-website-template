@@ -40,6 +40,7 @@ const sections={
 
 // Offline J6 projection draft. The future caller must obtain the saved text
 // and appearance from a single authorized, immutable publication snapshot.
+/** @param {{saved:unknown,hidden?:readonly (typeof optionalPreviewSections[number])[]}} input */
 export function projectJ6PublishedText({saved,hidden=[]}){
   assert.ok(Array.isArray(hidden)&&hidden.every(section=>optionalPreviewSections.includes(section)),
     'J6_PUBLIC_HIDDEN_SECTIONS');

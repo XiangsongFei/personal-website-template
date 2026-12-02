@@ -4,6 +4,7 @@ import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
+import {j6OwnerPath,j6OwnerRelease} from '../lib/publication/j6-owner-release';
 import {siteVersionsPath} from '../lib/editor/site-version-persistence';
 import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-server';
 import {appearancePath} from '../lib/editor/appearance-persistence';
@@ -110,6 +111,8 @@ export default {
         const introduction = introductionEnabled(env);
         if (introduction && (url.pathname === introductionPath || url.pathname === introductionPath + '/operation'))
             return introductionAPI(request, env);
+        if(namespace===j6OwnerPath||namespace.startsWith(j6OwnerPath+'/'))
+            return pagePath===url.pathname&&namespace===pagePath?j6OwnerRelease(request,env):closedFileRoute();
         const publicationCandidate=publicationEnabled(env);
         if(publicationCandidate&&pagePath===url.pathname&&namespace===pagePath&&
             (pagePath===publicationPath||pagePath===publicationPath+'/receipt'))

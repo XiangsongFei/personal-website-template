@@ -30,6 +30,10 @@ export interface UsersEnv {
     USERS_PUBLICATION_MODE?: string;
     USERS_PUBLICATION_HISTORY_MODE?: string;
     USERS_PUBLICATION_PUBLIC_MODE?: string;
+    USERS_J6_OWNER_MODE?: string;
+    USERS_J6_OWNER_RPC?: Fetcher;
+    USERS_J6_PUBLIC_RELEASE?: Fetcher;
+    USERS_J6_PUBLIC_FILE?: Fetcher;
     USERS_PUBLICATION_PUBLIC_RPC?: Fetcher;
     USERS_PUBLICATION_RPC?: Fetcher;
     USERS_PRIVATE_ASSETS_MODE?: string;

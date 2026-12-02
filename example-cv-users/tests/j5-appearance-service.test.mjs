@@ -8,6 +8,7 @@ import {test} from 'node:test';
 import {nativeBinaries,safeEnv} from '../scripts/j1-a/inputs.mjs';
 import {literal} from '../scripts/j1-a/sql.mjs';
 import {dbTarget} from '../scripts/j1-a/target.mjs';
+import {installJ6TestFixture,verifyJ6NativeRelease} from './fixtures/j6-postgres-fixture.mjs';
 import {verifyJ5BrowserMetadata} from './fixtures/j5-metadata-browser.mjs';
 import {defaultPreviewAppearance} from '../lib/editor/preview-appearance.ts';
 
@@ -179,6 +180,7 @@ test('J5 PostgreSQL metadata and named versions preserve revisions, rollback and
           RETURN jsonb_build_object('state','ready','revision',n+1);
         END $save$;`);
       sql(restoreSql,candidateSettings);
+      installJ6TestFixture(sql);
       assert.equal(sql("SELECT has_function_privilege('authenticated','site_api.j5_owner_appearance(uuid,text,jsonb)','execute');").trim(),'f');
       const aliceAuth={'ecv.test_uid':alice,'ecv.test_sid':aliceSession,'ecv.test_qualified':'yes'};
       const otherAuth={'ecv.test_uid':bob,'ecv.test_sid':bobSession,'ecv.test_qualified':'yes'};
@@ -308,6 +310,8 @@ test('J5 PostgreSQL metadata and named versions preserve revisions, rollback and
       assert.throws(()=>restoreCall('receipt',undo,newAuth),/NATIVE_PSQL/);
       assert.deepEqual(versionCall('version',{id:version.versionId}),read);
       assert.equal(sql('SELECT count(*) FROM site_private.j5_restore_receipts;').trim(),'1');
+      verifyJ6NativeRelease({sql,execute,operation,version:version.versionId,siteId:aliceSite,
+        alice:aliceAuth,bob:otherAuth,source:{nativeVersion,objectVersion}});
       if(process.env.J5_TEST_BROWSER_EVIDENCE&&process.env.J5_TEST_PLAYWRIGHT){
         await verifyJ5BrowserMetadata({root:target.root,evidence:process.env.J5_TEST_BROWSER_EVIDENCE,
           playwright:process.env.J5_TEST_PLAYWRIGHT,

@@ -1,4 +1,5 @@
 import {configuration,type UsersEnv} from '../config';
+import {j6PublicRelease} from './j6-public-release';
 import {readPublicationPublicText} from './public-text';
 
 const host=/^[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$/;
@@ -9,8 +10,12 @@ const headers={
 };
 
 export async function isolatedPublicPublication(request:Request,url:URL,env:UsersEnv):Promise<Response|undefined>{
-  if(env.USERS_MODE!=='isolated'||env.USERS_PUBLICATION_PUBLIC_MODE!=='candidate'||
-    typeof env.USERS_PUBLICATION_PUBLIC_RPC?.fetch!=='function'||!host.test(url.hostname))return;
+  if(env.USERS_MODE!=='isolated'||!host.test(url.hostname))return;
+  if(env.USERS_PUBLICATION_PUBLIC_MODE==='j6-candidate'){
+    try{configuration(env);return await j6PublicRelease(request,url,env);}
+    catch{return new Response(null,{status:503,headers});}
+  }
+  if(env.USERS_PUBLICATION_PUBLIC_MODE!=='candidate'||typeof env.USERS_PUBLICATION_PUBLIC_RPC?.fetch!=='function')return;
   if(url.origin!=='https://'+url.hostname||url.pathname!=='/'||url.search||request.method!=='GET')
     return new Response(null,{status:404,headers});
   try{
