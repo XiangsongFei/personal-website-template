@@ -93,9 +93,12 @@ export function checkJ6CEvidence(lines,build,mode){
     digest.test(proof.sha256)&&uuid(proof.nativeVersion)&&proof.size>0,'J6_C_EVIDENCE_BYTES');
   const originals=lines.filter(row=>row.kind==='share-original').map(row=>row.data);
   assert.deepEqual(originals.map(row=>[row.action,row.state]),
-    [['create','dispatching'],['create','persisted'],['revoke','dispatching'],['revoke','persisted']]);
-  assert.equal(originals[0].key,originals[1].key);
-  assert.deepEqual(originals.slice(2).map(row=>row.key),[proof.revokeKey,proof.revokeKey]);
+    ['create','revoke'].flatMap(action=>[[action,'dispatching'],[undefined,'dispatching'],
+      [undefined,'acknowledged'],[action,'persisted']]));
+  assert.ok(uuid(originals[0].key)&&originals[0].key!==proof.revokeKey);
+  assert.ok(originals.slice(0,4).every(row=>row.key===originals[0].key));
+  assert.ok(originals.slice(4).every(row=>row.key===proof.revokeKey));
+  assert.deepEqual([originals[2].status,originals[6].status],[200,200]);
   const browsers=lines.filter(row=>row.kind==='browser').map(row=>row.data);
   assert.deepEqual(browsers.map(({kind,download,sha256,bytes})=>[kind,download,sha256,bytes]),
     [['chrome','browser-file',proof.sha256,proof.size],['safari','browser-blob',proof.sha256,proof.size]]);
