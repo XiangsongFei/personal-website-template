@@ -23,6 +23,8 @@ const qualifiers=['business_session_grants','s410_history_grants','s411_publicat
 const temporary=['postgres','supabase_auth_admin','supabase_storage_admin','ecv_s3_internal_api_login','ecv_s3_registration_login',
   'ecv_s411_outbox_login','ecv_s411_anonymous_login','ecv_s49_verifier_login','ecv_s49_witness_login',
   'ecv_pdf_share_reader_login','ecv_j6_media_reader','ecv_j6_anonymous_login'];
+const mediaLookupRole='ecv_j6_stock_media_lookup';
+const mediaLookupPolicy='j6_stock_private_bucket_lookup';
 const sections=['profile','contact','links','site-text','education','experience','projects','skills','awards'];
 
 export function j2BusinessRecoverySql({siteIds,cluster,exporterPid=null,importSnapshot='',sourceWitness=true}) {
@@ -101,7 +103,8 @@ SELECT jsonb_build_object(
       OR NOT EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE singleton AND NOT enabled),
     'publication',NOT EXISTS(SELECT FROM site_private.text_publication_runtime WHERE singleton AND NOT public_read_enabled)
       OR NOT EXISTS(SELECT FROM site_private.s411_publication_runtime WHERE singleton AND NOT enabled)
-      OR NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND NOT owner_enabled AND NOT read_enabled),
+      OR NOT EXISTS(SELECT FROM site_private.j6_runtime j WHERE singleton AND NOT owner_enabled AND NOT read_enabled
+        AND (to_jsonb(j)->>'closes_at') IS NULL),
     'shareOwner',NOT EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton AND NOT owner_enabled),
     'shareReader',NOT EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton AND NOT reader_enabled AND reader_sid IS NULL AND reader_uid IS NULL),
     'ai',NOT EXISTS(SELECT FROM site_private.s412_ai_runtime WHERE singleton AND NOT enabled)),
@@ -116,7 +119,9 @@ SELECT jsonb_build_object(
       +(SELECT count(*) FROM site_private.pdf_share_read_leases WHERE expires_at>clock_timestamp())
       +(SELECT count(*) FROM site_private.j6_media_read_leases WHERE expires_at>clock_timestamp()),
     'liveShareCredentials',(SELECT count(*) FROM site_private.pdf_shares WHERE revoked_at IS NULL AND expires_at>clock_timestamp()),
-    'temporaryRoles',(SELECT count(*) FROM pg_roles WHERE rolname IN (${names}) AND rolcanlogin),
+    'temporaryRoles',(SELECT count(*) FROM pg_roles WHERE (rolname IN (${names}) AND rolcanlogin)
+       OR rolname=${literal(mediaLookupRole)})
+      +(SELECT count(*) FROM pg_policy WHERE polrelid='storage.buckets'::regclass AND polname=${literal(mediaLookupPolicy)}),
     'dispatchers',(SELECT count(*) FROM site_private.publication_outbox WHERE state='leased')
       +(SELECT count(*) FROM site_private.s412_ai_receipts WHERE state='pending'),
     'otherConnections',(SELECT count(*) FROM pg_stat_activity

@@ -126,6 +126,9 @@ test('J2-C2 checks source registration XID and retains restored native version p
         assert.match(sql,/o.archived_at IS NULL AND NOT o.is_delete_marker/);
         assert.match(sql,/has_function_privilege\(r.oid,f.oid,'EXECUTE'\)/);
         assert.match(sql,/'ecv_j6_anonymous_login'/);
+        assert.match(sql,/OR rolname='ecv_j6_stock_media_lookup'/);
+        assert.match(sql,/polname='j6_stock_private_bucket_lookup'/);
+        assert.match(sql,/to_jsonb\(j\)->>'closes_at'\) IS NULL/);
         assert.equal(sql.includes("pg_xact_status(n.registry_xid)='committed'"),stage!=='restore-closed');
         assert.equal(sql.includes('o.xmin::text='),stage!=='restore-closed');
         return JSON.stringify({guard:true,gates,authority,assets:[]});
