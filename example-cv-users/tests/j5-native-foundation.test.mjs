@@ -7,10 +7,13 @@ import {test} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 import {nativeBinaries,safeEnv,sha256} from '../scripts/j1-a/inputs.mjs';
 import {apiLogin,issuer,literal} from '../scripts/j1-a/sql.mjs';
-import {assertSocketIdentity,child,stopChild,waitForRest} from '../scripts/j1-a/target.mjs';
+import {assertSocketIdentity,child,stopChild,unixRpc,waitForRest} from '../scripts/j1-a/target.mjs';
 import {bindJ5NativeRpc,j5NativeSignatures,j5NativeTarget,j5OriginalObservation} from '../scripts/j5/native-rpc.mjs';
 import {j5SourceInputs} from '../scripts/j5/native-target.mjs';
 import {createJ5SourceQualification,j5SourcePostgrestFunctions} from '../scripts/j4/source-qualification.mjs';
+import {j5PrivateWindowSql} from '../scripts/j5/private-window.mjs';
+import {j5CatalogFence} from '../scripts/j5/native-target.mjs';
+import {defaultPreviewAppearance} from '../lib/editor/preview-appearance.ts';
 import {applyInstallPlan,loadInstallPlan} from '../scripts/j2/install-plan.mjs';
 import {readJ2BusinessRecovery} from '../scripts/j2/business-recovery-observations.mjs';
 import {nativeInstallDriver} from '../scripts/j2/native.mjs';
@@ -86,7 +89,7 @@ async function verifyClosedPostgrest({run,tools,target,identity,database}){
 
 const titles={
   j2:'J5 and J6 candidates install over the native closed foundation with ordinary ACLs closed',
-  j5:'J5 dedicated native target verifies closed RPCs and qualifies real GoTrue sessions',
+  j5:'J5 dedicated native target qualifies real GoTrue sessions and confines private workspace changes',
 };
 for(const [profile,title] of Object.entries(titles))test(title,{
   skip:process.platform!=='darwin'||!priorConfig||!candidateBase,timeout:150_000,
@@ -121,7 +124,7 @@ for(const [profile,title] of Object.entries(titles))test(title,{
         timeout:12_000});
     assert.equal(sql("SELECT current_setting('j1a.run'),inet_server_addr() IS NULL;").trim(),run+'|t');
     const j5Sql=['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-service.sql','03-closed-method-pairs-service.sql',
-      '04-closed-site-version-capture.sql','05-closed-private-site-restore.sql'];
+      '04-closed-site-version-capture.sql','05-closed-private-site-restore.sql','06-closed-private-workspace.sql'];
     const j6Sql=['../j6/01-closed-public-release.sql','../j6/02-closed-public-media-lease.sql'];
     for(const file of j5Target?j5Sql:[...j5Sql,...j6Sql]){
       const input=readFileSync(new URL('../supabase/candidates/j5/'+file,import.meta.url),'utf8');
@@ -136,7 +139,8 @@ for(const [profile,title] of Object.entries(titles))test(title,{
       'acl',NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN pg_roles r WHERE p.pronamespace='site_api'::regnamespace
         AND p.proname LIKE 'j5_owner_%' AND r.rolname IN ('anon','authenticated','service_role','authenticator')
         AND has_function_privilege(r.oid,p.oid,'EXECUTE')),
-      'closed',NOT EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE enabled),
+      'closed',NOT EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE enabled)
+        AND NOT has_function_privilege('authenticated','site_api.j5_private_workspace(text,uuid,text,jsonb)','EXECUTE'),
       'j6Closed',${j5Target?`to_regclass('site_private.j6_runtime') IS NULL
         AND to_regprocedure('site_api.j6_current_public_release(text)') IS NULL`:`NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE owner_enabled OR read_enabled)
         AND NOT EXISTS(SELECT FROM site_private.j6_release_material)
@@ -185,6 +189,7 @@ for(const [profile,title] of Object.entries(titles))test(title,{
           assert.deepEqual([response.status,(await response.json()).code],[403,'42501']);
         }
         assert.deepEqual(metadataCharges,[{binding:1},{rpc:1},{binding:1},{rpc:1}]);
+        t.diagnostic(JSON.stringify(await exercisePrivateWorkspace({run,identity:foundation.identity,sql,qualification,owners,publicKey})));
       }finally{
         const closed=await source.close();
         assert.deepEqual([closed.historyGrants,closed.sessions,closed.refreshTokens,closed.clients,closed.executables],[0,0,0,0,0]);
@@ -213,5 +218,95 @@ for(const [profile,title] of Object.entries(titles))test(title,{
       if(j5Target)t.diagnostic(JSON.stringify({run,targetRemoved:true,foundationUsage:close.counts}));
     }
   }
-  assert.equal(entries.length,j5Target?5:7);
+  assert.equal(entries.length,j5Target?6:8);
 });
+
+async function exercisePrivateWorkspace({run,identity,sql,qualification,owners,publicKey}){
+  const window=j5PrivateWindowSql({run,identity},qualification),events=[],charges=[];
+  const metadata=bindJ5NativeRpc({run,identity,socketPath:qualification.socketPath,owners,jwk:publicKey,workspace:true,
+    charge:cost=>charges.push(cost),record:event=>events.push(event),observe:query=>sql(query).trim()==='t'});
+  const [alice,bob]=owners;
+  const call=(owner,resource,action,command=null)=>metadata.fetch(new Request('https://users.appearance.example.invalid/rpc/'+resource,
+    {method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+owner.token},
+      body:JSON.stringify({target:owner.siteId,action,command})}));
+  const version='j5_owner_site_version';
+  const read=async(owner,id)=>{
+    const response=await call(owner,version,id?'version':'current',id?{id}:null);
+    assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+    return response.json();
+  };
+  const confirms=async(owner,resource,action,command)=>{
+    const response=await call(owner,resource,action,command);
+    assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+    const entry=await response.json();
+    const original=events.find(row=>row.requestId===command.requestId&&row.state==='acknowledged');
+    assert.ok(original);
+    const {state,status,...key}=original;
+    assert.equal(await metadata.confirm(key),true);
+    return entry;
+  };
+  try{
+    sql(window.open);
+    const publicState=()=>sql(`SELECT json_build_object(
+      'pointers',(SELECT json_agg(row_to_json(p) ORDER BY site_id) FROM site_data.site_publications p),
+      'snapshots',(SELECT count(*) FROM site_data.published_snapshots),
+      'outbox',(SELECT count(*) FROM site_private.publication_outbox),
+      'shares',(SELECT count(*) FROM site_private.pdf_shares),
+      'publicationAcl',has_function_privilege('authenticated','site_api.publish_site(uuid,jsonb,text)','EXECUTE')
+      OR has_function_privilege('authenticated','site_api.unpublish_site(uuid,jsonb,text)','EXECUTE')
+      OR has_function_privilege('authenticated','site_api.save_text_draft(uuid,jsonb,text)','EXECUTE'));`).trim();
+    const publishedBefore=publicState();
+    assert.deepEqual(Object.fromEntries(Object.entries(JSON.parse(publishedBefore)).filter(([key])=>key!=='pointers')),
+      {snapshots:0,outbox:0,shares:0,publicationAcl:false});
+    const initial=await read(alice),other=await read(bob);
+    assert.deepEqual([initial.basis.siteId,other.basis.siteId],[alice.siteId,bob.siteId]);
+    const cross=await unixRpc(qualification.socketPath,'j5_private_workspace',
+      {rpc_key:version,target:bob.siteId,action:'current',command:null},alice.token);
+    assert.deepEqual([cross.status,cross.body.code],[403,'42501']);
+    const appearance={...defaultPreviewAppearance,palette:'indigo'};
+    const saved=await confirms(alice,'j5_owner_appearance','save',{requestId:randomUUID(),expectedRevision:0,appearance});
+    assert.equal(saved.snapshot.revision,1);
+    const updated=await read(alice);
+    assert.equal(updated.material.appearance.palette,'indigo');
+    const named=await confirms(alice,version,'create',{requestId:randomUUID(),name:'Native development snapshot',expected:updated.basis});
+    assert.ok(named.versionId);
+    const immutable=await read(alice,named.versionId);
+    await confirms(alice,'j5_owner_appearance','save',{requestId:randomUUID(),expectedRevision:1,
+      appearance:defaultPreviewAppearance});
+    const changed=await read(alice);
+    assert.equal(changed.basis.appearance,2);
+    const restore={requestId:randomUUID(),sourceVersionId:named.versionId,expected:changed.basis};
+    const restored=await confirms(alice,'j5_owner_private_restore','restore',restore);
+    assert.equal(restored.destination,'private-draft');
+    const replay=await call(alice,'j5_owner_private_restore','restore',restore);
+    assert.deepEqual(await replay.json(),restored);
+    const latest=await read(alice);
+    assert.equal(latest.basis.appearance,3);
+    assert.equal(latest.material.appearance.palette,'indigo');
+    assert.deepEqual(Object.values(latest.basis.sections),Array(9).fill(1));
+    assert.deepEqual(await read(alice,named.versionId),immutable);
+    assert.equal(publicState(),publishedBefore);
+    assert.equal((await read(bob)).basis.appearance,0);
+    sql(`BEGIN;
+      ${j5CatalogFence({run,identity})}
+      SELECT pg_advisory_xact_lock(3410,1);
+      UPDATE site_private.s410_history_grants SET revoked_at=clock_timestamp()
+      WHERE (site_id,owner_uid,owner_sid,business_grant_id)=(${[alice.siteId,alice.uid,alice.sid,alice.grantId].map(value=>literal(value)+'::uuid').join(',')});
+      COMMIT;`);
+    const denied=await call(alice,version,'current');
+    assert.deepEqual([denied.status,(await denied.json()).code],[403,'42501']);
+    assert.equal((await read(bob)).basis.siteId,bob.siteId);
+  }finally{
+    sql(window.close);
+    assert.equal(sql(window.observeClosed).trim(),'t');
+  }
+  const stopped=await call(bob,version,'current');
+  assert.deepEqual([stopped.status,(await stopped.json()).code],[403,'42501']);
+  assert.deepEqual(metadata.pending(),[]);
+  return {workspace:{windowClosed:true,rejectedCrossSite:true,historyRevocationDenied:true,retiredRpcDenied:true,
+    immutableVersionRestored:true,publicPointerUnchanged:true,outboxAndSharesUnchanged:true,sameKeyReplay:true,
+    independentPersisted:events.filter(row=>row.state==='persisted').length,budget:charges.reduce((sum,cost)=>{
+      for(const [key,value] of Object.entries(cost))sum[key]=(sum[key]??0)+value;
+      return sum;
+    },{directReadOnlyRpc:1})}};
+}

@@ -17,6 +17,7 @@ const resources=Object.freeze({
   j5_owner_private_restore:{reads:[],write:'restore',relation:'j5_restore_receipts',digest:'request_sha',max:2_000_000},
 });
 export const j5NativeSignatures=Object.freeze(Object.keys(resources).map(name=>'site_api.'+name+'(uuid,text,jsonb)'));
+export const j5WorkspaceSignature='site_api.j5_private_workspace(text,uuid,text,jsonb)';
 
 function sortedJson(value){
   if(Array.isArray(value))return '['+value.map(sortedJson).join(',')+']';
@@ -49,7 +50,7 @@ ROLLBACK;`;
 
 // The approved runner supplies only its disposable Owner credentials and its
 // owned PostgREST socket. This module creates no listeners or SQL privileges.
-export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,record,observe}){
+export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,record,observe,workspace=false}){
   const {root,restSocket}=j5NativeTarget(run);
   assert.match(identity,/^[a-f0-9]{64}$/,'J5_NATIVE_CATALOG_IDENTITY');
   assert.equal(socketPath,restSocket,'J5_NATIVE_SOCKET_PATH');
@@ -127,7 +128,9 @@ export function bindJ5NativeRpc({run,identity,socketPath,owners,jwk,charge,recor
         originals.set(key,{original,command});
       }
       dispatched=true;
-      const {status,body}=await unixRpc(socketPath,native,args,token,'site_api',request.signal,max+1024);
+      const name=workspace?'j5_private_workspace':native;
+      const params=workspace?{rpc_key:native,...args}:args;
+      const {status,body}=await unixRpc(socketPath,name,params,token,'site_api',request.signal,max+1024);
       const shape=native==='j5_owner_appearance'||native==='j5_owner_method_pairs'?
         body?.state==='saved'&&body.snapshot?.siteId===actor.siteId:
         body?.state==='confirmed'&&body.siteId===actor.siteId;
