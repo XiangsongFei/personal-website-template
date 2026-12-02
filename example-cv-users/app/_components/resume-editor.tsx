@@ -353,7 +353,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               {assets&&<AssetNotice workspace={assets}/>}
             </>}
             {assets&&module==='profile'&&<AssetSlot workspace={assets} slot="avatar" initials={draft.profile.shared.avatarInitials}/>}
-            {assets&&module==='site-text'&&<div className={assets.mode==='experience'?'media-resumes-editor':'private-assets-grid'}>
+            {assets&&module==='site-text'&&<div className="media-resumes-editor">
               <AssetSlot workspace={assets} slot="pdf-zh"/><AssetSlot workspace={assets} slot="pdf-en"/>
             </div>}
             {module === 'profile' ? <ProfileFields profile={draft.profile} disabled={usesText&&!textReady} footerCopy={footerCopy}

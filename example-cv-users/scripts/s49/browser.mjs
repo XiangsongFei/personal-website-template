@@ -19,7 +19,7 @@ function waitForBrowser(exec){
   };
 }
 
-export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,safariDriver=process.env.S47_SAFARI_DRIVER,
+export async function openS49Browser({kind,origin,evidence,clipboard=false,networkAudit,headed=false,safariDriver=process.env.S47_SAFARI_DRIVER,
   playwrightModule=process.env.S47_PLAYWRIGHT_MODULE}){
   assert.ok(kind==='chrome'||kind==='safari');
   assert.match(origin,/^https:\/\/(?:localhost|127[.]0[.]0[.]1):\d+$/);
@@ -28,7 +28,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
     let native;
     if(kind==='chrome'){
       const {chromium}=await import(pathToFileURL(playwrightModule).href);
-      const browser=await chromium.launch({channel:'chrome'});
+      const browser=await chromium.launch({channel:'chrome',headless:!headed});
       close=()=>browser.close();
       const context=await browser.newContext({ignoreHTTPSErrors:!strictLocalTls,viewport:{width:1440,height:940},
         serviceWorkers:strictLocalTls?'allow':'block'});
@@ -147,7 +147,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
             close:()=>other.close(),
           };
         },
-        privateDownload(section,assetId,label='私有下载',sectionSelector='section.private-assets-slot'){
+        privateDownload(section,assetId,label='下载',sectionSelector='section.media-slot'){
           const identity=page.locator(sectionSelector).filter({has:page.getByRole('heading',{name:section,exact:true})});
           return downloadFrom(identity.getByRole('button',{name:label,exact:true}),assetId);
         },
@@ -314,22 +314,29 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
       await click('.account-form button[type=submit]');
       await ready('return location.pathname==="/dashboard"');
     }
-    async function attach(label,bytes,name,mime){
-      await ready('return [...document.querySelectorAll("input[type=file]")].some(e=>e.getAttribute("aria-label")===arguments[0]&&!e.disabled)',label);
+    async function attach(label,bytes,name,mime,slot){
+      const selector=(slot?'[data-media-slot="'+slot+'"] ':'')+'input[type=file]';
+      await ready('return [...document.querySelectorAll(arguments[1])].some(e=>e.getAttribute("aria-label")===arguments[0]&&!e.disabled)',label,selector);
       await exec(`
-        const [label,encoded,name,mime]=arguments;
-        const field=[...document.querySelectorAll('input[type=file]')].find(e=>e.getAttribute('aria-label')===label);
+        const [label,encoded,name,mime,selector]=arguments;
+        const field=[...document.querySelectorAll(selector)].find(e=>e.getAttribute('aria-label')===label&&!e.disabled);
         const data=new DataTransfer();
         data.items.add(new File([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],name,{type:mime}));
         field.files=data.files;
-        field.dispatchEvent(new Event('change',{bubbles:true}));`,label,Buffer.from(bytes).toString('base64'),name,mime);
+        field.dispatchEvent(new Event('change',{bubbles:true}));`,label,Buffer.from(bytes).toString('base64'),name,mime,selector);
     }
-    async function selectFile(name){
-      await ready('return [...document.querySelectorAll(".private-assets-slot select")].some(e=>!e.disabled&&[...e.options].some(o=>o.text===arguments[0]))',name);
+    async function selectFile(name,slot){
+      const selector='[data-media-slot'+(slot?'="'+slot+'"':'^="project:"')+']';
+      const trigger=selector+' .media-library-trigger';
+      await ready(`const button=document.querySelector(arguments[0]);return !!button&&!button.disabled;`,trigger);
       await exec(`
-        const name=arguments[0], select=[...document.querySelectorAll('.private-assets-slot select')].find(e=>[...e.options].some(o=>o.text===name));
-        select.value=[...select.options].find(o=>o.text===name).value;
-        select.dispatchEvent(new Event('change',{bubbles:true}));`,name);
+        const button=document.querySelector(arguments[0]),panel=button.closest('.media-action-panel');
+        if(panel&&!panel.matches(':popover-open'))button.closest('.media-slot-actions').querySelector('.media-menu-trigger').click();
+        button.click();`,trigger);
+      await ready(`return [...document.querySelectorAll('.media-library-dialog[open] .media-library-item')]
+        .some(button=>button.querySelector('strong')?.textContent===arguments[0]);`,name);
+      await exec(`[...document.querySelectorAll('.media-library-dialog[open] .media-library-item')]
+        .find(button=>button.querySelector('strong')?.textContent===arguments[0]).click();`,name);
     }
     return {native,exec,ready,click,fill,screenshot,login,attach,selectFile,close};
   }catch(error){

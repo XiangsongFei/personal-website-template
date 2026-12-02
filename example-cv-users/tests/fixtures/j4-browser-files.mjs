@@ -3,8 +3,8 @@ import {sha256} from '../../scripts/j1-a/inputs.mjs';
 
 const list='.private-assets-list > li';
 const filePage='/dashboard/files';
-const image=(name)=>'.private-assets-workspace img[alt="'+name+'"]';
-const loaded=(browser,name)=>browser.ready('const img=document.querySelector(arguments[0]);return Boolean(img?.complete&&img.naturalWidth>0);',image(name));
+const image=(name)=>'img[alt="'+name+'"]';
+const loaded=(browser,name,within='.media-workspace')=>browser.ready('const img=document.querySelector(arguments[0]);return Boolean(img?.complete&&img.naturalWidth>0);',within+' '+image(name));
 
 export function installCookies(browser,actor){
   return browser.native.setCookies(actor.headers.cookie.split('; ').map(pair=>{
@@ -36,7 +36,8 @@ async function prepareSafariBlobCapture(browser,names){
     };`,names);
 }
 
-export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downloads,revoke,references}){
+export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downloads,revoke,references,visual=false}){
+  await browser.native.viewport({width:1440,height:900});
   await installCookies(browser,alice);
   await browser.native.navigate(filePage);
   const count=entries.length;
@@ -50,18 +51,22 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
   const current=slots.map(slot=>references?references[slot]??'':entries.find(row=>row.kind===slot)?.file.assetId??'');
   const catalogState=async()=>{
     const controls=await browser.exec(`
-      const grid=document.querySelector('.private-assets-grid');
-      const uploads=[...grid.querySelectorAll('input[type=file]')];
-      const selectors=[...grid.querySelectorAll('select')];
-      const removals=[...grid.querySelectorAll('button')].filter(el=>/移除引用|Remove reference/.test(el.textContent));
-      return {disabled:[uploads,selectors,removals].map(items=>({total:items.length,disabled:items.filter(el=>el.disabled).length})),
-        selections:selectors.map(el=>el.value)};
+      const slots=[...document.querySelectorAll('.media-workspace [data-media-slot]')];
+      const writes=slots.flatMap(slot=>[...slot.querySelectorAll('input[type=file],.media-library-trigger,button.media-button-subtle')]);
+      return {slots:slots.map(slot=>[slot.dataset.mediaSlot,slot.querySelector('strong')?.textContent??null]),
+        writes:writes.length,enabled:writes.filter(control=>!control.disabled).length,
+        select:document.querySelectorAll('.media-workspace select').length,
+        readOnly:document.querySelector('.media-heading [role=status],.media-page-heading [role=status]')?.textContent??''};
     `);
-    const referenced=current.filter(Boolean).length;
-    assert.deepEqual(controls,{disabled:[{total:4,disabled:4},{total:3,disabled:3},{total:referenced,disabled:referenced}],selections:current});
+    assert.deepEqual(controls.slots.slice(0,3),slots.map((slot,index)=>[slot,
+      entries.find(entry=>entry.file.assetId===current[index])?.name??null]));
+    assert.ok(controls.writes>=6);
+    assert.equal(controls.enabled,0);
+    assert.equal(controls.select,0);
+    assert.match(controls.readOnly,/只读|read-only/);
     if(references){
       const listed=await browser.exec(`return [...document.querySelectorAll(arguments[0])].map(row=>[row.querySelector('strong').textContent,
-        [...row.querySelectorAll('span')].some(span=>/^(已被当前草稿引用|Referenced by current draft)$/.test(span.textContent))]);`,list);
+        !/^(未引用|Unused)$/.test(row.querySelector('.media-use').textContent)]);`,list);
       const assigned=new Set(Object.values(references));
       assert.deepEqual(new Map(listed),new Map(entries.map(entry=>[entry.name,assigned.has(entry.file.assetId)])));
     }
@@ -69,15 +74,20 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
   await catalogState();
   const portrait=entries.find(row=>row.file.assetId===current[0]);
   if(portrait)await loaded(browser,portrait.name);
+  await browser.screenshot('restored-directory');
   for(const entry of entries.filter(row=>!row.kind.startsWith('pdf')&&row!==portrait)){
-    await browser.native.pointerClick(rowFor(entry.name)+' button');
-    await loaded(browser,entry.name);
+    const view=rowFor(entry.name)+' button[aria-haspopup=dialog]';
+    await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"center"});',view);
+    await browser.native.pointerClick(view);
+    await loaded(browser,entry.name,'dialog.local-image-dialog[open]');
+    await browser.screenshot('restored-directory-images');
+    await browser.native.escape();
+    await browser.ready('return !document.querySelector("dialog[open]");');
   }
-  await browser.screenshot('restored-directory-images');
   const pdfs=entries.filter(row=>row.kind.startsWith('pdf'));
   if(kind==='safari')await prepareSafariBlobCapture(browser,pdfs.map(row=>row.name));
   for(const entry of pdfs){
-    const button=rowFor(entry.name)+' .media-directory-actions button';
+    const button=rowFor(entry.name)+' .media-directory-actions > span > button';
     if(kind==='chrome'){
       const saved=await browser.native.privateDownloadFrom(button,entry.file.assetId);
       assert.equal(saved.status,200);
@@ -92,6 +102,15 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
       assert.deepEqual(proof,{name:entry.name,size:entry.bytes.length,sha256:entry.file.sha256});
       downloads.push({...proof,method:'native-Safari-Blob'});
     }
+  }
+  if(visual&&pdfs.length){
+    const view=rowFor(pdfs[0].name)+' button[aria-haspopup=dialog]';
+    await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"center"});',view);
+    await browser.native.pointerClick(view);
+    await browser.ready('return !!document.querySelector("dialog.local-pdf-dialog[open] canvas");');
+    await browser.screenshot('restored-directory-pdf');
+    await browser.native.escape();
+    await browser.ready('return !document.querySelector("dialog[open]");');
   }
   await browser.native.reload();
   await waitForCatalog();

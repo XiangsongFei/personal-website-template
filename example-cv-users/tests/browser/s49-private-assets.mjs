@@ -36,16 +36,16 @@ try {
   const portrait='林见山 · 头像.png';
   await login('a');
   await native.navigate('/dashboard/files');
-  await attach('上传 头像',fixturePng,portrait,'image/png');
-  await selectFile(portrait);
+  await attach('上传头像',fixturePng,portrait,'image/png');
+  await selectFile(portrait,'avatar');
   const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96&&i.src.startsWith("blob:"))';
   await ready(loaded,portrait);
   const pdf=await fixturePdf();
-  await attach('上传 中文简历 PDF',pdf,'中文简历.pdf','application/pdf');
-  await selectFile('中文简历.pdf');
-  await attach('上传 英文简历 PDF',pdf,'Resume.pdf','application/pdf');
-  await selectFile('Resume.pdf');
-  await ready('return [...document.querySelectorAll(".private-assets-list li")].filter(e=>e.textContent.includes("已被当前草稿引用")).length===3');
+  await attach('上传文件',pdf,'中文简历.pdf','application/pdf','pdf-zh');
+  await selectFile('中文简历.pdf','pdf-zh');
+  await attach('上传文件',pdf,'Resume.pdf','application/pdf','pdf-en');
+  await selectFile('Resume.pdf','pdf-en');
+  await ready('return [...document.querySelectorAll(".private-assets-list li")].filter(e=>!e.querySelector(".media-use").textContent.includes("未引用")).length===3');
   await screenshot('files');
   if(kind==='chrome'){
     const download=await native.privateDownload('中文简历 PDF');
@@ -68,7 +68,7 @@ try {
           HTMLAnchorElement.prototype.click=original;
         }else original.call(this);
       };
-      [...document.querySelectorAll('.private-assets-slot button')].find(e=>e.textContent==='私有下载').click();`);
+      [...document.querySelectorAll('.media-slot button')].find(e=>e.textContent==='下载').click();`);
     await ready('return window.s49Downloaded==="中文简历.pdf"');
   }
   await native.navigate('/dashboard/editor#profile');
@@ -82,16 +82,18 @@ try {
   await ready('return document.body.textContent.includes("已确认保存的私人草稿")&&[...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===96)');
   await screenshot('saved-preview');
   if(kind==='chrome'){
-    const avatarSlot='.private-assets-slot[aria-label="头像"]';
-    const portraitId=fixture.assetFixture.sites.get(fixture.auth.ids.A).references.avatar;
+    const avatarSlot='.media-slot[aria-label="头像"]';
     const other=await native.openTab('/dashboard/files');
     try{
-      await other.click(avatarSlot+' button');
+      await other.click(avatarSlot+' button.media-button-subtle');
       await ready('return document.body.textContent.includes("草稿或文件引用版本发生变化，请重新读取")');
       assert.equal(await exec('return document.querySelectorAll("dialog[open] img.private-asset-image").length'),0);
       await screenshot('saved-preview-reference-changed');
-      await other.selectOption(avatarSlot+' select',portraitId);
-      await other.waitFor(avatarSlot+' button');
+      await other.click(avatarSlot+' .media-library-trigger');
+      await other.waitFor('.media-library-dialog[open] .media-library-item');
+      await other.exec(`const item=[...document.querySelectorAll('.media-library-dialog[open] .media-library-item')]
+        .find(button=>button.querySelector('strong')?.textContent===arguments[0]);item.click();`,portrait);
+      await other.waitFor(avatarSlot+' img');
     }finally{await other.close();}
   }
   fixture.assetFixture.controls.changedCatalogRead=2;
@@ -111,8 +113,8 @@ try {
     await ready('return document.body.textContent.includes("已保存草稿。")');
   }
   await saveProjects();
-  await ready('return [...document.querySelectorAll("input[type=file]")].some(e=>e.getAttribute("aria-label")==="上传 私有图片"&&!e.disabled)');
-  await attach('上传 私有图片',fixturePng,'Accessible Map.png','image/png');
+  await ready('return [...document.querySelectorAll("input[type=file]")].some(e=>e.getAttribute("aria-label")==="从设备上传"&&!e.disabled)');
+  await attach('从设备上传',fixturePng,'Accessible Map.png','image/png');
   await selectFile('Accessible Map.png');
   await ready(loaded,'Accessible Map.png');
 
@@ -216,7 +218,7 @@ try {
   }
   const writes=()=>fixture.assetFixture.hits.filter(hit=>hit.method==='POST').length;
   fixture.assetFixture.controls.lost=true;
-  await attach('上传 私有图片',fixturePng,'Recovered.png','image/png');
+  await attach('添加图片',fixturePng,'Recovered.png','image/png');
   await ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
   const before=writes();
   await native.navigate('/dashboard/files');
@@ -228,7 +230,7 @@ try {
   await exec('document.querySelector(\'[aria-label="查看图片 Recovered.png"]\').click()');
   await ready(loaded,'Recovered.png');
   fixture.assetFixture.controls.lost=true;
-  await attach('上传 私有图片',fixturePng,'Alice only.png','image/png');
+  await attach('添加图片',fixturePng,'Alice only.png','image/png');
   await ready('return document.body.textContent.includes("结果待核对，请勿重新提交")');
   await exec(`void fetch('/api/account/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(r=>r.ok&&location.assign('/login'))`);
   await ready('return location.pathname==="/login"');

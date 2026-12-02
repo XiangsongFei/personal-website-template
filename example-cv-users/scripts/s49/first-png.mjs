@@ -103,8 +103,8 @@ export function firstPngAcceptance({origin,readOnly,budget,saveEvidence,workerUi
     async run(browser){
       assert.ok(ownerHeaders);
       const name='验收头像 · S4.9.png';
-      await browser.attach('上传 头像',fixturePng,name,'image/png');
-      await browser.selectFile(name);
+      await browser.attach('上传头像',fixturePng,name,'image/png');
+      await browser.selectFile(name,'avatar');
       const loaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96&&i.src.startsWith("blob:"))';
       await browser.ready(loaded,name);
       await browser.screenshot(screenshotPrefix+'-first-png');

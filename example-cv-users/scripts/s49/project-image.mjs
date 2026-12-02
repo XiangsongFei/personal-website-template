@@ -36,8 +36,8 @@ export async function verifyProjectImage({stage,readOnly,saveEvidence}){
   const {origin}=usersWorker;
   const name='项目验收图片.png';
   const fileRow='[...document.querySelectorAll(".private-assets-list li")].find(e=>e.querySelector("strong")?.textContent===arguments[0])';
-  const ready='return '+fileRow+'?.textContent.includes("可用")';
-  await browser.attach('上传 私有图片',fixturePng,name,'image/png');
+  const ready='return Boolean('+fileRow+'?.querySelector("button[aria-haspopup=dialog]"))';
+  await browser.attach('添加图片',fixturePng,name,'image/png');
   await browser.ready(ready,name);
   const listing=await localWorkerRequest(origin,'/api/files',{headers:ownerHeaders});
   assert.equal(listing.status,200,'S49_PROJECT_IMAGE_CATALOG');

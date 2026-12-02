@@ -65,7 +65,7 @@ function getViewportPages(pane:HTMLDivElement){
 }
 
 export function PdfPreviewDialog({name,lifetime,read,dismiss,download,shareHeading}:{
-  name:string;lifetime:AbortController;read:()=>Blob|undefined;
+  name:string;lifetime:AbortController;read:(signal:AbortSignal)=>Blob|undefined|Promise<Blob|undefined>;
   dismiss:()=>void;download:ReactNode;shareHeading?:ReactNode;
 }){
   const {locale}=useUiLocale(),text=(zh:string,en:string)=>locale==='zh'?zh:en;
@@ -94,7 +94,8 @@ export function PdfPreviewDialog({name,lifetime,read,dismiss,download,shareHeadi
     }
     async function load(){
       try{
-        const blob=read();
+        const blob=await read(signal);
+        signal.throwIfAborted();
         if(!blob)throw Error('PDF unavailable');
         const {openLocalPdf}=await import('../../lib/assets/local-pdf-renderer');
         signal.throwIfAborted();

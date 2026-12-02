@@ -9,17 +9,17 @@ const picture=run+' 城市地图.png';
 const firstTitle={zh:'可访问性地图',en:'Accessibility Map'};
 const renamedTitle={zh:'无障碍城市地图',en:'Accessible City Map'};
 const otherTitle={zh:'另一项目',en:'Other Project'};
-const avatarSlot='.private-assets-slot[aria-label="头像"]';
+const avatarSlot='.media-slot[aria-label="头像"]';
 const saved='return document.querySelector("dialog[open] [role=status]")?.textContent?.includes("已确认保存的私人草稿")';
 const imageLoaded='return [...document.images].some(i=>i.alt===arguments[0]&&i.complete&&i.naturalWidth===96)';
 
 export async function setupJointPortrait(browser){
   const name=run+' 验收头像.png';
   await browser.click('.dashboard-nav-item[href="#profile"]');
-  await browser.attach('上传 头像',fixturePng,name,'image/png');
-  await browser.selectFile(name);
+  await browser.attach('上传头像',fixturePng,name,'image/png');
+  await browser.selectFile(name,'avatar');
   await browser.ready(imageLoaded,name);
-  const asset=await browser.exec('return document.querySelector(arguments[0]).value',avatarSlot+' select');
+  const asset=await browser.exec('return document.querySelector(arguments[0]).dataset.assetId',avatarSlot);
   assert.ok(uuid(asset));
   return {asset};
 }
@@ -60,8 +60,8 @@ export async function editProjectsWithImage(browser,observe){
   const project=entry.slice(6);
   await save(browser);
   await observe({revision:1,projects:[project],titles:[firstTitle]});
-  await browser.attach('上传 私有图片',fixturePng,picture,'image/png');
-  await browser.selectFile(picture);
+  await browser.attach('从设备上传',fixturePng,picture,'image/png');
+  await browser.selectFile(picture,'project:'+project);
   await browser.ready(imageLoaded,picture);
   await browser.native.reload();
   await openProject(browser,entry);
@@ -118,11 +118,11 @@ export async function verifyJointPreviewChrome(browser,projects){
   await browser.screenshot(run+'-saved-preview-en');
   const other=await browser.native.openTab('/dashboard/files');
   try{
-    await other.click(avatarSlot+' button');
+    await other.click(avatarSlot+' button.media-button-subtle');
     await browser.ready('return document.body.textContent.includes("草稿或文件引用版本发生变化，请重新读取")');
     assert.equal(await browser.exec('return document.querySelectorAll("dialog[open] img.private-asset-image").length'),0);
     await browser.screenshot(run+'-saved-reference-changed');
-    await other.waitFor(avatarSlot+' select');
+    await other.waitFor(avatarSlot+' .media-library-trigger');
     await browser.click('.site-preview-retry');
     await browser.ready(saved);
     await show(browser,projects,'en',{expectAvatar:false});
