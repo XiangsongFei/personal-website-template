@@ -52,9 +52,9 @@ test('J6-B local media binding accounts for the exact lease and version on separ
   stock.listen(0,'127.0.0.1');
   await once(stock,'listening');
   const stockOrigin='http://127.0.0.1:'+stock.address().port;
-  let stockChecks=0;
+  let stockChecks=0,stockOwned=true;
   const read=bindJ6NativeImageReader({run,socketPath,stockOrigin,reader:{uid,sid,token},jwk,
-    assertStockIdentity(){stockChecks++;},take:cost=>counts.push(cost),record:event=>events.push(event)});
+    assertStockIdentity(){stockChecks++;return stockOwned;},take:cost=>counts.push(cost),record:event=>events.push(event)});
   const fetchImage=headers=>read(new Request('https://users.j6-verified-file.example.invalid/bytes',{method:'POST',
     headers:{'Content-Type':'application/json',...headers},body:JSON.stringify({hostname,siteId,assetId,version,snapshotId,
       publicationRevision:3,referenceId})}));
@@ -74,5 +74,10 @@ test('J6-B local media binding accounts for the exact lease and version on separ
   assert.equal(stockChecks,1);
   assert.deepEqual(counts,[{rpc:1,mediaLeases:1},{storage:1,nativeReads:1},{rpc:1,mediaLeases:1}]);
   assert.deepEqual(events.map(({kind,status})=>[kind,status]),[['lease',200],['storage',200],['lease',403]]);
+  refuse=false;
+  stockOwned=false;
+  assert.equal((await fetchImage()).status,404);
+  assert.equal(objectRequests.length,1);
+  assert.deepEqual(counts.at(-1),{rpc:1,mediaLeases:1});
   assert.ok(!JSON.stringify(events).includes(token));
 });

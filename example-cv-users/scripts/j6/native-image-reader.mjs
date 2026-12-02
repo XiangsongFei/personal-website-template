@@ -33,7 +33,7 @@ export function bindJ6NativeImageReader({run,socketPath,stockOrigin,reader,jwk,a
     async readStock(request){
       assert.equal(new URL(request.url).origin,stockOrigin,'J6_B_STOCK_REQUEST_ORIGIN');
       assert.equal(request.method,'GET','J6_B_STOCK_READ_ONLY');
-      await assertStockIdentity();
+      assert.notEqual(await assertStockIdentity(),false,'J6_B_STOCK_LISTENER_CHANGED');
       const traceId=request.headers.get('sb-request-id');
       assert.ok(uuid(traceId),'J6_B_STOCK_TRACE');
       const headers=new Headers({'sb-request-id':traceId,Authorization:'Bearer '+reader.token});
