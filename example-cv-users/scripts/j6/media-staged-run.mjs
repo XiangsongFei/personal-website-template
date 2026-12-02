@@ -70,7 +70,9 @@ try{
   }else await runJ6BScene(scene);
   controller.signal.throwIfAborted();
 }catch(error){
-  process.stderr.write((/^(?:J6_(?:B|C|MEDIA)|J7)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_STAGED_STOP')+'\n');
+  const reason=/^(?:J6_(?:B|C|MEDIA)|J7)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_STAGED_STOP';
+  journal?.record('staged-failure',{reason});
+  process.stderr.write(reason+'\n');
   process.exitCode=1;
 }finally{
   journal?.close();

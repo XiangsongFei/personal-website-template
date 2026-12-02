@@ -159,17 +159,23 @@ async function main([mode,run,...args],signal){
   }catch(error){
     if(terminalRecorded)throw error;
     if(!persist){if(active)unlinkSync(active);throw error;}
-    let unknown=true,closed=false;
+    let unknown=true,closed=false,evidenceSHA,reason;
     try{
       const lines=readJ6BEvidence(evidence,run);
       unknown=profile.pendingWrites(lines).length!==0;
-      closed=lines.at(-1)?.kind==='retirement'&&lines.at(-1).data.verified===true;
+      const retirement=lines.findLast(row=>row.kind==='retirement');
+      closed=retirement?.data.verified===true;
+      reason=lines.at(-1)?.kind==='staged-failure'?lines.at(-1).data.reason:undefined;
+      evidenceSHA=sha256(checkedFile(evidence));
     }catch{/* A missing journal cannot settle original writes or cleanup. */}
     const target=binding.target;
     const ports=(await Promise.all([target.authPort,target.workerPort,target.storagePort].map(portClosed))).every(Boolean);
     const removed=!existsSync(target.root);
     const outcome=(unknown?'UNKNOWN':'STOPPED')+(closed&&ports?(removed?'_AND_CLEANED':'_WITH_CLOSED_PRIVATE_EVIDENCE'):'_CLEANUP_UNVERIFIED');
-    persist({outcome,closed,ports,removed,endedAt:new Date().toISOString(),evidence});
+    const terminal={outcome,closed,ports,removed,endedAt:new Date().toISOString(),evidence,evidenceSHA,reason};
+    persist(terminal);
+    durableMediaJson(join(ledger,ledgerName+'.json'),{...claim,...terminal,
+      receipt:formalReceipt,receiptSHA:sha256(checkedFile(formalReceipt))});
     if(closed&&ports)unlinkSync(active);
     process.exitCode=1;
   }finally{snapshot.close();}

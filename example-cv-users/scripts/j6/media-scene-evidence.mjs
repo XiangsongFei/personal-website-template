@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {closeSync,fsyncSync,lstatSync,openSync,realpathSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {uuid} from '../../lib/business/protocol.mjs';
-import {j7FixedInputs} from '../j7/native-contract.mjs';
+import {j7FixedInputs,j7LocalBudget} from '../j7/native-contract.mjs';
 import {checkedFile} from '../j1-a/inputs.mjs';
 
 const digest=/^[a-f0-9]{64}$/;
@@ -223,6 +223,14 @@ export function checkJ7Evidence(lines,build,mode){
     'J7_EVIDENCE_SESSIONS');
   const meter=lines.find(row=>row.kind==='usage')?.data;
   assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J7_EVIDENCE_BUDGET');
+  for(const phase of ['normal','reserve']){
+    for(const [key,value] of Object.entries(meter.usage[phase])){
+      assert.ok(Number.isSafeInteger(value)&&value>=0&&value<=j7LocalBudget[phase][key],'J7_EVIDENCE_COUNTER');
+    }
+    const elapsed=meter.usage.elapsedMs[phase];
+    assert.ok(Number.isSafeInteger(elapsed)&&elapsed>=0&&elapsed<=j7LocalBudget.durationSeconds[phase]*1000,
+      'J7_EVIDENCE_DURATION');
+  }
   return {manualOriginals:manual.reconciled,settled:browser.settled,saves,
     browsers:browser.browserResponses,externalProviderCalls:0,usage:meter.usage};
 }
