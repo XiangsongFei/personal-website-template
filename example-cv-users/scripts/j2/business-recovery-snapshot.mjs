@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync,lstatSync} from 'node:fs';
+import {existsSync,lstatSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {safeEnv,sha256} from '../j1-a/inputs.mjs';
@@ -46,13 +46,17 @@ export async function exportClosedBusinessSnapshot({target,psql,observe},inspect
       cluster:id,snapshotSHA256,
       observe(stage){
         assert.ok(['source-before','source-after'].includes(stage),'J2_C2_EXPORT_OBSERVATION');
-        return observe({stage,cluster:id,snapshotSHA256,importSnapshot:`SET TRANSACTION SNAPSHOT ${literal(name)};`});
+        // Capture inventory inside the exported snapshot, then check the live
+        // closed source independently after the dump to detect source drift.
+        const importSnapshot=stage==='source-before'?`SET TRANSACTION SNAPSHOT ${literal(name)};`:'';
+        return observe({stage,cluster:id,snapshotSHA256,importSnapshot});
       },
       dump(){
         assert.equal(dumped,false,'J2_C2_EXPORT_USED');
         dumped=true;
         const path=join(root,'business-point.dump');
         assert.equal(existsSync(path),false,'J2_C2_EXPORT_EXISTS');
+        writeFileSync(path,'',{flag:'wx',mode:0o600});
         target.execute('pg_dump',[...connection,'--format=custom','--snapshot='+name,'--file='+path],
           {timeout:25_000,env:{PGOPTIONS:'-c default_transaction_read_only=on'}});
         return {path,...backupShape(path)};
