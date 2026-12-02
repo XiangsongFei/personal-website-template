@@ -429,16 +429,26 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
   const saveButton='.editor-pane .editor-action-buttons button.editor-save';
   await browser.ready('const button=document.querySelector(arguments[0]);return button?.getClientRects().length&&!button.disabled;',saveButton);
   await browser.exec(`
-    const button=document.querySelector(arguments[0]);
+    const selector=arguments[0],button=document.querySelector(selector);
     window.j7SaveClick=false;
-    button.addEventListener('click',event=>{window.j7SaveClick=event.isTrusted;},{once:true});`,saveButton);
+    document.addEventListener('click',function observe(event){
+      if(!event.target.closest?.(selector))return;
+      window.j7SaveClick=event.isTrusted;
+      document.removeEventListener('click',observe,true);
+    },true);
+    if(arguments[1])button.focus();`,saveButton,kind==='safari');
+  if(kind==='safari'){
+    assert.equal(await browser.exec('return document.activeElement?.matches(arguments[0]);',saveButton),true,
+      'J7_NATIVE_PROJECT_SAVE_FOCUS');
+  }
   await pin(fixedKeys?.save);
   try{
-    await browser.native.pointerClick(saveButton);
-    assert.equal(await browser.exec('return window.j7SaveClick;'),true);
+    if(kind==='safari')await browser.native.pressKey('Enter');
+    else await browser.native.pointerClick(saveButton);
   }catch{
-    throw Error('J7_NATIVE_PROJECT_SAVE_CLICK');
+    throw Error('J7_NATIVE_PROJECT_SAVE_ACTIVATION');
   }
+  assert.equal(await browser.exec('return window.j7SaveClick;'),true,'J7_NATIVE_PROJECT_SAVE_TRUSTED_EVENT');
   mark(kind+' trusted project save click');
   try{
     await browser.ready('return document.querySelector(".editor-pane")?.textContent.includes("Draft saved.");');

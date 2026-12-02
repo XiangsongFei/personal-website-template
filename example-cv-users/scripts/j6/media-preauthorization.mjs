@@ -3,6 +3,7 @@ import {closeSync,fsyncSync,lstatSync,openSync,realpathSync,writeFileSync} from 
 import {basename,dirname,join} from 'node:path';
 import {checkedFile,sha256} from '../j1-a/inputs.mjs';
 import {privateJson,verifyApproval} from '../shared/joint-local-candidate.mjs';
+import {explicitJ7Authorization,explicitJ7AuthoritySource,j7LegacyStopAnchor} from '../j7/explicit-retry.mjs';
 import {mediaRun,mediaProfile} from './media-execution-binding.mjs';
 
 const authoritySource='USER_STANDING_LOCAL_PREAUTHORIZATION';
@@ -70,6 +71,7 @@ export function goalBMediaAuthority(authorityPath,authoritySHA,stage){
 
 export function makeMediaApproval(candidate,authorityPath,authoritySHA){
   const {binding,bindingSHA}=candidate;
+  assert.equal(binding.retry,undefined,'J7_RETRY_EXPLICIT_APPROVAL_REQUIRED');
   const approval={authorization,scope:mediaProfile(binding.run).scope,run:binding.run,bindingSHA,sourceHead:binding.sourceHead,
     workerSHA:binding.pinnedRuntime.worker.entry,inputsSHA:sha256(JSON.stringify(binding.inputs)),authorityPath,authoritySHA,
     authoritySource,attempt:1,expiresAt:new Date(Date.now()+3_600_000).toISOString()};
@@ -77,19 +79,27 @@ export function makeMediaApproval(candidate,authorityPath,authoritySHA){
   return approval;
 }
 
-export function verifyMediaApproval(candidate,approval){
+export function verifyMediaApproval(candidate,approval,mediaRoot){
   const {binding,bindingSHA}=candidate;
   assert.equal(candidate.realRun,'NOT_RUN');
   const profile=mediaProfile(binding.run);
   assert.equal(binding.scope,profile.scope);
   assert.equal(binding.profile,profile.stage);
-  assert.equal(binding.ready,'LOCAL_PREAUTHORIZATION_READY');
+  const retry=binding.retry;
+  assert.ok(!retry||profile.j7,'J7_RETRY_APPROVAL_SCOPE');
+  assert.equal(binding.ready,retry?'EXPLICIT_J7_RETRY_APPROVAL_REQUIRED':'LOCAL_PREAUTHORIZATION_READY');
   assert.equal(binding.externalRequests,0);
   assert.equal(binding.cloudUSD,0);
   assert.equal(bindingSHA,sha256(JSON.stringify(binding)));
-  verifyApproval(approval,{scope:mediaProfile(binding.run).scope,bindingSHA,authorization},mediaRun,extras);
-  assert.equal(approval.authoritySource,authoritySource);
-  assert.equal(approval.attempt,1,'J6_B_INITIAL_ATTEMPT_ONLY');
+  verifyApproval(approval,{scope:profile.scope,bindingSHA,authorization:retry?explicitJ7Authorization:authorization},
+    mediaRun,retry?[...extras,'firstStop','firstRun','firstEvidenceSHA']:extras);
+  assert.equal(approval.authoritySource,retry?explicitJ7AuthoritySource:authoritySource);
+  assert.equal(approval.attempt,retry?2:1,'J7_RETRY_ATTEMPT');
+  if(retry){
+    assert.deepEqual([approval.firstStop,approval.firstRun,approval.firstEvidenceSHA,approval.authorityPath,approval.authoritySHA],
+      [retry.firstStop,retry.firstRun,retry.evidenceSHA,retry.authorityPath,retry.authoritySHA]);
+    assert.deepEqual(j7LegacyStopAnchor(retry,binding.run,mediaRoot??profile.root),retry,'J7_RETRY_EVIDENCE_DRIFT');
+  }
   assert.equal(approval.run,binding.run);
   assert.equal(approval.sourceHead,binding.sourceHead);
   assert.equal(approval.workerSHA,binding.pinnedRuntime.worker.entry);
