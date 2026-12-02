@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync,lstatSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -59,8 +59,10 @@ export async function exportClosedBusinessSnapshot({target,sourceRun,psql,observ
         const path=join(root,'business-point.dump');
         assert.equal(existsSync(path),false,'J2_C2_EXPORT_EXISTS');
         writeFileSync(path,'',{flag:'wx',mode:0o600});
-        target.execute('pg_dump',[...connection,'--format=custom','--snapshot='+name,'--file='+path],
-          {timeout:25_000,env:{PGOPTIONS:'-c default_transaction_read_only=on'}});
+        try{
+          execFileSync(tools.pg_dump.path,[...connection,'--format=custom','--snapshot='+name,'--file='+path],
+            {cwd:root,stdio:'pipe',timeout:25_000,env:{...safeEnv,PGOPTIONS:'-c default_transaction_read_only=on'}});
+        }catch{throw Error('J2_C2_PINNED_PG_DUMP');}
         return {path,...backupShape(path)};
       },
     });
@@ -68,7 +70,7 @@ export async function exportClosedBusinessSnapshot({target,sourceRun,psql,observ
     process.stdin.end('ROLLBACK;');
     assert.deepEqual(await exited,[0,null],'J2_C2_EXPORT_EXIT');
     // Keep the verified dump. A dedicated caller stages it into the independent restore target.
-    return {cluster:id,snapshotSHA256,proof,tool:{dump:tools.pg_dump.sha256,restore:tools.pg_restore.sha256}};
+    return {cluster:id,snapshotSHA256,proof,tool:{version:tools.pg_dump.version,dump:tools.pg_dump.sha256,restore:tools.pg_restore.sha256}};
   }finally{
     clearTimeout(stop);
     lines.close();
