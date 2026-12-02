@@ -134,7 +134,7 @@ async function main([mode,run,...args],signal){
   }else assert.equal(args.length,0);
   const snapshot=await stageJ5Execution(root,binding,{signal});
   const evidence=journalPath(root,run);
-  let persist,active,terminalRecorded=false;
+  let persist,active,claim,terminalRecorded=false;
   try{
     signal.throwIfAborted();
     if(mode==='--recheck'){console.log('J6_B_CLOSED_BINDINGS_CONFIRMED');return;}
@@ -143,7 +143,7 @@ async function main([mode,run,...args],signal){
     verifyMediaApproval(candidate,approval);
     assert.ok(!existsSync(join(ledger,ledgerName+'.claim.json')),'J7_RETRY_ALREADY_CONSUMED');
     const opening=join(ledger,'formal-active.json');
-    const claim={stage:ledgerStage,attempt:approval.attempt,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
+    claim={stage:ledgerStage,attempt:approval.attempt,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
       authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
     durableMediaJson(opening,claim);
     active=opening;
