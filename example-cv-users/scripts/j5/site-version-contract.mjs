@@ -21,12 +21,18 @@ function fileVersion(ref,siteId,projectIds){
   return {siteId,slot,assetId,nativeVersion,sha256,size};
 }
 
+export function normalizeJ5VersionName(name){
+  if(typeof name!=='string'||/[\u0000-\u001f\u007f]/.test(name))deny('J5_VERSION_NAME',400);
+  const trimmed=name.trim();
+  if(!trimmed||trimmed.length>120)deny('J5_VERSION_NAME',400);
+  return trimmed;
+}
+
 // Materialize one version from data already read at a single consistent point.
 // The caller must arrange that read in the datastore transaction.
 export function captureJ5SiteVersion({id,name,saved,appearance,methodPairs,files}){
   assert.ok(uuid(id),'J5_VERSION_ID');
-  assert.ok(typeof name==='string'&&name.trim()&&name.trim().length<=120&&!/[\u0000-\u001f\u007f]/.test(name),
-    'J5_VERSION_NAME');
+  const versionName=normalizeJ5VersionName(name);
   const text=parseSavedPreview(saved);
   assert.ok(text,'J5_TEXT_SNAPSHOT');
   const {siteId}=text;
@@ -41,7 +47,7 @@ export function captureJ5SiteVersion({id,name,saved,appearance,methodPairs,files
   const references=files.references.map(ref=>fileVersion(ref,siteId,projectIds)).sort((a,b)=>a.slot.localeCompare(b.slot));
   assert.equal(new Set(references.map(row=>row.slot)).size,references.length,'J5_DUPLICATE_FILE_SLOT');
   return {
-    id,name:name.trim(),siteId,text,appearance:captureJ5Appearance(appearance??undefined),
+    id,name:versionName,siteId,text,appearance:captureJ5Appearance(appearance??undefined),
     methodPairs:methodPairs==null?{revision:0,entries:[]}:
       {revision:revision(methodPairs.revision),entries:captureJ5ProjectMethodPairs(projects,methodPairs.entries)},
     files:{revision:revision(files.revision),references},
@@ -57,13 +63,18 @@ export function j5DraftBasis(version){
   };
 }
 
+export async function areJ5VersionsReadable(references,isVersionReadable){
+  for(const ref of references){
+    if(await isVersionReadable(ref)!==true)return false;
+  }
+  return true;
+}
+
 export async function planJ5PrivateRestore({siteId,requestId,target,current,expected,isVersionReadable}){
   assert.ok(uuid(requestId)&&uuid(siteId),'J5_RESTORE_ID');
   assert.ok([target.siteId,current.siteId,expected.siteId].every(id=>id===siteId),'J5_RESTORE_SITE');
   if(!isDeepStrictEqual(j5DraftBasis(current),expected))deny('J5_RESTORE_STALE_DRAFT',409);
-  for(const ref of target.files.references){
-    if(await isVersionReadable(ref)!==true)deny('J5_RESTORE_UNAVAILABLE_VERSION',409);
-  }
+  if(!await areJ5VersionsReadable(target.files.references,isVersionReadable))deny('J5_RESTORE_UNAVAILABLE_VERSION',409);
   return {
     siteId,requestId,sourceVersionId:target.id,destination:'private-draft',expected:structuredClone(expected),
     content:structuredClone({text:target.text,appearance:target.appearance.appearance,

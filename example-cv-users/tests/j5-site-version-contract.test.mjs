@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {exampleDraft} from '../lib/publication/model.ts';
 import {captureJ5SiteVersion,j5DraftBasis,planJ5PrivateRestore} from '../scripts/j5/site-version-contract.mjs';
+import {createJ5SiteVersion,reconcileJ5SiteVersion} from '../scripts/j5/create-site-version-transaction.mjs';
 import {reconcileJ5PrivateRestore,restoreJ5PrivateDraft} from '../scripts/j5/restore-transaction.mjs';
 
 function fixture(){
@@ -75,7 +76,7 @@ test('J5 restore plans only a private draft and checks every independent CAS coo
   await assert.rejects(planJ5PrivateRestore({...command,isVersionReadable:()=>false}),/J5_RESTORE_UNAVAILABLE_VERSION/);
 });
 
-function transactions(){
+function transactions({withFiles=false}={}){
   const historical=fixture();
   const target=captureJ5SiteVersion(historical);
   const now=structuredClone(historical);
@@ -84,7 +85,7 @@ function transactions(){
   now.saved.introduction.record.translations.zh='更新的草稿';
   now.saved.sections.find(row=>row.section==='projects').revision=8;
   now.files.revision=9;
-  now.files.references=[];
+  now.files.references=withFiles?now.files.references.map(ref=>({...ref,nativeVersion:randomUUID()})):[];
   const current=captureJ5SiteVersion(now);
   const scope={siteId:current.siteId,uid:randomUUID(),sid:randomUUID()};
   const input={requestId:randomUUID(),sourceVersionId:target.id,expected:j5DraftBasis(current)};
@@ -93,13 +94,29 @@ function transactions(){
   let state={draft:current,versions:new Map([[target.id,target]]),history:[],audit:[],receipts:new Map(),
     published:{revision:4,versionId:randomUUID()},outbox:[{id:randomUUID()}]};
   let queue=Promise.resolve();
+  function commit(mutate){
+    const task=queue.then(async()=>{
+      const next=structuredClone(state);
+      const result=await mutate(next);
+      state=structuredClone(next);
+      return result;
+    });
+    queue=task.catch(()=>{});
+    return task;
+  }
   const repo={
     transaction(siteId,run){
-      const task=queue.then(async()=>{
-        const next=structuredClone(state);
+      return commit(async next=>{
         let staged=false;
         let receiptKey;
-        const result=await run({
+        function stage(receipt,audit){
+          staged=true;
+          observations.staged++;
+          next.audit.push(audit);
+          next.receipts.set(receiptKey,receipt);
+          if(options.failAfterStage)throw new Error('fixture storage failure');
+        }
+        return run({
           authorize:async subject=>!options.denied&&siteId===scope.siteId&&subject.uid===scope.uid&&
             subject.sid===scope.sid&&(!staged||!options.revokeAfterStage),
           receipt:async (subject,id)=>{
@@ -111,28 +128,33 @@ function transactions(){
             observations.draftReads++;
             return next.draft;
           },
+          lockedDraftSnapshot:async ()=>{
+            observations.draftReads++;
+            const {text,appearance,methodPairs,files}=next.draft;
+            return {saved:text,appearance:appearance.revision?{...appearance,siteId}:undefined,
+              methodPairs:{...methodPairs,siteId},files:{...files,siteId}};
+          },
           isVersionReadable:async ref=>{
             observations.versions.push(ref.nativeVersion);
+            await options.beforeFileCheck?.();
             return ref.nativeVersion!==options.unavailableVersion;
           },
           persist:async ({draft,receipt,audit})=>{
-            staged=true;
-            observations.staged++;
             next.draft=draft;
             next.history.push(structuredClone(draft));
-            next.audit.push(audit);
-            next.receipts.set(receiptKey,receipt);
-            if(options.failAfterStage)throw new Error('fixture storage failure');
+            stage(receipt,audit);
+          },
+          insertVersion:async ({version,receipt,audit})=>{
+            assert.ok(!next.versions.has(version.id));
+            next.versions.set(version.id,version);
+            stage(receipt,audit);
           },
         });
-        state=structuredClone(next);
-        return result;
       });
-      queue=task.catch(()=>{});
-      return task;
     },
   };
-  return {repo,scope,input,target,options,observations,state:()=>structuredClone(state)};
+  return {repo,scope,input,target,options,observations,state:()=>structuredClone(state),
+    editDraft:update=>commit(next=>update(next.draft))};
 }
 
 test('J5 commits a new private draft, history, audit and receipt once even on concurrent replay',async()=>{
@@ -176,13 +198,12 @@ test('J5 commits a new private draft, history, audit and receipt once even on co
 
 test('J5 rejects a competing original key after the first restore advances the draft basis',async()=>{
   const {repo,scope,input,observations,state}=transactions();
-  const [first,second]=await Promise.allSettled([
+  const outcomes=await Promise.allSettled([
     restoreJ5PrivateDraft(repo,scope,input),
     restoreJ5PrivateDraft(repo,scope,{...input,requestId:randomUUID()}),
   ]);
-  assert.equal(first.status,'fulfilled');
-  assert.equal(second.status,'rejected');
-  assert.equal(second.reason.code,'J5_RESTORE_STALE_DRAFT');
+  assert.equal(outcomes.filter(outcome=>outcome.status==='fulfilled').length,1);
+  assert.equal(outcomes.find(outcome=>outcome.status==='rejected').reason.code,'J5_RESTORE_STALE_DRAFT');
   assert.equal(observations.staged,1);
   assert.equal(state().receipts.size,1);
 });
@@ -211,5 +232,74 @@ test('J5 missing receipts, unavailable versions and denied scope produce no effe
   options.unavailableVersion=target.files.references.at(-1).nativeVersion;
   await assert.rejects(restoreJ5PrivateDraft(repo,scope,input),{status:409,code:'J5_RESTORE_UNAVAILABLE_VERSION'});
   assert.equal(observations.staged,0);
+  assert.deepEqual(state(),before);
+});
+
+test('J5 named snapshot remains immutable while two text sections and an image advance',async()=>{
+  const {repo,scope,input,options,observations,state,editDraft}=transactions({withFiles:true});
+  const cmd={requestId:randomUUID(),name:'  交付前版本  ',expected:input.expected};
+  const before=state();
+  const fileCheck=Promise.withResolvers();
+  const release=Promise.withResolvers();
+  options.beforeFileCheck=()=>{
+    fileCheck.resolve();
+    return release.promise;
+  };
+  const saving=createJ5SiteVersion(repo,scope,cmd);
+  const reachedFileCheck=await Promise.race([fileCheck.promise.then(()=>true),saving.then(()=>false)]);
+  assert.equal(reachedFileCheck,true);
+  const newNativeVersion=randomUUID();
+  const editing=editDraft(draft=>{
+    draft.text.introduction.revision++;
+    draft.text.introduction.record.translations.zh='继续修改简介';
+    const projects=draft.text.sections.find(row=>row.section==='projects');
+    projects.revision++;
+    projects.content.entries[0].translations.en.title='Edited project';
+    draft.files.revision++;
+    draft.files.references.find(ref=>ref.slot.startsWith('project:')).nativeVersion=newNativeVersion;
+  });
+  release.resolve();
+  const receipt=await saving;
+  await editing;
+
+  const after=state();
+  const version=after.versions.get(receipt.versionId);
+  assert.equal(version.name,'交付前版本');
+  assert.equal(version.siteId,scope.siteId);
+  assert.deepEqual(version.text,before.draft.text);
+  assert.deepEqual(version.files,before.draft.files);
+  assert.deepEqual(version.appearance,before.draft.appearance);
+  assert.deepEqual(version.methodPairs,before.draft.methodPairs);
+  assert.ok(after.draft.files.references.some(ref=>ref.nativeVersion===newNativeVersion));
+  assert.equal(after.versions.size,before.versions.size+1);
+  assert.deepEqual(after.published,before.published);
+  assert.deepEqual(after.outbox,before.outbox);
+  assert.deepEqual(after.audit,[{action:'create-site-version',actorId:scope.uid,siteId:scope.siteId,
+    requestId:cmd.requestId,versionId:receipt.versionId,basis:cmd.expected}]);
+  assert.deepEqual(await reconcileJ5SiteVersion(repo,scope,cmd),{state:'confirmed',receipt});
+  assert.deepEqual(await createJ5SiteVersion(repo,scope,{...cmd,name:'交付前版本'}),receipt);
+  assert.equal(observations.draftReads,1);
+  await assert.rejects(createJ5SiteVersion(repo,scope,{...cmd,name:'另一个版本'}),{code:'IDEMPOTENCY_CONFLICT'});
+  await assert.rejects(restoreJ5PrivateDraft(repo,scope,{...input,requestId:cmd.requestId}),{code:'IDEMPOTENCY_CONFLICT'});
+  await assert.rejects(createJ5SiteVersion(repo,scope,{...cmd,requestId:randomUUID()}),{code:'J5_VERSION_STALE_DRAFT'});
+  assert.deepEqual(state(),after);
+});
+
+test('J5 named snapshot fails atomically for unavailable assets or commit-time authorization loss',async()=>{
+  const {repo,scope,input,options,observations,state}=transactions({withFiles:true});
+  const cmd={requestId:randomUUID(),name:'Candidate',expected:input.expected};
+  const before=state();
+  assert.deepEqual(await reconcileJ5SiteVersion(repo,scope,cmd),{state:'unknown'});
+  assert.equal(observations.draftReads,0);
+  await assert.rejects(createJ5SiteVersion(repo,scope,{...cmd,name:'\tCandidate'}),{code:'J5_VERSION_NAME'});
+  await assert.rejects(createJ5SiteVersion(repo,{...scope,uid:randomUUID()},cmd),{status:403});
+  assert.equal(observations.draftReads,0);
+  options.unavailableVersion=before.draft.files.references[0].nativeVersion;
+  await assert.rejects(createJ5SiteVersion(repo,scope,cmd),{code:'J5_FILE_VERSION_UNAVAILABLE'});
+  assert.equal(observations.staged,0);
+  options.unavailableVersion=null;
+  options.revokeAfterStage=true;
+  await assert.rejects(createJ5SiteVersion(repo,scope,cmd),{status:403});
+  assert.equal(observations.staged,1);
   assert.deepEqual(state(),before);
 });
