@@ -7,6 +7,7 @@ export const j6AnonymousLogin='ecv_j6_anonymous_login';
 const ownerRpc='site_api.j6_owner_release(uuid,text,jsonb)';
 const readRpc='site_api.j6_current_public_release(text)';
 const siteRpc='site_api.j6_release_site(uuid)';
+const versionsRpc='site_api.j6_release_versions(uuid,uuid)';
 const roleNames="'anon','authenticated','service_role','authenticator'";
 const siteApiPrivileges=`SELECT FROM pg_proc p CROSS JOIN pg_roles r
   WHERE p.pronamespace='site_api'::regnamespace AND r.rolname IN (${roleNames})
@@ -97,7 +98,7 @@ export function j6ReleaseWindowSql({run,identity},qualification){
       GRANT anon TO ${j6AnonymousLogin} WITH ADMIN FALSE,INHERIT FALSE,SET TRUE;
       GRANT USAGE ON SCHEMA site_api TO anon;
       GRANT EXECUTE ON FUNCTION ${readRpc} TO anon;
-      GRANT EXECUTE ON FUNCTION ${ownerRpc},${siteRpc} TO authenticated;
+      GRANT EXECUTE ON FUNCTION ${ownerRpc},${siteRpc},${versionsRpc} TO authenticated;
       COMMIT;`,
     close:`${transaction}
       UPDATE site_private.j6_runtime SET owner_enabled=false,read_enabled=false,closes_at=NULL WHERE singleton;
@@ -106,7 +107,7 @@ export function j6ReleaseWindowSql({run,identity},qualification){
         AND site_id IN (${addresses.map(({siteId})=>id(siteId)).join(',')});
       UPDATE site_private.text_publication_runtime SET public_read_enabled=false WHERE singleton;
       UPDATE site_data.site_domains SET state='reserved',verified_at=NULL WHERE (site_id,hostname_normalized) IN (${domains});
-      REVOKE EXECUTE ON FUNCTION ${ownerRpc},${siteRpc} FROM authenticated;
+      REVOKE EXECUTE ON FUNCTION ${ownerRpc},${siteRpc},${versionsRpc} FROM authenticated;
       REVOKE EXECUTE ON FUNCTION ${readRpc} FROM anon;
       REVOKE USAGE ON SCHEMA site_api FROM anon;
       DROP ROLE IF EXISTS ${j6AnonymousLogin};

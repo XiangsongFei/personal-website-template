@@ -13,6 +13,7 @@ import {j6AnonymousLogin} from './release-window.mjs';
 
 const ownerURL='https://users.j6-owner-release.example.invalid/rpc/j6_owner_release';
 const mySiteURL='https://users.draft.example.invalid/rpc/get_my_site';
+const versionsURL='https://users.appearance.example.invalid/rpc/j5_owner_site_version';
 const publicURL='https://users.j6-projection.example.invalid/current';
 const headers={'Cache-Control':'no-store'};
 const denied=()=>Response.json({code:'42501'},{status:403,headers});
@@ -33,7 +34,7 @@ export function bindJ6ReleaseOwnerReads({run,socketPath,owners,jwk,take}){
   assert.equal(new Set(credentials.values()).size,2,'J6_A_READ_OWNER_SITES');
   return async request=>{
     take({binding:1});
-    if(![ownerURL,mySiteURL].includes(request.url)||request.method!=='POST'||request.headers.has('cookie')||
+    if(![ownerURL,mySiteURL,versionsURL].includes(request.url)||request.method!=='POST'||request.headers.has('cookie')||
       request.headers.get('content-type')!=='application/json')return denied();
     const token=/^Bearer ([\w.-]+)$/.exec(request.headers.get('authorization')??'')?.[1];
     const siteId=credentials.get(token);
@@ -41,14 +42,27 @@ export function bindJ6ReleaseOwnerReads({run,socketPath,owners,jwk,take}){
     const argumentsText=await request.text();
     let args;
     try{args=JSON.parse(argumentsText);}catch{return denied();}
-    const mine=request.url===mySiteURL;
-    if(!args||Array.isArray(args)||typeof args!=='object'||(mine?Object.keys(args).length!==0:
-      Object.keys(args).sort().join(',')!=='command,target,view_key'||args.target!==siteId||args.view_key!=='status'||args.command!==null))
-      return denied();
+    if(!args||Array.isArray(args)||typeof args!=='object')return denied();
+    const nativeArgs={target:siteId};
+    let functionName;
+    if(request.url===mySiteURL){
+      if(Object.keys(args).length!==0)return denied();
+      functionName='j6_release_site';
+    }else if(request.url===versionsURL){
+      if(Object.keys(args).sort().join(',')!=='action,command,target'||args.target!==siteId||args.action!=='list'||
+        (args.command!==null&&(!args.command||Object.keys(args.command).join(',')!=='after'||!uuid(args.command.after))))return denied();
+      nativeArgs.after_id=args.command?.after??null;
+      functionName='j6_release_versions';
+    }else{
+      if(Object.keys(args).sort().join(',')!=='command,target,view_key'||args.target!==siteId||args.view_key!=='status'||args.command!==null)
+        return denied();
+      nativeArgs.view_key='status';
+      nativeArgs.command=null;
+      functionName='j6_owner_release';
+    }
     assertSocketIdentity(socketPath,socket);
     take({rpc:1});
-    const reply=await unixRpc(socketPath,mine?'j6_release_site':'j6_owner_release',mine?{target:siteId}:args,
-      token,'site_api',request.signal,4096);
+    const reply=await unixRpc(socketPath,functionName,nativeArgs,token,'site_api',request.signal,8192);
     return Response.json(reply.status===200?reply.body:{code:reply.body?.code},{status:reply.status,headers});
   };
 }

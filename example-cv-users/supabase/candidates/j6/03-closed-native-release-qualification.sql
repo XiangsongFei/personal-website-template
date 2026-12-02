@@ -107,8 +107,36 @@ BEGIN
 END;
 $fn$;
 
+CREATE FUNCTION site_api.j6_release_versions(target uuid,after_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE cursor_at timestamptz; result jsonb;
+BEGIN
+  PERFORM site_private.j6_enter_release(target);
+  IF after_id IS NOT NULL THEN
+    SELECT occurred_at INTO cursor_at FROM site_private.j5_site_versions WHERE (site_id,version_id)=(target,after_id);
+    IF NOT FOUND THEN RAISE EXCEPTION 'J6_VERSION_CURSOR' USING ERRCODE='22023'; END IF;
+  END IF;
+  WITH page AS (
+    SELECT version_id,occurred_at,name,row_number() OVER (ORDER BY occurred_at DESC,version_id DESC) AS position
+    FROM site_private.j5_site_versions WHERE site_id=target AND (after_id IS NULL OR (occurred_at,version_id)<(cursor_at,after_id))
+    ORDER BY occurred_at DESC,version_id DESC LIMIT 21
+  )
+  SELECT jsonb_build_object('items',coalesce(jsonb_agg(jsonb_build_object('id',version_id,'createdAt',occurred_at,'name',name)
+    ORDER BY position) FILTER(WHERE position<=20),'[]'::jsonb),
+    'next',CASE WHEN count(*)=21 THEN (array_agg(version_id) FILTER(WHERE position=20))[1] END)
+  INTO result FROM page;
+  IF NOT EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND owner_enabled AND closes_at>clock_timestamp())
+  THEN RAISE EXCEPTION 'J6_PUBLISH_CLOSED' USING ERRCODE='PT503'; END IF;
+  DELETE FROM site_private.j6_release_contexts WHERE (pid,xid)=(pg_backend_pid(),pg_current_xact_id());
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  RETURN result;
+END;
+$fn$;
+
 ALTER FUNCTION site_private.j6_enter_release(uuid) OWNER TO ecv_s3_command_writer;
 ALTER FUNCTION site_api.j6_owner_release(uuid,text,jsonb) OWNER TO ecv_s3_command_writer;
 ALTER FUNCTION site_api.j6_release_site(uuid) OWNER TO ecv_s3_command_writer;
-REVOKE ALL ON FUNCTION site_private.j6_enter_release(uuid),site_api.j6_owner_release(uuid,text,jsonb),site_api.j6_release_site(uuid)
+ALTER FUNCTION site_api.j6_release_versions(uuid,uuid) OWNER TO ecv_s3_command_writer;
+REVOKE ALL ON FUNCTION site_private.j6_enter_release(uuid),site_api.j6_owner_release(uuid,text,jsonb),site_api.j6_release_site(uuid),
+  site_api.j6_release_versions(uuid,uuid)
   FROM PUBLIC,anon,authenticated,authenticator,service_role;

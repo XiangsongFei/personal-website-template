@@ -28,7 +28,7 @@ export const j5SourceQualificationBudget=Object.freeze({
 });
 export const j5SourcePostgrestFunctions=33;
 export const j6aSourcePostgrestFunctions=35;
-export const j6aReleasePostgrestFunctions=j6aSourcePostgrestFunctions+2;
+export const j6aReleasePostgrestFunctions=j6aSourcePostgrestFunctions+3;
 const id=value=>{
   assert.ok(uuid(value),'J4_SOURCE_QUALIFICATION_UUID');
   return literal(value)+'::uuid';
