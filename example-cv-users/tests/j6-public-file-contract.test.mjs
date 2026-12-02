@@ -39,7 +39,9 @@ test('J6 invalid file locators fail closed before any publication or Storage loo
     async readCurrentVerifiedAddress(){lookups++;},
     async readPinnedVersion(){lookups++;},
   };
-  for(const locator of [null,undefined,[],false,'https://portfolio.example.invalid',{},{
+  const {proxy,revoke}=Proxy.revocable({}, {});
+  revoke();
+  for(const locator of [null,undefined,[],false,'https://portfolio.example.invalid',{},proxy,{
     get origin(){throw Error('fixture decode failed');},
   }]){
     assert.equal(await readJ6PublishedFile(locator,adapter),null);
