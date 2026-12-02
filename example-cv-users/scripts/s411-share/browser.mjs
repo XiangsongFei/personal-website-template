@@ -113,7 +113,7 @@ async function safariDownload(browser,file,directory,{signal,requireDisk=false,o
   }finally{if(fileStatus())unlinkSync(path);}
 }
 
-export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory,finalEvidence=false,networkAudit,recordToken}){
+export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory,finalEvidence=false,networkAudit,recordToken,playwrightModule}){
   const port=await freeLocalPort();
   const safariDriver='http://127.0.0.1:'+port;
   const driver=startS49Child('/usr/bin/safaridriver',['--port',String(port)],
@@ -125,7 +125,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
   });
   for(let i=0;i<50&&await localSocketClosed({host:'127.0.0.1',port});i++)await wait(100,undefined,{signal});
   assert.equal(await localSocketClosed({host:'127.0.0.1',port}),false,'native Safari driver ready');
-  const versions={chrome:chromeOwner.native.info};
+  const versions=chromeOwner?{chrome:chromeOwner.native.info}:{};
   async function readObservedCommand(after,match){
     for(let i=0;i<100;i++){
       const result=commands.slice(after).find(row=>match(row.command));
@@ -135,8 +135,9 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
     throw Error('BROWSER_SHARE_COMMAND_NOT_OBSERVED');
   }
   async function inBrowser(kind,asOwner,callback){
+    if(asOwner)assert.ok(chromeOwner,'Share Owner browser is required');
     if(kind==='chrome'&&asOwner)return callback(chromeOwner);
-    const browser=await openS49Browser({kind,origin:asOwner?origin:recipientOrigin,evidence:screenshots,safariDriver,networkAudit});
+    const browser=await openS49Browser({kind,origin:asOwner?origin:recipientOrigin,evidence:screenshots,safariDriver,networkAudit,playwrightModule});
     versions[kind]=browser.native.info;
     try{
       if(asOwner){

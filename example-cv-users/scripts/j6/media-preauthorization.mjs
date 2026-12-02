@@ -3,7 +3,7 @@ import {closeSync,fsyncSync,lstatSync,openSync,realpathSync,writeFileSync} from 
 import {basename,dirname,join} from 'node:path';
 import {checkedFile,sha256} from '../j1-a/inputs.mjs';
 import {privateJson,verifyApproval} from '../shared/joint-local-candidate.mjs';
-import {mediaRun,mediaScope} from './media-execution-binding.mjs';
+import {mediaRun,mediaProfile} from './media-execution-binding.mjs';
 
 const authoritySource='USER_STANDING_LOCAL_PREAUTHORIZATION';
 const authorization='APPROVED_FROM_GOAL_B_STANDING_LOCAL_AUTHORITY';
@@ -19,7 +19,7 @@ export function durableMediaJson(path,value){
   return sha256(bytes);
 }
 
-export function goalBMediaAuthority(authorityPath,authoritySHA){
+export function goalBMediaAuthority(authorityPath,authoritySHA,stage){
   const directory=dirname(authorityPath),metadata=lstatSync(directory);
   assert.ok(basename(authorityPath)==='authority.json'&&basename(directory)==='.goal-b-local-authority'&&
     metadata.isDirectory()&&metadata.uid===process.getuid()&&(metadata.mode&0o777)===0o700&&
@@ -45,12 +45,23 @@ export function goalBMediaAuthority(authorityPath,authoritySHA){
   assert.equal(receipt.bindingSHA,alpha.bindingSHA);
   assert.equal(receipt.evidenceSHA,alpha.evidenceSHA);
   checkedFile(receipt.evidence,alpha.evidenceSHA);
+  if(stage==='J6-C'){
+    const beta=privateJson(join(directory,'J6-B-01.json'),directory);
+    assert.equal(beta.stage,'J6-B');
+    assert.equal(beta.attempt,1);
+    assert.equal(beta.authoritySHA,authoritySHA);
+    assert.equal(beta.outcome,'J6_B_NATIVE_PASS_CLEANED');
+    const betaReceipt=JSON.parse(checkedFile(beta.receipt,beta.receiptSHA));
+    assert.deepEqual([betaReceipt.outcome,betaReceipt.bindingSHA,betaReceipt.evidenceSHA],
+      [beta.outcome,beta.bindingSHA,beta.evidenceSHA]);
+    checkedFile(betaReceipt.evidence,beta.evidenceSHA);
+  }
   return directory;
 }
 
 export function makeMediaApproval(candidate,authorityPath,authoritySHA){
   const {binding,bindingSHA}=candidate;
-  const approval={authorization,scope:mediaScope,run:binding.run,bindingSHA,sourceHead:binding.sourceHead,
+  const approval={authorization,scope:mediaProfile(binding.run).scope,run:binding.run,bindingSHA,sourceHead:binding.sourceHead,
     workerSHA:binding.pinnedRuntime.worker.entry,inputsSHA:sha256(JSON.stringify(binding.inputs)),authorityPath,authoritySHA,
     authoritySource,attempt:1,expiresAt:new Date(Date.now()+3_600_000).toISOString()};
   verifyMediaApproval(candidate,approval);
@@ -60,18 +71,19 @@ export function makeMediaApproval(candidate,authorityPath,authoritySHA){
 export function verifyMediaApproval(candidate,approval){
   const {binding,bindingSHA}=candidate;
   assert.equal(candidate.realRun,'NOT_RUN');
-  assert.equal(binding.scope,mediaScope);
-  assert.equal(binding.profile,'J6-B');
+  const profile=mediaProfile(binding.run);
+  assert.equal(binding.scope,profile.scope);
+  assert.equal(binding.profile,profile.stage);
   assert.equal(binding.ready,'LOCAL_PREAUTHORIZATION_READY');
   assert.equal(binding.externalRequests,0);
   assert.equal(binding.cloudUSD,0);
   assert.equal(bindingSHA,sha256(JSON.stringify(binding)));
-  verifyApproval(approval,{scope:mediaScope,bindingSHA,authorization},mediaRun,extras);
+  verifyApproval(approval,{scope:mediaProfile(binding.run).scope,bindingSHA,authorization},mediaRun,extras);
   assert.equal(approval.authoritySource,authoritySource);
   assert.equal(approval.attempt,1,'J6_B_INITIAL_ATTEMPT_ONLY');
   assert.equal(approval.run,binding.run);
   assert.equal(approval.sourceHead,binding.sourceHead);
   assert.equal(approval.workerSHA,binding.pinnedRuntime.worker.entry);
   assert.equal(approval.inputsSHA,sha256(JSON.stringify(binding.inputs)));
-  return goalBMediaAuthority(approval.authorityPath,approval.authoritySHA);
+  return goalBMediaAuthority(approval.authorityPath,approval.authoritySHA,profile.stage);
 }

@@ -10,6 +10,7 @@ import {j5SceneFiles} from '../j5/scene-inputs.mjs';
 import {createJ6AFoundation,installJ6ReleaseQualification,installJ6ShareQualification} from './native-foundation.mjs';
 import {j6ShareWindowSql} from './native-share-window.mjs';
 import {bindJ6NativeShareTransport} from './native-share-transport.mjs';
+import {openJ6CRecipientBrowsers} from './native-share-browser.mjs';
 import {bindJ6NativeShareObservation} from './native-share-observation.mjs';
 import {proveJ6ShareWithdrawal} from './share-withdrawal-evidence.mjs';
 import {createShareToken,ownerSharePath,recipientPdfPath,shareFingerprint,tokenDigest} from '../../lib/pdf-share/contract.ts';
@@ -23,7 +24,7 @@ import {captureNativeMediaRelease} from '../../tests/fixtures/j6-native-media-pu
 import {j5PublishedOwnerFixture} from '../../tests/fixtures/j5-published-owner.mjs';
 import {runtime} from '../../tests/runtime.mjs';
 
-export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact='dist',charge,freeze,record,signal}){
+export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact='dist',browserBinding,evidenceDirectory,charge,freeze,record,meter,signal}){
   assert.match(run,/^j6-c-[a-f0-9]{16}$/,'J6_C_SCENE_RUN');
   assert.equal(typeof record,'function','J6_C_SCENE_EVIDENCE');
   const pinned=j6NativeTarget(run);
@@ -33,7 +34,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
   signal?.throwIfAborted();
   const source=createJ6AFoundation({run,config,tools,stock,charge,signal,record:row=>record('foundation',row)});
   let verified=false;
-  let qualification,release,share,sql,worker,files,anonymous,ingress,shareTransport,releaseWrites,ownerReads;
+  let qualification,release,share,sql,worker,files,anonymous,ingress,shareTransport,releaseWrites,ownerReads,recipientBrowsers;
   try{
     const installed=await source.install();
     assert.equal(installed.pins.at(-1)?.name,'01-closed-public-release.sql');
@@ -200,6 +201,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
         return reply.json();
       };
       charge({[command.action==='create'?'shareCreates':'shareRevokes']:1});
+      record('share-original',{key:command.key,state:'dispatching',action:command.action});
       const response=await submit(ownerSharePath,command);
       assert.equal(response.state,'committed');
       const fingerprint=await shareFingerprint(command);
@@ -217,6 +219,12 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       assetId:pdf.assetId,version:pdf.nativeVersion,digest:await tokenDigest(token),expiry:{minutes:2},memo:''});
     assert.deepEqual([created.id,created.version],[pdf.assetId,pdf.nativeVersion]);
     assert.equal(Date.parse(created.expiresAt)-Date.parse(created.createdAt),120_000);
+    if(browserBinding){
+      recipientBrowsers=await openJ6CRecipientBrowsers({root:pinned.root,origin,auth,worker,evidence:evidenceDirectory,
+        browserBinding,token,file:{kind:'pdf-en',name:created.name,sha256:pdf.sha256,size:sample.bytes.length},
+        take:charge,record,signal});
+      await recipientBrowsers.receive('chrome');
+    }
     const observe=bindJ6NativeShareObservation({run,identity:installed.identity,port:pinned.postgresSocketPort,take:charge,
       query:statement=>installed.target.queryDatabase(pinned.database,statement)});
     await proveJ6ShareWithdrawal({siteId,shareId:created.shareId,assetId:pdf.assetId,nativeVersion:pdf.nativeVersion,
@@ -224,7 +232,9 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       observe,
       async withdraw({requestId,publicationRevision}){
         assert.deepEqual([requestId,publicationRevision],[commands[1].requestId,commands[1].publicationRevision]);
-        return {requestId,...await submitRelease(commands[1])};
+        const pointer=await submitRelease(commands[1]);
+        await recipientBrowsers?.receive('safari');
+        return {requestId,...pointer};
       },
       async revoke({requestId,shareId}){
         const revoked=await sendShare({action:'revoke',key:requestId,shareId});
@@ -234,15 +244,16 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       record:value=>record('joint-proof',value),
     });
     assert.equal((await ingress.read(aliceHost)).status,404);
+    await recipientBrowsers?.audit();
     signal?.throwIfAborted();
     verified=true;
   }finally{
     freeze();
     const errors=[];
-    const checks=[()=>ingress?.close(),()=>anonymous?.close(),()=>shareTransport?.close(),()=>files?.close(),
+    const checks=[()=>recipientBrowsers?.close(),()=>ingress?.close(),()=>anonymous?.close(),()=>shareTransport?.close(),()=>files?.close(),
       ()=>{if(share){sql(share.close);assert.equal(sql(share.observeClosed),'t');}},
       ()=>{if(release){sql(release.close);assert.equal(sql(release.observeClosed),'t');}},
-      ()=>worker?.dispose(),async()=>{
+      ()=>recipientBrowsers?undefined:worker?.dispose(),async()=>{
         if(qualification){
           const retired=await qualification.close();
           assert.deepEqual([retired.sessions,retired.refreshTokens,retired.grants,retired.clients],[0,0,0,0]);
@@ -253,6 +264,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     const cleanup=await source.close(remove);
     assert.equal(cleanup.verified,true,'J6_C_NATIVE_FOUNDATION_RETIREMENT');
     if(remove)assert.ok(!existsSync(pinned.root),'J6_C_NATIVE_FOUNDATION_SURVIVED');
+    if(meter)record('usage',{usage:meter.snapshot(),fault:meter.fault()});
     record('retirement',{verified:errors.length===0&&cleanup.verified,removed:!existsSync(pinned.root),foundation:cleanup,
       failures:errors.map(error=>error.code??error.name)});
     if(errors.length)throw new AggregateError(errors,'J6_C_NATIVE_RETIREMENT');

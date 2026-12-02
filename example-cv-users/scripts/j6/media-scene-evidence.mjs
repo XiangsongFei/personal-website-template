@@ -5,7 +5,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {checkedFile} from '../j1-a/inputs.mjs';
 
 const digest=/^[a-f0-9]{64}$/;
-const runPattern=/^j6-b-[a-f0-9]{16}$/;
+const runPattern=/^j6-[bc]-[a-f0-9]{16}$/;
 
 export function openJ6BJournal(directory,run){
   assert.match(run,runPattern);
@@ -45,6 +45,9 @@ export function j6BPendingWrites(lines){
     if(['draft','release-write','version','outbox'].includes(kind)){
       const key=data.requestId??data.eventId;
       if(uuid(key)&&(observations.get(key)!=='UNKNOWN'||data.state==='persisted'))observations.set(key,data.state);
+    }else if(kind==='share-original'){
+      const {key,state}=data;
+      if(uuid(key))observations.set(key,state);
     }else if(kind==='file'){
       for(const row of data.writeIntents??[])observations.set(row.intent.requestId,row.state);
       const verified=data.writeReconciliation;
@@ -77,4 +80,32 @@ export function checkJ6BEvidence(lines,build,mode){
   const meter=lines.find(row=>row.kind==='usage')?.data;
   assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J6_B_EVIDENCE_BUDGET');
   return {result,delivery,usage:meter.usage};
+}
+
+export function checkJ6CEvidence(lines,build,mode){
+  assert.deepEqual(lines[0]?.data,{build,mode},'J6_C_EVIDENCE_BUILD');
+  assert.deepEqual(j6BPendingWrites(lines),[],'J6_C_EVIDENCE_ORIGINALS');
+  const final=lines.at(-1);
+  assert.equal(final.kind,'retirement');
+  assert.ok(final.data.verified&&final.data.removed&&final.data.foundation.verified,'J6_C_EVIDENCE_RETIREMENT');
+  const proof=lines.find(row=>row.kind==='joint-proof')?.data;
+  assert.ok(proof?.revocationDenied&&proof.rangeDenied&&proof.publicationRevision===2&&
+    digest.test(proof.sha256)&&uuid(proof.nativeVersion)&&proof.size>0,'J6_C_EVIDENCE_BYTES');
+  const originals=lines.filter(row=>row.kind==='share-original').map(row=>row.data);
+  assert.deepEqual(originals.map(row=>[row.action,row.state]),
+    [['create','dispatching'],['create','persisted'],['revoke','dispatching'],['revoke','persisted']]);
+  assert.equal(originals[0].key,originals[1].key);
+  assert.deepEqual(originals.slice(2).map(row=>row.key),[proof.revokeKey,proof.revokeKey]);
+  const browsers=lines.filter(row=>row.kind==='browser').map(row=>row.data);
+  assert.deepEqual(browsers.map(({kind,download,sha256,bytes})=>[kind,download,sha256,bytes]),
+    [['chrome','browser-file',proof.sha256,proof.size],['safari','browser-blob',proof.sha256,proof.size]]);
+  const audit=lines.find(row=>row.kind==='browser-audit')?.data;
+  assert.ok(audit?.browsers.chrome>0&&audit.browsers.safari>0&&audit.requests===audit.scanned&&
+    !audit.missing&&!audit.duplicate&&!audit.interrupted&&!audit.unreadable&&!audit.uncorrelated&&
+    !audit.pendingResponses&&!audit.matches.length,'J6_C_EVIDENCE_BROWSER_AUDIT');
+  assert.ok(lines.some(row=>row.kind==='qualification'&&row.data.closed?.sessions===0&&row.data.closed?.refreshTokens===0),
+    'J6_C_EVIDENCE_SESSIONS');
+  const meter=lines.find(row=>row.kind==='usage')?.data;
+  assert.ok(meter?.usage?.normal?.http>0&&!meter.fault,'J6_C_EVIDENCE_BUDGET');
+  return {result:proof,browsers,responseCoverage:audit.browsers,usage:meter.usage};
 }

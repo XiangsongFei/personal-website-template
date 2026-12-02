@@ -8,9 +8,9 @@ import {portClosed} from '../j1-a/target.mjs';
 import {buildFromCommit} from '../j3-j4/artifact.mjs';
 import {stageJ5Execution} from '../j5/execution-snapshot.mjs';
 import {createReceipt,privateJson} from '../shared/joint-local-candidate.mjs';
-import {assertMediaTargetFresh,collectMediaBinding,confirmMediaBinding,mediaRoot,mediaRun} from './media-execution-binding.mjs';
+import {assertMediaTargetFresh,collectMediaBinding,confirmMediaBinding,mediaProfile,mediaRun} from './media-execution-binding.mjs';
 import {durableMediaJson,makeMediaApproval,verifyMediaApproval} from './media-preauthorization.mjs';
-import {checkJ6BEvidence,j6BPendingWrites,readJ6BEvidence} from './media-scene-evidence.mjs';
+import {j6BPendingWrites,readJ6BEvidence} from './media-scene-evidence.mjs';
 
 async function executeStaged({directory,binding,snapshot,signal,run,mode,approvalSHA}){
   signal.throwIfAborted();
@@ -42,6 +42,8 @@ const readCandidate=root=>privateJson(join(root,'candidate.json'),root);
 async function main([mode,run,...args],signal){
   assert.ok(['--build','--rehearse','--bind','--recheck','--authorize','--execute'].includes(mode),'J6_B_EXECUTION_USAGE');
   assert.match(run,mediaRun);
+  const profile=mediaProfile(run);
+  const mediaRoot=profile.root,stage=profile.stage,ledgerName=stage+'-01',pass=stage.replace('-','_')+'_NATIVE_PASS_CLEANED';
   const root=join(mediaRoot,run),buildDirectory=join(mediaRoot,run+'-bound-build');
   const buildRecord=join(buildDirectory,'binding.json'),approvalFile=join(root,'approval.json');
   const formalReceipt=join(root,run+'.json');
@@ -75,7 +77,7 @@ async function main([mode,run,...args],signal){
         inputsSHA:sha256(JSON.stringify(binding.inputs)),ready:binding.ready}));
       return;
     }
-    const developmentRun='j6-b-'+randomBytes(8).toString('hex');
+    const developmentRun=stage.toLowerCase()+'-'+randomBytes(8).toString('hex');
     assert.notEqual(developmentRun,run);
     await assertMediaTargetFresh(developmentRun);
     const directory=mkdtempSync(join(mediaRoot,run+'.development.'));
@@ -83,7 +85,7 @@ async function main([mode,run,...args],signal){
     try{
       await executeStaged({directory,binding,snapshot,signal,run:developmentRun,mode:'DEVELOPMENT'});
       const evidence=journalPath(directory,developmentRun);
-      const result=checkJ6BEvidence(readJ6BEvidence(evidence,developmentRun),buildWitness(binding),'DEVELOPMENT');
+      const result=profile.checkEvidence(readJ6BEvidence(evidence,developmentRun),buildWitness(binding),'DEVELOPMENT');
       console.log(JSON.stringify({developmentRun,evidence,result}));
     }finally{snapshot.close();}
     return;
@@ -98,7 +100,7 @@ async function main([mode,run,...args],signal){
     assert.equal(args.length,2);
     const approval=makeMediaApproval(candidate,realpathSync(args[0]),args[1]);
     const ledger=verifyMediaApproval(candidate,approval);
-    assert.ok(!existsSync(join(ledger,'J6-B-01.claim.json'))&&!existsSync(join(ledger,'formal-active.json')),'J6_B_LEDGER_BUSY');
+    assert.ok(!existsSync(join(ledger,ledgerName+'.claim.json'))&&!existsSync(join(ledger,'formal-active.json')),'J6_B_LEDGER_BUSY');
     console.log(durableMediaJson(approvalFile,approval));
     return;
   }
@@ -118,21 +120,21 @@ async function main([mode,run,...args],signal){
     signal.throwIfAborted();
     verifyMediaApproval(candidate,approval);
     const opening=join(ledger,'formal-active.json');
-    const claim={stage:'J6-B',attempt:1,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
+    const claim={stage,attempt:1,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
       authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
     durableMediaJson(opening,claim);
     active=opening;
-    durableMediaJson(join(ledger,'J6-B-01.claim.json'),claim);
+    durableMediaJson(join(ledger,ledgerName+'.claim.json'),claim);
     persist=createReceipt(root,approval,args[0]);
     await executeStaged({directory:root,binding,snapshot,signal,run,mode:'FORMAL',approvalSHA:args[0]});
-    const result=checkJ6BEvidence(readJ6BEvidence(evidence,run),buildWitness(binding),'FORMAL');
+    const result=profile.checkEvidence(readJ6BEvidence(evidence,run),buildWitness(binding),'FORMAL');
     signal.throwIfAborted();
     snapshot.close();
-    const outcome={outcome:'J6_B_NATIVE_PASS_CLEANED',endedAt:new Date().toISOString(),evidence,
+    const outcome={outcome:pass,endedAt:new Date().toISOString(),evidence,
       evidenceSHA:sha256(checkedFile(evidence)),...result};
     persist(outcome);
     terminalRecorded=true;
-    durableMediaJson(join(ledger,'J6-B-01.json'),{...claim,...outcome,receipt:formalReceipt,receiptSHA:sha256(checkedFile(formalReceipt))});
+    durableMediaJson(join(ledger,ledgerName+'.json'),{...claim,...outcome,receipt:formalReceipt,receiptSHA:sha256(checkedFile(formalReceipt))});
     unlinkSync(active);
     console.log(outcome.outcome);
   }catch(error){
@@ -160,7 +162,7 @@ process.on('SIGINT',stop);
 process.on('SIGTERM',stop);
 try{await main(process.argv.slice(2),controller.signal);}
 catch(error){
-  process.stderr.write((/^J6_B_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_EXECUTION_STOP')+'\n');
+  process.stderr.write((/^J6_(?:B|C|MEDIA)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_EXECUTION_STOP')+'\n');
   process.exitCode=1;
 }finally{
   process.off('SIGINT',stop);

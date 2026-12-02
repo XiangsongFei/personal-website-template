@@ -13,15 +13,24 @@ export const j6bBudget=Object.freeze({
     outboxClaim:0,outboxRead:3,outboxStart:0,outboxFinish:0,outboxFail:0,outboxUnknown:1,safetyMutations:16}),
 });
 
-export function createJ6BSceneMeter({signal}={}){
-  const meter=createNativeSceneMeter(j6bBudget,layers,'J6_B',undefined,signal);
+export const j6cBudget=Object.freeze({
+  durationSeconds:j6bBudget.durationSeconds,
+  normal:Object.freeze({...j6bBudget.normal,sql:208,keyReads:16,worker:265,browser:160,mediaLeases:0,deliveries:0,
+    outboxClaim:0,outboxRead:0,outboxStart:0,outboxFinish:0,outboxUnknown:0,
+    shareCreates:1,shareRevokes:1,shareGrants:1,shareLeases:8}),
+  reserve:Object.freeze({...j6bBudget.reserve,sql:72,browser:0,outboxRead:0,outboxUnknown:0,
+    shareCreates:0,shareRevokes:0,shareGrants:0,shareLeases:0}),
+});
+
+export function createJ6BSceneMeter({signal,budget=j6bBudget,stage='J6_B'}={}){
+  const meter=createNativeSceneMeter(budget,layers,stage,undefined,signal);
   let fault;
   return {
     ...meter,
     take(counts){
       try{meter.take(counts);}
       catch(error){
-        fault??=/^J6_B_SCENE_[a-zA-Z0-9_]+$/.test(error.message)?error.message:'J6_B_SCENE_ABORT';
+        fault??=/^J6_[BC]_SCENE_[a-zA-Z0-9_]+$/.test(error.message)?error.message:stage+'_SCENE_ABORT';
         throw error;
       }
     },

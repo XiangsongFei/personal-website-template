@@ -5,13 +5,16 @@ import {app,checkedFile,nativeBinaries} from '../j1-a/inputs.mjs';
 import {stockStorageInputs} from '../j2/stock-storage.mjs';
 import {j5SceneBuild} from '../j5/scene-build.mjs';
 import {privateJson} from '../shared/joint-local-candidate.mjs';
-import {mediaInputs,mediaRun} from './media-execution-binding.mjs';
+import {mediaInputs,mediaProfile,mediaRun} from './media-execution-binding.mjs';
 import {verifyMediaApproval} from './media-preauthorization.mjs';
 import {openJ6BJournal} from './media-scene-evidence.mjs';
+import {createJ6BSceneMeter} from './media-scene-budget.mjs';
+import {runJ6CNativeScene} from './native-share-scene.mjs';
 import {runJ6BScene} from './native-media-scene.mjs';
 
 const {run,directory,mode,build,expectedStock,approvalSHA}=JSON.parse(readFileSync(0,'utf8'));
 assert.match(run,mediaRun);
+const profile=mediaProfile(run);
 const snapshot=dirname(app);
 assert.equal(dirname(snapshot),directory,'J6_B_STAGED_LOCATION');
 assert.match(basename(snapshot),/^frozen-execution\.[A-Za-z0-9]+$/);
@@ -20,7 +23,7 @@ if(mode==='FORMAL'){
   const candidate=privateJson(join(directory,'candidate.json'),directory);
   const ledger=verifyMediaApproval(candidate,approval);
   const active=privateJson(join(ledger,'formal-active.json'),ledger);
-  const claim=privateJson(join(ledger,'J6-B-01.claim.json'),ledger);
+  const claim=privateJson(join(ledger,profile.stage+'-01.claim.json'),ledger);
   assert.deepEqual(active,claim,'J6_B_STAGED_LEDGER');
   const receipt=privateJson(join(directory,run+'.json'),directory);
   assert.equal(receipt.controllerPid,process.ppid);
@@ -51,10 +54,16 @@ try{
   assert.deepEqual(stock.binding,expectedStock);
   journal=openJ6BJournal(directory,run);
   journal.record('build',{build,mode});
-  await runJ6BScene({run,tools,stock,candidateBase:join(snapshot,'foundation'),artifact,record:journal.record,signal:controller.signal});
+  const scene={run,tools,stock,candidateBase:join(snapshot,'foundation'),artifact,record:journal.record,signal:controller.signal};
+  if(profile.share){
+    const meter=createJ6BSceneMeter({signal:scene.signal,budget:profile.budgets,stage:'J6_C'});
+    await runJ6CNativeScene({...scene,browserBinding:prior.browser,evidenceDirectory:directory,
+      charge:meter.take,freeze:meter.freeze,meter});
+    assert.equal(meter.fault(),undefined,'J6_C_STAGED_METER_FAULT');
+  }else await runJ6BScene(scene);
   controller.signal.throwIfAborted();
 }catch(error){
-  process.stderr.write((/^J6_B_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_STAGED_STOP')+'\n');
+  process.stderr.write((/^J6_(?:B|C|MEDIA)_[A-Z0-9_]+$/.test(error.message)?error.message:'J6_B_STAGED_STOP')+'\n');
   process.exitCode=1;
 }finally{
   journal?.close();
