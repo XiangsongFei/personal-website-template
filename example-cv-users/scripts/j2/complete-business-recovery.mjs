@@ -6,7 +6,7 @@ import {readJ2BusinessRecovery} from './business-recovery-observations.mjs';
 import {verifyJ2BusinessRecoveryPoint} from './business-recovery-point.mjs';
 import {exportClosedBusinessSnapshot} from './business-recovery-snapshot.mjs';
 import {closedObjectTransfer} from './closed-object-transfer.mjs';
-import {assertRecoveryIdentities,backupShape,stageVerifiedBackup} from './native-recovery.mjs';
+import {assertCompleteRecoveryIdentities,backupShape,stageVerifiedBackup} from './native-recovery.mjs';
 
 // For owned, independently provisioned targets. The caller supplies a closed
 // source with full business data and owns both targets' final shutdown.
@@ -15,11 +15,11 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
     'J2_C2_FULL_POINT_SCOPE');
   assert.ok(typeof persist==='function','J2_C2_FULL_EVIDENCE');
   const sourcePin=source.recoveryPin(),restorePin=restore.recoveryPin();
-  assertRecoveryIdentities(sourcePin,restorePin);
+  assertCompleteRecoveryIdentities(sourcePin,restorePin);
   const objects=closedObjectTransfer({sourceRoot:source.target.root,restoreRoot:restore.target.root,tenant:sourcePin.run});
-  const read=(target,values)=>readJ2BusinessRecovery({...values,pointId,siteIds,observe:target.observe});
+  const read=(target,expectedRun,values)=>readJ2BusinessRecovery({...values,pointId,siteIds,expectedRun,observe:target.observe});
   signal?.throwIfAborted();
-  const captured=await exportClosedBusinessSnapshot({target:source.target,psql,observe:values=>read(source,values)},witness=>{
+  const captured=await exportClosedBusinessSnapshot({target:source.target,sourceRun:sourcePin.run,psql,observe:values=>read(source,sourcePin.run,values)},witness=>{
     assert.equal(witness.cluster,sourcePin.identity,'J2_C2_FULL_SOURCE_TARGET');
     const before=witness.observe('source-before');
     const sourceFiles=objects.readSource(before.assets);
@@ -49,7 +49,7 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
   signal?.throwIfAborted();
   assert.deepEqual(backupShape(staged),shape,'J2_C2_FULL_RESTORE_BACKUP_DRIFT');
   assert.deepEqual(restore.recoveryPin(),restorePin,'J2_C2_FULL_RESTORE_TARGET_DRIFT');
-  const restored=read(restore,{stage:'restore-closed',cluster:restorePin.identity,snapshotSHA256:captured.snapshotSHA256});
+  const restored=read(restore,restorePin.run,{stage:'restore-closed',cluster:restorePin.identity,snapshotSHA256:captured.snapshotSHA256});
   objects.stageRestored(restored.assets,sourceFiles);
   const restoreFiles=objects.readRestored(restored.assets);
   const verified=verifyJ2BusinessRecoveryPoint(binding,{before,after,restored,sourceFiles,restoreFiles,

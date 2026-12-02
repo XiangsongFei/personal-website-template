@@ -9,14 +9,16 @@ import {literal} from '../j1-a/sql.mjs';
 import {backupShape,recoveryTools} from './native-recovery.mjs';
 
 const recoveryDatabase='ecv_s49_r02';
-const runSetting=/^j2-[ab]-[0-9a-f]{16}$/;
+const runSetting=/^(?:j2-b|j6-c)-[0-9a-f]{16}$/;
 const snapshotName=/^[0-9A-F]{8}-[0-9A-F]{8}-[0-9]+$/;
 const uid=process.getuid();
 
-export async function exportClosedBusinessSnapshot({target,psql,observe},inspect){
+export async function exportClosedBusinessSnapshot({target,sourceRun,psql,observe},inspect){
   const {root,socket,port}=target;
-  assert.ok(root===socket&&/^\/private\/tmp\/ecv-j2[ab]-[A-Za-z0-9]+$/.test(root)&&port===55471,
-    'J2_C2_EXPORT_TARGET');
+  assert.match(sourceRun,runSetting,'J2_C2_EXPORT_SOURCE_RUN');
+  const joint=sourceRun.startsWith('j6-c-');
+  assert.ok(joint?root==='/private/tmp/ecv-'+sourceRun&&socket===join(root,'pgsock')&&port===55478:
+    root===socket&&/^\/private\/tmp\/ecv-j2b-[A-Za-z0-9]+$/.test(root)&&port===55471,'J2_C2_EXPORT_TARGET');
   const socketInfo=lstatSync(join(socket,'.s.PGSQL.'+port));
   assert.ok(socketInfo.isSocket()&&socketInfo.uid===uid&&(socketInfo.mode&0o777)===0o700,'J2_C2_EXPORT_SOCKET');
   const tools=recoveryTools(psql);
@@ -38,7 +40,7 @@ export async function exportClosedBusinessSnapshot({target,psql,observe},inspect
     const entry=await nextLine.next();
     assert.ok(!entry.done,'J2_C2_EXPORT_SNAPSHOT');
     const {name,run,local,id,pid}=JSON.parse(entry.value);
-    assert.ok(snapshotName.test(name)&&runSetting.test(run)&&local===true&&Number.isSafeInteger(pid)&&pid>1&&/^[0-9a-f]{64}$/.test(id),'J2_C2_EXPORT_IDENTITY');
+    assert.ok(snapshotName.test(name)&&run===sourceRun&&local===true&&Number.isSafeInteger(pid)&&pid>1&&/^[0-9a-f]{64}$/.test(id),'J2_C2_EXPORT_IDENTITY');
     const snapshotSHA256=sha256(run+'/'+id+'/'+name);
     let dumped=false;
 

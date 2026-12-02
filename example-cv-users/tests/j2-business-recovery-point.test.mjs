@@ -10,11 +10,11 @@ import {assetMime} from '../lib/assets/contract.ts';
 import {nativeBinaries,safeEnv,sha256} from '../scripts/j1-a/inputs.mjs';
 import {dbTarget} from '../scripts/j1-a/target.mjs';
 import {literal} from '../scripts/j1-a/sql.mjs';
-import {recoveryTools} from '../scripts/j2/native-recovery.mjs';
+import {assertCompleteRecoveryIdentities,recoveryTools} from '../scripts/j2/native-recovery.mjs';
 import {closedObjectTransfer} from '../scripts/j2/closed-object-transfer.mjs';
 import {runJ2CompleteBusinessRecovery} from '../scripts/j2/complete-business-recovery.mjs';
 import {verifyJ2BusinessRecoveryPoint} from '../scripts/j2/business-recovery-point.mjs';
-import {readJ2BusinessRecovery} from '../scripts/j2/business-recovery-observations.mjs';
+import {j2BusinessRecoverySql,readJ2BusinessRecovery} from '../scripts/j2/business-recovery-observations.mjs';
 
 function fixture(){
   const siteIds=[randomUUID(),randomUUID()];
@@ -134,6 +134,19 @@ test('J2-C2 checks source registration XID and retains restored native version p
         return JSON.stringify({guard:true,gates,authority,assets:[]});
       }});
   }
+});
+
+test('J2-C2 pins a reused joint source adapter to the exact new cluster and matching restore suffix',()=>{
+  const {binding}=fixture(),mark='71fa20d99adca52e';
+  const source={run:'j6-c-'+mark,database:'ecv_s49_r02',local:true,identity:binding.sourceCluster};
+  const restore={run:'j2-a-'+mark,database:source.database,local:true,identity:binding.restoreCluster};
+  assert.doesNotThrow(()=>assertCompleteRecoveryIdentities(source,restore));
+  assert.throws(()=>assertCompleteRecoveryIdentities(source,{...restore,run:'j2-a-'+'0'.repeat(16)}),/J2_C2_JOINT_RESTORE_PIN/);
+  assert.throws(()=>assertCompleteRecoveryIdentities(source,{...restore,identity:source.identity}),/J2_C2_JOINT_DIFFERENT_CLUSTER/);
+  assert.throws(()=>assertCompleteRecoveryIdentities({...source,local:false},restore),/J2_C2_JOINT_LOCAL_ONLY/);
+  const args={siteIds:binding.siteIds,cluster:source.identity,expectedRun:source.run};
+  assert.ok(j2BusinessRecoverySql(args).includes("current_setting('j1a.run',true) ='"+source.run+"'"));
+  assert.throws(()=>j2BusinessRecoverySql({...args,sourceWitness:false}),/J2_C2_EXPECTED_RUN/);
 });
 
 test('J2-C2 rejects incomplete gate or authority observations before returning a recovery point',()=>{

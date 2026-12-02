@@ -61,9 +61,10 @@ function observe(root,entries){
 
 export function closedObjectTransfer({sourceRoot,restoreRoot,tenant}){
   assert.equal(process.platform,'darwin','J2_C2_NATIVE_FILES');
-  assert.ok(/^j2-b-[0-9a-f]{16}$/.test(tenant)&&/^\/private\/tmp\/ecv-j2b-[A-Za-z0-9]+$/.test(sourceRoot)&&
-    /^\/private\/tmp\/ecv-j2a-[A-Za-z0-9]+$/.test(restoreRoot)&&privateRoot(sourceRoot)&&privateRoot(restoreRoot),
-  'J2_C2_OBJECT_SCOPE');
+  const legacy=/^j2-b-[0-9a-f]{16}$/.test(tenant)&&/^\/private\/tmp\/ecv-j2b-[A-Za-z0-9]+$/.test(sourceRoot);
+  const joint=/^j6-c-[0-9a-f]{16}$/.test(tenant)&&sourceRoot==='/private/tmp/ecv-'+tenant;
+  assert.ok((legacy||joint)&&/^\/private\/tmp\/ecv-j2a-[A-Za-z0-9]+$/.test(restoreRoot)&&
+    privateRoot(sourceRoot)&&privateRoot(restoreRoot),'J2_C2_OBJECT_SCOPE');
   const source=join(sourceRoot,'objects'),restore=join(restoreRoot,'objects');
   let witness;
   return {
