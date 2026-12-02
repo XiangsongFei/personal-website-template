@@ -4,6 +4,11 @@ import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
+import {j6OwnerEnabled,j6OwnerPath,j6OwnerRelease} from '../lib/publication/j6-owner-release';
+import {siteVersionsPath} from '../lib/editor/site-version-persistence';
+import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-server';
+import {appearancePath} from '../lib/editor/appearance-persistence';
+import {methodPairsPath} from '../lib/editor/method-pair-persistence';
 import {assetsEnabled,privateAssetsAPI} from '../lib/assets/server';
 import {filesPath} from '../lib/assets/contract';
 import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
@@ -101,9 +106,13 @@ export default {
             return Response.json({ ok: false, message: '接口不可用。' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
         if (url.pathname.startsWith('/api/account/'))
             return accountAPI(request, env);
+        if ([appearancePath,methodPairsPath,siteVersionsPath].some(path=>namespace===path||namespace.startsWith(path+'/')))
+            return pagePath === url.pathname && namespace === pagePath ? draftMetadataAPI(request,env) : closedFileRoute();
         const introduction = introductionEnabled(env);
         if (introduction && (url.pathname === introductionPath || url.pathname === introductionPath + '/operation'))
             return introductionAPI(request, env);
+        if(namespace===j6OwnerPath||namespace.startsWith(j6OwnerPath+'/'))
+            return pagePath===url.pathname&&namespace===pagePath?j6OwnerRelease(request,env):closedFileRoute();
         const publicationCandidate=publicationEnabled(env);
         if(publicationCandidate&&pagePath===url.pathname&&namespace===pagePath&&
             (pagePath===publicationPath||pagePath===publicationPath+'/receipt'))
@@ -146,7 +155,7 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, privateAssets, fileExperience, pdfShareOwner, ai:aiMode(env), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:aiMode(env), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

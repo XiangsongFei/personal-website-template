@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import {nativeWorkspaceRun} from '../j5/native-target.mjs';
 import { randomBytes } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { freeGiB } from '../j1-a/inputs.mjs';
 import { authAcl, authLogin, bootstrap, closeTransport, issuer, literal, localBridge } from '../j1-a/sql.mjs';
 import { assertListenerOwner, child, dbTarget, freePort, portClosed, stopChild } from '../j1-a/target.mjs';
+import {j6NativeRun} from '../j6/native-target.mjs';
 import { legacyCompatibilitySql, legacyFileObserveSql, legacyFileSql, legacyObserveSql, legacySeedSql, verifyLegacyFiles, verifyLegacyUpgrade } from './legacy.mjs';
 import { directoryQuery, readDirectory, upgradeObserver } from './directory.mjs';
 import { resolveRename } from './install-plan.mjs';
@@ -106,17 +108,27 @@ const closedCatalog = legacy => `SELECT json_build_object(
    AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants)
    AND NOT EXISTS(SELECT FROM site_private.s412_ai_receipts));`;
 
-export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory,
-  j4Target, takeJ4, clock = () => performance.now() }) {
+export function nativeInstallDriver({ run, inputs, stock, save, interrupted, legacy = false, recoveryTools, directory, takeRecovery,
+  j4Target, takeJ4, j5Target = false, takeJ5, j6aTarget = false, takeJ6A, businessRecoverySource = false, clock = () => performance.now() }) {
   const j4Foundation=j4Target!==undefined;
   assert.equal(j4Foundation,/^j4-/.test(run),'J4_FOUNDATION_PROFILE');
+  assert.equal(j5Target,nativeWorkspaceRun.test(run),'J5_FOUNDATION_PROFILE');
+  assert.ok(!j5Target||!legacy&&!recoveryTools&&!directory&&!j4Foundation,'J5_FOUNDATION_OPTIONS');
+  assert.ok(takeJ5===undefined||j5Target&&typeof takeJ5==='function','J5_FOUNDATION_METER');
+  assert.equal(j6aTarget,j6NativeRun.test(run),'J6_A_FOUNDATION_PROFILE');
+  assert.ok(!j6aTarget||!j4Foundation&&!j5Target&&!legacy&&!recoveryTools&&!directory,'J6_A_FOUNDATION_OPTIONS');
+  assert.ok(takeJ6A===undefined||j6aTarget&&typeof takeJ6A==='function','J6_A_FOUNDATION_METER');
   if(j4Foundation){
     assert.ok(['source','restore'].includes(j4Target)&&!legacy&&!recoveryTools&&!directory&&typeof takeJ4==='function',
       'J4_FOUNDATION_OPTIONS');
     assert.match(run,j4Target==='restore'?/^j4-[0-9a-f]{16}-restore$/:/^j4-[0-9a-f]{16}$/,'J4_FOUNDATION_MARKER');
   }
+  assert.ok(takeRecovery===undefined||recoveryTools&&!legacy&&!j4Foundation&&!j5Target&&!j6aTarget&&
+    typeof takeRecovery==='function'&&/^j2-a-[0-9a-f]{16}$/.test(run),'J2_C2_RESTORE_METER');
+  assert.ok(!businessRecoverySource||j6aTarget&&run.startsWith('j6-c-'),'J2_C2_SOURCE_ROLE_SCOPE');
+  const scopedRecovery=businessRecoverySource||takeRecovery!==undefined;
   const jointRun=j4Target==='restore'?run.slice(0,-'-restore'.length):run;
-  let j4Closed;
+  let foundationWitness;
 
   let phase = 'normal', phaseStart = clock(), database = 'postgres', storage, port, pinned, stage, pendingRename;
   let legacySitesBefore, legacyFilesBefore;
@@ -127,13 +139,16 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const meter = operationMeter(budget, counts, clock, () => !interrupted() && freeGiB('/private/tmp') >= 6);
   const charge = kind => {
     meter(phase, phaseStart, kind);
-    if(j4Foundation){
-      if(kind==='storageHealth')takeJ4({storage:1});
-      else takeJ4({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
+    const takeNative=j4Foundation?takeJ4:j5Target?takeJ5:takeJ6A??takeRecovery;
+    if(takeNative){
+      if(kind==='storageHealth')takeNative({storage:1});
+      else takeNative({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
     }
   };
-  const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
-  const observedIdentity=j4Foundation?`AND current_setting('port')='55474' AND current_setting('server_version_num')='170012'
+  const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') },
+    { businessRestore: takeRecovery!==undefined });
+  const dedicatedFoundation=j4Foundation||j5Target||j6aTarget;
+  const observedIdentity=dedicatedFoundation||takeRecovery?`AND current_setting('port')=${literal(String(target.port))} AND current_setting('server_version_num')='170012'
     AND current_setting('data_directory')=${literal(target.data)}`:'';
   function query(db, sql, { role, kind = 'maintenanceSql', settings } = {}) {
     charge(kind);
@@ -175,8 +190,9 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   const observeUpgrade = legacy && directory
     ? upgradeObserver(directory.policy, directory.stages, observeDirectory, record) : undefined;
   function closeFixtureLogins() {
-    query(database, j4Foundation?fixtureCloseSql+`
-      ALTER ROLE ${authLogin} NOCREATEROLE PASSWORD NULL;`:fixtureCloseSql);
+    const closeAuth=dedicatedFoundation||scopedRecovery?`ALTER ROLE ${authLogin} NOCREATEROLE PASSWORD NULL;`:'';
+    const closeRecovery=scopedRecovery?'ALTER ROLE postgres NOCREATEROLE;':'';
+    query(database,[fixtureCloseSql,closeAuth,closeRecovery].join('\n'));
   }
   function observePendingRename() {
     const candidate = pendingRename;
@@ -190,11 +206,24 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     save({ database, renameInFlight: null, renameObservation: { ...candidate, observed: database } });
     pendingRename = undefined;
   }
+  function restoreFoundation(stageBackup) {
+    assert.ok(recoveryTools && !legacy && database === 'ecv_s49_r02', 'J2_RECOVERY_DESTINATION');
+    const copy = join(target.root, 'restore.dump');
+    charge('maintenanceSql');
+    stageBackup(copy);
+    save({ restoreInFlight: true });
+    try {
+      target.recoveryCommand('pg_restore', database,
+        ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', copy]);
+    } catch { throw Error('J2_RESTORE_UNKNOWN'); }
+    save({ restoreInFlight: false });
+  }
   return {
     start() {
       save({ targetRoot: target.root });
       stage = stageStockStorage(stock, join(target.root, 'stock-storage'));
       pinned = target.start();
+      if(takeRecovery)mkdirSync(join(target.root,'objects'),{mode:0o700});
       save({ targetIdentity: pinned });
     },
     pin,
@@ -214,7 +243,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     grantFoundationUsage() { query(database, 'GRANT USAGE ON SCHEMA site_data,site_private,site_api TO postgres;'); },
     grantRuntimeObservation() { query(database, 'GRANT SELECT ON site_private.business_runtime TO postgres;'); },
     async installLocalAuthBridge(entries) {
-      if(j4Foundation){
+      if(dedicatedFoundation){
         const {closedTransport}=await import('../j3-j4/closed-transport.mjs');
         const bridge=closedTransport(entries,jointRun,target.socket,j4Target);
         query(database,bridge.sql);
@@ -258,7 +287,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
         current_setting('unix_socket_directories') IS DISTINCT FROM ${literal(target.socket)} OR
         (SELECT encode(sha256(convert_to((SELECT system_identifier::text FROM pg_control_system())||'/'||d.oid::text,'UTF8')),'hex')
          FROM pg_database d WHERE d.datname=${literal(from)}) IS DISTINCT FROM ${literal(pinned)}
-        ${j4Foundation?`OR current_setting('port')<>'55474' OR current_setting('data_directory')<>${literal(target.data)}`:''}
+        ${dedicatedFoundation?`OR current_setting('port')<>${literal(String(target.port))} OR current_setting('data_directory')<>${literal(target.data)}`:''}
         OR EXISTS(SELECT FROM pg_stat_activity WHERE datname=${literal(from)} AND backend_type='client backend')
         THEN RAISE EXCEPTION 'J2_RENAME_TARGET'; END IF; END $guard$;
         ALTER DATABASE ${from} RENAME TO ${to};`);
@@ -274,7 +303,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       port = j4Foundation?19443:await freePort();
       if(j4Foundation)assert.ok(await portClosed(port),'J4_FOUNDATION_STORAGE_PORT_BUSY');
       storage = await child({ path: stage.node }, stage.cwd, [stage.entry],
-        {...stockMigrationEnv(target,database,jointRun,port),...(j4Foundation?{TUS_USE_FILE_VERSION_SEPARATOR:'false'}:{})},'storage');
+        {...stockMigrationEnv(target,database,jointRun,port),...(dedicatedFoundation?{TUS_USE_FILE_VERSION_SEPARATOR:'false'}:{})},'storage');
       try {
         let healthy = false;
         for (let i = 0; i < limits.normal.storageHealth; i++) {
@@ -312,7 +341,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       const catalog = observe(db, closedCatalog(legacy));
       assert.ok(Object.keys(catalog).length >= 14 && Object.values(catalog).every(Boolean), 'J2_CLOSED_CATALOG');
       save({ closedCatalog: catalog });
-      if(j4Foundation){
+      if(dedicatedFoundation){
         const closed=observe(db,`SELECT json_build_object(
           'pinnedProject',(SELECT project_ref=${literal('isolated-users')} AND auth_issuer=${literal(issuer)} FROM site_private.business_runtime),
           'authLoginClosed',(SELECT NOT rolcanlogin AND NOT rolcreaterole FROM pg_roles WHERE rolname=${literal(authLogin)}),
@@ -320,14 +349,14 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
           'zeroStorageClients',NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()),
           'zeroFileBuckets',NOT EXISTS(SELECT FROM storage.buckets));`);
         assert.deepEqual(closed,{pinnedProject:true,authLoginClosed:true,zeroRefreshTokens:true,zeroStorageClients:true,zeroFileBuckets:true},
-          'J4_FOUNDATION_CLOSED_WITNESS');
-        j4Closed={identity:pinned,database,catalog,closed};
-        save({j4Closed});
+          'JOINT_FOUNDATION_CLOSED_WITNESS');
+        foundationWitness={identity:pinned,database,catalog,closed};
+        save(j6aTarget?{j6aClosed:foundationWitness}:j5Target?{j5Closed:foundationWitness}:{j4Closed:foundationWitness});
       }
     },
-    ...(j4Foundation?{closedFoundation(){
-      assert.ok(phase==='normal'&&j4Closed,'J4_FOUNDATION_NOT_VERIFIED');
-      return {...j4Closed,target,stage};
+    ...(dedicatedFoundation?{closedFoundation(){
+      assert.ok(phase==='normal'&&foundationWitness,'JOINT_FOUNDATION_NOT_VERIFIED');
+      return {...foundationWitness,target,stage};
     }}:{}),
     recoveryPin() {
       assert.ok(recoveryTools && database === 'ecv_s49_r02', 'J2_RECOVERY_SCOPE');
@@ -349,17 +378,38 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       target.recoveryCommand('pg_dump', database, ['--format=custom', '--file=' + backup]);
       return backup;
     },
-    restoreFoundation(stageBackup) {
-      assert.ok(recoveryTools && !legacy && database === 'ecv_s49_r02', 'J2_RECOVERY_DESTINATION');
-      const copy = join(target.root, 'restore.dump');
-      charge('maintenanceSql');
-      stageBackup(copy);
-      save({ restoreInFlight: true });
-      try {
-        target.recoveryCommand('pg_restore', database,
-          ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', copy]);
-      } catch { throw Error('J2_RESTORE_UNKNOWN'); }
-      save({ restoreInFlight: false });
+    restoreFoundation,
+    completeRecoveryDestination({jointMedia=false}={}){
+      assert.ok(recoveryTools&&!legacy&&database==='ecv_s49_r02'&&/^j2-a-[0-9a-f]{16}$/.test(run),
+        'J2_C2_RESTORE_DESTINATION');
+      const recoveryPin=()=>pin(database);
+      const assertEmptyClosed=()=>{
+        recoveryPin();
+        const catalog=observe(database,closedCatalog(false));
+        assert.ok(Object.keys(catalog).length>=14&&Object.values(catalog).every(Boolean),'J2_C2_RESTORE_NOT_EMPTY');
+        assert.equal(observe(database,`SELECT to_json(
+          NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid())
+          AND NOT EXISTS(SELECT FROM auth.refresh_tokens)
+          AND NOT EXISTS(SELECT FROM site_private.s49_ready_files)
+          AND NOT EXISTS(SELECT FROM site_private.pdf_shares)
+          AND NOT EXISTS(SELECT FROM site_private.s412_ai_grants WHERE revoked_at IS NULL)
+          AND NOT EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(authLogin)} AND (rolcanlogin OR rolcreaterole)));`),true,
+          'J2_C2_RESTORE_AUTHORITY');
+      };
+      function stagedRestore(stageBackup){
+        assertEmptyClosed();
+        if(jointMedia){
+          query(database,`BEGIN;
+            DO $closed$ BEGIN
+              IF to_regrole('ecv_j6_media_reader') IS NOT NULL THEN RAISE insufficient_privilege; END IF;
+            END $closed$;
+            CREATE ROLE ecv_j6_media_reader NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
+            COMMIT;`);
+        }
+        restoreFoundation(stageBackup);
+      }
+      return {target,recoveryPin,assertEmptyClosed,restoreFoundation:stagedRestore,
+        observe:statement=>query(database,statement,{kind:'observeSql'})};
     },
     verifyRecovery({ sites, fileRefs }) {
       assert.ok(recoveryTools && !legacy, 'J2_RECOVERY_DESTINATION');
@@ -382,7 +432,8 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
           await attempt('independent-closed-observation', () => {
             pin(database);
             const closed = observe(database, `SELECT to_json(
-              NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN (${fixtureLogins.map(literal).join(',')}) AND rolcanlogin)
+              NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN (${fixtureLogins.map(literal).join(',')})
+                AND (rolcanlogin ${takeRecovery?'OR rolcreaterole':''}))
               AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`);
             assert.equal(closed, true);
           });

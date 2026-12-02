@@ -8,5 +8,6 @@ export function VerifiedWorkspace({children}: {children: ReactNode}) {
     unavailable={!!ctx?.failure} verifyFileSession={ctx?.dashboard&&ctx.fileExperience}
     aiMode={ctx?.ai}
     shareNavigation={!!ctx?.workspaceDraftScope&&!!(ctx.pdfShareOwner||ctx.fileExperience)}
-    previewCapabilities={{introduction:ctx?.introduction,text:ctx?.resumeText,privateAssets:ctx?.privateAssets,fileExperience:ctx?.fileExperience}}>{children}</WorkspaceDraftScope>;
+    previewCapabilities={{introduction:ctx?.introduction,text:ctx?.resumeText,draftMetadata:ctx?.draftMetadata,
+      privateAssets:ctx?.privateAssets,fileExperience:ctx?.fileExperience}}>{children}</WorkspaceDraftScope>;
 }

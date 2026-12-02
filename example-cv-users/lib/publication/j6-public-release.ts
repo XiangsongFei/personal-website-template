@@ -1,0 +1,112 @@
+import type {UsersEnv} from '../config';
+import {exact,uuid} from '../business/protocol.mjs';
+import {textSections} from '../editor/resume-text';
+import {parseVersionMaterial} from '../editor/site-version-persistence';
+import {projectJ6PublishedText} from '../../scripts/j6/public-text-contract.mjs';
+import {readJ6PublishedFile} from '../../scripts/j6/public-file-contract.mjs';
+
+const privateProjection='https://users.j6-projection.example.invalid/current';
+const privateFile='https://users.j6-verified-file.example.invalid/bytes';
+const cap=2_000_000;
+const headers={'Cache-Control':'no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
+  'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
+const contentPath=/^\/media\/([a-f0-9-]{36})\/([0-9]{1,16})\/([a-f0-9-]{36})$/;
+
+type Service=NonNullable<UsersEnv['USERS_J6_PUBLIC_RELEASE']>;
+async function bindingBody(binding:Service,target:string,data:object,limit:number){
+  const response=await binding.fetch(target,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(data),signal:AbortSignal.timeout(6000)});
+  if(response.status!==200){
+    await response.body?.cancel();
+    if([401,403,404,410].includes(response.status))return null;
+    throw Error('J6_UNAVAILABLE');
+  }
+  const reader=response.body?.getReader();
+  if(!reader)throw Error('J6_BODY_MISSING');
+  const chunks:Uint8Array[]=[];
+  let size=0;
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.length;
+      if(size>limit)throw Error('J6_BODY_LIMIT');
+      chunks.push(value);
+    }
+  }finally{await reader.cancel().catch(()=>{});}
+  const value=new Uint8Array(size);
+  let offset=0;
+  for(const bytes of chunks){value.set(bytes,offset);offset+=bytes.length;}
+  return value;
+}
+
+export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Promise<Response|undefined>{
+  if(env.USERS_PUBLICATION_PUBLIC_MODE!=='j6-candidate')return;
+  const closed=(status:number)=>new Response(null,{status,headers});
+  const publication=env.USERS_J6_PUBLIC_RELEASE;
+  if(!publication||url.origin!=='https://'+url.hostname||url.search||
+    !['GET','HEAD'].includes(request.method))return closed(404);
+  const location=contentPath.exec(url.pathname);
+  if(url.pathname!=='/'&&!location)return closed(404);
+  async function current(origin:string){
+    const body=await bindingBody(publication!,privateProjection,{hostname:url.hostname},cap);
+    if(body===null)return null;
+    const output=exact(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body)),['origin','siteId','snapshotId','publicationRevision','snapshot','references']);
+    const {siteId,snapshotId,publicationRevision,references}=output;
+    if(output.origin!==origin||!uuid(siteId)||!uuid(snapshotId)||!Number.isSafeInteger(publicationRevision)||publicationRevision<1||
+      !Array.isArray(references)||references.length>1000)throw Error('J6_POINTER_SCOPE');
+    const snapshot=parseVersionMaterial(output.snapshot,siteId);
+    const hidden=snapshot.appearance?.hidden??[];
+    const assets=new Map(snapshot.files.filter(row=>!row.slot.startsWith('pdf-')&&
+      !(hidden.includes('projects')&&row.slot.startsWith('project:'))).map(row=>[row.slot,row]));
+    if(references.length!==assets.size)throw Error('J6_FILE_LIST');
+    const seen=new Set<string>();
+    const slots=new Set<string>();
+    const publicFiles=references.map((value:unknown)=>{
+      const {referenceId,slot}=exact(value,['referenceId','slot']);
+      const file=assets.get(slot);
+      if(!file||!uuid(referenceId)||seen.has(referenceId)||slots.has(slot))throw Error('J6_FILE_SCOPE');
+      seen.add(referenceId);
+      slots.add(slot);
+      return {siteId,slot,referenceId,assetId:file.assetId,version:file.nativeVersion,sha256:file.sha256,size:file.size};
+    });
+    return {origin,siteId,pointer:{snapshotId,revision:publicationRevision},snapshot:{siteId,id:snapshotId,
+      saved:snapshot.text,hidden,publicFiles,appearance:snapshot.appearance}};
+  }
+  try{
+    if(location){
+      const [,snapshotId,revision,referenceId]=location;
+      const service=env.USERS_J6_PUBLIC_FILE;
+      if(!service||!uuid(snapshotId)||!uuid(referenceId))return closed(404);
+      const file=await readJ6PublishedFile({origin:url.origin,snapshotId,publicationRevision:Number(revision),referenceId},{
+        readCurrentVerifiedAddress:current,
+        async readPinnedVersion({siteId,asset,version,size}: {siteId:string;asset:string;version:string;size:number}){
+          return bindingBody(service,privateFile,{hostname:url.hostname,siteId,assetId:asset,version,snapshotId,
+            publicationRevision:Number(revision),referenceId},size);
+        },
+      });
+      if(!file)return closed(404);
+      return new Response(request.method==='HEAD'?null:file.bytes,{headers:{...headers,'Content-Type':file.mime,
+        'Content-Length':String(file.bytes.byteLength)}});
+    }
+    const release=await current(url.origin);
+    if(!release)return closed(404);
+    const {snapshot,pointer}=release;
+    const introduction=snapshot.saved.introduction;
+    const translations=introduction.record?.translations;
+    const defaultIntroduction=introduction.revision===0&&translations?.zh==='请填写个人介绍。'&&translations.en==='Add your introduction.';
+    const saved=defaultIntroduction?{...snapshot.saved,introduction:{...introduction,record:null}}:snapshot.saved;
+    const sections=projectJ6PublishedText({saved,hidden:snapshot.hidden});
+    const available=['introduction',...textSections].filter(section=>!snapshot.hidden.some(hidden=>hidden===section));
+    if(Object.keys(sections).length!==available.length)return closed(503);
+    const projects=snapshot.saved.sections.find(row=>row.section==='projects')!.content as {entries:{id:string}[]};
+    const files=snapshot.publicFiles.map(file=>({
+      ...(file.slot==='avatar'?{slot:'avatar'}:{slot:'project',
+        projectIndex:projects.entries.findIndex(project=>project.id===file.slot.slice(8))}),
+      url:'/media/'+pointer.snapshotId+'/'+pointer.revision+'/'+file.referenceId,
+    }));
+    const body={publicationRevision:pointer.revision,sections,appearance:snapshot.appearance,files};
+    if(request.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Type':'application/json'}});
+    return Response.json(body,{headers});
+  }catch{return closed(503);}
+}

@@ -7,15 +7,31 @@ import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {aiFailures,aiPath,parseAiCommand,type AiFailure,type AiReceipt} from './contract';
 import {suggest,type Admission,type Reservation} from './service';
-import {mockProvider} from './provider';
+import {mockProvider,responsesProvider,type AiProvider} from './provider';
 
 const privateHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'};
 export function aiMode(env:UsersEnv){
   if(env.USERS_MODE==='production')return 'example';
-  if(env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&env.USERS_AI_MODE==='mock'&&typeof env.USERS_AI_ADMISSION?.fetch==='function')
+  if(env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&(env.USERS_AI_MODE==='mock'||(env.USERS_AI_MODE==='mock-wire'&&
+      typeof env.USERS_AI_PROVIDER_REHEARSAL?.fetch==='function'))&&typeof env.USERS_AI_ADMISSION?.fetch==='function')
     return 'mock';
   return 'closed';
+}
+function isolatedProvider(env:UsersEnv):AiProvider{
+  if(env.USERS_AI_MODE!=='mock-wire')return mockProvider;
+  const target='https://users.ai-provider.example.invalid/v1/responses';
+  const service=env.USERS_AI_PROVIDER_REHEARSAL!;
+  const provider=responsesProvider({model:'gpt-6.2-sol',apiKey:'local-rehearsal-placeholder',async transport(url,init){
+    if(String(url)!=='https://api.openai.com/v1/responses'||init?.method!=='POST')throw Error('AI_REHEARSAL_TARGET');
+    const headers=new Headers(init.headers);
+    headers.delete('authorization');
+    return service.fetch(new Request(target,{...init,headers,redirect:'manual'}));
+  }});
+  return async input=>{
+    const result=await provider(input);
+    return result.state==='ready'?{...result,synthetic:true}:result;
+  };
 }
 const receiptStates=['pending','complete','failed','unknown'] as const;
 const hash=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -72,9 +88,10 @@ export async function aiAPI(request:Request,env:UsersEnv){
     }
     const command=parseAiCommand(value);
     if(!command)return fail('invalid');
+    const provider=isolatedProvider(env);
     const result=await suggest(admission,async input=>{
       console.log(JSON.stringify({event:'users_ai_mock_dispatch',requestId:command.requestId}));
-      return mockProvider(input);
+      return provider(input);
     },command);
     return result.state==='ready'?Response.json({...result,requestId:command.requestId},{headers}):fail(result.state);
   }catch(error){

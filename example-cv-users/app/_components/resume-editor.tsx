@@ -10,7 +10,8 @@ import {EducationEditor} from './education-editor';
 import {ExperienceEditor} from './experience-editor';
 import {AssetNotice,AssetSlot,FileExperienceControls,useAssetWorkspace} from './private-assets';
 import {experienceProjectIds} from '../../lib/assets/local-experience';
-import {ProjectsEditor,type ProjectMethodPair} from './projects-editor';
+import {ProjectsEditor} from './projects-editor';
+import {useProjectMethodPairs} from './use-project-method-pairs';
 import {SkillsEditor} from './skills-editor';
 import {AwardsEditor} from './awards-editor';
 import {ContactEditor} from './contact-editor';
@@ -125,8 +126,8 @@ function TextEditGate({disabled,children}: {disabled:boolean;children:ReactNode}
   return disabled ? <fieldset disabled style={{display:'contents'}}>{children}</fieldset> : <>{children}</>;
 }
 
-export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false,publicationExample=false}: {
-  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;publicationExample?:boolean;
+export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false,publicationExample=false,fullPublication=false}: {
+  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;publicationExample?:boolean; fullPublication?:boolean;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -147,11 +148,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     if(field&&field.locale!=='shared')setPreviewLocale(field.locale);
   }
   const focused=focus?.page===module?focus.field:undefined;
-  const [methodPairs,setMethodPairs] = useState<{scope:string|undefined;pairs:ReadonlyMap<string,readonly ProjectMethodPair[]>}>();
   const mode = wide ? 'split' : choice;
   const {scope, draft, update: setDraft, undo, ownerDirty, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady,
     profileCopyFields, profileCopyPersistence, siteTextPersistence, persistence, textPersistence, aiSnapshot, aiBaseline, applyAi} =
     useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
+  const methodPairs=useProjectMethodPairs(scope,module==='projects',draft.projects,textPersistence.state?.snapshot);
+  const pairSave=methodPairs.persistence;
   const publicationOpen=previewPanel==='publication';
   const allowExample=publicationExample&&!publicationCandidate;
   const publication=usePublicationCandidate(scope??'',publicationOpen,!!scope&&publicationCandidate);
@@ -367,14 +369,24 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             module === 'experience' ?
               <ExperienceEditor rows={draft.experience} contentLocale={locale}
                 onChange={experience => setDraft(current => ({...current, experience}))}/> :
-            module === 'projects' ?
+            module === 'projects' ? <>
               <ProjectsEditor assets={assets} rows={draft.projects} contentLocale={locale}
-                pairs={methodPairs&&methodPairs.scope===scope?methodPairs.pairs:new Map()}
-                addPair={(project,pair)=>setMethodPairs(previous=>{
-                  const pairs=new Map(previous?.scope===scope?previous?.pairs:undefined);
-                  return {scope,pairs:pairs.set(project,[...(pairs.get(project)??[]),pair])};
-                })}
-                onChange={projects => setDraft(current => ({...current, projects}))}/> :
+                pairs={methodPairs.pairs} addPair={methodPairs.add} removePair={pairSave?methodPairs.remove:undefined}
+                onChange={projects => setDraft(current => ({...current, projects}))}/>
+              {pairSave&&<div className="editor-note">
+                <p role="status">{pairSave.phase==='unknown'?text('配对保存结果待核对。','The pair save result is unconfirmed.'):
+                  pairSave.phase==='conflict'?text('配对版本已变化。请重新读取。','Pairs changed. Read the latest version.'):
+                  pairSave.phase==='failure'?text('配对暂时不可用。','Method pairs are temporarily unavailable.'):
+                  pairSave.dirty&&!pairSave.ready?text('先保存项目草稿。','Save the project draft first.'):''}</p>
+                <button type="button" className="dashboard-action dashboard-action-text"
+                  disabled={pairSave.phase==='loading'||pairSave.phase==='saving'||
+                    (pairSave.phase==='ready'&&(!pairSave.ready||!pairSave.dirty))}
+                  onClick={()=>void (pairSave.phase==='failure'||pairSave.phase==='conflict'?pairSave.refresh():pairSave.save())}>
+                  {pairSave.phase==='failure'||pairSave.phase==='conflict'?text('重新读取','Read again'):
+                    pairSave.hasAttempt?text('核对保存结果','Check save status'):text('保存方法配对','Save method pairs')}
+                </button>
+              </div>}
+            </> :
             module === 'skills' ?
               <SkillsEditor rows={draft.skills} contentLocale={locale}
                 onChange={skills => setDraft(current => ({...current, skills}))}/> :
@@ -413,7 +425,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       </div>
       </InlineTranslation>
     </div>
-    {scope&&publicationOpen&&<PublicationWorkspace controller={publicationCandidate?publication:undefined}
+    {scope&&publicationOpen&&<PublicationWorkspace fullScope={fullPublication?scope:undefined} controller={publicationCandidate?publication:undefined}
       example={allowExample?example:undefined} onExample={value=>setScopedExample({scope,value})}
       dirty={dirtyModules.length>0} onPreview={setPublicationPreview}/>}
     {scope&&previewPanel&&(!publicationOpen||publicationPreview)&&<SitePreviewDialog key={scope}

@@ -6,6 +6,8 @@ import {grantBytes,hex,proofBytes,sha256,uuid} from '../../lib/business/protocol
 import {verifySecurityEnvelope} from '../../lib/business/r3-verifier.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {project as j4Project} from '../j1-a/sql.mjs';
+import {j5NativeTarget} from '../j5/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const registrar='ecv_s3_registration_login';
 const currentSecond=()=>Math.floor(Date.now()/1000);
@@ -30,9 +32,13 @@ export function verifyGoTrueClaims(token,jwk){
   return JSON.parse(Buffer.from(payload,'base64url'));
 }
 
-export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGeneration,j4Run,observeOriginals=()=>{}}){
+export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGeneration,j4Run,j5Run,j6aRun,observeOriginals=()=>{}}){
+  assert.ok([j4Run,j5Run,j6aRun].filter(run=>run!==undefined).length<=1,'NATIVE_QUALIFICATION_SOURCE_PROFILE');
   if(j4Run!==undefined)assert.match(j4Run,/^j4-[a-f0-9]{16}$/,'J4_QUALIFICATION_RUN');
-  const project=j4Run?j4Project:s49Project;
+  if(j5Run!==undefined)j5NativeTarget(j5Run);
+  if(j6aRun!==undefined)j6NativeTarget(j6aRun);
+  const pinned=j4Run!==undefined||j5Run!==undefined||j6aRun!==undefined;
+  const project=pinned?j4Project:s49Project;
   const identity=createIdentityAdapter({issuer:s49Issuer,auth:{
     getClaims:async token=>({data:{claims:verifyGoTrueClaims(token,jwk)}}),
     getUser:async token=>({data:{user:await readUser(token)}}),
@@ -43,7 +49,7 @@ export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGenera
   let generation;
   return {
     async issue({ownerTokens,workerToken,runId,siteKeys,proofIds}){
-      if(j4Run){
+      if(pinned){
         assert.ok(uuid(runId),'J4_QUALIFICATION_RUN_ID');
         assert.deepEqual(Object.keys(siteKeys??{}).sort(),['alice','bob'],'J4_QUALIFICATION_SITES');
         assert.ok(Object.values(siteKeys).every(uuid)&&siteKeys.alice!==siteKeys.bob,'J4_QUALIFICATION_ORIGINAL_KEYS');
@@ -68,7 +74,7 @@ export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGenera
       generation='s49-'+randomBytes(10).toString('hex');
       const originals=['alice','bob'].map(slot=>({slot,slug:'s49-acceptance-'+slot,
         siteRequest:siteKeys?.[slot]??randomUUID(),proofId:proofIds?.[slot]??randomUUID()}));
-      if(j4Run)await observeOriginals({runId,generation,owners:originals.map((record,index)=>({...record,uid:subjects[index].uid,
+      if(pinned)await observeOriginals({runId,generation,owners:originals.map((record,index)=>({...record,uid:subjects[index].uid,
         sid:subjects[index].session_id})),worker:{uid:subjects[2].uid,sid:subjects[2].session_id}});
       const macKey=await crypto.subtle.importKey('raw',randomBytes(32),{name:'HMAC',hash:'SHA-256'},false,['sign']);
       const signing={project,id:generation,notBefore:opensAt-5,signUntil:activationDeadline,

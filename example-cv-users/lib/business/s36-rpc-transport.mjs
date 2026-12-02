@@ -11,7 +11,7 @@ async function bounded(operation, milliseconds) {
   finally { clearTimeout(timer); }
 }
 // Only the server composition root supplies the client-certificate binding and Auth adapter.
-export function createS36RpcTransport({scope, checkRpc, rpcResponseLimit, enabled, project, endpoint, mtls, identity, timeoutMs = 10000}) {
+export function createS36RpcTransport({scope, checkRpc, rpcResponseLimit, enabled, project, endpoint, mtls, identity, timeoutMs = 10000, knownNotFound = false}) {
   const {project:PROJECT,authIssuer,privateOrigin}=scope??{};
   const configured = !!scope && enabled === true && project === PROJECT && endpoint === privateOrigin &&
     typeof mtls?.fetch === 'function' && typeof identity?.verifyAccount === 'function' &&
@@ -35,7 +35,12 @@ export function createS36RpcTransport({scope, checkRpc, rpcResponseLimit, enable
           size += value.length; if (size > rpcResponseLimit(name)) deny('COMMIT_UNKNOWN', 503); text += decoder.decode(value, { stream: true }); } }
         finally { await reader.cancel().catch(() => {}); }
         const data = JSON.parse(text + decoder.decode());
-        if (!response.ok) { const info = known.get(data?.code); if (info && info[1] === response.status) deny(...info); deny('COMMIT_UNKNOWN', 503); }
+        if (!response.ok) {
+          if (knownNotFound && response.status === 404 && data?.code === 'PT404') deny('NOT_FOUND', 404);
+          const info = known.get(data?.code);
+          if (info && info[1] === response.status) deny(...info);
+          deny('COMMIT_UNKNOWN', 503);
+        }
         if (response.status !== 200 || !data || Array.isArray(data) || typeof data !== 'object') deny('COMMIT_UNKNOWN', 503);
         return data;
       } catch (e) { if (e instanceof BusinessError) throw e; deny('COMMIT_UNKNOWN', 503); }

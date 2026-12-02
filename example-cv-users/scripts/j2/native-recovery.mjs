@@ -45,6 +45,17 @@ export function assertRecoveryIdentities(source, restore) {
   assert.notEqual(restore.identity, source.identity, 'J2_RECOVERY_SAME_CLUSTER');
 }
 
+export function assertCompleteRecoveryIdentities(source,restore){
+  if(!/^j6-c-[0-9a-f]{16}$/.test(source.run))return assertRecoveryIdentities(source,restore);
+  assert.equal(source.database,'ecv_s49_r02','J2_C2_JOINT_SOURCE_DATABASE');
+  assert.equal(restore.database,source.database,'J2_C2_JOINT_RESTORE_DATABASE');
+  assert.deepEqual([source.local,restore.local],[true,true],'J2_C2_JOINT_LOCAL_ONLY');
+  assert.equal(restore.run,'j2-a-'+source.run.slice(-16),'J2_C2_JOINT_RESTORE_PIN');
+  assert.match(source.identity,/^[a-f0-9]{64}$/);
+  assert.match(restore.identity,/^[a-f0-9]{64}$/);
+  assert.notEqual(source.identity,restore.identity,'J2_C2_JOINT_DIFFERENT_CLUSTER');
+}
+
 export function observeRecoveryParity(driver, label, before, after, failure) {
   const entries = directoryDiff(before, after);
   driver.recordDirectory(label, { changes: entries.length, sha256: digest(entries), entries });

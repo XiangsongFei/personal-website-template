@@ -4,6 +4,8 @@ import {request as unixRequest} from 'node:http';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {approvedShareRunName} from '../s411-share/run-label.mjs';
+import {j5NativeTarget} from '../j5/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const authPaths=new Map([
   ['/.well-known/jwks.json',{method:'GET',label:'jwks'}],
@@ -17,13 +19,27 @@ const bootstrapRpc=new Set([
 ]);
 const maximumRpcBytes=128*1024;
 
-export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener,j4Accounts}){
+export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener,j4Accounts,j5Run,j5Accounts,j6aRun,j6aAccounts}){
+  assert.ok([j4Run,j5Run,j6aRun].filter(run=>run!==undefined).length<=1,'NATIVE_AUTH_SOURCE_PROFILE');
   if(j4Run!==undefined){
     assert.match(j4Run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_AUTH_RUN');
     assert.equal(origin,'http://127.0.0.1:19442','J4_SOURCE_AUTH_ORIGIN');
     assert.equal(typeof assertListener,'function','J4_SOURCE_AUTH_LISTENER');
   }
+  if(j5Run!==undefined){
+    assert.equal(origin,'http://127.0.0.1:'+j5NativeTarget(j5Run).authPort,'J5_SOURCE_AUTH_ORIGIN');
+    assert.equal(typeof assertListener,'function','J5_SOURCE_AUTH_LISTENER');
+  }
+  if(j6aRun!==undefined){
+    assert.equal(origin,'http://127.0.0.1:'+j6NativeTarget(j6aRun).authPort,'J6_A_SOURCE_AUTH_ORIGIN');
+    assert.equal(typeof assertListener,'function','J6_A_SOURCE_AUTH_LISTENER');
+  }
   assert.ok(j4Accounts===undefined||j4Run!==undefined,'J4_SOURCE_AUTH_ACCOUNT_SCOPE');
+  assert.ok(j5Accounts===undefined||j5Run!==undefined,'J5_SOURCE_AUTH_ACCOUNT_SCOPE');
+  assert.ok(j6aAccounts===undefined||j6aRun!==undefined,'J6_A_SOURCE_AUTH_ACCOUNT_SCOPE');
+  const sourceRun=j4Run??j5Run??j6aRun;
+  const fixedAccounts=j4Accounts??j5Accounts??j6aAccounts;
+  const readerSlot=j6aRun?.startsWith('j6-c-')?'pdf-reader':j6aRun?.startsWith('j6-b-')?'media-reader':null;
   assert.match(origin,/^http:\/\/127[.]0[.]0[.]1:\d+$/);
   const fixedOrigin=new URL(s49Issuer).origin;
   const publishableKey='sb_publishable_'+randomBytes(24).toString('hex');
@@ -32,11 +48,11 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
   const reservedPasswords=new Set();
   const shareAccountSwitches=new Set();
   async function createAccount(slot){
-    const email=(j4Run??s49Project)+'-'+slot+'@example.invalid';
+    const email=(sourceRun??s49Project)+'-'+slot+'@example.invalid';
     assert.ok(!accounts.has(email));
     const password='S49-'+randomBytes(24).toString('base64url');
-    const fixed=j4Accounts?.[slot];
-    if(j4Accounts)assert.ok(fixed?.email===email&&uuid(fixed.uid),'J4_SOURCE_AUTH_ACCOUNT_BINDING');
+    const fixed=fixedAccounts?.[slot];
+    if(fixedAccounts)assert.ok(fixed?.email===email&&uuid(fixed.uid),'NATIVE_SOURCE_AUTH_ACCOUNT_BINDING');
     const response=await wire('/admin/users',{token:adminToken(),body:{email,password,email_confirm:true,
       ...(fixed?{id:fixed.uid}:{})}});
     assert.equal(response.status,200);
@@ -77,8 +93,17 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
       for(const slot of ['alice','bob','worker'])await createAccount(slot);
       return Object.fromEntries([...accounts.values()].map(record=>[record.slot,record]));
     },
+    async loginMediaReader(){
+      assert.ok(readerSlot&&accounts.size===3&&captures.size===3,
+        readerSlot==='pdf-reader'?'J6_C_MEDIA_LOGIN_SCOPE':'J6_B_MEDIA_LOGIN_SCOPE');
+      const {uid,email,password:secret}=await createAccount(readerSlot);
+      const response=await password({email,password:secret});
+      assert.equal(response.status,200,'J6_B_MEDIA_LOGIN');
+      await response.body?.cancel();
+      return {uid,token:captures.get(email)};
+    },
     async loginShareReader(){
-      assert.equal(j4Run,undefined);
+      assert.equal(sourceRun,undefined);
       assert.match(s49Project,approvedShareRunName);
       assert.equal(accounts.size,3);
       const {email,password:secret,uid}=await createAccount('pdf-reader');
@@ -88,7 +113,7 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
       return {uid,token:captures.get(email)};
     },
     permitShareAccountSwitch(browser='chrome'){
-      assert.equal(j4Run,undefined);
+      assert.equal(sourceRun,undefined);
       assert.match(s49Project,/^s411-share-(?:acceptance-r0[12]|reauth-r01)$/);
       assert.ok(browser==='chrome'||browser==='safari'&&s49Project==='s411-share-reauth-r01');
       assert.ok(!shareAccountSwitches.has(browser));

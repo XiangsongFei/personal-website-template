@@ -2,6 +2,7 @@
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
 import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
+import {forgetFullPublication} from '../../lib/publication/j6-release-contract';
 import {forgetTranslation} from '../../lib/ai/translation-preference';
 import {forgetAiRequests} from '../../lib/ai/pending';
 import {watchAccountSession} from '../../lib/account/session-change';
@@ -11,12 +12,20 @@ import {cancelModule, editorModules, emptyDraft, moduleIsDirty, type EditorModul
 import {guideFieldCleared, updateGuideOverrides, type GuideOverrides} from '../../lib/editor/preview-model';
 import {guidePlaceholder} from '../../lib/editor/filling-guide';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
+import {appearancePath,parseAppearanceCommand,parseAppearanceSnapshot,parsePersistedAppearance,
+  type AppearanceCommand,type AppearanceSnapshot} from '../../lib/editor/appearance-persistence';
+import {forgetSiteVersionOperation,requestDraftMetadata} from '../../lib/editor/draft-metadata-client';
+import {methodPairMarker,parseMethodPairCommand} from '../../lib/editor/method-pair-persistence';
 import {introductionPath, introductionText, mergeSavedIntroduction, parseIntroduction, parseSaveReceipt,
   prepareIntroduction, workspaceScopeHeader, type Introduction, type SaveAttempt} from '../../lib/editor/introduction-dto';
 
-import {applyTextContent, isTextSection, parseTextSnapshot, resumeTextPath, textCommand, textCommandDigest,
+import {applyTextContent, isTextSection, parseTextSnapshot, resumeTextPath, textCommand, textCommandDigest, textSections,
   textContent, type TextReceiptKey, type TextSection, type TextSnapshot} from '../../lib/editor/resume-text';
-import {readPendingText, recordPendingText, removePendingText, removePendingScope, type PendingKey, type PendingSection} from '../../lib/editor/pending-text';
+import {readPendingText, recordPendingText, removePendingText, retirePendingTextAtRevision, removePendingScope, type PendingKey, type PendingSection} from '../../lib/editor/pending-text';
+
+import type {parseSiteVersionBasis} from '../../lib/editor/site-version-persistence';
+
+type SiteVersionBasis=ReturnType<typeof parseSiteVersionBasis>;
 
 type DraftEntry = {
   scope: string;
@@ -28,7 +37,7 @@ type DraftEntry = {
 const noReviews: Reviews = new Map();
 const noGuideOverrides: GuideOverrides = {};
 const DraftScope = createContext<string | undefined>(undefined);
-type PreviewCapabilities={introduction?:boolean;text?:boolean;privateAssets?:boolean;fileExperience?:boolean};
+type PreviewCapabilities={introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
 const ShareNavigationContext=createContext(false);
 const AiModeContext=createContext<'closed'|'example'|'mock'>('closed');
@@ -39,6 +48,12 @@ const listeners = new Set<() => void>();
 let currentScope: string | undefined;
 let entry: DraftEntry | undefined;
 let previewAppearance = defaultPreviewAppearance;
+type AppearancePersistence={
+  phase:'loading'|'ready'|'saving'|'unknown'|'conflict'|'failure';
+  snapshot?:AppearanceSnapshot;
+  attempt?:AppearanceCommand;
+};
+let appearancePersistence:AppearancePersistence|undefined;
 type IntroductionState = {scope: string} & (
   {state: 'loading' | 'no-site' | 'read-error' | 'session-expiring' | 'unavailable' | 'denied' | 'unsupported'} |
   {state: 'ready'; baseline: Introduction;
@@ -50,6 +65,9 @@ type TextPersistence = {phase:'loading'|'ready'|'saving'|'unknown'|'failure'|'co
 let textDrafts: ReadonlyMap<TextSection,TextPersistence> = new Map();
 let operationSequence=0;
 let draftEditSequence=0;
+let restoreSequence=0;
+const editsAwaitingRestoredBaseline=new Set<EditorModule>();
+let appearanceEditedLocally=false;
 
 function notify() {
   for (const listener of listeners) listener();
@@ -58,16 +76,22 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+function useRestoreSequence() {
+  return useSyncExternalStore(subscribe,()=>restoreSequence,()=>0);
+}
 function warnBeforeLeaving(event: BeforeUnloadEvent) {
   event.preventDefault();
   event.returnValue = true;
 }
 export function clearWorkspaceDraft() {
-  if (!entry && !introduction && !textDrafts.size && previewAppearance===defaultPreviewAppearance) return;
+  if (!entry && !introduction && !textDrafts.size && !appearancePersistence && !appearanceEditedLocally && previewAppearance===defaultPreviewAppearance) return;
   draftEditSequence++;
   entry = undefined;
   introduction = undefined;
   previewAppearance = defaultPreviewAppearance;
+  appearancePersistence=undefined;
+  appearanceEditedLocally=false;
+  editsAwaitingRestoredBaseline.clear();
   textDrafts = new Map();
   operationSequence++;
   window.removeEventListener('beforeunload', warnBeforeLeaving);
@@ -75,13 +99,62 @@ export function clearWorkspaceDraft() {
   notify();
 }
 
+export function invalidateRestoredWorkspaceDraft(scope:string,before:SiteVersionBasis,after:SiteVersionBasis) {
+  if(scope!==currentScope||before.siteId!==after.siteId)return;
+  // Saving any of these resources always advances its revision under the same
+  // site lock. This restore used the original basis and advanced it, so a
+  // competing save at exactly that basis could neither precede it nor follow
+  // it. Older keys could have receipts and remain available for reconciliation.
+  for(const section of textSections){
+    if(after.sections[section]<=before.sections[section])continue;
+    try {retirePendingTextAtRevision(window.localStorage,scope,section,before.siteId,before.sections[section]);}
+    catch { /* Storage may be unavailable. */ }
+  }
+  for(const {key,parse,expected,restored} of [
+    {key:appearanceMarker(scope),parse:parseAppearanceCommand,expected:before.appearance,restored:after.appearance},
+    {key:methodPairMarker(scope),parse:parseMethodPairCommand,expected:before.methodPairs,restored:after.methodPairs},
+  ]){
+    if(restored<=expected)continue;
+    try {
+      const raw=sessionStorage.getItem(key);
+      if(!raw)continue;
+      const marker=parse(JSON.parse(raw));
+      if(marker.siteId===before.siteId&&marker.expectedRevision===expected)sessionStorage.removeItem(key);
+    } catch { /* Keep an original that cannot be identified. */ }
+  }
+  // Keep local edits made since dispatch while replacing all saved baselines.
+  const previous=entry?.scope===scope?entry:undefined;
+  editsAwaitingRestoredBaseline.clear();
+  for(const module of previous?.dirtyModules??[])editsAwaitingRestoredBaseline.add(module);
+  entry=previous?.dirtyModules.length?{...previous,draft:previous.dirtyModules.reduce(
+    (draft,module)=>cancelModule(draft,module,previous.draft),emptyDraft)}:undefined;
+  const savedAppearance=appearancePersistence?.snapshot;
+  if(savedAppearance)appearanceEditedLocally=JSON.stringify(previewAppearance)!==
+    JSON.stringify(savedAppearance.appearance??defaultPreviewAppearance);
+  if(!appearanceEditedLocally)previewAppearance=defaultPreviewAppearance;
+  introduction=undefined;
+  appearancePersistence=undefined;
+  textDrafts=new Map();
+  operationSequence++;
+  draftEditSequence++;
+  restoreSequence++;
+  updateDraftGuards();
+  notify();
+}
+
 function forgetTextScope(scope?: string) {
-  if (scope) try {removePendingScope(window.localStorage,scope);} catch { /* Storage may be disabled. */ }
+  if (scope) {
+    try {removePendingScope(window.localStorage,scope);} catch { /* Storage may be disabled. */ }
+    try {window.sessionStorage.removeItem(appearanceMarker(scope));} catch { /* Storage may be disabled. */ }
+    try {window.sessionStorage.removeItem(methodPairMarker(scope));} catch { /* Storage may be disabled. */ }
+  }
 }
 export function leaveWorkspace() {
   clearFileExperience();
   forgetAiRequests();
   forgetTranslation();
+  forgetSiteVersionOperation();
+  forgetFullPublication();
   forgetTextScope(currentScope);
   currentScope = undefined;
   clearWorkspaceDraft();
@@ -92,6 +165,8 @@ export function reloadInvalidWorkspace() {
   clearFileExperience();
   forgetAiRequests();
   forgetTranslation();
+  forgetSiteVersionOperation();
+  forgetFullPublication();
   currentScope = undefined;
   clearWorkspaceDraft();
   rejectWorkspaceHistory();
@@ -104,7 +179,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
     if (!unavailable) {
-      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); clearWorkspaceDraft(); }
+      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); forgetSiteVersionOperation(scope); forgetFullPublication(scope); clearWorkspaceDraft(); }
       currentScope = scope;
     }
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);
@@ -142,6 +217,12 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
 
 const modules = Object.keys(editorModules) as EditorModule[];
 const noDirtyModules: readonly EditorModule[] = [];
+
+function draftDirtyModules(draft:LocalDraft,baseline:LocalDraft,refreshed?:EditorModule) {
+  if(refreshed)editsAwaitingRestoredBaseline.delete(refreshed);
+  // Cold cache placeholders cannot establish that a real edit was undone.
+  return modules.filter(module=>editsAwaitingRestoredBaseline.has(module)||moduleIsDirty(draft,module,baseline));
+}
 
 function updateDraftGuards() {
   if (entry || introduction || textDrafts.size) window.addEventListener('pagehide', clearWorkspaceDraft);
@@ -194,7 +275,7 @@ function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: I
   };
   const baseline = {...initial, introduction: confirmed};
   const next = {...draft, introduction: mergeSavedIntroduction(draft.introduction, submitted, confirmed)};
-  const dirtyModules = modules.filter(owner => moduleIsDirty(next, owner, baseline));
+  const dirtyModules = draftDirtyModules(next,baseline,'introduction');
   const introductionReviews = reviewChanges(collectEditorFields(draft, 'introduction'),
     collectEditorFields(next, 'introduction'), collectEditorFields(baseline, 'introduction'),
     reviews.introduction ?? noReviews).reviews;
@@ -211,6 +292,7 @@ function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: I
 function useIntroduction(scope: string | undefined, enabled: boolean, initial: LocalDraft, recoveryEnabled: boolean) {
   const read = () => enabled && scope && introduction?.scope === scope ? introduction : undefined;
   const state = useSyncExternalStore(subscribe, read, () => undefined);
+  const restored=useRestoreSequence();
   async function refresh() {
     if (!enabled || !scope || scope !== currentScope || read()?.state === 'loading' || read()?.state === 'ready') return;
     const operation = {scope, state: 'loading'} as const;
@@ -220,9 +302,15 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
     if (code === 'IDENTITY_REQUIRED') return reloadInvalidWorkspace();
     const baseline = parseIntroduction(value);
     if (baseline) {
+      editsAwaitingRestoredBaseline.delete('introduction');
       // Other modules may have been edited while Introduction was loading.
-      if (entry?.scope === scope)
-        entry = {...entry, draft: {...entry.draft, introduction: introductionText(baseline)}};
+      if (entry?.scope === scope) {
+        const saved={...entry.draft,introduction:introductionText(baseline)};
+        if(!entry.dirtyModules.includes('introduction'))entry={...entry,draft:saved};
+        else if(!moduleIsDirty(entry.draft,'introduction',saved)){
+          entry={...entry,dirtyModules:entry.dirtyModules.filter(module=>module!=='introduction')};
+        }
+      }
       const pending=recoveryEnabled?readMarker(scope,'introduction'):undefined;
       if(pending?.siteId===baseline.siteId)return setIntroduction({scope,state:'ready',baseline,pending,outcome:'unknown'});
       return setIntroduction({scope, state:'ready', baseline});
@@ -232,7 +320,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       code === 'UNSUPPORTED_INTRODUCTION' ? 'unsupported' : 'read-error'});
   }
   const readInitial=useEffectEvent(()=>{if(!read())void refresh();});
-  useEffect(()=>{readInitial();},[scope,enabled,recoveryEnabled]);
+  useEffect(()=>{readInitial();},[scope,enabled,recoveryEnabled,restored]);
   async function save() {
     const previous = read();
     if (!scope || scope !== currentScope || previous?.state !== 'ready' ||
@@ -246,11 +334,16 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       const operation={...previous,pending:recovered,outcome:'saving'} as const;
       setIntroduction(operation);
       const {value,code}=await requestText('introduction-receipt','introduction',scope,recovered);
-      if(scope!==currentScope||introduction!==operation)return;
-      if(code==='WORKSPACE_CHANGED')return reloadInvalidWorkspace();
+      if(scope!==currentScope)return;
       const saved=parseIntroduction(value?.draft);
-      if(value?.state==='saved'&&value.requestId===recovered.requestId&&value.digest===recovered.digest&&
-         saved?.siteId===recovered.siteId&&[recovered.expectedRevision,recovered.expectedRevision+1].includes(saved.revision)){
+      const confirmed=value?.state==='saved'&&value.requestId===recovered.requestId&&value.digest===recovered.digest&&
+        saved?.siteId===recovered.siteId&&[recovered.expectedRevision,recovered.expectedRevision+1].includes(saved.revision);
+      if(introduction!==operation){
+        if(confirmed)clearLateIntroductionOriginal(scope,recovered);
+        return;
+      }
+      if(code==='WORKSPACE_CHANGED')return reloadInvalidWorkspace();
+      if(confirmed){
         clearMarker(scope,recovered);
         return acceptSavedIntroduction(scope,initial,previous.baseline,
           saved.revision<previous.baseline.revision?previous.baseline:saved,baseline,recoveryEnabled);
@@ -279,7 +372,15 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
     setIntroduction(operation);
     const {value, code, beforeDispatch} = await loadIntroduction(scope, attempt, lookup);
     const saved = await parseSaveReceipt(value, attempt).catch(() => undefined);
-    if (scope !== currentScope || introduction !== operation) return;
+    if (scope !== currentScope) return;
+    if (introduction !== operation) {
+      // Introduction supports no-change receipts. Its revision alone cannot
+      // settle an original request. Honor only a verified receipt or a
+      // definitive reply to the original POST, without reapplying its draft.
+      if(pending&&(saved||(!lookup&&['REQUEST_CONFLICT','INVALID_INPUT'].includes(code??''))))
+        clearLateIntroductionOriginal(scope,pending);
+      return;
+    }
     if (code === 'IDENTITY_REQUIRED') return reloadInvalidWorkspace();
     if (saved) {
       if(pending)clearMarker(scope,pending);
@@ -303,6 +404,14 @@ function readMarker<S extends PendingSection>(scope:string,section:S) {
 }
 function clearMarker(scope:string,key:PendingKey) {
   try {removePendingText(window.localStorage,scope,key);} catch { /* A later lookup can confirm it again. */ }
+}
+
+function clearLateIntroductionOriginal(scope:string,settled:PendingKey<'introduction'>) {
+  clearMarker(scope,settled);
+  if(introduction?.scope!==scope||introduction.state!=='ready'||introduction.attempt||
+    introduction.pending?.requestId!==settled.requestId)return;
+  const pending=readMarker(scope,'introduction');
+  setIntroduction({...introduction,pending,outcome:pending?'unknown':undefined});
 }
 
 function setTextState(section: TextSection, value: TextPersistence) {
@@ -350,6 +459,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
   const read=()=>section&&scope===currentScope ? textDrafts.get(section) : undefined;
   const state=useSyncExternalStore(subscribe,read,()=>undefined);
   const savedStates=useSyncExternalStore(subscribe,()=>scope&&scope===currentScope?textDrafts:undefined,()=>undefined);
+  const restored=useRestoreSequence();
   const valid=(generation: number)=>scope===currentScope&&operationSequence===generation;
 
   const apply = (section: TextSection, snapshot: TextSnapshot, pending?: TextReceiptKey, submitted?: TextSnapshot['content']) => {
@@ -365,11 +475,12 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
         // While a save is pending, the submitted values distinguish later edits
         // from the changes being confirmed, even if the local draft was cleared.
         const reference=submitted??previous?.content??textContent(section,oldBaseline);
-        if(textContentMatches(section,draft,reference))
+        const keepEdit=submitted===undefined&&!previous&&previousEntry?.dirtyModules.includes(section);
+        if(!keepEdit&&textContentMatches(section,draft,reference))
           draft=applyTextContent(draft,section,snapshot.content);
       } catch { /* Preserve invalid in-progress input for correction. */ }
       const baseline=applyTextContent(oldBaseline,section,snapshot.content);
-      const dirtyModules=modules.filter(owner=>moduleIsDirty(draft,owner,baseline));
+      const dirtyModules=draftDirtyModules(draft,baseline,section);
       const guideOverrides={...previousEntry?.guideOverrides};
       if(!dirtyModules.includes(section)) delete guideOverrides[section];
       entry=dirtyModules.length||Object.keys(guideOverrides).length?
@@ -404,7 +515,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
       code==='BUSINESS_DENIED'?'denied':'failure'});
   }
   const readInitial=useEffectEvent(()=>{if(section&&!read())void refresh();});
-  useEffect(()=>{readInitial();},[scope,section]);
+  useEffect(()=>{readInitial();},[scope,section,restored]);
 
   async function save() {
     const previous=read();
@@ -478,16 +589,96 @@ export function useWorkspaceTitles(loadSaved = false) {
   return useMemo(()=>local?.draft??(text&&savedStates?withSavedText(emptyDraft,savedStates):undefined),[local,text,savedStates]);
 }
 
+const appearanceMarker=(scope:string)=>'ecv:j5-appearance:'+scope;
+
+function setAppearancePersistence(next:AppearancePersistence) {
+  appearancePersistence=next;
+  notify();
+}
+
 export function useWorkspaceAppearance() {
   const scope=useWorkspaceScope();
+  const {draftMetadata}=usePreviewCapabilities();
+  const restored=useRestoreSequence();
   const appearance=useSyncExternalStore(subscribe,
     ()=>scope&&scope===currentScope?previewAppearance:defaultPreviewAppearance,()=>defaultPreviewAppearance);
+  const state=useSyncExternalStore(subscribe,
+    ()=>scope&&scope===currentScope&&draftMetadata?appearancePersistence:undefined,()=>undefined);
   const setAppearance=(next:PreviewAppearance)=>{
     if(!scope||scope!==currentScope||next===previewAppearance)return;
     previewAppearance=next;
+    appearanceEditedLocally=true;
     notify();
   };
-  return [appearance,setAppearance] as const;
+  async function refresh() {
+    if(!draftMetadata||!scope||scope!==currentScope||appearancePersistence?.phase==='loading'||
+      appearancePersistence?.phase==='saving'||appearancePersistence?.attempt)return;
+    const generation=operationSequence, previous=previewAppearance;
+    setAppearancePersistence({phase:'loading'});
+    const result=await requestDraftMetadata(scope,appearancePath);
+    if(scope!==currentScope||generation!==operationSequence)return;
+    if(result.value?.code==='WORKSPACE_CHANGED'||result.status===401)return reloadInvalidWorkspace();
+    try {
+      if(result.status!==200||!result.match)throw Error('APPEARANCE_READ');
+      const snapshot=parseAppearanceSnapshot(result.value);
+      let attempt;
+      try {
+        const raw=sessionStorage.getItem(appearanceMarker(scope));
+        if(raw)attempt=parseAppearanceCommand(JSON.parse(raw));
+      } catch { /* Invalid local metadata is never dispatched. */ }
+      const saved=snapshot.appearance??defaultPreviewAppearance;
+      if(!appearanceEditedLocally&&previewAppearance===previous)previewAppearance=saved;
+      appearanceEditedLocally=JSON.stringify(previewAppearance)!==JSON.stringify(saved);
+      setAppearancePersistence({phase:attempt?.siteId===snapshot.siteId?'unknown':'ready',snapshot,
+        attempt:attempt?.siteId===snapshot.siteId?attempt:undefined});
+    } catch {setAppearancePersistence({phase:'failure'});}
+  }
+  const load=useEffectEvent(()=>{if(draftMetadata&&!appearancePersistence)void refresh();});
+  useEffect(()=>{load();},[scope,draftMetadata,restored]);
+
+  async function save() {
+    const previous=appearancePersistence;
+    const snapshot=previous?.snapshot;
+    if(!draftMetadata||!scope||scope!==currentScope||!snapshot||previous.phase==='saving'||previous.phase==='conflict')return;
+    const generation=operationSequence;
+    const submitted=previewAppearance;
+    let command=previous.attempt;
+    const lookup=!!command;
+    if(!command) {
+      try {
+        const normalized=parsePersistedAppearance(submitted);
+        if(JSON.stringify(normalized)===JSON.stringify(snapshot.appearance??defaultPreviewAppearance))return;
+        command=parseAppearanceCommand({siteId:snapshot.siteId,requestId:crypto.randomUUID(),
+          expectedRevision:snapshot.revision,appearance:normalized});
+        sessionStorage.setItem(appearanceMarker(scope),JSON.stringify(command));
+      } catch {return setAppearancePersistence({phase:'failure',snapshot});}
+    }
+    setAppearancePersistence({phase:'saving',snapshot,attempt:command});
+    const result=await requestDraftMetadata(scope,appearancePath,lookup?'/receipt':'',command);
+    if(scope!==currentScope||generation!==operationSequence)return;
+    if(result.value?.code==='WORKSPACE_CHANGED'||result.status===401)return reloadInvalidWorkspace();
+    if(result.status===200&&result.match&&result.value?.state==='saved'&&result.value.requestId===command.requestId) {
+      try {
+        const next=parseAppearanceSnapshot(result.value.snapshot);
+        if(next.siteId!==command.siteId||next.revision!==command.expectedRevision+1||
+          JSON.stringify(next.appearance)!==JSON.stringify(command.appearance))throw Error('APPEARANCE_RECEIPT');
+        sessionStorage.removeItem(appearanceMarker(scope));
+        const confirmed=next.revision<snapshot.revision?snapshot:next;
+        const saved=confirmed.appearance??defaultPreviewAppearance;
+        if(previewAppearance===submitted&&!lookup)previewAppearance=saved;
+        appearanceEditedLocally=JSON.stringify(previewAppearance)!==JSON.stringify(saved);
+        return setAppearancePersistence({phase:'ready',snapshot:confirmed});
+      } catch { /* Retain the original operation for a later check. */ }
+    }
+    if(!lookup&&result.status===409&&result.match) {
+      try {sessionStorage.removeItem(appearanceMarker(scope));} catch { /* Keep local preference if removal fails. */ }
+      return setAppearancePersistence({phase:'conflict',snapshot});
+    }
+    setAppearancePersistence({phase:'unknown',snapshot,attempt:command});
+  }
+  const dirty=!!state?.snapshot&&JSON.stringify(appearance)!==JSON.stringify(state.snapshot.appearance??defaultPreviewAppearance);
+  const persistence=draftMetadata?{phase:state?.phase??'loading',dirty,save,refresh,hasAttempt:!!state?.attempt}:undefined;
+  return [appearance,setAppearance,persistence] as const;
 }
 
 function acknowledgeWorkspaceReview(scope: string | undefined, owner: EditorModule, field: FieldKey) {
@@ -531,7 +722,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
     const next = change(before);
     if(!next)return;
     draftEditSequence++;
-    const nextDirty = modules.filter(module => moduleIsDirty(next, module, initial));
+    const nextDirty = draftDirtyModules(next,initial,undo?owner:undefined);
     const guideOverrides = updateGuideOverrides(previous?.guideOverrides ?? noGuideOverrides, before, next, owner, undo);
     if (!nextDirty.length && !Object.keys(guideOverrides).length) {
       entry = undefined;

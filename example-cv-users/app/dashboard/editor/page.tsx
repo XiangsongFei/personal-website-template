@@ -13,5 +13,5 @@ export default function EditorPage() {
   }
   return <VerifiedWorkspace><ResumeEditor key={ctx.workspaceDraftScope} privateAssets={ctx.privateAssets} fileExperience={ctx.fileExperience}
     introductionEnabled={ctx.introduction} resumeTextEnabled={ctx.resumeText} initialPreview={ctx.previewPanel}
-    publicationCandidate={ctx.publicationCandidate} publicationExample={ctx.publicationExample}/></VerifiedWorkspace>;
+    fullPublication={ctx.fullPublication} publicationCandidate={ctx.publicationCandidate} publicationExample={ctx.publicationExample}/></VerifiedWorkspace>;
 }

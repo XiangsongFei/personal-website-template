@@ -19,11 +19,12 @@ function certificate(root,label,extension){
   return {key:readFileSync(key),cert:readFileSync(cert)};
 }
 
-export async function openPublicationReceiver({root,journal,take}){
+export async function openPublicationReceiver({root,journal,take,onInvalidation}){
+  assert.ok(onInvalidation===undefined||typeof onInvalidation==='function');
   const serverTls=certificate(root,'publication-receiver','subjectAltName=IP:127.0.0.1');
   const clientTls=certificate(root,'publication-sender','extendedKeyUsage=clientAuth');
   const clientFingerprint=new X509Certificate(clientTls.cert).fingerprint256;
-  const admitted=new Map(),dispatched=new Set();
+  const admitted=new Map(),dispatched=new Set(),received=new Set();
   const server=createServer({...serverTls,ca:clientTls.cert,requestCert:true,rejectUnauthorized:true,
     minVersion:'TLSv1.2',headersTimeout:2000,requestTimeout:4000},async (incoming,outgoing)=>{
     try{
@@ -41,6 +42,9 @@ export async function openPublicationReceiver({root,journal,take}){
       assert.ok(incoming.complete);
       const body=Buffer.concat(chunks);
       assert.deepEqual(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body)),delivery.event);
+      assert.ok(!received.has(id));
+      received.add(id);
+      if(onInvalidation)await onInvalidation(Object.freeze({...delivery.event}));
       const receipt={...delivery.event,bodySHA256:createHash('sha256').update(body).digest('hex'),
         mutualTLS:true,replyInterrupted:delivery.loseReply};
       writeOnce(join(journal,'outbox-'+id+'.json'),receipt);

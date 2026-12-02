@@ -386,7 +386,7 @@ export async function browserOverlap(browser,actor,{holdFinish,readback,dispatch
   }
 }
 
-export async function browserJoint(browser,kind,actor,{readback,mark,browserScope}){
+export async function browserJoint(browser,kind,actor,{readback,mark,browserScope,fixedKeys}){
   await browser.native.navigate('/login');
   await browser.native.setCookies(actor.cookies);
   await translationSetting(browser,kind,true);
@@ -395,10 +395,17 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
   await click(browser,kind,'.record-title');
   const source=kind==='chrome'?projectZh:projectEn,target=kind==='chrome'?projectEn:projectZh;
   const sample=kind==='chrome'?'社区地图':'Community Map',translated=kind==='chrome'?'Community Map':'社区地图';
+  const pin=key=>key?browser.exec(`
+    const fixed=arguments[0];
+    Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=>{
+      delete crypto.randomUUID;
+      return fixed;
+    }});`,key):undefined;
   const before=await readback(actor);
   assert.equal(before.projectsRevision,1);
   assert.equal(before.projectReceipts,0);
   assert.equal(await inputValue(browser,target),'');
+  await pin(fixedKeys?.project);
   if(kind==='chrome')await typeComposition(browser,source,sample);
   else{
     await fill(browser,source,'Temporary title');await wait(150);await fill(browser,source,sample);
@@ -419,8 +426,35 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
     if(!split)await click(browser,kind,'.editor-view-switch button:first-child');
   }
   await browser.screenshot('native-project-adopted');
-  await click(browser,kind,'button.editor-save');
-  await browser.ready('return document.querySelector(".editor-pane")?.textContent.includes("Draft saved.");');
+  const saveButton='.editor-pane .editor-action-buttons button.editor-save';
+  await browser.ready('const button=document.querySelector(arguments[0]);return button?.getClientRects().length&&!button.disabled;',saveButton);
+  await browser.exec(`
+    const selector=arguments[0],button=document.querySelector(selector);
+    window.j7SaveClick=false;
+    document.addEventListener('click',function observe(event){
+      if(!event.target.closest?.(selector))return;
+      window.j7SaveClick=event.isTrusted;
+      document.removeEventListener('click',observe,true);
+    },true);
+    if(arguments[1])button.focus();`,saveButton,kind==='safari');
+  if(kind==='safari'){
+    assert.equal(await browser.exec('return document.activeElement?.matches(arguments[0]);',saveButton),true,
+      'J7_NATIVE_PROJECT_SAVE_FOCUS');
+  }
+  await pin(fixedKeys?.save);
+  try{
+    if(kind==='safari')await browser.native.pressKey('Enter');
+    else await browser.native.pointerClick(saveButton);
+  }catch{
+    throw Error('J7_NATIVE_PROJECT_SAVE_ACTIVATION');
+  }
+  assert.equal(await browser.exec('return window.j7SaveClick;'),true,'J7_NATIVE_PROJECT_SAVE_TRUSTED_EVENT');
+  mark(kind+' trusted project save click');
+  try{
+    await browser.ready('return document.querySelector(".editor-pane")?.textContent.includes("Draft saved.");');
+  }catch{
+    throw Error('J7_NATIVE_PROJECT_SAVE_STATUS');
+  }
   const saved=await readback(actor);
   assert.equal(saved.projectsRevision,2);
   assert.equal(saved.projectReceipts,1);
@@ -437,6 +471,7 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
   const nameZh='.editor-pane [data-edit-field="name"][data-edit-locale="zh"]';
   const nameEn='.editor-pane [data-edit-field="name"][data-edit-locale="en"]';
   const original=await inputValue(browser,nameEn);
+  await pin(fixedKeys?.profile);
   await fill(browser,nameZh,inlineExample('profile','zh','name'));
   await browser.ready('return !!document.querySelector(".inline-translation-chip");');
   assert.equal(await inputValue(browser,nameEn),original);

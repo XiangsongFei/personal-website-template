@@ -81,6 +81,7 @@ export function createWriteJournal({origin,budget,readOnly,saveEvidence,readHttp
   let since=0;
   let credentialFor;
   return {
+    assertSettled(){assert.ok(!evidence.some(row=>uncertain.has(row.state)),'S49_WRITE_OUTCOME_UNCONFIRMED');},
     setCredentials(resolve){credentialFor=resolve;},
     beginCase(){since=evidence.length;},
     observeWrite({operation,actor,intent}){

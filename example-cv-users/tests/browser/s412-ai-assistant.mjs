@@ -347,7 +347,7 @@ async function compactEditorActions(){
   mark('editor shortcut stays hidden on hover and appears on focus without layout shifts, works at 390px, and restores focus on Escape');
 }
 
-const undoButton='.editor-action-buttons button:first-child';
+const undoButton='.editor-action-buttons button:has(+ .editor-save)';
 async function undoIfDirty(){
   if(await browser.exec('return document.querySelector(arguments[0])?.disabled===false;',undoButton))
     await clickVisible(undoButton);
@@ -371,8 +371,18 @@ async function inlineMock(){
   assert.equal(fixture.editor.writes,0);
   // An explicit user save uses the unchanged S4.7 endpoint after adoption.
   await browser.ready('return document.querySelector("button.editor-save")?.disabled===false;');
-  await browser.native.pointerClick('button.editor-save');
+  const saveControl='button.editor-save';
+  await browser.exec(`window.s412SaveTrace=[];
+    for(const type of ['pointerdown','pointerup','click'])
+      document.addEventListener(type,event=>{if(event.target.closest('button.editor-save'))window.s412SaveTrace.push({type,disabled:event.target.closest('button').disabled,trusted:event.isTrusted});},true);`);
+  await clickVisible(saveControl);
   for(let attempt=0;attempt<40&&fixture.editor.writes!==1;attempt++)await wait(100);
+  if(fixture.editor.writes!==1){
+    const trace=await browser.exec(`return {events:window.s412SaveTrace,
+      buttonText:document.querySelector('button.editor-save')?.textContent,
+      status:[...document.querySelectorAll('.editor-pane [role=status]')].map(e=>e.textContent)};`);
+    console.error('S412 save observation',trace,writes());
+  }
   assert.equal(fixture.editor.writes,1);
   await includes('.editor-pane','Draft saved.');
   assert.equal(fixture.editor.previewSections(beforeSave.siteId).find(row=>row.section==='projects').content.entries[0].translations.en.title,'Community Map');
@@ -442,7 +452,7 @@ async function inlineMock(){
   }
   try{
     assert.ok(fixture.events.filter(row=>row.action==='finish').length>previousFinishes);
-    await browser.native.pointerClick('.record-actions .record-delete');
+    await clickVisible('.record-actions .record-delete');
     await button('Confirm deletion','.record-confirm');
   }finally{
     finish.resolve();
@@ -450,7 +460,7 @@ async function inlineMock(){
   }
   await wait(1000);await noGhost();
   assert.ok((await getField(projectZh))==null);
-  await browser.native.pointerClick('.editor-action-buttons button:first-child');
+  await clickVisible(undoButton);
   await browser.ready('return !!document.querySelector(".editor-change-summary [data-dirty=false]");');
   await browser.native.navigate('/dashboard/editor#introduction');
   await noGhost();
@@ -463,7 +473,7 @@ async function inlineIdentity(){
   fixture.controls.unknown=true;
   await field(projectZh,'社区地图');
   await includes(translationNotice,'Check the request in AI assistant');
-  await browser.native.pointerClick('.editor-action-buttons button:first-child');
+  await clickVisible(undoButton);
   await browser.ready('return !!document.querySelector(".editor-change-summary [data-dirty=false]");');
   assert.equal(await browser.exec("return Object.keys(sessionStorage).filter(k=>k.startsWith('ecv:ai-pending:')).length;"),1);
   await logout();

@@ -2,13 +2,15 @@
 
 import {useLayoutEffect,useRef} from 'react';
 import type {ExamplePublication} from '../../lib/publication/model';
+import {FullPublicationPanel} from './full-publication-panel';
 import {LivePublicationPanel} from './live-publication-panel';
 import {PublicationPanel} from './publication-panel';
 import type {usePublicationCandidate} from './use-publication-candidate';
 import {useUiLocale} from './ui-locale';
 import type {PreviewSource} from './site-preview-dialog';
 
-export function PublicationWorkspace({controller,example,onExample,dirty,onPreview}:{
+export function PublicationWorkspace({controller,example,onExample,dirty,onPreview,fullScope}:{
+  fullScope?:string;
   controller?:ReturnType<typeof usePublicationCandidate>;
   example?:ExamplePublication;
   onExample:(example:ExamplePublication)=>void;
@@ -29,7 +31,7 @@ export function PublicationWorkspace({controller,example,onExample,dirty,onPrevi
         {text('完整预览','Full preview')}
       </button>
     </header>
-    {controller?<LivePublicationPanel controller={controller} dirty={dirty} onPreview={onPreview}/>:
+    {fullScope?<FullPublicationPanel scope={fullScope} dirty={dirty}/>:controller?<LivePublicationPanel controller={controller} dirty={dirty} onPreview={onPreview}/>:
       example?<PublicationPanel example={example} onExample={onExample} dirty={dirty} onPreview={onPreview}/>:
         <p role="status">{text('真实发布服务尚未开放。','Live publishing is unavailable.')}</p>}
   </div>;

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
 import {workspaceScopeHeader as scopeKey} from '../lib/editor/introduction-dto.ts';
+import {emptyDraft} from '../lib/editor/draft.ts';
+import {applyTextContent,resumeTextPath,textCommand,textContent} from '../lib/editor/resume-text.ts';
+import {submitAi} from '../lib/ai/browser-client.ts';
+import {adoptAiDraft,aiDraftTarget,aiField} from '../lib/ai/draft.ts';
 import {aiFingerprint} from '../lib/ai/fingerprint.ts';
+import {forgetAiRequests,readAiRequest} from '../lib/ai/pending.ts';
 import {exampleInput} from '../lib/ai/mock.ts';
 import {aiFixture} from './fixtures/ai-assistant.mjs';
 import {TEST_PASSWORD} from './auth-fixture.mjs';
@@ -138,4 +143,208 @@ test('an aged reservation rejects late finish and stops blocking a new key at th
   assert.deepEqual([late.status,(await late.json()).state],[503,'unknown']);
   const reservations=[...app.receipts.values()];
   assert.deepEqual(reservations.map(({state,units})=>[state,units]),[['pending',31500],['complete',0]]);
+});
+
+function jointEditorSeed(sites){
+  return [...sites.values()].flatMap(site=>['projects','experience'].map(section=>({
+    siteId:site.id,section,revision:site.revision,
+    content:{entries:[{id:site.record,position:0,translations:{
+      zh:{title:'合成标题',description:exampleInput('refine',section,'zh').text},
+      en:{title:'Synthetic title',description:exampleInput('refine',section,'en').text},
+    },...(section==='projects'?{methods:{zh:[],en:[]}}:{})}]},
+  })));
+}
+
+function bridgeBrowserClient(t,app,currentActor){
+  const observed=[];
+  t.after(()=>forgetAiRequests());
+  t.mock.method(globalThis,'fetch',async (path,init)=>{
+    assert.ok(['/dashboard/ai','/api/ai/suggest'].includes(path),'unexpected browser client destination');
+    assert.equal(init.cache,'no-store');
+    const actor=currentActor();
+    const headers=new Headers(init.headers);
+    headers.set('Cookie',actor.cookie);
+    if(init.method==='POST'){
+      assert.equal(init.credentials,'same-origin');
+      headers.set('Origin',localOrigin);
+    }
+    const response=await app.mf.dispatchFetch(localOrigin+path,{...init,headers});
+    const body=init.method==='POST'?await response.clone().json():null;
+    observed.push({path,method:init.method,status:response.status,body});
+    if(response.ok&&init.method==='POST')assert.match(response.headers.get('cache-control'),/private, no-store/);
+    return response;
+  });
+  return observed;
+}
+
+function editorBaseline(app,site,section){
+  return app.editor.previewSections(site.id).find(row=>row.section===section);
+}
+
+function projectView(app,site){
+  const baseline=editorBaseline(app,site,'projects');
+  return applyTextContent(emptyDraft,'projects',baseline.content);
+}
+
+test('J7 Worker and browser client rehearse refinement, grounded experience and translation in both directions',async t=>{
+  const app=await aiFixture({withEditor:true,textSeed:jointEditorSeed});
+  t.after(()=>app.mf.dispose());
+  const alice=await login(app,'a'),bob=await login(app,'b');
+  const site=app.sites.get(app.auth.ids.A),otherSite=app.sites.get(app.auth.ids.B);
+  assert.notEqual(alice.scope,bob.scope);
+  const observed=bridgeBrowserClient(t,app,()=>alice);
+  const before=structuredClone(app.editor.previewSections(site.id));
+  const otherBefore=structuredClone(app.editor.previewSections(otherSite.id));
+  const cases=[
+    {mode:'refine',section:'projects',source:'en',expected:'I organized the community map in QGIS and checked 12 routes.'},
+    {mode:'generate',section:'experience',source:'en',
+      expected:'I used SQL to organize 12 survey records. The team reviewed the results.'},
+    {mode:'translate',section:'projects',source:'zh',
+      expected:'I used QGIS to organize a community map and checked 12 routes.'},
+    {mode:'translate',section:'projects',source:'en',expected:'我用 QGIS 整理社区地图，核对了 12 条路线。'},
+  ];
+  let explicitSave;
+  for(const {mode,section,source,expected} of cases){
+    const baseline=editorBaseline(app,site,section);
+    const location={section,item:'local-'+site.record,field:'description'};
+    let draft=applyTextContent(emptyDraft,section,baseline.content);
+    const input=exampleInput(mode,section,source);
+    if(mode==='translate'){
+      draft=adoptAiDraft(draft,location,aiField(draft,location),input.target,'Existing target pending replacement');
+    }
+    const snapshot=aiField(draft,location), untouched=structuredClone(draft);
+    const command={...input,binding:aiDraftTarget(location,baseline),requestId:randomUUID()};
+    assert.deepEqual(command.binding,{siteId:site.id,recordId:site.record,section,field:'description',revision:1});
+    if(mode!=='generate')assert.equal(snapshot[source],input.text);
+    const result=await submitAi(alice.scope,new AbortController().signal,command);
+    assert.equal(result.state,'ready',mode+' '+source);
+    assert.equal(result.data.suggestion,expected);
+    if(mode==='generate'){
+      assert.equal(input.facts.outcomes,'');
+      assert.ok(result.data.facts_to_confirm.some(note=>/outcomes/i.test(note)));
+    }
+    assert.deepEqual(draft,untouched);
+    assert.equal(readAiRequest(alice.scope),undefined);
+
+    const confirmed=adoptAiDraft(draft,location,snapshot,input.target,result.data.suggestion);
+    assert.deepEqual(aiField(confirmed,location),{...snapshot,[input.target]:expected});
+    for(const language of ['zh','en']){
+      assert.equal(confirmed[section][0].translations[language].title,untouched[section][0].translations[language].title);
+    }
+    assert.equal(confirmed[section][0].clientId,location.item);
+    assert.equal(app.editor.writes,0);
+    assert.equal(app.editor.receipts.size,0);
+    assert.deepEqual(app.editor.previewSections(site.id),before);
+    assert.deepEqual(app.editor.previewSections(otherSite.id),otherBefore);
+    if(mode==='refine')explicitSave=textCommand({siteId:site.id,section,content:textContent(section,confirmed),
+      expectedRevision:baseline.revision,requestId:randomUUID()});
+  }
+  assert.deepEqual(observed.map(({method})=>method),cases.flatMap(()=>['POST','HEAD']));
+  const mockReplies=observed.filter(row=>row.method==='POST');
+  assert.ok(mockReplies.every(({body,status})=>status===200&&body.synthetic===true&&body.model==='mock-s412-v1'&&
+    body.usage.input===0&&body.usage.output===0));
+  assert.deepEqual([...app.receipts.values()].map(({state,units})=>[state,units]),cases.map(()=>['complete',0]));
+  assert.equal(app.events.filter(row=>row.action==='finish').length,cases.length);
+
+  const headers={Origin:localOrigin,'Content-Type':'application/json',Cookie:alice.cookie,[scopeKey]:alice.scope};
+  const save=await app.mf.dispatchFetch(localOrigin+resumeTextPath+'/save',{method:'POST',headers,
+    body:JSON.stringify(explicitSave)});
+  assert.equal(save.status,200);
+  assert.deepEqual((await save.json()).snapshot,{siteId:site.id,section:'projects',revision:2,content:explicitSave.content});
+  assert.equal(app.editor.writes,1);
+  assert.equal(app.editor.receipts.size,1);
+  assert.deepEqual(app.editor.previewSections(otherSite.id),otherBefore);
+});
+
+test('J7 late Worker suggestions after an edit, deletion, or account switch do not overwrite the draft',async t=>{
+  const app=await aiFixture({withEditor:true,textSeed:jointEditorSeed});
+  t.after(()=>app.mf.dispose());
+  const alice=await login(app,'a'),bob=await login(app,'b');
+  const aliceSite=app.sites.get(app.auth.ids.A),bobSite=app.sites.get(app.auth.ids.B);
+  const before=structuredClone(app.editor.previewSections(aliceSite.id));
+  const bobBefore=structuredClone(app.editor.previewSections(bobSite.id));
+  let actor=alice;
+  const observed=bridgeBrowserClient(t,app,()=>actor);
+  const location={section:'projects',item:'local-'+aliceSite.record,field:'description'};
+  const original=projectView(app,aliceSite),snapshot=aiField(original,location);
+  const binding=aiDraftTarget(location,editorBaseline(app,aliceSite,'projects'));
+  const command=()=>({...exampleInput('translate','projects','zh'),requestId:randomUUID(),binding});
+
+  async function held(input,whileHeld){
+    const arrived=Promise.withResolvers(),release=Promise.withResolvers();
+    app.controls.holdFinish=requestId=>{
+      assert.equal(requestId,input.requestId);
+      arrived.resolve();
+      return release.promise;
+    };
+    const submitted=submitAi(alice.scope,new AbortController().signal,input);
+    try{
+      await Promise.race([arrived.promise,submitted.then(()=>assert.fail('request was not held in Mock Provider settlement'))]);
+      assert.equal(readAiRequest(alice.scope).requestId,input.requestId);
+      await whileHeld();
+    }finally{
+      app.controls.holdFinish=null;
+      release.resolve();
+    }
+    return await submitted;
+  }
+
+  let edited,deleted;
+  const ready=await held(command(),async()=>{
+    edited=adoptAiDraft(original,location,snapshot,'en','Current unsaved edit');
+    deleted={...original,projects:[]};
+    assert.deepEqual(await submitAi(alice.scope,new AbortController().signal,command()),{state:'pending'});
+  });
+  assert.equal(ready.state,'ready');
+  assert.equal(adoptAiDraft(edited,location,snapshot,'en',ready.data.suggestion),undefined);
+  assert.equal(adoptAiDraft(deleted,location,snapshot,'en',ready.data.suggestion),undefined);
+  assert.equal(aiField(edited,location).en,'Current unsaved edit');
+  assert.deepEqual(await held(command(),()=>{
+    actor=bob;
+    forgetAiRequests(bob.scope);
+  }),{state:'workspace-changed'});
+  assert.equal(readAiRequest(alice.scope),undefined);
+  assert.equal(readAiRequest(bob.scope),undefined);
+  assert.deepEqual(observed.map(row=>row.method),['POST','HEAD','POST','HEAD']);
+  assert.equal(app.events.filter(row=>row.action==='reserve').length,2);
+  assert.equal(app.editor.writes,0);
+  assert.equal(app.editor.receipts.size,0);
+  assert.deepEqual(app.editor.previewSections(aliceSite.id),before);
+  assert.deepEqual(app.editor.previewSections(bobSite.id),bobBefore);
+});
+
+test('isolated Worker rehearses the Responses wire after reservation with only the local provider binding',async t=>{
+  const wire=[];
+  const app=await aiFixture({providerRehearsal:async request=>{
+    assert.equal(request.url,'https://users.ai-provider.example.invalid/v1/responses');
+    assert.equal(request.method,'POST');
+    assert.equal(request.headers.get('authorization'),null);
+    assert.equal(request.headers.get('cookie'),null);
+    wire.push(await request.json());
+    assert.equal(app.events.at(-1).action,'reserve');
+    return Response.json({status:'completed',model:'gpt-6.2-sol',usage:{input_tokens:600,output_tokens:100},
+      output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({suggestion:'Community Map',change_notes:[],facts_to_confirm:[]})}]}]});
+  }});
+  t.after(()=>app.mf.dispose());
+  const actor=await login(app,'a');
+  const site=app.sites.get(app.auth.ids.A);
+  const input={...fixture({siteId:site.id,section:'projects',recordId:site.record,field:'title',revision:1}),
+    text:'社区地图',targetDigest:'a'.repeat(64)};
+  const reply=await post(app,actor,input);
+  assert.equal(reply.status,200,await reply.clone().text());
+  const result=await reply.json();
+  assert.equal(result.synthetic,true);
+  assert.equal(result.data.suggestion,'Community Map');
+  assert.equal(wire.length,1);
+  const [body]=wire;
+  assert.equal(body.model,'gpt-6.2-sol');
+  assert.equal(body.store,false);
+  assert.deepEqual(body.reasoning,{effort:'low'});
+  assert.equal(JSON.parse(body.input).text,'社区地图');
+  assert.doesNotMatch(body.input,new RegExp(site.id+'|'+input.requestId));
+  assert.equal((await post(app,actor,input)).status,409);
+  assert.equal(wire.length,1);
+  app.controls.revoked=true;
+  assert.equal((await post(app,actor,{...input,requestId:randomUUID()})).status,403);
+  assert.equal(wire.length,1);
 });

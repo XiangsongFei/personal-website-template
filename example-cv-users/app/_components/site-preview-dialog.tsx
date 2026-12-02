@@ -18,7 +18,7 @@ import {previewZooms,viewportPresets,type PreviewPreset,type PreviewSize,type Pr
 import {PreviewAppearancePanel,PreviewCanvas,PreviewChoice,ViewportControls,presetSize} from './site-preview-controls';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {useUiLocale} from './ui-locale';
-import {reloadInvalidWorkspace} from './workspace-draft';
+import {reloadInvalidWorkspace,useWorkspaceAppearance} from './workspace-draft';
 import {usePublicationCandidate} from './use-publication-candidate';
 import './site-preview-dialog.css';
 
@@ -78,6 +78,18 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   const heading=useId();
   const modal=useRef<HTMLDialogElement>(null);
   const settings=panel==='appearance';
+  const [, , appearancePersistence]=useWorkspaceAppearance();
+  const appearanceAction=settings?appearancePersistence:undefined;
+  const reloadAppearance=appearanceAction?.phase==='failure'||appearanceAction?.phase==='conflict';
+  const appearanceStatus=appearanceAction&&({
+    loading:text('正在读取已保存外观。','Reading saved appearance.'),
+    ready:appearanceAction.dirty?text('外观有未保存的更改。','Appearance has unsaved changes.'):
+      text('已同步网站草稿外观。','Draft appearance is up to date.'),
+    saving:text('正在核对外观保存。','Checking appearance save.'),
+    unknown:text('保存结果待核对。','The save result is unconfirmed.'),
+    conflict:text('外观版本已变化。请重新读取。','Appearance changed. Read the latest version.'),
+    failure:text('外观暂时不可用。','Appearance is temporarily unavailable.'),
+  })[appearanceAction.phase];
   const [source,setSource]=useState<PreviewSource>(initialSource);
   const [language,setLanguage]=useState<ContentLocale>(ui);
   const [preset,setPreset]=useState<PreviewPreset>('desktop');
@@ -206,7 +218,15 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       </div>
     </div>
     <div className="site-preview-status">
-      <p role="status">{settings&&!covered&&!sessionChanged?text('实时预览 · 外观仅应用于当前工作台','Live preview · Appearance applies in this workspace'):message}</p>
+      <p role="status">{settings&&!covered&&!sessionChanged?(appearanceStatus??
+        text('实时预览 · 外观仅应用于当前工作台','Live preview · Appearance applies in this workspace')):message}</p>
+      {appearanceAction&&!covered&&!sessionChanged&&<button type="button" className="site-preview-retry"
+        disabled={!reloadAppearance&&(appearanceAction.phase==='loading'||appearanceAction.phase==='saving'||
+          (!appearanceAction.dirty&&!appearanceAction.hasAttempt))}
+        onClick={()=>void (reloadAppearance?appearanceAction.refresh():appearanceAction.save())}>
+        {reloadAppearance?text('重新读取','Read again'):appearanceAction.hasAttempt?
+          text('核对保存结果','Check save status'):text('保存外观','Save appearance')}
+      </button>}
       {source==='saved'&&!exampleSaved&&savedEnabled&&!sessionChanged&&!covered&&saved.state!=='loading'&&<button type="button"
         className="site-preview-retry" onClick={()=>{setSaved({state:'loading'});setRequest(n=>n+1);}}>
         {text('重新读取','Read again')}</button>}

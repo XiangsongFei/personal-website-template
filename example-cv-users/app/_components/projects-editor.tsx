@@ -1,7 +1,7 @@
 'use client';
 
 import {AssetSlot,type AssetWorkspace} from './private-assets';
-import {useId, useRef} from 'react';
+import {useId,useRef,useState} from 'react';
 import type {ContentLocale} from '../../lib/editor/draft';
 import {
   editBothTranslations, editTranslation, newProject, removeRecord,
@@ -15,7 +15,7 @@ import {SharedUrlField} from './shared-url-field';
 import {useUiLocale} from './ui-locale';
 import {ConfirmDraftDeletion} from './confirm-draft-deletion';
 
-export type ProjectMethodPair = Record<ContentLocale, string>;
+export type ProjectMethodPair = {id:string}&Record<ContentLocale, string>;
 
 function swapMethods(methods: readonly ProjectMethodDraft[], first: string, second: string) {
   const left = methods.findIndex(method => method.clientId === first);
@@ -43,23 +43,26 @@ function MethodFields({item, pair, change}: {
   </div>;
 }
 
-function ProjectMethods({row, pairs, addPair, onChange}: {
+function ProjectMethods({row, pairs, addPair, removePair, onChange}: {
   row: ProjectDraft;
   pairs: readonly ProjectMethodPair[];
   addPair: (pair: ProjectMethodPair) => void;
+  removePair?: (id:string) => void;
   onChange: (row: ProjectDraft) => void;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const heading = useId(), unpairedHeading = useId();
   const add = useRef<HTMLButtonElement>(null);
+  const [selection,setSelection]=useState({zh:'',en:''});
   const {clientId:item,methods} = row;
   const zhFeedback = useFieldFeedback({item,field:'methods'}, 'zh');
   const enFeedback = useFieldFeedback({item,field:'methods'}, 'en');
-  const linked = new Map(pairs.map(pair => [pair.zh, pair.en]));
+  const linked = new Map(pairs.map(pair => [pair.zh,pair]));
   const paired = methods.zh.flatMap(zh => {
-    const en = methods.en.find(method => method.clientId === linked.get(zh.clientId));
-    return en ? [{zh,en}] : [];
+    const link=linked.get(zh.clientId);
+    const en=methods.en.find(method=>method.clientId===link?.en);
+    return en&&link?[{zh,en,id:link.id}]:[];
   });
   const unpaired = {
     zh: methods.zh.filter(method => !paired.some(pair => pair.zh === method)),
@@ -67,7 +70,7 @@ function ProjectMethods({row, pairs, addPair, onChange}: {
   };
   function append() {
     const ids = {zh:'local-'+crypto.randomUUID(),en:'local-'+crypto.randomUUID()};
-    addPair(ids);
+    addPair({id:crypto.randomUUID(),...ids});
     onChange({...row,methods:{
       zh:[...methods.zh,{clientId:ids.zh,position:methods.zh.length,value:''}],
       en:[...methods.en,{clientId:ids.en,position:methods.en.length,value:''}],
@@ -95,12 +98,16 @@ function ProjectMethods({row, pairs, addPair, onChange}: {
     {[zhFeedback,enFeedback].map(feedback=>feedback.reminderId && feedback.acknowledge &&
       <ReviewField key={feedback.reminderId} id={feedback.reminderId} onConfirm={feedback.acknowledge}>{feedback.reminder}</ReviewField>)}
     <button type="button" className="record-add dashboard-action dashboard-action-text" ref={add} onClick={append}>{text('＋ 添加方法','＋ Add method')}</button>
-    {!!paired.length && <p className="editor-note">{text('中英文在本编辑页联动。重新打开时会显示各自保存的记录。','Both languages stay linked in this editor. Reopening shows the separately saved entries.')}</p>}
+    {!!paired.length && <p className="editor-note">{removePair?
+      text('保存项目后可保存配对。解除配对后可单独调整或删除任一语种。','Save the project before saving its pairs. Unlink a pair to reorder or remove either language independently.'):
+      text('中英文在本编辑页联动。重新打开时会显示各自保存的记录。','Both languages stay linked in this editor. Reopening shows the separately saved entries.')}</p>}
     {!!paired.length && <ol className="method-list">
       {paired.map((pair,index)=>{
         const title=pair[locale].value.trim() || pair.zh.value.trim() || pair.en.value.trim() || text('方法','Method')+' '+(index+1);
         return <li className="method-row method-pair" key={pair.zh.clientId} data-method-id={pair.zh.clientId}>
           <MethodFields item={item} pair={pair} change={change}/>
+          {removePair&&<button type="button" className="dashboard-action dashboard-action-text"
+            onClick={()=>removePair(pair.id)}>{text('解除配对','Unlink pair')}</button>}
           {actions(title,index,paired.length,offset=>{
             const adjacent=paired[index+offset];
             if (adjacent) onChange({...row,methods:{
@@ -115,6 +122,24 @@ function ProjectMethods({row, pairs, addPair, onChange}: {
     </ol>}
     {!!(unpaired.zh.length||unpaired.en.length) && <section aria-labelledby={unpairedHeading}>
       <h4 id={unpairedHeading}>{text('未配对的方法','Unpaired methods')}</h4>
+      {removePair&&unpaired.zh.length>0&&unpaired.en.length>0&&<fieldset className="editor-fields">
+        <legend>{text('配对已有方法','Pair existing methods')}</legend>
+        {editorLocales.map(language=><label key={language}>
+          {language==='zh'?text('中文方法','Chinese method'):text('英文方法','English method')}
+          <select className="site-preview-control" value={selection[language]}
+            onChange={event=>setSelection({...selection,[language]:event.target.value})}>
+            <option value="">{text('请选择','Choose a method')}</option>
+            {unpaired[language].map((method,index)=><option key={method.clientId} value={method.clientId}>
+              {method.value.trim()||text('方法','Method')+' '+(index+1)}
+            </option>)}
+          </select>
+        </label>)}
+        <button type="button" className="dashboard-action dashboard-action-text"
+          disabled={!editorLocales.every(language=>unpaired[language].some(row=>row.clientId===selection[language]))}
+          onClick={()=>{addPair({id:crypto.randomUUID(),...selection});setSelection({zh:'',en:''});}}>
+          {text('配对','Pair methods')}
+        </button>
+      </fieldset>}
       <div className="project-method-columns">{editorLocales.map(language=>unpaired[language].length>0 &&
         <ol className="method-list" key={language} aria-label={language==='zh'?text('中文方法','Chinese methods'):text('英文方法','English methods')}>
           {unpaired[language].map((method,index)=>{
@@ -133,8 +158,9 @@ function ProjectMethods({row, pairs, addPair, onChange}: {
   </section>;
 }
 
-export function ProjectsEditor({rows, contentLocale, onChange,assets,pairs,addPair}: {
+export function ProjectsEditor({rows, contentLocale, onChange,assets,pairs,addPair,removePair}: {
   pairs: ReadonlyMap<string,readonly ProjectMethodPair[]>; addPair: (project:string,pair:ProjectMethodPair)=>void;
+  removePair?: (id:string)=>void;
   assets?:AssetWorkspace;rows: readonly ProjectDraft[]; contentLocale: ContentLocale; onChange: (rows: readonly ProjectDraft[]) => void;
 }) {
   const {locale} = useUiLocale();
@@ -163,7 +189,8 @@ export function ProjectsEditor({rows, contentLocale, onChange,assets,pairs,addPa
         </div>
         {field('description', text('项目描述', 'Project description'), true)}
         {assets&&row.clientId.startsWith('local-')&&<AssetSlot workspace={assets} slot={'project:'+row.clientId.slice(6)}/>}
-        <ProjectMethods row={row} pairs={pairs.get(row.clientId)??[]} addPair={pair=>addPair(row.clientId,pair)} onChange={update}/>
+        <ProjectMethods row={row} pairs={pairs.get(row.clientId)??[]} addPair={pair=>addPair(row.clientId,pair)}
+          removePair={removePair} onChange={update}/>
       </>;
     }}/>
 }

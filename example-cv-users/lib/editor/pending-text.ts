@@ -50,6 +50,18 @@ export function removePendingText(storage:Storage,scope:string,value:PendingKey)
   if(current?.requestId===value.requestId&&current.digest===value.digest&&current.siteId===value.siteId)
     storage.removeItem(key);
 }
+export function retirePendingTextAtRevision(storage:Storage,scope:string,section:TextSection,siteId:string,revision:number) {
+  const stem=sectionPrefix(scope,section);
+  for(let i=storage.length-1;i>=0;i--){
+    const key=storage.key(i);
+    if(!key?.startsWith(stem))continue;
+    try {
+      const marker=fromStorage(storage,key,section);
+      if(marker?.siteId===siteId&&marker.expectedRevision===revision&&key===stem+marker.requestId)
+        removePendingText(storage,scope,marker);
+    } catch { /* Retain a marker that cannot be identified. */ }
+  }
+}
 export function removePendingScope(storage:Storage,scope:string) {
   if(!/^[a-f0-9]{64}$/.test(scope))return;
   const scopePrefix=prefix+scope+':';
