@@ -5,6 +5,7 @@ import {checkedFile} from '../j1-a/inputs.mjs';
 import {readJ2BusinessRecovery} from './business-recovery-observations.mjs';
 import {verifyJ2BusinessRecoveryPoint} from './business-recovery-point.mjs';
 import {exportClosedBusinessSnapshot} from './business-recovery-snapshot.mjs';
+import {bindJ2JointRecoverySource} from './joint-recovery-source.mjs';
 import {closedObjectTransfer} from './closed-object-transfer.mjs';
 import {assertCompleteRecoveryIdentities,backupShape,stageVerifiedBackup} from './native-recovery.mjs';
 
@@ -16,10 +17,12 @@ export async function runJ2CompleteBusinessRecovery({pointId,siteIds,source,rest
   assert.ok(typeof persist==='function','J2_C2_FULL_EVIDENCE');
   const sourcePin=source.recoveryPin(),restorePin=restore.recoveryPin();
   assertCompleteRecoveryIdentities(sourcePin,restorePin);
+  const recoverySource=sourcePin.run.startsWith('j6-c-')?
+    await bindJ2JointRecoverySource({...sourcePin,target:source.target,take:source.take}):source;
   const objects=closedObjectTransfer({sourceRoot:source.target.root,restoreRoot:restore.target.root,tenant:sourcePin.run});
   const read=(target,expectedRun,values)=>readJ2BusinessRecovery({...values,pointId,siteIds,expectedRun,observe:target.observe});
   signal?.throwIfAborted();
-  const captured=await exportClosedBusinessSnapshot({target:source.target,sourceRun:sourcePin.run,psql,observe:values=>read(source,sourcePin.run,values)},witness=>{
+  const captured=await exportClosedBusinessSnapshot({target:recoverySource.target,sourceRun:sourcePin.run,psql,observe:values=>read(recoverySource,sourcePin.run,values)},witness=>{
     assert.equal(witness.cluster,sourcePin.identity,'J2_C2_FULL_SOURCE_TARGET');
     const before=witness.observe('source-before');
     const sourceFiles=objects.readSource(before.assets);

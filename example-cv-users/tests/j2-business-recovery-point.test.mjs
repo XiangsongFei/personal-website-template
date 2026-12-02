@@ -11,6 +11,7 @@ import {nativeBinaries,safeEnv,sha256} from '../scripts/j1-a/inputs.mjs';
 import {dbTarget} from '../scripts/j1-a/target.mjs';
 import {literal} from '../scripts/j1-a/sql.mjs';
 import {assertCompleteRecoveryIdentities,recoveryTools} from '../scripts/j2/native-recovery.mjs';
+import {bindJ2JointRecoverySource} from '../scripts/j2/joint-recovery-source.mjs';
 import {closedObjectTransfer} from '../scripts/j2/closed-object-transfer.mjs';
 import {runJ2CompleteBusinessRecovery} from '../scripts/j2/complete-business-recovery.mjs';
 import {verifyJ2BusinessRecoveryPoint} from '../scripts/j2/business-recovery-point.mjs';
@@ -147,6 +148,12 @@ test('J2-C2 pins a reused joint source adapter to the exact new cluster and matc
   const args={siteIds:binding.siteIds,cluster:source.identity,expectedRun:source.run};
   assert.ok(j2BusinessRecoverySql(args).includes("current_setting('j1a.run',true) ='"+source.run+"'"));
   assert.throws(()=>j2BusinessRecoverySql({...args,sourceWitness:false}),/J2_C2_EXPECTED_RUN/);
+});
+
+test('J2-C2 rejects an unrelated native endpoint before opening source observations',async()=>{
+  await assert.rejects(bindJ2JointRecoverySource({run:'j6-c-'+'0'.repeat(16),identity:'1'.repeat(64),
+    target:{root:'/private/tmp/ecv-unrelated',queryDatabase:()=>assert.fail('opened unrelated target')},take:()=>{}}),
+  /J2_C2_SOURCE_PATH/);
 });
 
 test('J2-C2 rejects incomplete gate or authority observations before returning a recovery point',()=>{
