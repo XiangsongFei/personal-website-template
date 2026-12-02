@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {nativeWorkspaceRun} from '../j5/native-target.mjs';
 import { randomBytes } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { freeGiB } from '../j1-a/inputs.mjs';
@@ -220,6 +220,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       save({ targetRoot: target.root });
       stage = stageStockStorage(stock, join(target.root, 'stock-storage'));
       pinned = target.start();
+      if(takeRecovery)mkdirSync(join(target.root,'objects'),{mode:0o700});
       save({ targetIdentity: pinned });
     },
     pin,

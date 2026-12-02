@@ -79,9 +79,20 @@ export function closedObjectTransfer({sourceRoot,restoreRoot,tenant}){
     stageRestored(rows,bytes){
       const entries=inventory(tenant,rows);
       assert.deepEqual(entries,witness?.entries,'J2_C2_OBJECT_SET');
-      assert.ok(bytes===witness.bytes&&!existsSync(restore),'J2_C2_OBJECT_DESTINATION');
+      assert.equal(bytes,witness.bytes,'J2_C2_OBJECT_DESTINATION_BYTES');
+      if(joint){
+        const bootstrapTenant='j2-a-'+tenant.slice(-16),bootstrap=join(restore,bootstrapTenant);
+        assert.ok(privateRoot(restore),'J2_C2_OBJECT_DESTINATION_ROOT');
+        assert.deepEqual(readdirSync(restore),[bootstrapTenant],'J2_C2_OBJECT_DESTINATION_SCOPE');
+        const owner=lstatSync(bootstrap);
+        assert.ok(owner.isDirectory()&&realpathSync(bootstrap)===bootstrap&&owner.uid===process.getuid(),
+          'J2_C2_OBJECT_BOOTSTRAP_IDENTITY');
+        assert.deepEqual(readdirSync(bootstrap),[],'J2_C2_OBJECT_BOOTSTRAP_NOT_EMPTY');
+      }else{
+        assert.ok(!existsSync(restore),'J2_C2_OBJECT_DESTINATION');
+        mkdirSync(restore,{mode:0o700});
+      }
       assert.deepEqual(observe(source,entries),{bytes:witness.bytes,attributes:witness.attributes},'J2_C2_OBJECT_SOURCE_DRIFT');
-      mkdirSync(restore,{mode:0o700});
       for(const {relative} of entries){
         const path=join(restore,relative);
         mkdirSync(dirname(path),{mode:0o700,recursive:true});

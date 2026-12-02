@@ -345,7 +345,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     if(remove)assert.ok(!existsSync(pinned.root),'J6_C_NATIVE_FOUNDATION_SURVIVED');
     if(meter)record('usage',{usage:meter.snapshot(),fault:meter.fault()});
     record('retirement',{verified:errors.length===0&&cleanup.verified,removed:!existsSync(pinned.root),foundation:cleanup,
-      failures:errors.map(error=>error.code??error.name)});
+      failures:errors.map(error=>/^J2_C2_[A-Z0-9_]+$/.test(error.message)?error.message:error.code??error.name)});
     if(errors.length)throw new AggregateError(errors,'J6_C_NATIVE_RETIREMENT');
   }
   return restored;
