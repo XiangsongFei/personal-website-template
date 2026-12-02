@@ -12,6 +12,13 @@ const authority=['sessions','refreshTokens','activeGrants','activeGenerations','
 const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const count=value=>Number.isSafeInteger(value)&&value>=0;
 
+export function assertJ2ClosedBusinessState(gateState,active){
+  exact(gateState,gates);
+  exact(active,authority);
+  assert.ok(gates.every(key=>gateState[key]===false),'J2_C2_GATE_OPEN');
+  assert.ok(authority.every(key=>active[key]===0),'J2_C2_AUTHORITY_RESIDUE');
+}
+
 function uniqueRows(rows,key,code){
   const byKey=new Map(rows.map(row=>[key(row),row]));
   assert.equal(byKey.size,rows.length,code);
@@ -51,10 +58,7 @@ function observe(point,stage,cluster,observation,bytes){
     exact(sections,textSections);
     assert.ok([introduction,appearance,methodPairs,files,...Object.values(sections)].every(count),'J2_C2_REVISION_VECTOR');
   }
-  exact(gateState,gates);
-  exact(active,authority);
-  assert.ok(gates.every(key=>gateState[key]===false),'J2_C2_GATE_OPEN');
-  assert.ok(authority.every(key=>active[key]===0),'J2_C2_AUTHORITY_RESIDUE');
+  assertJ2ClosedBusinessState(gateState,active);
 
   exact(checks,domains);
   for(const key of domains){

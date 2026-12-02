@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {literal} from '../j1-a/sql.mjs';
+import {assertJ2ClosedBusinessState} from './business-recovery-point.mjs';
 
 const tables={
   text:['site_data.draft_revisions','site_data.section_state','site_private.resume_text_revisions',
@@ -137,7 +138,6 @@ export function readJ2BusinessRecovery({observe,pointId,cluster,snapshotSHA256,s
   const {guard,...value}=JSON.parse(observe(j2BusinessRecoverySql({siteIds,cluster,exporterPid,importSnapshot,
     sourceWitness:stage!=='restore-closed'})));
   assert.equal(guard,true,'J2_C2_NATIVE_SOURCE_SCOPE');
-  assert.ok(Object.values(value.gates).every(value=>value===false),'J2_C2_GATE_OPEN');
-  assert.ok(Object.values(value.authority).every(value=>value===0),'J2_C2_AUTHORITY_RESIDUE');
+  assertJ2ClosedBusinessState(value.gates,value.authority);
   return {pointId,cluster,snapshotSHA256,stage,...value};
 }

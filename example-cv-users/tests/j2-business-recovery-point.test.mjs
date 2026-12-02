@@ -117,7 +117,7 @@ test('J2-C2 rejects a wrong native version, changed same-length bytes, or incomp
 
 
 test('J2-C2 checks source registration XID and retains restored native version provenance',()=>{
-  const {binding}=fixture();
+  const {binding,evidence:{before:{gates,authority}}}=fixture();
   for(const stage of ['source-before','source-after','restore-closed']){
     readJ2BusinessRecovery({pointId:binding.id,cluster:binding.sourceCluster,snapshotSHA256:binding.snapshotSHA256,
       siteIds:binding.siteIds,stage,observe(sql){
@@ -127,8 +127,17 @@ test('J2-C2 checks source registration XID and retains restored native version p
         assert.match(sql,/has_function_privilege\(r.oid,f.oid,'EXECUTE'\)/);
         assert.equal(sql.includes("pg_xact_status(n.registry_xid)='committed'"),stage!=='restore-closed');
         assert.equal(sql.includes('o.xmin::text='),stage!=='restore-closed');
-        return JSON.stringify({guard:true,gates:{},authority:{},assets:[]});
+        return JSON.stringify({guard:true,gates,authority,assets:[]});
       }});
+  }
+});
+
+test('J2-C2 rejects incomplete gate or authority observations before returning a recovery point',()=>{
+  const {binding,evidence:{before:{gates,authority}}}=fixture();
+  for(const value of [{gates:{},authority},{gates,authority:{}}]){
+    assert.throws(()=>readJ2BusinessRecovery({pointId:binding.id,cluster:binding.sourceCluster,
+      snapshotSHA256:binding.snapshotSHA256,siteIds:binding.siteIds,stage:'source-before',
+      observe:()=>JSON.stringify({guard:true,...value})}));
   }
 });
 
