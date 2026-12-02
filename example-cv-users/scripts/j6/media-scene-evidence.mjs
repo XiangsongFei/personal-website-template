@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {closeSync,fsyncSync,lstatSync,openSync,realpathSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {uuid} from '../../lib/business/protocol.mjs';
+import {j7FixedInputs} from '../j7/native-contract.mjs';
 import {checkedFile} from '../j1-a/inputs.mjs';
 
 const digest=/^[a-f0-9]{64}$/;
@@ -137,7 +138,7 @@ export function j7PendingWrites(lines){
       if(!['settled','persisted'].includes(prior)){
         if(rpc.state==='dispatching'||rpc.result==='reserved')pending.set(rpc.requestId,'dispatching');
         else if(rpc.result==='settled'||rpc.result==='complete')pending.set(rpc.requestId,'settled');
-        else if(rpc.http>=500||rpc.result==='unknown')pending.set(rpc.requestId,'UNKNOWN');
+        else if(rpc.action==='finish'||rpc.http>=500||rpc.result==='unknown')pending.set(rpc.requestId,'UNKNOWN');
         else if(rpc.http>=400)pending.set(rpc.requestId,'rejected');
       }
     }
@@ -152,15 +153,23 @@ export function checkJ7Evidence(lines,build,mode){
   assert.equal(final.kind,'retirement');
   assert.ok(final.data.verified&&final.data.removed&&final.data.foundation.verified,'J7_EVIDENCE_RETIREMENT');
   const workspace=lines.filter(row=>row.kind==='workspace').map(row=>row.data);
+  const fixed=j7FixedInputs(lines[0].run);
   const manual=workspace.find(row=>row.verified===true);
-  assert.equal(manual?.reconciled.length,4,'J7_EVIDENCE_MANUAL_ORIGINALS');
+  assert.deepEqual(manual?.reconciled,fixed.manual.map(row=>row.requestId),'J7_EVIDENCE_MANUAL_ORIGINALS');
   assert.equal(manual.provider.externalCalls,0);
   const browser=workspace.find(row=>row.browserProvider);
   assert.ok(browser?.settled.length===8&&browser.browserProvider.externalCalls===0&&browser.browserProvider.responses.length===4,
     'J7_EVIDENCE_BROWSER_MOCK');
   assert.ok(browser.browserResponses.chrome>0&&browser.browserResponses.safari>0);
+  const owners=lines.find(row=>row.kind==='qualification'&&row.data.observed?.rows)?.data.observed.rows;
+  assert.deepEqual(owners?.map(row=>[row.slot,row.uid]),['alice','bob'].map(slot=>[slot,fixed.source.accounts[slot].uid]));
+  const expected=owners.flatMap(({siteId,slot})=>[
+    ...fixed.manual.filter(row=>row.slot===slot).map(row=>row.requestId),fixed.browser[slot].project,fixed.browser[slot].profile]
+    .map(requestId=>({requestId,siteId,state:'complete',units:576}))).sort((a,b)=>a.requestId.localeCompare(b.requestId));
+  assert.deepEqual(browser.settled,expected,'J7_EVIDENCE_LEDGER_ORIGINALS');
   const saves=workspace.filter(row=>row.text?.state==='persisted').map(row=>row.text);
-  assert.deepEqual(saves.map(row=>row.slot),['alice','bob'],'J7_EVIDENCE_SAVES');
+  assert.deepEqual(saves.map(({slot,requestId,siteId})=>[slot,requestId,siteId]),
+    owners.map(({slot,siteId})=>[slot,fixed.browser[slot].save,siteId]),'J7_EVIDENCE_SAVES');
   assert.ok(lines.some(row=>row.kind==='qualification'&&row.data.closed?.sessions===0&&row.data.closed?.refreshTokens===0),
     'J7_EVIDENCE_SESSIONS');
   const meter=lines.find(row=>row.kind==='usage')?.data;

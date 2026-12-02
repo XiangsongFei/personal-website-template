@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {j7PendingWrites} from '../scripts/j6/media-scene-evidence.mjs';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
@@ -98,4 +99,16 @@ test('J7 local Worker submits each exact planned body through the provider rehea
   assert.deepEqual(events.filter(event=>event.kind==='generation'&&event.state==='verified').map(event=>event.caseId),
     plan.cases.map(row=>row.id));
   assert.equal(network.mock.callCount(),0);
+});
+
+
+test('J7 retains an unsettled reserve when its finish call is rejected',()=>{
+  const requestId='00000000-0000-4000-8000-000000000001';
+  const row=(action,state,extra={})=>({kind:'workspace',data:{rpc:{requestId,action,state,...extra}}});
+  const reserve=[row('reserve','dispatching'),row('reserve','observed',{http:200,result:'reserved'})];
+  for(const http of [403,409,503]){
+    assert.deepEqual(j7PendingWrites([...reserve,row('finish','dispatching'),row('finish','observed',{http})]),[requestId]);
+  }
+  assert.deepEqual(j7PendingWrites([...reserve,row('finish','observed',{http:200,result:'settled'})]),[]);
+  assert.deepEqual(j7PendingWrites([row('reserve','observed',{http:403})]),[]);
 });
