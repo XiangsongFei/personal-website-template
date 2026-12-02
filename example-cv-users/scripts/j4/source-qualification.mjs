@@ -6,11 +6,12 @@ import {checkedFile,sha256} from '../j1-a/inputs.mjs';
 import {apiLogin,authLogin,issuer,literal,project} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
 import {prepareGrantBootstrap} from '../s49/grant-bootstrap.mjs';
-import {nativeQualification} from '../s49/native-qualification.mjs';
+import {nativeQualification,verifyGoTrueClaims} from '../s49/native-qualification.mjs';
 import {createS49NativeServices} from '../s49/native-services.mjs';
 import {createS49AuthWire} from '../s49/native-wire.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
 import {j5CatalogFence,j5NativeTarget,j5SourceInputs} from '../j5/native-target.mjs';
+import {j6CatalogFence,j6NativeTarget,j6aSourceInputs} from '../j6/native-target.mjs';
 
 const database='ecv_s49_r02';
 const registrar='ecv_s3_registration_login';
@@ -26,6 +27,11 @@ export const j5SourceQualificationBudget=Object.freeze({
   reserve:j4SourceQualificationBudget.reserve,
 });
 export const j5SourcePostgrestFunctions=33;
+const j6MediaSourceBudget=Object.freeze({...j5SourceQualificationBudget,
+  normal:Object.freeze({...j5SourceQualificationBudget.normal,auth:27,logins:4})});
+export const j6aSourcePostgrestFunctions=35;
+export const j6aReleasePostgrestFunctions=j6aSourcePostgrestFunctions+3;
+export const j6bSourcePostgrestFunctions=j6aSourcePostgrestFunctions+1;
 const id=value=>{
   assert.ok(uuid(value),'J4_SOURCE_QUALIFICATION_UUID');
   return literal(value)+'::uuid';
@@ -41,13 +47,24 @@ const closedJ5Gates=`${closedBusinessGates}
   AND EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND NOT enabled)
   AND EXISTS(SELECT FROM site_private.s410_history_runtime WHERE singleton AND NOT read_enabled AND NOT joint_qualification)
   AND EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE singleton AND NOT enabled)`;
+const closedJ6AGates=`${closedJ5Gates}
+  AND EXISTS(SELECT FROM site_private.j6_runtime WHERE singleton AND NOT owner_enabled AND NOT read_enabled)
+  AND EXISTS(SELECT FROM site_private.s411_publication_runtime WHERE singleton AND NOT enabled)
+  AND NOT EXISTS(SELECT FROM site_private.s411_publication_grants WHERE revoked_at IS NULL)`;
 
 export function j4SourceQualificationSql({run,identity}){
   return sourceQualificationSql(j4RecoveryFence({run,label:'source',identity}));
 }
 
-function sourceQualificationSql(fence,j5=false){
-  const gates=j5?closedJ5Gates:closedBusinessGates;
+function sourceQualificationSql(fence,j5=false,j6a=false,readerSlot=null){
+  const business=j6a?closedJ6AGates:j5?closedJ5Gates:closedBusinessGates;
+  const gates=readerSlot==='media-reader'?business+` AND EXISTS(SELECT FROM site_private.j6_media_runtime WHERE singleton
+    AND NOT enabled AND reader_uid IS NULL AND reader_sid IS NULL)
+    AND NOT EXISTS(SELECT FROM site_private.j6_media_read_leases WHERE expires_at>clock_timestamp())`:
+    readerSlot==='pdf-reader'?business+` AND EXISTS(SELECT FROM site_private.pdf_share_runtime WHERE singleton
+      AND NOT owner_enabled AND NOT reader_enabled AND reader_uid IS NULL AND reader_sid IS NULL)
+      AND NOT EXISTS(SELECT FROM site_private.pdf_share_grants WHERE revoked_at IS NULL)
+      AND NOT EXISTS(SELECT FROM site_private.pdf_share_read_leases)`:business;
   const transaction=body=>'BEGIN;\n'+fence+'\n'+body+'\nCOMMIT;';
   const query=body=>'BEGIN READ ONLY;\n'+fence+'\n'+body+'\nROLLBACK;';
   const execPrivileges=`SELECT 1 FROM pg_proc p CROSS JOIN (
@@ -60,7 +77,7 @@ function sourceQualificationSql(fence,j5=false){
         IF NOT (${gates}) OR EXISTS(${execPrivileges}) OR EXISTS(${locked})
           OR EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM auth.sessions) OR EXISTS(SELECT FROM auth.refresh_tokens)
           OR EXISTS(SELECT FROM site_data.sites) OR EXISTS(SELECT FROM site_private.business_session_grants)
-          OR EXISTS(SELECT FROM site_private.proof_generations)${j5?' OR EXISTS(SELECT FROM site_private.s410_history_grants)':''}
+          OR EXISTS(SELECT FROM site_private.proof_generations)${j5||j6a?' OR EXISTS(SELECT FROM site_private.s410_history_grants)':''}
           OR EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid())
           OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname=${literal(authLogin)}
             AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT rolinherit)
@@ -92,7 +109,7 @@ function sourceQualificationSql(fence,j5=false){
       ALTER ROLE ${registrar} NOLOGIN PASSWORD NULL;
       UPDATE s49_bootstrap.scopes SET closed_at=clock_timestamp() WHERE closed_at IS NULL;
       UPDATE site_private.business_session_grants SET revoked_at=clock_timestamp(),reason='user_logout' WHERE revoked_at IS NULL;
-      UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;${j5?`
+      UPDATE site_private.proof_generations SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;${j5||j6a?`
       UPDATE site_private.s410_history_grants SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;`:''}
       DELETE FROM auth.refresh_tokens;
       DELETE FROM auth.sessions;`),
@@ -103,7 +120,7 @@ function sourceQualificationSql(fence,j5=false){
         'scopes',(SELECT count(*) FROM s49_bootstrap.scopes WHERE closed_at IS NULL),
         'contexts',(SELECT count(*) FROM s49_bootstrap.contexts),
         'executables',(SELECT count(*) FROM (${execPrivileges}) acl),
-        'logins',(SELECT count(*) FROM (${locked.replace('SELECT FROM','SELECT 1 FROM')}) roles),${j5?`
+        'logins',(SELECT count(*) FROM (${locked.replace('SELECT FROM','SELECT 1 FROM')}) roles),${j5||j6a?`
         'historyGrants',(SELECT count(*) FROM site_private.s410_history_grants WHERE revoked_at IS NULL),`:''}
         'sessions',(SELECT count(*) FROM auth.sessions),'refreshTokens',(SELECT count(*) FROM auth.refresh_tokens),
         'clients',(SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid()));`),
@@ -159,19 +176,31 @@ export function createJ5SourceQualification(options){
   return createSourceQualification(options,true);
 }
 
+export function createJ6ASourceQualification(options){
+  return createSourceQualification(options,false,true);
+}
+
 function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions,
-  developmentBaseline=false,deferHistory=false},j5){
+  developmentBaseline=false,deferHistory=false},j5,j6a=false){
   assert.equal(typeof deferHistory,'boolean','J5_SOURCE_HISTORY_MODE');
-  assert.ok(j5||!deferHistory,'J5_SOURCE_HISTORY_MODE');
+  assert.ok(j5||j6a||!deferHistory,'J5_SOURCE_HISTORY_MODE');
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
-  if(!j5)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
-  const pinned=j5?j5NativeTarget(run):undefined;
+  if(!j5&&!j6a)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
+  const withMedia=j6a&&run.startsWith('j6-b-');
+  const readerSlot=j6a&&run.startsWith('j6-c-')?'pdf-reader':withMedia?'media-reader':null;
+  const pinned=j6a?j6NativeTarget(run):j5?j5NativeTarget(run):undefined;
   const authPort=pinned?.authPort??19442;
-  const limits=j5?j5SourceQualificationBudget:j4SourceQualificationBudget;
+  const limits=readerSlot?j6MediaSourceBudget:j5||j6a?j5SourceQualificationBudget:j4SourceQualificationBudget;
   if(j5){
     assert.equal(typeof developmentBaseline,'boolean','J5_SOURCE_SCOPE');
     assert.equal(postgrestFunctions,j5SourcePostgrestFunctions+Number(developmentBaseline),'J5_SOURCE_SCOPE');
     assert.deepEqual(runInputs,j5SourceInputs(run),'J5_SOURCE_ORIGINALS');
+  }
+  if(j6a){
+    assert.equal(typeof developmentBaseline,'boolean','J6_A_SOURCE_SCOPE');
+    assert.equal(postgrestFunctions,(withMedia?j6bSourcePostgrestFunctions:j6aSourcePostgrestFunctions)
+      +Number(developmentBaseline),'J6_A_SOURCE_POSTGREST_FUNCTIONS');
+    assert.deepEqual(runInputs,j6aSourceInputs(run),'J6_A_SOURCE_ORIGINALS');
   }
   assert.deepEqual(Object.keys(siteKeys).sort(),['alice','bob']);
   assert.ok(Object.values(siteKeys).every(uuid)&&siteKeys.alice!==siteKeys.bob);
@@ -188,8 +217,8 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   assert.equal(foundation.database,database);
   assert.ok(foundation.closed.pinnedProject&&foundation.closed.zeroRefreshTokens&&foundation.closed.zeroFileBuckets);
   for(const name of ['auth','rest'])checkedFile(tools[name].path,tools[name].sha256);
-  const fence=j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
-  const statements=sourceQualificationSql(fence,j5);
+  const fence=j6a?j6CatalogFence({run,identity}):j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
+  const statements=sourceQualificationSql(fence,j5,j6a,readerSlot);
   const used={normal:{},reserve:{}};
   let phase='normal';
   function charge(amounts){
@@ -220,7 +249,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   };
   const source={run,rest:tools.rest.path};
   const services=createS49NativeServices({root,output:root,sql:input=>sql(input,{mutation:input.startsWith('ALTER ROLE')}),
-    evidence:receipt,signal,countStartupHttp:()=>charge({auth:1}),...(j5?{j5Source:source}:{j4Source:source}),catalog:{
+    evidence:receipt,signal,countStartupHttp:()=>charge({auth:1}),...(j6a?{j6aSource:source}:j5?{j5Source:source}:{j4Source:source}),catalog:{
       dsn:role=>target.dsn(role,database),
       auth:{binary:tools.auth.path,cwd:root,publicKey:pub,env:{
         PATH:'/usr/bin:/bin',GOTRUE_JWT_SECRET:randomBytes(32).toString('hex'),GOTRUE_JWT_KEYS:JSON.stringify([secret]),
@@ -240,12 +269,13 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
     async start(){
       assert.ok(!opened&&!closing,'J4_SOURCE_IDENTITY_ALREADY_STARTED');
       signal?.throwIfAborted();
-      if(!j5)opened=true;
+      if(!j5&&!j6a)opened=true;
       sql(statements.openAuth,{mutation:true});
       opened=true;
       const service=await services.start();
       jwks=service.jwks;
-      const accountBindings=j5?{j5Run:run,j5Accounts:runInputs.accounts}:{j4Run:run,j4Accounts:runInputs?.accounts};
+      const accountBindings=j6a?{j6aRun:run,j6aAccounts:runInputs.accounts}:
+        j5?{j5Run:run,j5Accounts:runInputs.accounts}:{j4Run:run,j4Accounts:runInputs?.accounts};
       auth=createS49AuthWire({origin:service.authOrigin,adminToken,assertListener:service.assertAuthListener,...accountBindings,
         budget:{http(_layer,label,...categories){
           if(issued){
@@ -264,7 +294,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
       const ownerTokens=['alice','bob'].map(slot=>auth.ownerToken(accounts[slot].email));
       assert.ok(ownerTokens.every(Boolean),'J4_SOURCE_OWNER_SESSION_MISSING');
       const workerToken=await auth.workerLogin(accounts.worker);
-      const socketPath=await services.startPostgrest(jwks,j5?postgrestFunctions:28);
+      const socketPath=await services.startPostgrest(jwks,j5||j6a?postgrestFunctions:28);
       const socket=assertSocketIdentity(socketPath);
       const rpc=async(name,token,args,writing=true)=>{
         assert.ok(scopes.includes(name)&&ownerTokens.includes(token),'J4_SOURCE_QUALIFICATION_RPC');
@@ -276,22 +306,31 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
       const probe={input:{schema_version:1,request_id:siteKeys.alice,slug:'s49-acceptance-alice',default_locale:'en'}};
       assert.equal((await rpc('create_site',ownerTokens[0],probe,false)).status,403,'J4_SOURCE_CLOSED_SITE_RPC');
       sql(statements.openBootstrap,{mutation:true});
-      bridge=prepareGrantBootstrap(input=>sql(input),j5?{j5Target:{run,identity}}:{j4Target:{run,identity}});
+      bridge=prepareGrantBootstrap(input=>sql(input),j6a?{j6aTarget:{run,identity}}:j5?{j5Target:{run,identity}}:{j4Target:{run,identity}});
       const witness=Object.fromEntries(Object.entries({...statements,bridgeInstall:bridge.install,bridgeClose:bridge.closeOperations,
         bridgeReadPhase:bridge.readPhase}).map(([name,body])=>[name,sha256(body)]));
       await persist({sqlSHA:witness});
       try{
         sql(bridge.install,{mutation:true});
-        const qualifier=nativeQualification({jwk:jwks.keys[0],readUser:token=>auth.readUser(token),...(j5?{j5Run:run}:{j4Run:run}),
+        const qualifier=nativeQualification({jwk:jwks.keys[0],readUser:token=>auth.readUser(token),
+          ...(j6a?{j6aRun:run}:j5?{j5Run:run}:{j4Run:run}),
           sql:(input,role)=>sql(input,{role,mutation:true,extra:role===registrar?{nativeWrites:1}:{}}),rpc,
           admitGrant:()=>charge({grants:1}),admitGeneration:()=>charge({generations:1}),
           async observeOriginals(value){await persist({originals:value});originals=value;},
         });
         const qualified=await qualifier.issue({ownerTokens,workerToken,runId,siteKeys,proofIds:runInputs?.sourceProofIds});
         qualifier.closeRegistrar();
+        let mediaReader;
+        if(readerSlot){
+          const {uid,token}=await auth.loginMediaReader();
+          const claims=verifyGoTrueClaims(token,jwks.keys[0]);
+          assert.ok(uid===runInputs.accounts[readerSlot].uid&&claims.sub===uid&&uuid(claims.session_id)&&claims.iss===issuer&&
+            claims.aud==='authenticated'&&claims.role==='authenticated'&&claims.is_anonymous===false,'J6_B_MEDIA_SESSION');
+          mediaReader={uid,sid:claims.session_id,token};
+        }
         const observed=inspectOriginals();
         assert.equal(observed.gatesClosed,true);
-        assert.deepEqual([observed.sites,observed.receipts,observed.liveSessions],[2,2,3]);
+        assert.deepEqual([observed.sites,observed.receipts,observed.liveSessions],[2,2,readerSlot?4:3]);
         for(const [index,row] of observed.rows.entries()){
           const owner=qualified.owners[index];
           for(const key of ['uid','sid','siteRequest','proofId','siteId','grantId'])assert.equal(row[key],owner[key]);
@@ -307,10 +346,11 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
           charge({historyGrants:2});
           receipt.history=issueJ5HistoryGrants(sql,fence,qualified.owners);
         }
-        if(j5&&deferHistory)deferredOwners=qualified.owners;
+        if((j5||j6a)&&deferHistory)deferredOwners=qualified.owners;
         await persist({observed,services:receipt});
         issued=true;
-        return {...qualified,ownerTokens,workerToken,socketPath,observation:observed};
+        return {...qualified,ownerTokens,workerToken,socketPath,observation:observed,
+          ...(withMedia?{mediaReader}:readerSlot?{pdfReader:mediaReader}:{})};
       }catch(error){
         reserve();
         let observation;
@@ -320,11 +360,36 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
       }
     },
     armHistory(){
-      assert.ok(j5&&deferHistory&&issued&&!closing&&deferredOwners&&!receipt.history,'J5_SOURCE_HISTORY_NOT_ADMITTED');
+      assert.ok((j5||j6a)&&deferHistory&&issued&&!closing&&deferredOwners&&!receipt.history,'J5_SOURCE_HISTORY_NOT_ADMITTED');
       charge({historyGrants:2});
-      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,originals.runId);
+      receipt.history=issueJ5HistoryGrants(sql,fence,deferredOwners,j5||readerSlot?originals.runId:undefined);
       deferredOwners=undefined;
       return persist({historyArmed:receipt.history});
+    },
+    async reloadJ6Release(){
+      assert.ok(j6a&&issued&&!closing,'J6_A_RELEASE_SCHEMA_PHASE');
+      const functions=j6aReleasePostgrestFunctions+Number(readerSlot!==null)+Number(developmentBaseline);
+      await services.reloadSchema(functions);
+      await persist({releaseSchemaFunctions:functions});
+    },
+    async retireJ6DraftHistory(){
+      assert.ok(j6a&&issued&&!closing&&receipt.history?.length===2,'J6_A_HISTORY_PHASE');
+      const tuples=receipt.history.map(row=>'('+[row.site_id,row.owner_uid,row.owner_sid,row.business_grant_id].map(id).join(',')+')').join(',');
+      sql(`BEGIN;
+        ${fence}
+        SELECT pg_advisory_xact_lock(3303,5);
+        DO $history$ BEGIN
+          IF NOT (${closedJ6AGates}) OR EXISTS(SELECT FROM s49_text_bridge.windows)
+          THEN RAISE insufficient_privilege; END IF;
+        END $history$;
+        UPDATE site_private.s410_history_grants SET revoked_at=clock_timestamp()
+          WHERE (site_id,owner_uid,owner_sid,business_grant_id) IN (${tuples}) AND revoked_at IS NULL;
+        COMMIT;`,{mutation:true});
+      assert.equal(sql(`BEGIN READ ONLY;
+        ${fence}
+        SELECT NOT EXISTS(SELECT FROM site_private.s410_history_grants WHERE revoked_at IS NULL);
+        ROLLBACK;`),'t');
+      await persist({historyRetired:true});
     },
     async close(){
       closing=true;
@@ -348,7 +413,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
       }
       const observed=JSON.parse(sql(statements.observeClosed));
       assert.deepEqual(observed,{gatesClosed:true,grants:0,generations:0,scopes:0,contexts:0,executables:0,logins:0,
-        sessions:0,refreshTokens:0,clients:0,...(j5?{historyGrants:0}:{})},'NATIVE_SOURCE_QUALIFICATION_RETIREMENT');
+        sessions:0,refreshTokens:0,clients:0,...(j5||j6a?{historyGrants:0}:{})},'NATIVE_SOURCE_QUALIFICATION_RETIREMENT');
       await persist({closed:observed,closedServices:receipt.closedNativeServices,qualificationUsage:structuredClone(used)});
       return observed;
     },

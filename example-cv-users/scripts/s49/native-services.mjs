@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {assertListenerOwner,assertSocketIdentity,portClosed} from '../j1-a/target.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const apiLogin='ecv_s3_internal_api_login';
@@ -56,10 +57,10 @@ async function until(child,signal,operation){
   throw Error('S49_NATIVE_SERVICE_NOT_READY');
 }
 
-export function createS49NativeServices({root,output,catalog,sql,evidence,signal,countStartupHttp,j4Source,j5Source}){
-  assert.ok(!j4Source||!j5Source,'NATIVE_SOURCE_PROFILE');
-  const source=j4Source??j5Source;
-  const pinned=j5Source?j5NativeTarget(j5Source.run):undefined;
+export function createS49NativeServices({root,output,catalog,sql,evidence,signal,countStartupHttp,j4Source,j5Source,j6aSource}){
+  assert.ok([j4Source,j5Source,j6aSource].filter(Boolean).length<=1,'NATIVE_SOURCE_PROFILE');
+  const source=j4Source??j5Source??j6aSource;
+  const pinned=j6aSource?j6NativeTarget(j6aSource.run):j5Source?j5NativeTarget(j5Source.run):undefined;
   if(source){
     if(j4Source)assert.match(j4Source.run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_NATIVE_RUN');
     assert.equal(root,pinned?.root??'/private/tmp/ecv-'+source.run);
@@ -74,6 +75,12 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
   const assertAuthListener=()=>assertListenerOwner(auth,authPort);
   const schemaLoads=()=>[...readFileSync(restLog,'utf8').matchAll(
     /Schema cache loaded (\d+) Relations?[,;] (\d+) Relationships?[,;] (\d+) (?:Functions?|RPCs?)/gi)];
+  async function reloadSchema(functions){
+    const prior=schemaLoads().length;
+    assert.ok(rest?.kill('SIGUSR1'));
+    const loaded=await until(rest,signal,()=>schemaLoads()[prior]);
+    assert.equal(Number(loaded[3]),functions);
+  }
   return {
     async start(){
       const restVersion=execFileSync(restBin,['--version'],{encoding:'utf8',timeout:5000}).trim();
@@ -146,12 +153,10 @@ export function createS49NativeServices({root,output,catalog,sql,evidence,signal
       evidence.postgrest={version:'16.6',schema:'site_api',functions:Number(loaded[3]),socketMode:'0600',...clients};
       return socketPath;
     },
+    reloadSchema,
     async reloadPrivateTextSchema(functions=24){
-      const prior=schemaLoads().length;
-      assert.ok(rest?.kill('SIGUSR1'));
-      const loaded=await until(rest,signal,()=>schemaLoads()[prior]);
-      assert.equal(Number(loaded[3]),functions);
-      return {functions:Number(loaded[3]),added:['s49_private_text','s49_catalog_context','s49_content_context']};
+      await reloadSchema(functions);
+      return {functions,added:['s49_private_text','s49_catalog_context','s49_content_context']};
     },
     async close(){
       await Promise.all([stopS49Child(rest),stopS49Child(auth)]);

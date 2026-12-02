@@ -7,6 +7,7 @@ import {sha256} from '../../scripts/j1-a/inputs.mjs';
 import {literal} from '../../scripts/j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../../scripts/j1-a/target.mjs';
 import {j5CatalogFence,j5SceneId,j5SourceInputs} from '../../scripts/j5/native-target.mjs';
+import {j6CatalogFence,j6aSceneId,j6aSourceInputs} from '../../scripts/j6/native-target.mjs';
 
 const name='j5_dev_owner_baseline';
 const signature='site_api.'+name+'(uuid,text,jsonb,text)';
@@ -19,11 +20,12 @@ const id=value=>{
 
 // Development-only harness for the frozen Introduction and publication
 // transactions. The only publication it can dispatch is Alice's initial one.
-export function j5PublishedOwnerFixture({run,identity,sql,charge,persist}){
-  const inputs=j5SourceInputs(run);
-  const key=label=>j5SceneId(run,'baseline/'+label);
+export function j5PublishedOwnerFixture({run,identity,sql,charge,persist,releasePreparation=false}){
+  assert.equal(typeof releasePreparation,'boolean');
+  const inputs=(releasePreparation?j6aSourceInputs:j5SourceInputs)(run);
+  const key=label=>(releasePreparation?j6aSceneId:j5SceneId)(run,'baseline/'+label);
   const requestKey=key('publish'),alice=id(inputs.accounts.alice.uid);
-  const scope=j5CatalogFence({run,identity});
+  const scope=(releasePreparation?j6CatalogFence:j5CatalogFence)({run,identity});
   const transaction=body=>{
     charge({sql:1});
     return sql('BEGIN;\n'+scope+'\n'+body+'\nCOMMIT;').trim();
@@ -40,6 +42,7 @@ export function j5PublishedOwnerFixture({run,identity,sql,charge,persist}){
         DECLARE result jsonb; current_publication jsonb;
         BEGIN
           IF target IS NULL OR NOT EXISTS(SELECT FROM site_private.j5_restore_runtime WHERE singleton AND enabled)
+            ${releasePreparation?"OR action NOT IN ('save','save-section')":''}
           THEN RAISE insufficient_privilege; END IF;
           PERFORM pg_advisory_xact_lock_shared(3410,1);
           INSERT INTO site_private.j5_workspace_contexts VALUES (pg_backend_pid(),pg_current_xact_id(),target);
@@ -84,6 +87,7 @@ export function j5PublishedOwnerFixture({run,identity,sql,charge,persist}){
       let shareOpen=false;
       let shareOriginal;
       const call=async(action,command=null,canonical=null)=>{
+        assert.ok(!releasePreparation||['save','save-section'].includes(action));
         assertSocketIdentity(socketPath,socket);
         const requestId=action==='publish'?requestKey:action==='share'?JSON.parse(command.raw).key:
           command.request_id??command.requestId;

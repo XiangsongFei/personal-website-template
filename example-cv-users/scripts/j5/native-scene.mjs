@@ -379,10 +379,10 @@ async function prepareJ5NativeFiles({run,files,dispatch,credentials,origin,evide
   }
 }
 
-function bilingualSections(run,project,zhMethod,enMethod){
+export function bilingualSections(run,project,zhMethod,enMethod,recordId=section=>j5SceneId(run,'record/'+section)){
   const content=Object.fromEntries(textSections.map(section=>[section,emptyTextContent(section)]));
   const translations=(field,zh,en)=>({zh:{[field]:zh},en:{[field]:en}});
-  const entries=(section,field,zh,en,extra={})=>({entries:[{id:j5SceneId(run,'record/'+section),position:0,
+  const entries=(section,field,zh,en,extra={})=>({entries:[{id:recordId(section),position:0,
     translations:translations(field,zh,en),...extra}]});
   content.profile.translations.zh.name='合成履历';
   content.profile.translations.en.name='Synthetic resume';

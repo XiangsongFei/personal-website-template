@@ -3,6 +3,7 @@ import {lstatSync,realpathSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {s49StockSource} from './isolated-stack.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const witnessRole='ecv_s49_witness_login';
 const verifierRole='ecv_s49_verifier_login';
@@ -20,20 +21,22 @@ function privateDirectory(path){
     throw Error('S49_SOCKET_NOT_PRIVATE');
 }
 
-export function openS49DatabaseTransport({socketDirectory,port,storageSource,admitObservation,admitMutation,share=false,j4Run,j5Run}){
-  if(j4Run!==undefined&&j5Run!==undefined)throw Error('S49_DATABASE_TRANSPORT_AMBIGUOUS');
+export function openS49DatabaseTransport({socketDirectory,port,storageSource,admitObservation,admitMutation,share=false,j4Run,j5Run,j6FileRun}){
+  if([j4Run,j5Run,j6FileRun].filter(run=>run!==undefined).length>1)throw Error('S49_DATABASE_TRANSPORT_AMBIGUOUS');
+  const dedicatedShare=share&&typeof j6FileRun==='string'&&/^j6-c-[a-f0-9]{16}$/.test(j6FileRun);
   if(j4Run!==undefined){
     if(!/^j4-[a-f0-9]{16}$/.test(j4Run)||share||port!==55474||typeof admitMutation!=='function'||
       socketDirectory!=='/private/tmp/ecv-'+j4Run+'/pgsock'||storageSource!=='/private/tmp/ecv-'+j4Run+'/stock-storage')
       throw Error('J4_DATABASE_TRANSPORT_NOT_PINNED');
   }
-  if(j5Run!==undefined){
-    const target=j5NativeTarget(j5Run);
-    if(share||port!==target.postgresSocketPort||typeof admitMutation!=='function'||
+  if(j5Run!==undefined||j6FileRun!==undefined){
+    if(j6FileRun!==undefined&&!/^j6-[bc]-[a-f0-9]{16}$/.test(j6FileRun))throw Error('J6_B_DATABASE_TRANSPORT_NOT_PINNED');
+    const target=j6FileRun!==undefined?j6NativeTarget(j6FileRun):j5NativeTarget(j5Run);
+    if(share&&!dedicatedShare||port!==target.postgresSocketPort||!dedicatedShare&&typeof admitMutation!=='function'||
       socketDirectory!==target.socket||storageSource!==join(target.root,'stock-storage'))
-      throw Error('J5_DATABASE_TRANSPORT_NOT_PINNED');
+      throw Error(j6FileRun!==undefined?'J6_B_DATABASE_TRANSPORT_NOT_PINNED':'J5_DATABASE_TRANSPORT_NOT_PINNED');
   }
-  const dedicatedRun=j4Run??j5Run;
+  const dedicatedRun=j4Run??j5Run??j6FileRun;
   if(dedicatedRun)privateDirectory(storageSource);
   privateDirectory(socketDirectory);
   if(!Number.isInteger(port)||port<1024||port>65535||typeof admitObservation!=='function')
@@ -86,7 +89,7 @@ export function openS49DatabaseTransport({socketDirectory,port,storageSource,adm
 
   return {
     readOnlyQuery:(sql,params,signal)=>transaction(witness,witnessRole,true,sql,params,signal),
-    executeVerifier:(sql,params,signal)=>transaction(verifier,verifierRole,false,sql,params,signal),
+    ...(!dedicatedShare?{executeVerifier:(sql,params,signal)=>transaction(verifier,verifierRole,false,sql,params,signal)}:{}),
     ...(reader?{queryAsShareReader:(sql,params,signal)=>transaction(reader,shareReaderRole,false,sql,params,signal)}:{}),
     close:()=>Promise.all([witness.end(),verifier.end(),reader?.end()]),
   };
