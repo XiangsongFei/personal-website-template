@@ -4,6 +4,7 @@ import {join,resolve} from 'node:path';
 import {installCookies,verifyJ4BrowserFiles} from '../fixtures/j4-browser-files.mjs';
 import {withJ3Browser} from '../../scripts/j3/browser-flow.mjs';
 import {fixturePdf,fixturePng,fixtureReplacementPng} from '../fixtures/private-assets.mjs';
+import {syntheticResume} from '../fixtures/pdf-share.mjs';
 import {j4RestoredHttpFixture} from '../fixtures/j4-restore-http.mjs';
 
 const [kind,artifact,out,playwright,mode]=process.argv.slice(2);
@@ -13,7 +14,8 @@ mkdirSync(evidence,{mode:0o700,recursive:true});
 const profiles=[
   {kind:'avatar',name:'Recovered Portrait.png',bytes:fixturePng},
   {kind:'image',name:'Recovered Project.png',bytes:fixtureReplacementPng},
-  {kind:'pdf-zh',name:'Recovered Chinese.pdf',bytes:await fixturePdf(false,'恢复目录合成中文简历')},
+  {kind:'pdf-zh',name:'Recovered Chinese.pdf',bytes:mode==='visual'?
+    await syntheticResume('Chinese resume fixture','UI review'):await fixturePdf(false,'恢复目录合成中文简历')},
   {kind:'pdf-en',name:'Recovered English.pdf',bytes:await fixturePdf(false,'Recovered directory synthetic English CV')},
 ];
 let fixture,result,closed=false;

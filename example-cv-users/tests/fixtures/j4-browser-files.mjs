@@ -131,7 +131,7 @@ export async function verifyJ4BrowserFiles({browser,kind,entries,alice,bob,downl
     const view=rowFor(pdfs[0].name)+' button[aria-haspopup=dialog]';
     await browser.exec('document.querySelector(arguments[0]).scrollIntoView({block:"center"});',view);
     await browser.native.pointerClick(view);
-    await browser.ready('return !!document.querySelector("dialog.local-pdf-dialog[open] canvas");');
+    await browser.ready('const page=document.querySelector("dialog.local-pdf-dialog[open] canvas:not([hidden])");return page?.width>0&&page.height>0;');
     await browser.screenshot('restored-directory-pdf');
     await browser.native.escape();
     await browser.ready('return !document.querySelector("dialog[open]");');

@@ -1168,6 +1168,9 @@ async function checkFinalWorkspace(){
       if(stage==='visual-parity'&&key==='files'){
         await browser.ready('return !!document.querySelector(".media-directory")&&!document.querySelector(".media-workspace [role=status]");');
       }
+      if(stage==='visual-parity'&&selector==='.editor-pane'){
+        await browser.ready('return document.querySelector(".editor-pane")?.dataset.mode===arguments[0];',width===1440?'split':'edit');
+      }
       await browser.ready('return document.querySelector(".ui-locale-switch button[aria-pressed=true]")?.textContent===arguments[0];',language==='zh'?'中文':'English');
       const page=await browser.exec(`const content=document.querySelector(arguments[0]);
         const style=el=>{if(!el)return null;const r=el.getBoundingClientRect(), c=getComputedStyle(el);
