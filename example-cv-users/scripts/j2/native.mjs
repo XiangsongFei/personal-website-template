@@ -143,7 +143,8 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       else takeNative({sql:1,...(phase==='close'&&kind==='maintenanceSql'?{safetyMutations:1}:{})});
     }
   };
-  const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') });
+  const target = dbTarget(run, { ...inputs.binding.tools, ...recoveryTools }, { sql: () => charge('observeSql') },
+    { businessRestore: takeRecovery!==undefined });
   const dedicatedFoundation=j4Foundation||j5Target||j6aTarget;
   const observedIdentity=dedicatedFoundation?`AND current_setting('port')=${literal(String(target.port))} AND current_setting('server_version_num')='170012'
     AND current_setting('data_directory')=${literal(target.data)}`:'';

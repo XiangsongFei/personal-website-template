@@ -29,14 +29,15 @@ export async function portClosed(port) {
   });
 }
 
-export function dbTarget(run, tools, meter) {
+export function dbTarget(run, tools, meter, { businessRestore = false } = {}) {
+  assert.ok(!businessRestore || /^j2-a-[a-f0-9]{16}$/.test(run), 'J2_C2_RESTORE_TARGET');
   const fileAcceptance = /^j4-[0-9a-f]{16}(?:-restore)?$/.test(run);
   const historyAcceptance = nativeWorkspaceRun.test(run);
   const releaseAcceptance = j6NativeRun.test(run);
   assert.ok(fileAcceptance || historyAcceptance || releaseAcceptance ||
     /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/.test(run), 'JOINT_TARGET_RUN');
   const textAcceptance = run.startsWith('j3-');
-  const dedicated = textAcceptance || fileAcceptance || historyAcceptance || releaseAcceptance;
+  const dedicated = businessRestore || textAcceptance || fileAcceptance || historyAcceptance || releaseAcceptance;
   const jointMigration = /^j2-[ab]-/.test(run) || fileAcceptance || historyAcceptance || releaseAcceptance;
   const prefix = '/private/tmp/ecv-' + run.slice(0, 4).replace('-', '') + '-';
   const root = dedicated ? '/private/tmp/ecv-' + run : mkdtempSync(prefix);
@@ -89,8 +90,8 @@ export function dbTarget(run, tools, meter) {
     recoveryCommand(tool, database, extra) {
       assert.ok(mayBeStarted && jointMigration && database === 'ecv_s49_r02' &&
         ['pg_dump', 'pg_restore'].includes(tool) && Object.hasOwn(tools, tool), 'J2_RECOVERY_SCOPE');
-      if (fileAcceptance) {
-        const restore = run.endsWith('-restore');
+      if (fileAcceptance || businessRestore) {
+        const restore = businessRestore || run.endsWith('-restore');
         assert.equal(tool, restore ? 'pg_restore' : 'pg_dump', 'J4_RECOVERY_COMMAND');
         const exact = restore ? ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', join(root, 'restore.dump')]
           : ['--format=custom', '--file=' + join(root, 'foundation.dump')];

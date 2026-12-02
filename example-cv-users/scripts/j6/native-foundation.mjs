@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdirSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {replaceOnce,sha256} from '../j1-a/inputs.mjs';
 import {literal} from '../j1-a/sql.mjs';
 import {applyInstallPlan,loadInstallPlan} from '../j2/install-plan.mjs';
@@ -61,6 +62,7 @@ export function createJ6AFoundation({run,config,tools,stock,charge,record,signal
   return {
     async install(){
       driver.start();
+      if(recoverySource)mkdirSync(join(owned.root,'objects'),{mode:0o700});
       const witness=await applyInstallPlan(plan,driver,{j6aTarget:true});
       const native=driver.closedFoundation();
       assert.equal(witness.database,owned.database,'J6_A_DATABASE');
