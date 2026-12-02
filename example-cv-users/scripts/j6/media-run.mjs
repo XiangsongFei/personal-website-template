@@ -60,8 +60,7 @@ async function main([mode,run,...args],signal){
   assert.ok(['--build','--rehearse','--bind','--recheck','--authorize','--execute'].includes(mode),'J6_B_EXECUTION_USAGE');
   assert.match(run,mediaRun);
   const profile=mediaProfile(run);
-  const {root:mediaRoot,stage,ledger:ledgerStage,pass}=profile;
-  const ledgerName=attempt=>ledgerStage+'-0'+attempt;
+  const {root:mediaRoot,stage,ledger:ledgerStage,pass}=profile,ledgerName=ledgerStage+'-01';
   const root=join(mediaRoot,run),buildDirectory=join(mediaRoot,run+'-bound-build');
   const buildRecord=join(buildDirectory,'binding.json'),approvalFile=join(root,'approval.json');
   const formalReceipt=join(root,run+'.json');
@@ -116,12 +115,10 @@ async function main([mode,run,...args],signal){
   assert.ok(!existsSync(formalReceipt),'J6_B_ALREADY_STARTED');
   assert.deepEqual(await confirmMediaBinding(binding),binding,'J6_B_CANDIDATE_DRIFT');
   if(mode==='--authorize'){
-    assert.ok(args.length===2||profile.j7&&args.length===4);
-    const reconciliation=args.length===4?{path:realpathSync(args[2]),sha256:args[3]}:undefined;
-    if(reconciliation)checkedFile(reconciliation.path,reconciliation.sha256);
-    const approval=makeMediaApproval(candidate,realpathSync(args[0]),args[1],reconciliation);
+    assert.equal(args.length,2);
+    const approval=makeMediaApproval(candidate,realpathSync(args[0]),args[1]);
     const ledger=verifyMediaApproval(candidate,approval);
-    assert.ok(!existsSync(join(ledger,ledgerName(approval.attempt)+'.claim.json'))&&!existsSync(join(ledger,'formal-active.json')),'J6_B_LEDGER_BUSY');
+    assert.ok(!existsSync(join(ledger,ledgerName+'.claim.json'))&&!existsSync(join(ledger,'formal-active.json')),'J6_B_LEDGER_BUSY');
     console.log(durableMediaJson(approvalFile,approval));
     return;
   }
@@ -140,13 +137,12 @@ async function main([mode,run,...args],signal){
     await assertMediaTargetFresh(run);
     signal.throwIfAborted();
     verifyMediaApproval(candidate,approval);
-    assert.ok(!existsSync(join(ledger,ledgerName(approval.attempt)+'.claim.json')),'J6_B_ATTEMPT_CONSUMED');
     const opening=join(ledger,'formal-active.json');
-    const claim={stage:ledgerStage,attempt:approval.attempt,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
+    const claim={stage:ledgerStage,attempt:1,run,bindingSHA,approvalSHA:args[0],authoritySHA:approval.authoritySHA,
       authorizationSource:approval.authoritySource,controllerPid:process.pid,startedAt:new Date().toISOString()};
     durableMediaJson(opening,claim);
     active=opening;
-    durableMediaJson(join(ledger,ledgerName(approval.attempt)+'.claim.json'),claim);
+    durableMediaJson(join(ledger,ledgerName+'.claim.json'),claim);
     persist=createReceipt(root,approval,args[0]);
     if(binding.safariPreflight)persist({safariPreflight:binding.safariPreflight});
     await executeStaged({directory:root,binding,snapshot,signal,run,mode:'FORMAL',approvalSHA:args[0]});
@@ -157,7 +153,7 @@ async function main([mode,run,...args],signal){
       evidenceSHA:sha256(checkedFile(evidence)),...result};
     persist(outcome);
     terminalRecorded=true;
-    durableMediaJson(join(ledger,ledgerName(approval.attempt)+'.json'),{...claim,...outcome,receipt:formalReceipt,receiptSHA:sha256(checkedFile(formalReceipt))});
+    durableMediaJson(join(ledger,ledgerName+'.json'),{...claim,...outcome,receipt:formalReceipt,receiptSHA:sha256(checkedFile(formalReceipt))});
     unlinkSync(active);
     console.log(outcome.outcome);
   }catch(error){

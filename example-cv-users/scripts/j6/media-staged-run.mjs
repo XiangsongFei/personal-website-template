@@ -24,7 +24,7 @@ if(mode==='FORMAL'){
   const candidate=privateJson(join(directory,'candidate.json'),directory);
   const ledger=verifyMediaApproval(candidate,approval);
   const active=privateJson(join(ledger,'formal-active.json'),ledger);
-  const claim=privateJson(join(ledger,profile.ledger+'-0'+approval.attempt+'.claim.json'),ledger);
+  const claim=privateJson(join(ledger,profile.ledger+'-01.claim.json'),ledger);
   assert.deepEqual(active,claim,'J6_B_STAGED_LEDGER');
   const receipt=privateJson(join(directory,run+'.json'),directory);
   assert.equal(receipt.controllerPid,process.ppid);
