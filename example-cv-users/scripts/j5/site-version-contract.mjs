@@ -30,15 +30,19 @@ export function captureJ5SiteVersion({id,name,saved,appearance,methodPairs,files
   assert.ok(text,'J5_TEXT_SNAPSHOT');
   const {siteId}=text;
   assert.equal(files.siteId,siteId,'J5_FILE_SITE');
-  assert.equal(methodPairs.siteId,siteId,'J5_PAIR_SITE');
+  if(methodPairs!=null){
+    assert.equal(methodPairs.siteId,siteId,'J5_PAIR_SITE');
+    assert.ok(Array.isArray(methodPairs.entries),'J5_PAIR_ENTRIES');
+  }
   if(appearance)assert.equal(appearance.siteId,siteId,'J5_APPEARANCE_SITE');
   const projects=text.sections.find(row=>row.section==='projects').content.entries;
   const projectIds=new Set(projects.map(row=>row.id));
   const references=files.references.map(ref=>fileVersion(ref,siteId,projectIds)).sort((a,b)=>a.slot.localeCompare(b.slot));
   assert.equal(new Set(references.map(row=>row.slot)).size,references.length,'J5_DUPLICATE_FILE_SLOT');
   return {
-    id,name:name.trim(),siteId,text,appearance:captureJ5Appearance(appearance),
-    methodPairs:{revision:revision(methodPairs.revision),entries:captureJ5ProjectMethodPairs(projects,methodPairs.entries)},
+    id,name:name.trim(),siteId,text,appearance:captureJ5Appearance(appearance??undefined),
+    methodPairs:methodPairs==null?{revision:0,entries:[]}:
+      {revision:revision(methodPairs.revision),entries:captureJ5ProjectMethodPairs(projects,methodPairs.entries)},
     files:{revision:revision(files.revision),references},
   };
 }

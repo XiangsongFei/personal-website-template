@@ -42,6 +42,19 @@ test('J5 version capture rejects incomplete text, duplicate references, and fore
   assert.throws(()=>captureJ5SiteVersion({...input,saved:{...input.saved,sections:input.saved.sections.slice(1)}}),/J5_TEXT_SNAPSHOT/);
 });
 
+test('J5 legacy sites without method-pair or appearance rows capture and restore the empty defaults',()=>{
+  const input=fixture();
+  const legacy=captureJ5SiteVersion({...input,appearance:null,methodPairs:undefined});
+  assert.deepEqual(legacy.methodPairs,{revision:0,entries:[]});
+  assert.deepEqual(captureJ5SiteVersion({...input,methodPairs:null}),legacy);
+  const plan=planJ5PrivateRestore({siteId:legacy.siteId,requestId:randomUUID(),target:legacy,current:legacy,
+    expected:j5DraftBasis(legacy),isVersionReadable:()=>true});
+  assert.equal(legacy.appearance.revision,0);
+  assert.deepEqual(plan.content.methodPairs,[]);
+  assert.throws(()=>captureJ5SiteVersion({...input,methodPairs:{...input.methodPairs,siteId:randomUUID()}}),/J5_PAIR_SITE/);
+  assert.throws(()=>captureJ5SiteVersion({...input,methodPairs:{siteId:legacy.siteId,revision:1}}),/J5_PAIR_ENTRIES/);
+});
+
 test('J5 restore plans only a private draft and checks every independent CAS coordinate and pinned version',()=>{
   const input=fixture();
   const target=captureJ5SiteVersion(input);
