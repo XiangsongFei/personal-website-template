@@ -261,8 +261,8 @@ export function createJ3NativeDriver({binding,approval,config,siteKeys,mark=()=>
         assert.deepEqual([closed.status,closed.body?.code],[503,'PT503'],'J3_NATIVE_CLOSED_SCHEMA_CACHE');
         const response=await dispatch(charge,resumeTextPath+'/profile',{actor:member});
         const body=await response.json();
-        assert.ok([403,503].includes(response.status)&&['BUSINESS_DENIED','BUSINESS_UNAVAILABLE'].includes(body.code),
-          'J3_NATIVE_CLOSED_WORKER');
+        assert.deepEqual([response.status,body?.code],[503,'NOT_CONFIGURED'],'J3_NATIVE_CLOSED_WORKER');
+        assert.match(response.headers.get('cache-control')??'',/\bno-store\b/,'J3_NATIVE_CLOSED_WORKER_CACHE');
       }
       return true;
     },

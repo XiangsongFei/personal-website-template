@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {request} from './helpers.mjs';
 import {TEST_PASSWORD,TEST_ORIGIN} from './auth-fixture.mjs';
 import {resumeTextRuntime} from './fixtures/resume-text-rpc.mjs';
+import {introductionRuntime} from './fixtures/introduction-rpc.mjs';
 import {emptyTextContent,textCommand,textCommandDigest,textSections} from '../lib/editor/resume-text.ts';
 
 const apiPath='/api/sites/resume-text/';
@@ -57,6 +58,25 @@ test('ordinary worker instance leaves the new business route closed',async t=>{
   const rt=await resumeTextRuntime({enabled:false});t.after(()=>rt.mf.dispose());
   const a=await login(rt);
   assert.equal((await http(a,'profile')).status,404);
+});
+
+test('the protected text route reports a closed PostgREST gate as not configured',async t=>{
+  const calls=[];
+  const rt=await introductionRuntime({
+    receiptRecovery:true,combinedText:true,
+    async filterRpcResponse(name,_args,response){
+      calls.push(name);
+      if(name!=='get_my_site')return response;
+      await response.body?.cancel();
+      return Response.json({code:'PT503'},{status:503});
+    },
+  });
+  t.after(()=>rt.mf.dispose());
+  const actor=await login(rt);
+  calls.length=0;
+  assert.deepEqual(await http(actor,'profile'),{status:503,value:{code:'NOT_CONFIGURED'}});
+  assert.deepEqual(calls,['get_my_site']);
+  assert.equal(rt.textFixture.writes,0);
 });
 
 test('all text sections round trip bilingual and shared fields and survive a new session',async t=>{
