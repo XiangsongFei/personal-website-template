@@ -16,13 +16,19 @@ import {checkJointPlan,jointRun,targetedRun} from './joint-budget.mjs';
 import {aiFingerprint} from '../../lib/ai/fingerprint.ts';
 import {aiPath,parseAiCommand} from '../../lib/ai/contract.ts';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
+import {createJ7BrowserProvider} from '../j7/browser-provider.mjs';
 
 const sha=text=>createHash('sha256').update(text).digest('hex');
-assert.ok(process.argv.length===2||process.argv.length===3&&['--overlap-only','--targeted'].includes(process.argv[2]));
+assert.ok(process.argv.length===2||process.argv.length===3&&['--overlap-only','--targeted','--mock-wire'].includes(process.argv[2]));
 const overlapOnly=process.argv[2]==='--overlap-only';
 const targeted=process.argv[2]==='--targeted';
+const mockWire=process.argv[2]==='--mock-wire';
 const run=targeted?targetedRun:jointRun;
-const output='.runtime/s4-12/'+(targeted?'joint-targeted-rehearsal':overlapOnly?'joint-overlap-rehearsal':'joint-rehearsal');
+const rehearsalDirectory='.runtime/s4-12';
+if(mockWire)mkdirSync(rehearsalDirectory,{recursive:true,mode:0o700});
+const output=mockWire
+  ? mkdtempSync(join(rehearsalDirectory,'j7-browser-wire.'))
+  : join(rehearsalDirectory,targeted?'joint-targeted-rehearsal':overlapOnly?'joint-overlap-rehearsal':'joint-rehearsal');
 const browsers=overlapOnly?[['chrome','A']]:[['chrome','A'],['safari','B']];
 mkdirSync(output,{recursive:true,mode:0o700});
 const receiptPath=join(output,'rehearsal.json');
@@ -30,6 +36,7 @@ if(targeted)rmSync(receiptPath,{force:true});
 const root=mkdtempSync(join(tmpdir(),'s412-joint-rehearsal-'));
 const scope=createJointScope({run});
 const witness={stage:'rehearsal',checks:[]};
+const wire=mockWire?createJ7BrowserProvider():null;
 const mark=(label,data={})=>{witness.checks.push({label,...data});console.log('PASS',label);};
 const report=()=>writeFileSync(join(output,'observations.json'),JSON.stringify({...witness,budget:scope.meter.evidence()},null,2)+'\n',{mode:0o600});
 let local,driver,driverPort,fixture,origin,receipt;
@@ -47,7 +54,8 @@ try{
   local=await openS49UsersWorker({root,auth:{publishableKey:TEST_KEY},budget:{http(){}},recordHttp(){},recordDispatched(){},
     responseAudit:scope.audit,completeResponses:true,makeRuntime(options){
       origin=options.bindings.USERS_APP_ORIGIN;
-      const pending=aiFixture({origin,withEditor:true,jointRehearsal:true,targetedRehearsal:targeted,withRuntime:{handleStructuredLogs:scope.onRuntimeLog}});
+      const pending=aiFixture({origin,withEditor:true,jointRehearsal:true,targetedRehearsal:targeted,
+        providerRehearsal:wire?.fetch,withRuntime:{handleStructuredLogs:scope.onRuntimeLog}});
       return {ready:pending.then(f=>{fixture=f;return f.mf.ready;}),dispose:async()=>{await (await pending).mf.dispose();},
         async dispatchFetch(target,init){
           return scope.dispatch(target,init,{origin,mf:(await pending).mf,witness,report});
@@ -149,6 +157,7 @@ try{
   assert.equal(fixture.editor.writes,overlapOnly||targeted?0:2);
   if(!targeted)assert.equal(fixture.events.filter(row=>row.action==='reserve').length,overlapOnly?2:4);
   assert.equal(scope.count(),overlapOnly?1:4,'WORKER MOCK LOG CAPTURE PRECONDITION');
+  const providerWire=wire?.verify();
   if(overlapOnly){
     const responses=witness.aiHttp.filter(row=>row.path==='/api/ai/suggest'&&row.method==='POST');
     assert.deepEqual(responses.map(row=>[row.status,row.noStore]),[[409,true],[200,true]]);
@@ -161,7 +170,8 @@ try{
   }
   await scope.finishAudit({stageDir:output,mark,witness});
   receipt={sourceHead:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),buildSHA256:previewBuildSHA(),
-    browsers:browsers.map(([kind])=>kind),syntheticSaves:fixture.editor.writes,nativeRuns:0,externalCalls:0,complete:true,...(targeted?{targeted:true}:{})};
+    browsers:browsers.map(([kind])=>kind),syntheticSaves:fixture.editor.writes,nativeRuns:0,externalCalls:0,complete:true,
+    ...(targeted?{targeted:true}:{}),...(providerWire?{providerWire}:{})};
 }catch(error){
   console.error('REHEARSAL_FAILED',error);
   throw error;
