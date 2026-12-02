@@ -426,9 +426,25 @@ export async function browserJoint(browser,kind,actor,{readback,mark,browserScop
     if(!split)await click(browser,kind,'.editor-view-switch button:first-child');
   }
   await browser.screenshot('native-project-adopted');
+  const saveButton='.editor-pane .editor-action-buttons button.editor-save';
+  await browser.ready('const button=document.querySelector(arguments[0]);return button?.getClientRects().length&&!button.disabled;',saveButton);
+  await browser.exec(`
+    const button=document.querySelector(arguments[0]);
+    window.j7SaveClick=false;
+    button.addEventListener('click',event=>{window.j7SaveClick=event.isTrusted;},{once:true});`,saveButton);
   await pin(fixedKeys?.save);
-  await click(browser,kind,'button.editor-save');
-  await browser.ready('return document.querySelector(".editor-pane")?.textContent.includes("Draft saved.");');
+  try{
+    await browser.native.pointerClick(saveButton);
+    assert.equal(await browser.exec('return window.j7SaveClick;'),true);
+  }catch{
+    throw Error('J7_NATIVE_PROJECT_SAVE_CLICK');
+  }
+  mark(kind+' trusted project save click');
+  try{
+    await browser.ready('return document.querySelector(".editor-pane")?.textContent.includes("Draft saved.");');
+  }catch{
+    throw Error('J7_NATIVE_PROJECT_SAVE_STATUS');
+  }
   const saved=await readback(actor);
   assert.equal(saved.projectsRevision,2);
   assert.equal(saved.projectReceipts,1);
