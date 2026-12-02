@@ -33,6 +33,20 @@ test('J6 reads only an explicitly public pinned file version from the verified i
   assert.deepEqual(Buffer.from(result.bytes),bytes);
 });
 
+test('J6 invalid file locators fail closed before any publication or Storage lookup',async()=>{
+  let lookups=0;
+  const adapter={
+    async readCurrentVerifiedAddress(){lookups++;},
+    async readPinnedVersion(){lookups++;},
+  };
+  for(const locator of [null,undefined,[],false,'https://portfolio.example.invalid',{},{
+    get origin(){throw Error('fixture decode failed');},
+  }]){
+    assert.equal(await readJ6PublishedFile(locator,adapter),null);
+  }
+  assert.equal(lookups,0);
+});
+
 test('J6 withdrawal and republishing at a later revision invalidate the old locator',async()=>{
   const {state,locator,bytes}=await fixture();
   for(const pointer of [{snapshotId:null,revision:4},{snapshotId:locator.snapshotId,revision:5}]){

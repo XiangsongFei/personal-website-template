@@ -18,14 +18,16 @@ function publishedFile(current,locator){
 
 // Offline contract. The adapter must resolve the live verified address and
 // read only the requested native version, with no mutable draft fallback.
-export async function readJ6PublishedFile(locator,{readCurrentVerifiedAddress,readPinnedVersion}){
-  const {origin,snapshotId,publicationRevision,referenceId}=locator;
-  if(typeof origin!=='string'||!assetId(snapshotId)||!assetId(referenceId)||
-    !Number.isSafeInteger(publicationRevision)||publicationRevision<1)return null;
-  const expected={origin,snapshotId,publicationRevision,referenceId};
+export async function readJ6PublishedFile(locator,adapter){
+  if(!locator||typeof locator!=='object'||Array.isArray(locator))return null;
   try{
+    const {origin,snapshotId,publicationRevision,referenceId}=locator;
+    if(typeof origin!=='string'||!assetId(snapshotId)||!assetId(referenceId)||
+      !Number.isSafeInteger(publicationRevision)||publicationRevision<1)return null;
     const url=new URL(origin);
     if(url.protocol!=='https:'||url.origin!==origin)return null;
+    const expected={origin,snapshotId,publicationRevision,referenceId};
+    const {readCurrentVerifiedAddress,readPinnedVersion}=adapter;
     const before=publishedFile(await readCurrentVerifiedAddress(origin),expected);
     if(!before)return null;
     const input=await readPinnedVersion({...before});
