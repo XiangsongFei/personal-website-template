@@ -3,7 +3,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {createShareToken,ownerSharePath,pdfDownloadName,recipientPdfPath,recipientSharePath,shareCommand,shareFingerprint,
-  shareStatus,tokenDigest,utcInstant,wallTimeUTC} from '../lib/pdf-share/contract.ts';
+  sharePresets,shareStatus,tokenDigest,utcInstant,wallTimeUTC} from '../lib/pdf-share/contract.ts';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {parseHistoryPage} from '../lib/history/projection.ts';
 import {pdfShareFixture} from './fixtures/pdf-share.mjs';
@@ -166,6 +166,114 @@ test('built Worker keeps private sharing partitioned, restores original keys and
   assert.equal((await receive(second,'GET',{Range:'bytes=0-10'})).status,410);
   assert.ok(!JSON.stringify([...f.receipts]).includes(token));
   assert.ok(!JSON.stringify(events).includes(intent.digest));
+});
+
+test('J6 sharing presets and custom expiry stay independent of the public publication pointer',async t=>{
+  const minute=60_000,day=1440*minute;
+  const began=Math.ceil(Date.now()/minute)*minute;
+  let now=began, publicExists=true;
+  const published={zh:{name:'公开名称',introduction:'公开简介'},en:{name:'Public name',introduction:'Public introduction'}};
+  const publicRequests=[];
+  const f=await pdfShareFixture({clock:()=>now,recipientOrigin:'https://localhost:8796',async routePublicPublication(request){
+    assert.equal(new URL(request.url).href,'https://users.public-projection.example.invalid/rpc/s411_public_snapshot');
+    assert.equal(request.method,'POST');
+    for(const header of ['cookie','authorization','referer'])assert.equal(request.headers.has(header),false);
+    const {hostname}=await request.json();
+    publicRequests.push(hostname);
+    return hostname==='alice.sites.example.test'&&publicExists?Response.json(published):new Response(null,{status:404});
+  }});
+  t.after(()=>f.mf.dispose());
+  const {mf,origin,recipientOrigin,siteIds,auth,records,receipts,events,calls}=f;
+  const alice=await login(mf,origin,'a'),bob=await login(mf,origin,'b');
+  const call=(actor,command)=>mf.dispatchFetch(origin+ownerSharePath,{method:command?'POST':'GET',
+    headers:{...actor,...(command?{origin,'Content-Type':'application/json'}:{})},
+    body:command?JSON.stringify(command):undefined});
+  const receive=(token,method='GET')=>mf.dispatchFetch(recipientOrigin+recipientPdfPath,
+    {method,headers:{authorization:'Bearer '+token}});
+  const publicOrigin='https://alice.sites.example.test';
+  const publicRead=()=>mf.dispatchFetch(publicOrigin+'/',{headers:{cookie:bob.cookie}});
+  const readPublished=async()=>{
+    const response=await publicRead();
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await response.json(),published);
+  };
+  await readPublished();
+  const catalogResponse=await call(alice);
+  assert.equal(catalogResponse.status,200);
+  const catalog=await catalogResponse.json();
+  assert.deepEqual(sharePresets,[1,7,30]);
+  const customAt=wallTimeUTC(new Date(began+150*minute).toISOString().slice(0,16),'UTC');
+  const durations=[
+    ...sharePresets.map(days=>({expiry:{minutes:days*1440},expected:began+days*day})),
+    {expiry:{minutes:180},expected:began+180*minute,revoked:true},
+    {expiry:{at:customAt},expected:began+150*minute},
+  ];
+  const created=[];
+  for(const [index,duration] of durations.entries()){
+    const asset=catalog.assets[index%2],token=createShareToken();
+    const command={action:'create',key:randomUUID(),assetId:asset.id,version:asset.version,
+      digest:await tokenDigest(token),expiry:duration.expiry,memo:'合成收件人'};
+    if(index===0){
+      assert.equal((await call(bob,command)).status,404);
+      assert.equal(records.size,0);
+      assert.equal(receipts.size,0);
+    }
+    const response=await call(alice,command);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+    const receipt=await response.json();
+    assert.deepEqual([receipt.state,receipt.changed,receipt.action],['committed',true,'create']);
+    assert.equal(receipt.share.id,asset.id);
+    assert.equal(receipt.share.version,asset.version);
+    assert.equal(Date.parse(receipt.share.createdAt),began);
+    assert.equal(Date.parse(receipt.share.expiresAt),duration.expected);
+    const download=await receive(token);
+    assert.equal(download.status,200);
+    assert.equal(download.headers.get('cache-control'),'private, no-store');
+    const file=f.files.find(file=>file.id===asset.id&&file.nativeVersion===asset.version);
+    assert.deepEqual(new Uint8Array(await download.arrayBuffer()),file.bytes);
+    created.push({...duration,token,receipt});
+  }
+  assert.equal(records.size,durations.length);
+  assert.equal(events.length,durations.length);
+  assert.deepEqual((await (await call(bob)).json()).shares,[]);
+
+  publicExists=false;
+  const withdrawn=await publicRead();
+  assert.equal(withdrawn.status,404);
+  assert.equal((await receive(created[0].token,'HEAD')).status,200);
+  publicExists=true;
+  const short=created.find(row=>row.revoked);
+  const revoke={action:'revoke',key:randomUUID(),shareId:short.receipt.share.shareId};
+  assert.equal((await call(bob,revoke)).status,404);
+  assert.equal((await receive(short.token,'HEAD')).status,200);
+  const revoked=await call(alice,revoke);
+  assert.equal(revoked.status,200);
+  assert.equal((await revoked.json()).changed,true);
+  const afterRevocation=await receive(short.token);
+  assert.equal(afterRevocation.status,410);
+  assert.equal((await afterRevocation.arrayBuffer()).byteLength,0);
+  await readPublished();
+
+  for(const item of created.filter(row=>!row.revoked).sort((a,b)=>a.expected-b.expected)){
+    now=item.expected-1;
+    assert.equal((await receive(item.token,'HEAD')).status,200);
+    now=item.expected;
+    const nativeBefore=calls.native;
+    const denied=await receive(item.token);
+    assert.equal(denied.status,410);
+    assert.equal((await denied.arrayBuffer()).byteLength,0);
+    assert.equal(calls.native,nativeBefore);
+  }
+  const persisted=JSON.stringify([...receipts]);
+  const audit=JSON.stringify(events);
+  assert.ok(created.every(({token})=>!persisted.includes(token)&&!audit.includes(token)));
+  assert.equal(receipts.size,durations.length+1);
+  assert.deepEqual(events.map(row=>row.action),[...durations.map(()=>'create'),'revoke']);
+  assert.ok(events.every(row=>row.siteId===siteIds.get(auth.ids.A)));
+  await readPublished();
+  assert.deepEqual(publicRequests,Array(4).fill('alice.sites.example.test'));
 });
 
 test('production mode denies every share capability regardless of supplied bindings',async t=>{
