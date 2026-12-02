@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { freeGiB } from '../j1-a/inputs.mjs';
 import { authAcl, authLogin, bootstrap, closeTransport, issuer, literal, localBridge } from '../j1-a/sql.mjs';
 import { assertListenerOwner, child, dbTarget, freePort, portClosed, stopChild } from '../j1-a/target.mjs';
-import {j6aNativeRun} from '../j6/native-target.mjs';
+import {j6NativeRun} from '../j6/native-target.mjs';
 import { legacyCompatibilitySql, legacyFileObserveSql, legacyFileSql, legacyObserveSql, legacySeedSql, verifyLegacyFiles, verifyLegacyUpgrade } from './legacy.mjs';
 import { directoryQuery, readDirectory, upgradeObserver } from './directory.mjs';
 import { resolveRename } from './install-plan.mjs';
@@ -114,7 +114,7 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
   assert.equal(j5Target,/^j5-[0-9a-f]{16}$/.test(run),'J5_FOUNDATION_PROFILE');
   assert.ok(!j5Target||!legacy&&!recoveryTools&&!directory&&!j4Foundation,'J5_FOUNDATION_OPTIONS');
   assert.ok(takeJ5===undefined||j5Target&&typeof takeJ5==='function','J5_FOUNDATION_METER');
-  assert.equal(j6aTarget,j6aNativeRun.test(run),'J6_A_FOUNDATION_PROFILE');
+  assert.equal(j6aTarget,j6NativeRun.test(run),'J6_A_FOUNDATION_PROFILE');
   assert.ok(!j6aTarget||!j4Foundation&&!j5Target&&!legacy&&!recoveryTools&&!directory,'J6_A_FOUNDATION_OPTIONS');
   assert.ok(takeJ6A===undefined||j6aTarget&&typeof takeJ6A==='function','J6_A_FOUNDATION_METER');
   if(j4Foundation){

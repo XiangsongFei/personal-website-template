@@ -5,25 +5,27 @@ import {literal} from '../j1-a/sql.mjs';
 import {applyInstallPlan,loadInstallPlan} from '../j2/install-plan.mjs';
 import {nativeInstallDriver} from '../j2/native.mjs';
 import {j4InstallSHA} from '../j4/source-foundation.mjs';
-import {j6aCatalogFence,j6aNativeTarget} from './native-target.mjs';
+import {j6CatalogFence,j6NativeTarget} from './native-target.mjs';
 
 const metadata=['20261202071330_j5_closed_draft_metadata.sql','02-closed-appearance-service.sql',
   '03-closed-method-pairs-service.sql','04-closed-site-version-capture.sql',
   '05-closed-private-site-restore.sql','06-closed-private-workspace.sql'].map(name=>['j5',name]);
 const release=[...metadata,['j6','01-closed-public-release.sql']];
+const media=['j6','02-closed-public-media-lease.sql'];
 const qualificationFile='03-closed-native-release-qualification.sql';
 
 export function installJ6ReleaseQualification({run,foundation,charge,record}){
   const {target,identity,database}=foundation;
-  assert.equal(target.root,j6aNativeTarget(run).root,'J6_A_QUALIFICATION_ROOT');
+  assert.equal(target.root,j6NativeTarget(run).root,'J6_A_QUALIFICATION_ROOT');
   const bytes=readFileSync(new URL('../../supabase/candidates/j6/'+qualificationFile,import.meta.url));
   charge({sql:1});
-  target.queryDatabase(database,'BEGIN;\n'+j6aCatalogFence({run,identity})+'\n'+bytes+'\nCOMMIT;','supabase_admin');
+  target.queryDatabase(database,'BEGIN;\n'+j6CatalogFence({run,identity})+'\n'+bytes+'\nCOMMIT;','supabase_admin');
   record({name:qualificationFile,sha256:sha256(bytes)});
 }
 
 export function createJ6AFoundation({run,config,tools,stock,charge,record,signal}){
-  const owned=j6aNativeTarget(run);
+  const owned=j6NativeTarget(run);
+  const withMedia=run.startsWith('j6-b-');
   const plan=loadInstallPlan(config);
   assert.equal(plan.sha256,j4InstallSHA,'J6_A_FOUNDATION_PLAN');
   assert.equal(plan.entries.length,29,'J6_A_FROZEN_SQL_COUNT');
@@ -40,7 +42,7 @@ export function createJ6AFoundation({run,config,tools,stock,charge,record,signal
       assert.equal(native.target.socket,owned.socket,'J6_A_SOCKET');
       assert.equal(native.target.port,owned.postgresSocketPort,'J6_A_SOCKET_PORT');
       const pins=[];
-      for(const [phase,name] of release){
+      for(const [phase,name] of withMedia?[...release,media]:release){
         signal?.throwIfAborted();
         const bytes=readFileSync(new URL('../../supabase/candidates/'+phase+'/'+name,import.meta.url));
         charge({sql:1});
@@ -58,7 +60,14 @@ export function createJ6AFoundation({run,config,tools,stock,charge,record,signal
           AND NOT EXISTS(SELECT FROM site_private.text_publication_runtime WHERE write_enabled OR public_read_enabled OR outbox_enabled)
           AND NOT EXISTS(SELECT FROM auth.sessions)
           AND NOT has_function_privilege('authenticated','site_api.j6_owner_release(uuid,text,jsonb)','EXECUTE')
-          AND NOT has_function_privilege('anon','site_api.j6_current_public_release(text)','EXECUTE'));
+          AND NOT has_function_privilege('anon','site_api.j6_current_public_release(text)','EXECUTE')
+          ${withMedia?`AND EXISTS(SELECT FROM site_private.j6_media_runtime
+            WHERE singleton AND NOT enabled AND reader_uid IS NULL AND reader_sid IS NULL)
+          AND NOT EXISTS(SELECT FROM site_private.j6_media_read_leases)
+          AND NOT EXISTS(SELECT FROM pg_roles WHERE rolname='ecv_j6_media_reader'
+            AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit))
+          AND NOT EXISTS(SELECT FROM unnest(ARRAY['anon','authenticated','authenticator','service_role']) role
+            WHERE has_function_privilege(role,'site_api.j6_public_image_lease(uuid,text,uuid,uuid,bigint,uuid,uuid,uuid)','EXECUTE'))`:''});
         ROLLBACK;`).trim();
       assert.equal(closed,'t','J6_A_NATIVE_RELEASE_CLOSED');
       record({releaseClosed:true,extensionPins:pins,manifestSHA:plan.sha256});

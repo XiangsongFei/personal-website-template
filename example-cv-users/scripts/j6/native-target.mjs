@@ -3,18 +3,18 @@ import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {literal} from '../j1-a/sql.mjs';
 
-export const j6aNativeRun=/^j6-a-[a-f0-9]{16}$/;
-export const j6aPostgresSocketPort=55476;
+export const j6NativeRun=/^j6-[ab]-[a-f0-9]{16}$/;
 
-export function j6aNativeTarget(run){
-  assert.match(run,j6aNativeRun,'J6_A_NATIVE_RUN');
+export function j6NativeTarget(run){
+  assert.match(run,j6NativeRun,'J6_NATIVE_RUN');
   const root='/private/tmp/ecv-'+run;
+  const withMedia=run.startsWith('j6-b-');
   return {run,root,database:'ecv_s49_r02',data:join(root,'pg'),socket:join(root,'pgsock'),
-    restSocket:join(root,'rest.sock'),authPort:19552,postgresSocketPort:j6aPostgresSocketPort,postgresTcpListen:false};
+    restSocket:join(root,'rest.sock'),authPort:withMedia?19554:19552,postgresSocketPort:withMedia?55477:55476,postgresTcpListen:false};
 }
 
 export function j6aSourceInputs(run){
-  j6aNativeTarget(run);
+  j6NativeTarget(run);
   const id=label=>j6aSceneId(run,label);
   const fixed=(labels,make)=>Object.fromEntries(labels.map(label=>[label,make(label)]));
   const both=['alice','bob'];
@@ -24,14 +24,14 @@ export function j6aSourceInputs(run){
 }
 
 export function j6aSceneId(run,label){
-  j6aNativeTarget(run);
+  j6NativeTarget(run);
   assert.match(label,/^[a-z][a-z0-9/-]{0,95}$/,'J6_A_SCENE_KEY');
   const hash=createHash('sha256').update(run+'/'+label).digest('hex');
   return [hash.slice(0,8),hash.slice(8,12),'4'+hash.slice(13,16),'8'+hash.slice(17,20),hash.slice(20,32)].join('-');
 }
 
-export function j6aCatalogFence({run,identity}){
-  const t=j6aNativeTarget(run);
+export function j6CatalogFence({run,identity}){
+  const t=j6NativeTarget(run);
   assert.match(identity,/^[a-f0-9]{64}$/,'J6_A_CATALOG_IDENTITY');
   return `SET LOCAL search_path=pg_catalog;
     DO $target$ BEGIN

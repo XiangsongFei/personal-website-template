@@ -8,7 +8,7 @@ import {issuer} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc,waitForRest} from '../j1-a/target.mjs';
 import {verifyGoTrueClaims} from '../s49/native-qualification.mjs';
 import {localSocketClosed,startS49Child,stopS49Child} from '../s49/native-services.mjs';
-import {j6aNativeTarget} from './native-target.mjs';
+import {j6NativeTarget} from './native-target.mjs';
 import {j6AnonymousLogin} from './release-window.mjs';
 
 const ownerURL='https://users.j6-owner-release.example.invalid/rpc/j6_owner_release';
@@ -19,7 +19,7 @@ const headers={'Cache-Control':'no-store'};
 const denied=()=>Response.json({code:'42501'},{status:403,headers});
 
 export function bindJ6ReleaseOwnerReads({run,socketPath,owners,jwk,take}){
-  const native=j6aNativeTarget(run);
+  const native=j6NativeTarget(run);
   assert.equal(socketPath,native.restSocket,'J6_A_OWNER_RPC_SOCKET');
   const socket=assertSocketIdentity(socketPath);
   assert.equal(owners.length,2);
@@ -68,7 +68,7 @@ export function bindJ6ReleaseOwnerReads({run,socketPath,owners,jwk,take}){
 }
 
 export async function openJ6AnonymousProjection({run,foundation,postgrest,addresses,take,signal}){
-  const native=j6aNativeTarget(run);
+  const native=j6NativeTarget(run);
   assert.equal(foundation.target.root,native.root,'J6_A_ANONYMOUS_ROOT');
   assert.equal(foundation.database,native.database,'J6_A_ANONYMOUS_DATABASE');
   const hosts=new Set(addresses.map(row=>row.hostname));

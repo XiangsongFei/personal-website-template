@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {assertListenerOwner,assertSocketIdentity,portClosed} from '../j1-a/target.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
-import {j6aNativeTarget} from '../j6/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const apiLogin='ecv_s3_internal_api_login';
@@ -60,7 +60,7 @@ async function until(child,signal,operation){
 export function createS49NativeServices({root,output,catalog,sql,evidence,signal,countStartupHttp,j4Source,j5Source,j6aSource}){
   assert.ok([j4Source,j5Source,j6aSource].filter(Boolean).length<=1,'NATIVE_SOURCE_PROFILE');
   const source=j4Source??j5Source??j6aSource;
-  const pinned=j6aSource?j6aNativeTarget(j6aSource.run):j5Source?j5NativeTarget(j5Source.run):undefined;
+  const pinned=j6aSource?j6NativeTarget(j6aSource.run):j5Source?j5NativeTarget(j5Source.run):undefined;
   if(source){
     if(j4Source)assert.match(j4Source.run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_NATIVE_RUN');
     assert.equal(root,pinned?.root??'/private/tmp/ecv-'+source.run);

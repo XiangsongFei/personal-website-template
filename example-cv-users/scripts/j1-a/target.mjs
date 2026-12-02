@@ -6,7 +6,7 @@ import { request } from 'node:http';
 import { createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import {j6aNativeRun,j6aPostgresSocketPort} from '../j6/native-target.mjs';
+import {j6NativeRun,j6NativeTarget} from '../j6/native-target.mjs';
 import { safeEnv } from './inputs.mjs';
 import { literal } from './sql.mjs';
 
@@ -31,7 +31,7 @@ export async function portClosed(port) {
 export function dbTarget(run, tools, meter) {
   const fileAcceptance = /^j4-[0-9a-f]{16}(?:-restore)?$/.test(run);
   const historyAcceptance = /^j5-[0-9a-f]{16}$/.test(run);
-  const releaseAcceptance = j6aNativeRun.test(run);
+  const releaseAcceptance = j6NativeRun.test(run);
   assert.ok(fileAcceptance || historyAcceptance || releaseAcceptance || /^(j1-a|j1-b|j2-a|j2-b|j3)-[0-9a-f]{16}$/.test(run), 'JOINT_TARGET_RUN');
   const textAcceptance = run.startsWith('j3-');
   const dedicated = textAcceptance || fileAcceptance || historyAcceptance || releaseAcceptance;
@@ -46,7 +46,7 @@ export function dbTarget(run, tools, meter) {
   assert.equal(lstatSync(root).mode & 0o777, 0o700);
   const data = join(root, 'pg');
   const restSocket = join(root, 'rest.sock');
-  const port = releaseAcceptance ? j6aPostgresSocketPort : historyAcceptance ? 55475 : fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
+  const port = releaseAcceptance ? j6NativeTarget(run).postgresSocketPort : historyAcceptance ? 55475 : fileAcceptance ? 55474 : textAcceptance ? 55473 : 55471;
   let mayBeStarted = false;
   function execute(tool, args, { input, env = {}, timeout = 30_000, maxBuffer } = {}) {
     // Do not copy DB stderr or child environment into a receipt.

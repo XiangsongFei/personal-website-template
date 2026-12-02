@@ -11,7 +11,7 @@ import {createS49NativeServices} from '../s49/native-services.mjs';
 import {createS49AuthWire} from '../s49/native-wire.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
 import {j5CatalogFence,j5NativeTarget,j5SourceInputs} from '../j5/native-target.mjs';
-import {j6aCatalogFence,j6aNativeTarget,j6aSourceInputs} from '../j6/native-target.mjs';
+import {j6CatalogFence,j6NativeTarget,j6aSourceInputs} from '../j6/native-target.mjs';
 
 const database='ecv_s49_r02';
 const registrar='ecv_s3_registration_login';
@@ -176,7 +176,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   assert.ok(j5||j6a||!deferHistory,'J5_SOURCE_HISTORY_MODE');
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
   if(!j5&&!j6a)assert.match(run,/^j4-[a-f0-9]{16}$/,'J4_SOURCE_QUALIFICATION_RUN');
-  const pinned=j6a?j6aNativeTarget(run):j5?j5NativeTarget(run):undefined;
+  const pinned=j6a?j6NativeTarget(run):j5?j5NativeTarget(run):undefined;
   const authPort=pinned?.authPort??19442;
   const limits=j5||j6a?j5SourceQualificationBudget:j4SourceQualificationBudget;
   if(j5){
@@ -204,7 +204,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   assert.equal(foundation.database,database);
   assert.ok(foundation.closed.pinnedProject&&foundation.closed.zeroRefreshTokens&&foundation.closed.zeroFileBuckets);
   for(const name of ['auth','rest'])checkedFile(tools[name].path,tools[name].sha256);
-  const fence=j6a?j6aCatalogFence({run,identity}):j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
+  const fence=j6a?j6CatalogFence({run,identity}):j5?j5CatalogFence({run,identity}):j4RecoveryFence({run,label:'source',identity});
   const statements=sourceQualificationSql(fence,j5,j6a);
   const used={normal:{},reserve:{}};
   let phase='normal';

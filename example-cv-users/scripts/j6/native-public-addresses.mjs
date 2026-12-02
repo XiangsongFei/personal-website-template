@@ -3,14 +3,14 @@ import {lstatSync,realpathSync} from 'node:fs';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {literal} from '../j1-a/sql.mjs';
 import {openPublicationIngress} from '../s411/public-ingress.mjs';
-import {j6aNativeTarget} from './native-target.mjs';
+import {j6NativeTarget} from './native-target.mjs';
 
 const hostnamePattern=/^[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$/;
 
 // Verify the two public addresses through an independent connection before
 // admitting either host at the TLS or Worker boundary.
 export async function openJ6NativePublicIngress({run,identity,owners,observe,root,dispatch,take,record}){
-  const target=j6aNativeTarget(run);
+  const target=j6NativeTarget(run);
   assert.match(identity,/^[a-f0-9]{64}$/,'J6_PUBLIC_ADDRESS_CATALOG');
   assert.equal(root,target.root,'J6_PUBLIC_ADDRESS_ROOT');
   const workspace=lstatSync(root);

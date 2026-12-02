@@ -7,7 +7,7 @@ import {sha256} from '../../scripts/j1-a/inputs.mjs';
 import {literal} from '../../scripts/j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../../scripts/j1-a/target.mjs';
 import {j5CatalogFence,j5SceneId,j5SourceInputs} from '../../scripts/j5/native-target.mjs';
-import {j6aCatalogFence,j6aSceneId,j6aSourceInputs} from '../../scripts/j6/native-target.mjs';
+import {j6CatalogFence,j6aSceneId,j6aSourceInputs} from '../../scripts/j6/native-target.mjs';
 
 const name='j5_dev_owner_baseline';
 const signature='site_api.'+name+'(uuid,text,jsonb,text)';
@@ -25,7 +25,7 @@ export function j5PublishedOwnerFixture({run,identity,sql,charge,persist,release
   const inputs=(releasePreparation?j6aSourceInputs:j5SourceInputs)(run);
   const key=label=>(releasePreparation?j6aSceneId:j5SceneId)(run,'baseline/'+label);
   const requestKey=key('publish'),alice=id(inputs.accounts.alice.uid);
-  const scope=(releasePreparation?j6aCatalogFence:j5CatalogFence)({run,identity});
+  const scope=(releasePreparation?j6CatalogFence:j5CatalogFence)({run,identity});
   const transaction=body=>{
     charge({sql:1});
     return sql('BEGIN;\n'+scope+'\n'+body+'\nCOMMIT;').trim();

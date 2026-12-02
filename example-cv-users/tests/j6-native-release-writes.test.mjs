@@ -5,14 +5,14 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {test} from 'node:test';
 import {issuer} from '../scripts/j1-a/sql.mjs';
-import {j6aNativeTarget} from '../scripts/j6/native-target.mjs';
+import {j6NativeTarget} from '../scripts/j6/native-target.mjs';
 import {bindJ6NativeReleaseWrites} from '../scripts/j6/native-release-writes.mjs';
 
 test('J6 native release binding gates dispatch and reconciles a lost acknowledgment on the exact original',{
   skip:process.platform!=='darwin',
 },async t=>{
   const run='j6-a-'+randomBytes(8).toString('hex');
-  const {root,restSocket:socketPath}=j6aNativeTarget(run);
+  const {root,restSocket:socketPath}=j6NativeTarget(run);
   mkdirSync(root,{mode:0o700});
   const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const jwk={...publicKey.export({format:'jwk'}),kid:'j6-local-fixture'};

@@ -1,21 +1,21 @@
 import assert from 'node:assert/strict';
-import {join} from 'node:path';
 import {lstatSync,realpathSync} from 'node:fs';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {issuer} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
 import {verifyGoTrueClaims} from '../s49/native-qualification.mjs';
+import {j6NativeTarget} from './native-target.mjs';
 import {bindJ6PublicImage} from './public-image-binding.mjs';
 
 // The service identity belongs to the local reader only. Its token goes to
 // the pinned PostgREST socket and the owned Storage listener, never the Worker.
 export function bindJ6NativeImageReader({run,socketPath,stockOrigin,reader,jwk,assertStockIdentity,take,record}){
   assert.match(run,/^j6-b-[a-f0-9]{16}$/,'J6_B_NATIVE_RUN');
-  const root='/private/tmp/ecv-'+run;
+  const {root,restSocket}=j6NativeTarget(run);
   const info=lstatSync(root);
   assert.ok(realpathSync(root)===root&&info.isDirectory()&&info.uid===process.getuid()&&(info.mode&0o777)===0o700,
     'J6_B_IMAGE_ROOT');
-  assert.equal(socketPath,join(root,'rest.sock'),'J6_B_NATIVE_IMAGE_SOCKET');
+  assert.equal(socketPath,restSocket,'J6_B_NATIVE_IMAGE_SOCKET');
   const socket=assertSocketIdentity(socketPath);
   const claims=verifyGoTrueClaims(reader.token,jwk);
   assert.ok(uuid(reader.uid)&&uuid(reader.sid)&&claims.sub===reader.uid&&claims.session_id===reader.sid&&claims.iss===issuer&&

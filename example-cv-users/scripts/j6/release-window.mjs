@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {issuer,literal,project} from '../j1-a/sql.mjs';
-import {j6aCatalogFence,j6aSourceInputs} from './native-target.mjs';
+import {j6CatalogFence,j6aSourceInputs} from './native-target.mjs';
 
 export const j6AnonymousLogin='ecv_j6_anonymous_login';
 const ownerRpc='site_api.j6_owner_release(uuid,text,jsonb)';
@@ -57,7 +57,7 @@ export function j6ReleaseWindowSql({run,identity},qualification){
   const domainsClosed=`(SELECT count(*) FROM site_data.site_domains WHERE (site_id,hostname_normalized) IN (${domains})
       AND is_primary AND kind='test' AND state='reserved' AND verified_at IS NULL)=2
     AND NOT EXISTS(SELECT FROM site_data.site_domains WHERE state<>'reserved' OR verified_at IS NOT NULL)`;
-  const fence=j6aCatalogFence({run,identity});
+  const fence=j6CatalogFence({run,identity});
   const transaction=`BEGIN;
     ${fence}
     SELECT pg_advisory_xact_lock(3303,5);`;

@@ -7,7 +7,7 @@ import {verifySecurityEnvelope} from '../../lib/business/r3-verifier.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {project as j4Project} from '../j1-a/sql.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
-import {j6aNativeTarget} from '../j6/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const registrar='ecv_s3_registration_login';
 const currentSecond=()=>Math.floor(Date.now()/1000);
@@ -36,7 +36,7 @@ export function nativeQualification({jwk,readUser,sql,rpc,admitGrant,admitGenera
   assert.ok([j4Run,j5Run,j6aRun].filter(run=>run!==undefined).length<=1,'NATIVE_QUALIFICATION_SOURCE_PROFILE');
   if(j4Run!==undefined)assert.match(j4Run,/^j4-[a-f0-9]{16}$/,'J4_QUALIFICATION_RUN');
   if(j5Run!==undefined)j5NativeTarget(j5Run);
-  if(j6aRun!==undefined)j6aNativeTarget(j6aRun);
+  if(j6aRun!==undefined)j6NativeTarget(j6aRun);
   const pinned=j4Run!==undefined||j5Run!==undefined||j6aRun!==undefined;
   const project=pinned?j4Project:s49Project;
   const identity=createIdentityAdapter({issuer:s49Issuer,auth:{

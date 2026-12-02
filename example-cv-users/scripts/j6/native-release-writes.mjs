@@ -4,7 +4,7 @@ import {sha256} from '../j1-a/inputs.mjs';
 import {issuer} from '../j1-a/sql.mjs';
 import {assertSocketIdentity,unixRpc} from '../j1-a/target.mjs';
 import {verifyGoTrueClaims} from '../s49/native-qualification.mjs';
-import {j6aNativeTarget} from './native-target.mjs';
+import {j6NativeTarget} from './native-target.mjs';
 
 const endpoint='https://users.j6-owner-release.example.invalid/rpc/j6_owner_release';
 const error=(status,code)=>Response.json({code},{status,headers:{'Cache-Control':'no-store'}});
@@ -14,7 +14,7 @@ const canonical=({action,requestId,publicationRevision,sourceVersionId})=>
 const slotKey=(siteId,{action,publicationRevision,sourceVersionId})=>JSON.stringify([siteId,action,publicationRevision,sourceVersionId]);
 
 export function bindJ6NativeReleaseWrites({run,socketPath,owners,jwk,plan,take,record,reconcile}){
-  assert.equal(socketPath,j6aNativeTarget(run).restSocket,'J6_A_WRITE_SOCKET');
+  assert.equal(socketPath,j6NativeTarget(run).restSocket,'J6_A_WRITE_SOCKET');
   const socket=assertSocketIdentity(socketPath);
   assert.ok([take,record,reconcile].every(fn=>typeof fn==='function'),'J6_A_WRITE_EVIDENCE');
   const principals=new Map();

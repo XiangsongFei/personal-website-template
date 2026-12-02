@@ -3,7 +3,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {issuer,literal,project} from '../j1-a/sql.mjs';
 import {j5WorkspaceSignature} from './native-rpc.mjs';
 import {j5CatalogFence,j5SourceInputs} from './native-target.mjs';
-import {j6aCatalogFence,j6aSourceInputs} from '../j6/native-target.mjs';
+import {j6CatalogFence,j6aSourceInputs} from '../j6/native-target.mjs';
 
 const id=value=>{
   assert.ok(uuid(value),'J5_WINDOW_UUID');
@@ -87,7 +87,7 @@ export function j5PrivateWindowSql({run,identity},qualification,{afterFiles=fals
     AND NOT has_function_privilege('ecv_s49_verifier_login','site_private.s49_seal_verified_file(uuid,uuid,uuid,uuid,integer,text,text)','EXECUTE')
     AND NOT pg_has_role('supabase_storage_admin','ecv_s49_storage_service','SET')
     AND NOT has_schema_privilege('ecv_s49_storage_service','storage','USAGE')`;
-  const fence=(releasePreparation?j6aCatalogFence:j5CatalogFence)({run,identity});
+  const fence=(releasePreparation?j6CatalogFence:j5CatalogFence)({run,identity});
   const closedReleasePrerequisite=releasePreparation?`
     OR EXISTS(SELECT FROM site_private.j6_runtime WHERE owner_enabled OR read_enabled)
     OR EXISTS(SELECT FROM site_private.s411_publication_runtime WHERE enabled)`:'';

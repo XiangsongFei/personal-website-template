@@ -5,7 +5,7 @@ import {uuid} from '../../lib/business/protocol.mjs';
 import {s49Issuer,s49Project} from './grant-bootstrap.mjs';
 import {approvedShareRunName} from '../s411-share/run-label.mjs';
 import {j5NativeTarget} from '../j5/native-target.mjs';
-import {j6aNativeTarget} from '../j6/native-target.mjs';
+import {j6NativeTarget} from '../j6/native-target.mjs';
 
 const authPaths=new Map([
   ['/.well-known/jwks.json',{method:'GET',label:'jwks'}],
@@ -31,7 +31,7 @@ export function createS49AuthWire({origin,adminToken,budget,j4Run,assertListener
     assert.equal(typeof assertListener,'function','J5_SOURCE_AUTH_LISTENER');
   }
   if(j6aRun!==undefined){
-    assert.equal(origin,'http://127.0.0.1:'+j6aNativeTarget(j6aRun).authPort,'J6_A_SOURCE_AUTH_ORIGIN');
+    assert.equal(origin,'http://127.0.0.1:'+j6NativeTarget(j6aRun).authPort,'J6_A_SOURCE_AUTH_ORIGIN');
     assert.equal(typeof assertListener,'function','J6_A_SOURCE_AUTH_LISTENER');
   }
   assert.ok(j4Accounts===undefined||j4Run!==undefined,'J4_SOURCE_AUTH_ACCOUNT_SCOPE');
