@@ -33,6 +33,31 @@ test('isolated capacity candidate checks complete single-frame image bytes',asyn
   await assert.rejects(verifyCandidateFile({...cases[2],bytes:animated}),/CANDIDATE_FILE_STRUCTURE/);
 });
 
+test('isolated capacity candidate decodes image bytes above the old 64 KiB limit',async()=>{
+  const width=512,height=384;
+  const raw=Buffer.alloc(width*height*3);
+  let seed=0x42d01;
+  for(let i=0;i<raw.length;i++){
+    seed^=seed<<13;
+    seed^=seed>>>17;
+    seed^=seed<<5;
+    raw[i]=seed;
+  }
+  const decodable=sharp(raw,{raw:{width,height,channels:3}});
+  const images=[
+    await decodable.clone().png().toBuffer(),
+    await decodable.clone().jpeg({quality:90}).toBuffer(),
+    await decodable.clone().webp({lossless:true}).toBuffer(),
+  ];
+  for(const [index,bytes] of images.entries()){
+    const {kind,mime,name}=cases[index];
+    assert.ok(bytes.length>65536&&bytes.length<=fileCapacityCandidate.bytes[mime]);
+    assert.deepEqual(await verifyCandidateFile({kind,mime,name,bytes}),{kind,mime,size:bytes.length,sha256:hash(bytes)});
+  }
+  const dimensionLimit=await sharp({create:{...image.create,width:2000,height:2000}}).png().toBuffer();
+  assert.equal((await verifyCandidateFile({...cases[0],bytes:dimensionLimit})).size,dimensionLimit.length);
+});
+
 test('isolated capacity candidate verifies both language slots at the exact static PDF byte limit',async()=>{
   assert.equal(assetLimit('pdf-en'),5*1024**2);
   for(const {kind,mime,name} of [...cases,{kind:'pdf-en',mime:'application/pdf',name:'cv.pdf'}]){
