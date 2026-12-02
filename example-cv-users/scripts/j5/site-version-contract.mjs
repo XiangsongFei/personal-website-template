@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {uuid} from '../../lib/business/protocol.mjs';
+import {isDeepStrictEqual} from 'node:util';
+import {deny,uuid} from '../../lib/business/protocol.mjs';
 import {assetLimit,slotKind} from '../../lib/assets/contract.ts';
 import {parseSavedPreview} from '../../lib/editor/saved-preview.ts';
 import {captureJ5Appearance,captureJ5ProjectMethodPairs} from './draft-contract.mjs';
@@ -56,11 +57,13 @@ export function j5DraftBasis(version){
   };
 }
 
-export function planJ5PrivateRestore({siteId,requestId,target,current,expected,isVersionReadable}){
+export async function planJ5PrivateRestore({siteId,requestId,target,current,expected,isVersionReadable}){
   assert.ok(uuid(requestId)&&uuid(siteId),'J5_RESTORE_ID');
   assert.ok([target.siteId,current.siteId,expected.siteId].every(id=>id===siteId),'J5_RESTORE_SITE');
-  assert.deepEqual(j5DraftBasis(current),expected,'J5_RESTORE_STALE_DRAFT');
-  assert.ok(target.files.references.every(ref=>isVersionReadable(ref)===true),'J5_RESTORE_UNAVAILABLE_VERSION');
+  if(!isDeepStrictEqual(j5DraftBasis(current),expected))deny('J5_RESTORE_STALE_DRAFT',409);
+  for(const ref of target.files.references){
+    if(await isVersionReadable(ref)!==true)deny('J5_RESTORE_UNAVAILABLE_VERSION',409);
+  }
   return {
     siteId,requestId,sourceVersionId:target.id,destination:'private-draft',expected:structuredClone(expected),
     content:structuredClone({text:target.text,appearance:target.appearance.appearance,
