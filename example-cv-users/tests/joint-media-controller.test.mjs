@@ -48,6 +48,8 @@ function runController(t,run,{rows,result,retainRestore=false}){
   }
   const retry=profile.j7?{firstRun:'j7-fedcba9876543210',firstStop:'LEGACY_STOP_REASON_UNCLASSIFIED',
     evidenceSHA:entry,authorityPath,authoritySHA}:undefined;
+  const firstClaim=retry?join(ledger,'J7-LOCAL-MOCK-01.claim.json'):null;
+  const firstClaimSHA=retry?write(firstClaim,{stage:profile.ledger,run:retry.firstRun,attempt:1,authoritySHA}):null;
   const binding={run,target,profile:profile.stage,scope:profile.scope,ready:retry?
     'EXPLICIT_J7_RETRY_APPROVAL_REQUIRED':'LOCAL_PREAUTHORIZATION_READY',sourceHead,pinnedRuntime:{worker:{entry}},
     inputs:{},externalRequests:0,cloudUSD:0,...(retry?{retry}:{})};
@@ -111,14 +113,14 @@ function runController(t,run,{rows,result,retainRestore=false}){
   assert.equal(claim.authorizationSource,approval.authoritySource);
   assert.equal(terminal.receiptSHA,sha256(readFileSync(terminal.receipt)));
   assert.equal(terminal.evidenceSHA,sha256(readFileSync(terminal.evidence)));
-  return {claim,terminal,ledger,active:existsSync(join(ledger,'formal-active.json'))};
+  if(firstClaim)assert.equal(sha256(readFileSync(firstClaim)),firstClaimSHA);
+  return {terminal,active:existsSync(join(ledger,'formal-active.json'))};
 }
 
 test('J7 explicit retry records successful claim and receipt in attempt 02 only',t=>{
   const run='j7-0123456789abcdef';
-  const {terminal,ledger,active}=runController(t,run,{rows:[['retirement',{verified:true}]],result:0});
+  const {terminal,active}=runController(t,run,{rows:[['retirement',{verified:true}]],result:0});
   assert.equal(terminal.outcome,'J7_LOCAL_MOCK_NATIVE_PASS_CLEANED');
-  assert.equal(existsSync(join(ledger,'J7-LOCAL-MOCK-01.claim.json')),false);
   assert.equal(active,false);
 });
 
@@ -134,4 +136,11 @@ test('J2-C2 distinguishes two verified retirements from two removed targets',t=>
     {rows:[['restore-retirement',{verified:true}],['retirement',{verified:true}]],result:1,retainRestore:true});
   assert.equal(terminal.outcome,'STOPPED_WITH_CLOSED_PRIVATE_EVIDENCE');
   assert.deepEqual([terminal.closed,terminal.removed,active],[true,false,false]);
+});
+
+test('J2-C2 records a clean stop only when both targets are verified and removed',t=>{
+  const {terminal,active}=runController(t,'j2-c2-0123456789abcdef',
+    {rows:[['restore-retirement',{verified:true}],['retirement',{verified:true}]],result:1});
+  assert.equal(terminal.outcome,'STOPPED_AND_CLEANED');
+  assert.deepEqual([terminal.closed,terminal.removed,active],[true,true,false]);
 });
