@@ -195,6 +195,18 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
     save({ database, renameInFlight: null, renameObservation: { ...candidate, observed: database } });
     pendingRename = undefined;
   }
+  function restoreFoundation(stageBackup) {
+    assert.ok(recoveryTools && !legacy && database === 'ecv_s49_r02', 'J2_RECOVERY_DESTINATION');
+    const copy = join(target.root, 'restore.dump');
+    charge('maintenanceSql');
+    stageBackup(copy);
+    save({ restoreInFlight: true });
+    try {
+      target.recoveryCommand('pg_restore', database,
+        ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', copy]);
+    } catch { throw Error('J2_RESTORE_UNKNOWN'); }
+    save({ restoreInFlight: false });
+  }
   return {
     start() {
       save({ targetRoot: target.root });
@@ -354,17 +366,24 @@ export function nativeInstallDriver({ run, inputs, stock, save, interrupted, leg
       target.recoveryCommand('pg_dump', database, ['--format=custom', '--file=' + backup]);
       return backup;
     },
-    restoreFoundation(stageBackup) {
-      assert.ok(recoveryTools && !legacy && database === 'ecv_s49_r02', 'J2_RECOVERY_DESTINATION');
-      const copy = join(target.root, 'restore.dump');
-      charge('maintenanceSql');
-      stageBackup(copy);
-      save({ restoreInFlight: true });
-      try {
-        target.recoveryCommand('pg_restore', database,
-          ['--single-transaction', '--exit-on-error', '--clean', '--if-exists', copy]);
-      } catch { throw Error('J2_RESTORE_UNKNOWN'); }
-      save({ restoreInFlight: false });
+    restoreFoundation,
+    completeRecoveryDestination(){
+      assert.ok(recoveryTools&&!legacy&&database==='ecv_s49_r02'&&/^j2-a-[0-9a-f]{16}$/.test(run),
+        'J2_C2_RESTORE_DESTINATION');
+      const recoveryPin=()=>pin(database);
+      const assertEmptyClosed=()=>{
+        recoveryPin();
+        const catalog=observe(database,closedCatalog(false));
+        assert.ok(Object.keys(catalog).length>=14&&Object.values(catalog).every(Boolean),'J2_C2_RESTORE_NOT_EMPTY');
+        assert.equal(observe(database,`SELECT to_json(
+          NOT EXISTS(SELECT FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid())
+          AND NOT EXISTS(SELECT FROM auth.refresh_tokens)
+          AND NOT EXISTS(SELECT FROM site_private.s49_ready_files)
+          AND NOT EXISTS(SELECT FROM site_private.pdf_shares)
+          AND NOT EXISTS(SELECT FROM site_private.s412_ai_grants WHERE revoked_at IS NULL));`),true,'J2_C2_RESTORE_AUTHORITY');
+      };
+      return {target,recoveryPin,assertEmptyClosed,restoreFoundation,
+        observe:statement=>query(database,statement,{kind:'observeSql'})};
     },
     verifyRecovery({ sites, fileRefs }) {
       assert.ok(recoveryTools && !legacy, 'J2_RECOVERY_DESTINATION');
