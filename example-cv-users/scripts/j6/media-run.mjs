@@ -48,7 +48,7 @@ async function safariSystemPreflight(directory,binding,signal){
   const out=mkdtempSync(join(directory,'safari-system-preflight.'));
   const result=await runJ4RestoredBrowserFixture({kind:'safari',mode:'safari-system',
     artifact:binding.workerDirectory,playwright:binding.browser.playwright.path,out,
-    safariDownloadDirectory:binding.safariDownloadDirectory});
+    safariDownloadDirectory:binding.safariDownloadDirectory,downloadScope:'J6-C'});
   assert.ok(result.passed&&result.closed,'J6_C_SAFARI_SYSTEM_PREFLIGHT');
   verifySafariDownloadDirectory(binding.safariDownloadDirectory);
   signal.throwIfAborted();

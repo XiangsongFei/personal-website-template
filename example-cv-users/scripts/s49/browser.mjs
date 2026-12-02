@@ -164,7 +164,7 @@ export async function openS49Browser({kind,origin,evidence,clipboard=false,netwo
         assert.ok(response.ok,'NATIVE_SAFARI_HTTP_'+response.status+' '+(response.ok?'':await response.text()));
         return (await response.json()).value;
       }
-      if(expectLocalDownloadPrompt)assert.equal(origin,'https://localhost:19441','J4_SAFARI_DOWNLOAD_ORIGIN');
+      if(expectLocalDownloadPrompt)assert.ok(['https://localhost:19441','https://localhost:19556'].includes(origin),'LOCAL_SAFARI_DOWNLOAD_ORIGIN');
       const {sessionId,capabilities}=await wire('','POST',{capabilities:{alwaysMatch:{browserName:'safari',acceptInsecureCerts:!strictLocalTls,
         ...(expectLocalDownloadPrompt?{unhandledPromptBehavior:'ignore'}:{})}}});
       const session='/'+sessionId;

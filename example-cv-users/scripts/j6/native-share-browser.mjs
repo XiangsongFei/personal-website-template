@@ -23,7 +23,8 @@ export async function openJ6CRecipientBrowsers({root,origin,auth,worker,evidence
   try{
     assert.equal(gateway.origin,origin);
     const browsers=await openShareBrowserSuite({origin,recipientOrigin:origin,root,output:evidence,screenshots,cleanupTasks,
-      signal,safariDownloadDirectory,finalEvidence:Boolean(safariDownloadDirectory),save:(key,value)=>record('browser-detail',{key,value}),networkAudit:audit,playwrightModule:browserBinding.playwright.path});
+      signal,safariDownloadDirectory,finalEvidence:Boolean(safariDownloadDirectory),
+      localDownloadPrompt:Boolean(safariDownloadDirectory),save:(key,value)=>record('browser-detail',{key,value}),networkAudit:audit,playwrightModule:browserBinding.playwright.path});
     return {
       async receive(kind){
         let received;

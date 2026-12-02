@@ -77,7 +77,7 @@ async function safariDownloadedBlob(browser,name){
   return browser.exec(`const result=window.downloadedShare;delete window.acceptedBlob;delete window.downloadedShare;return result;`);
 }
 
-async function safariDownload(browser,file,directory,{signal,requireDisk=false,onDisk,afterSave}){
+async function safariDownload(browser,file,directory,{signal,requireDisk=false,onDisk,afterSave,expectLocalDownloadPrompt=false}){
   if(!directory)return {data:await safariDownloadedBlob(browser,file.name),osSaveObserved:false,
     reason:'dedicated Safari download directory not configured'};
   const name=file.name;
@@ -106,6 +106,13 @@ async function safariDownload(browser,file,directory,{signal,requireDisk=false,o
         }
         return {data,osSaveObserved:true};
       }
+      if(expectLocalDownloadPrompt){
+        try{await browser.exec('return true;');}
+        catch(error){
+          if(!error.message.includes('"error":"unexpected alert open"'))throw error;
+          await browser.native.acceptLocalDownloadPrompt();
+        }
+      }
       await wait(250,undefined,{signal});
     }
     assert.equal(requireDisk,false,'Safari produced no file in the dedicated location');
@@ -113,7 +120,7 @@ async function safariDownload(browser,file,directory,{signal,requireDisk=false,o
   }finally{if(fileStatus())unlinkSync(path);}
 }
 
-export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory,finalEvidence=false,networkAudit,recordToken,playwrightModule}){
+export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,root,output,screenshots,cleanupTasks,signal,save,commands,accountSwitch,safariDownloadDirectory,finalEvidence=false,networkAudit,recordToken,playwrightModule,localDownloadPrompt=false}){
   const port=await freeLocalPort();
   const safariDriver='http://127.0.0.1:'+port;
   const driver=startS49Child('/usr/bin/safaridriver',['--port',String(port)],
@@ -137,7 +144,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
   async function inBrowser(kind,asOwner,callback){
     if(asOwner)assert.ok(chromeOwner,'Share Owner browser is required');
     if(kind==='chrome'&&asOwner)return callback(chromeOwner);
-    const browser=await openS49Browser({kind,origin:asOwner?origin:recipientOrigin,evidence:screenshots,safariDriver,networkAudit,playwrightModule});
+    const browser=await openS49Browser({kind,origin:asOwner?origin:recipientOrigin,evidence:screenshots,safariDriver,networkAudit,playwrightModule,expectLocalDownloadPrompt:kind==='safari'&&localDownloadPrompt});
     versions[kind]=browser.native.info;
     try{
       if(asOwner){
@@ -235,7 +242,7 @@ export async function openShareBrowserSuite({origin,recipientOrigin,chromeOwner,
             await browser.screenshot('download-after-revocation');
           }:undefined;
           const {data,osSaveObserved,reason}=await safariDownload(browser,link.file,safariDownloadDirectory,
-            {signal,requireDisk:finalEvidence,afterSave:finalEvidence?checkRevocation:undefined,
+            {signal,requireDisk:finalEvidence,expectLocalDownloadPrompt:localDownloadPrompt,afterSave:finalEvidence?checkRevocation:undefined,
               onDisk:finalEvidence?proof=>save('safariDiskSave',proof):undefined});
           if(!finalEvidence)await checkRevocation?.();
           save('safariDownloadBoundary',{serverBytes:true,downloadBlob:true,osSaveObserved,...(reason?{reason}:{}),
