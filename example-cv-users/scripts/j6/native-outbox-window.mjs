@@ -4,8 +4,8 @@ import {literal} from '../j1-a/sql.mjs';
 import {outboxRole,outboxSignatures} from '../s411/outbox-flow.mjs';
 import {j6CatalogFence} from './native-target.mjs';
 
-export function j6OutboxWindowSql({run,identity},{siteId,eventIds}){
-  assert.match(run,/^j6-b-[a-f0-9]{16}$/,'J6_B_OUTBOX_WINDOW_RUN');
+export function j6OutboxWindowSql({run,identity},{siteId,eventIds},{recoverySource=false}={}){
+  assert.match(run,recoverySource?/^j6-c-[a-f0-9]{16}$/:/^j6-b-[a-f0-9]{16}$/,'J6_B_OUTBOX_WINDOW_RUN');
   assert.ok(uuid(siteId)&&Array.isArray(eventIds)&&eventIds.length>=1&&eventIds.length<=4&&
     eventIds.every(uuid)&&new Set(eventIds).size===eventIds.length,'J6_B_OUTBOX_ORIGINALS');
   const fence=j6CatalogFence({run,identity});

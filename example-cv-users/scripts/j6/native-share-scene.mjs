@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {retainJ2RecoveryOutbox} from '../j2/joint-outbox-hold.mjs';
 import {tokenHits} from '../s411-share/response-audit.mjs';
 import {sha256} from '../j1-a/inputs.mjs';
 import {issuer,literal} from '../j1-a/sql.mjs';
@@ -26,20 +27,25 @@ import {captureNativeMediaRelease} from '../../tests/fixtures/j6-native-media-pu
 import {j5PublishedOwnerFixture} from '../../tests/fixtures/j5-published-owner.mjs';
 import {runtime} from '../../tests/runtime.mjs';
 
-export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact='dist',browserBinding,evidenceDirectory,safariDownloadDirectory,charge,freeze,record,meter,signal}){
+export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact='dist',browserBinding,evidenceDirectory,safariDownloadDirectory,charge,freeze,record,meter,signal,recoverySource}){
   assert.match(run,/^j6-c-[a-f0-9]{16}$/,'J6_C_SCENE_RUN');
   assert.equal(typeof record,'function','J6_C_SCENE_EVIDENCE');
+  if(recoverySource){
+    assert.ok(!browserBinding&&typeof recoverySource.populateLedger==='function'&&
+      typeof recoverySource.onClosed==='function','J2_C2_JOINT_SOURCE_ADAPTER');
+  }
   const pinned=j6NativeTarget(run);
   assert.ok(!existsSync(pinned.root),'J6_C_SCENE_TARGET_EXISTS');
   for(const port of [pinned.authPort,pinned.workerPort,pinned.storagePort])assert.ok(await portClosed(port),'J6_C_SCENE_PORT');
   const config={text:join(candidateBase,'J1/01-text-publication.sql'),outbox:join(candidateBase,'J2/02-text-outbox.sql')};
   signal?.throwIfAborted();
-  const source=createJ6AFoundation({run,config,tools,stock,charge,signal,record:row=>record('foundation',row)});
+  const source=createJ6AFoundation({run,config,tools,stock,charge,signal,recoverySource:Boolean(recoverySource),record:row=>record('foundation',row)});
   let verified=false;
+  let installed,siteIds,restored;
   let qualification,release,share,sql,worker,files,anonymous,ingress,shareTransport,releaseWrites,ownerReads,recipientBrowsers;
   try{
-    const installed=await source.install();
-    assert.equal(installed.pins.at(-1)?.name,'01-closed-public-release.sql');
+    installed=await source.install();
+    assert.equal(installed.pins.at(-1)?.name,recoverySource?'02-closed-public-media-lease.sql':'01-closed-public-release.sql');
     sql=statement=>{charge({sql:1});return installed.target.queryDatabase(pinned.database,statement).trim();};
     const inputs=j6aSourceInputs(run);
     assert.deepEqual(Object.keys(inputs.accounts),['alice','bob','worker','pdf-reader']);
@@ -48,7 +54,8 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       charge,persist:event=>record('draft',event),releasePreparation:true});
     fixture.install();
     qualification=createJ6ASourceQualification({run,foundation:installed,tools,siteKeys:inputs.siteKeys,
-      take:charge,freeze,persist:row=>record('qualification',row),signal,runInputs:inputs,postgrestFunctions:j6aSourcePostgrestFunctions+1,
+      take:charge,freeze,persist:row=>record('qualification',row),signal,runInputs:inputs,postgrestFunctions:j6aSourcePostgrestFunctions+1+Number(Boolean(recoverySource)),
+      recoverySource:Boolean(recoverySource),
       developmentBaseline:true,deferHistory:true});
     const {auth,accounts,publicKey}=await qualification.start();
     await assert.rejects(()=>auth.loginMediaReader(),/J6_C_MEDIA_LOGIN_SCOPE/);
@@ -81,6 +88,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     }
     const qualified=await qualification.qualify(inputs.sourceRunId);
     const {pdfReader,owners,observation}=qualified;
+    siteIds=owners.map(owner=>owner.siteId);
     assert.equal(pdfReader.uid,inputs.accounts['pdf-reader'].uid);
     assert.ok(owners.every(owner=>owner.sid!==pdfReader.sid&&owner.uid!==pdfReader.uid));
     assert.equal(observation.liveSessions,4);
@@ -134,7 +142,7 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       throw error;
     }
     await files.retireForWorkspace();
-    const version=await captureNativeMediaRelease({run,identity:installed.identity,qualified,source:qualification,fixture,photo:pdf,slot:'pdf-en',sql,take:charge,record});
+    const version=await captureNativeMediaRelease({run,identity:installed.identity,qualified,source:qualification,fixture,photo:pdf,slot:'pdf-en',sql,take:charge,record,populateRecovery:Boolean(recoverySource)});
     installJ6ReleaseQualification({run,foundation:installed,charge,record:()=>{}});
     installJ6ShareQualification({run,foundation:installed,charge,record:row=>record('qualification-sql',row)});
     await qualification.reloadJ6Release();
@@ -287,6 +295,19 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
     assert.equal((await ingress.read(aliceHost)).status,404);
     record('direct-share-audit',{tokensChecked:shareTokens.size,complete:directShareResponses,matches:0});
     await recipientBrowsers?.audit();
+    if(recoverySource){
+      await retainJ2RecoveryOutbox({run,identity:installed.identity,siteId,root:pinned.root,sql,take:charge,record,
+        callAsRole:(statement,role)=>installed.target.queryDatabase(pinned.database,statement,role).trim()});
+      shareTransport.close();
+      shareTransport=undefined;
+      sql(share.close);
+      assert.equal(sql(share.observeClosed),'t');
+      share=undefined;
+      sql(release.close);
+      assert.equal(sql(release.observeClosed),'t');
+      release=undefined;
+      await recoverySource.populateLedger({run,installed,qualified,siteId,take:charge,sql,record,signal});
+    }
     signal?.throwIfAborted();
     verified=true;
   }finally{
@@ -302,6 +323,10 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
         }
       }];
     for(const check of checks){try{await check();}catch(error){errors.push(error);}}
+    if(recoverySource&&verified&&errors.length===0){
+      try{restored=await recoverySource.onClosed({run,installed,siteIds,signal});}
+      catch(error){errors.push(error);}
+    }
     const remove=verified&&errors.length===0;
     const cleanup=await source.close(remove);
     assert.equal(cleanup.verified,true,'J6_C_NATIVE_FOUNDATION_RETIREMENT');
@@ -311,4 +336,5 @@ export async function runJ6CNativeScene({run,tools,stock,candidateBase,artifact=
       failures:errors.map(error=>error.code??error.name)});
     if(errors.length)throw new AggregateError(errors,'J6_C_NATIVE_RETIREMENT');
   }
+  return restored;
 }

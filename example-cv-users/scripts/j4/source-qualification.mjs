@@ -181,7 +181,9 @@ export function createJ6ASourceQualification(options){
 }
 
 function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,persist,signal,runInputs,postgrestFunctions,
-  developmentBaseline=false,deferHistory=false},j5,j6a=false){
+  developmentBaseline=false,deferHistory=false,recoverySource=false},j5,j6a=false){
+  assert.equal(typeof recoverySource,'boolean','J2_C2_SOURCE_SCOPE');
+  assert.ok(!recoverySource||j6a&&run.startsWith('j6-c-'),'J2_C2_SOURCE_SCOPE');
   assert.equal(typeof deferHistory,'boolean','J5_SOURCE_HISTORY_MODE');
   assert.ok(j5||j6a||!deferHistory,'J5_SOURCE_HISTORY_MODE');
   assert.ok([take,freeze,persist].every(fn=>typeof fn==='function'),'J4_SOURCE_QUALIFICATION_BUDGET_AND_RECEIPT');
@@ -199,7 +201,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
   if(j6a){
     assert.equal(typeof developmentBaseline,'boolean','J6_A_SOURCE_SCOPE');
     assert.equal(postgrestFunctions,(withMedia?j6bSourcePostgrestFunctions:j6aSourcePostgrestFunctions)
-      +Number(developmentBaseline),'J6_A_SOURCE_POSTGREST_FUNCTIONS');
+      +Number(developmentBaseline)+Number(recoverySource),'J6_A_SOURCE_POSTGREST_FUNCTIONS');
     assert.deepEqual(runInputs,j6aSourceInputs(run),'J6_A_SOURCE_ORIGINALS');
   }
   assert.deepEqual(Object.keys(siteKeys).sort(),['alice','bob']);
@@ -368,7 +370,7 @@ function createSourceQualification({run,foundation,tools,siteKeys,take,freeze,pe
     },
     async reloadJ6Release(){
       assert.ok(j6a&&issued&&!closing,'J6_A_RELEASE_SCHEMA_PHASE');
-      const functions=j6aReleasePostgrestFunctions+Number(readerSlot!==null)+Number(developmentBaseline);
+      const functions=j6aReleasePostgrestFunctions+Number(readerSlot!==null)+Number(developmentBaseline)+Number(recoverySource);
       await services.reloadSchema(functions);
       await persist({releaseSchemaFunctions:functions});
     },

@@ -49,9 +49,10 @@ export function installJ6ShareQualification({run,foundation,charge,record}){
   record({name,sha256:sha256(bytes),executionSHA:sha256(executable),closed:true});
 }
 
-export function createJ6AFoundation({run,config,tools,stock,charge,record,signal}){
+export function createJ6AFoundation({run,config,tools,stock,charge,record,signal,recoverySource=false}){
   const owned=j6NativeTarget(run);
-  const withMedia=run.startsWith('j6-b-');
+  assert.ok(!recoverySource||run.startsWith('j6-c-'),'J2_C2_SHARED_FOUNDATION_SCOPE');
+  const withMedia=recoverySource||run.startsWith('j6-b-');
   const plan=loadInstallPlan(config);
   assert.equal(plan.sha256,j4InstallSHA,'J6_A_FOUNDATION_PLAN');
   assert.equal(plan.entries.length,29,'J6_A_FROZEN_SQL_COUNT');
