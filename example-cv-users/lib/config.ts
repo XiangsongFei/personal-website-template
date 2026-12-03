@@ -31,6 +31,7 @@ export interface UsersEnv {
     USERS_OWNER_AI_OPENAI_KEY?: string;
     USERS_HISTORY_MODE?: string;
     USERS_HISTORY_RPC?: Fetcher;
+    USERS_OWNER_HISTORY_RPC?: Fetcher;
     USERS_PUBLICATION_MODE?: string;
     USERS_PUBLICATION_HISTORY_MODE?: string;
     USERS_PUBLICATION_PUBLIC_MODE?: string;
