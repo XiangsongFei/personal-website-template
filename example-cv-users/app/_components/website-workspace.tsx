@@ -3,23 +3,25 @@ import {WorkspaceLink} from './workspace-link';
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {useUiLocale} from './ui-locale';
 import {watchAccountSession} from '../../lib/account/session-change';
-import {readPublication} from './use-publication-candidate';
+import {readFullPublication,readPublication} from './use-publication-candidate';
+import {fullPublicationState} from '../../lib/publication/j6-release-contract';
 import {siteStatusTitle, validSiteSlug, type SiteCreationIntent, type SiteViewModel} from '../../lib/site/model';
 
-function WebsitePublication({scope,siteId}:{scope:string;siteId:string}){
+function WebsitePublication({scope,siteId,fullPublication}:{scope:string;siteId:string;fullPublication:boolean}){
   const {locale}=useUiLocale();
   const text=(zh:string,en:string)=>locale==='zh'?zh:en;
-  const [read,setRead]=useState<Awaited<ReturnType<typeof readPublication>>>({state:'loading'});
+  const [read,setRead]=useState<Awaited<ReturnType<typeof readPublication|typeof readFullPublication>>>({state:'loading'});
   useEffect(()=>{
     const controller=new AbortController();
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15_000)]);
-    const stop=watchAccountSession(()=>{controller.abort();setRead({state:'denied'});});
-    void readPublication(scope,signal).then(value=>{
+    const stop=watchAccountSession(()=>{controller.abort();setRead({state:'denied'});},true);
+    const readStatus=fullPublication?readFullPublication:readPublication;
+    void readStatus(scope,signal).then(value=>{
       if(!controller.signal.aborted)setRead(value.state==='ready'&&value.data.siteId!==siteId?{state:'unavailable'}:value);
     });
     return ()=>{controller.abort();stop();};
-  },[scope,siteId]);
-  const status=read.state==='ready'?read.data.status:read.state;
+  },[scope,siteId,fullPublication]);
+  const status=read.state==='ready'?('status' in read.data?read.data.status:fullPublicationState(read.data)):read.state;
   const labels={
     loading:text('正在读取发布状态。','Reading publication status.'),
     unavailable:text('当前无法确认发布状态。','Publication status cannot be confirmed.'),
@@ -37,7 +39,7 @@ function WebsitePublication({scope,siteId}:{scope:string;siteId:string}){
   </div>;
 }
 
-export function WebsiteWorkspace({model,publicationScope}: {model: SiteViewModel;publicationScope?:string}) {
+export function WebsiteWorkspace({model,publicationScope,fullPublication=false}: {model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const [guide, setGuide] = useState(false);
@@ -73,7 +75,8 @@ export function WebsiteWorkspace({model,publicationScope}: {model: SiteViewModel
         <div><dt>{text('自定义域名','Custom domain')}</dt><dd>{text('当前无法确认自定义域名状态。','Custom domain status cannot currently be verified.')}</dd></div>
         <div><dt>{text('平台域名服务','Domain service')}</dt><dd>{text('域名购买与配置服务待开放。','Domain purchases and setup will be available later.')}</dd></div>
         {publicationScope && model.state==='ready' && <div><dt>{text('发布状态','Publication status')}</dt><dd>
-          {model.sites.map(site=><WebsitePublication key={publicationScope+site.siteId} scope={publicationScope} siteId={site.siteId}/>)}
+          {model.sites.map(site=><WebsitePublication key={publicationScope+site.siteId+fullPublication}
+            scope={publicationScope} siteId={site.siteId} fullPublication={fullPublication}/>)}
         </dd></div>}
       </dl>
     </section>

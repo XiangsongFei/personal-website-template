@@ -16,6 +16,10 @@ export type FullPublicationStatus={
   verifiedOrigin:string|null;
 };
 
+export function fullPublicationState(status:FullPublicationStatus){
+  return status.snapshotId?'published':status.revision?'withdrawn':'unpublished';
+}
+
 export const fullPublicationMarker=(scope:string)=>'ecv:j6-release:'+scope;
 export function forgetFullPublication(except?:string){
   try{
