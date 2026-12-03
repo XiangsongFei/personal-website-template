@@ -3,6 +3,8 @@ import test from 'node:test';
 import {realAuthority,TEST_KEY,TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
 import {request} from './helpers.mjs';
 import {runtime} from './runtime.mjs';
+import {TARGET} from '../lib/config.ts';
+import {ownerHistoryOrigin,ownerHistoryRoutine,readOwnerHistoryCall,readOwnerHistoryReply} from '../lib/history/owner-history-contract.ts';
 
 const scopeKey='X-Workspace-Draft-Scope';
 const root='/api/sites/history';
@@ -86,4 +88,54 @@ test('default Worker does not dispatch a private history request',async t=>{
   const response=await mf.dispatchFetch(TEST_ORIGIN+root+'/activity');
   assert.equal(response.status,404);
   assert.match(response.headers.get('cache-control'),/no-store/);
+});
+
+test('production-shaped Owner history scopes revision and file data to the current account',async t=>{
+  const appOrigin='https://admin.example-cv.com',authOrigin='https://'+TARGET+'.supabase.co';
+  const auth=await realAuthority({url:authOrigin});
+  const calls=[];
+  const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:appOrigin,
+    USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
+    USERS_HISTORY_MODE:'owner-read-v1',USERS_PUBLICATION_HISTORY_MODE:'candidate'},
+    outboundService:request=>auth.fetch(request),serviceBindings:{async USERS_OWNER_HISTORY_RPC(request){
+      assert.equal(request.url,ownerHistoryOrigin+'/rpc/'+ownerHistoryRoutine);
+      assert.equal(request.headers.get('Cookie'),null);
+      const call=readOwnerHistoryCall(await request.json());
+      const actor=auth.principal(request);
+      assert.ok(actor);
+      const section=actor.id===auth.ids.A?'skills':'files';
+      calls.push({owner:actor.id,call});
+      if(call.view_key==='version'){
+        if(call.args.id!==section+':1')return Response.json({code:'42501'},{status:403});
+        return Response.json(readOwnerHistoryReply({version:{id:section+':1',at:time,section,number:1,kind:'revision'},content:{entries:[]},current:null},call));
+      }
+      return Response.json(readOwnerHistoryReply({items:[{id:section+':1',at:time,section,
+        action:section==='files'?'assign':'save',revision:1}],next:null},call));
+    }}});
+  t.after(()=>mf.dispose());
+  async function signIn(name){
+    const login=await mf.dispatchFetch(appOrigin+'/api/account/login',{method:'POST',
+      headers:{Origin:appOrigin,'Content-Type':'application/json'},
+      body:JSON.stringify({email:'user-'+name+'@example.invalid',password:TEST_PASSWORD})});
+    assert.equal(login.status,200);
+    const cookie=login.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+    const page=await mf.dispatchFetch(appOrigin+'/dashboard/history',{method:'HEAD',headers:{Cookie:cookie}});
+    const scope=page.headers.get(scopeKey);
+    assert.match(scope,/^[a-f0-9]{64}$/);
+    return {cookie,scope};
+  }
+  const read=(actor,path='/activity',scope=actor.scope)=>mf.dispatchFetch(appOrigin+root+path,
+    {headers:{Cookie:actor.cookie,[scopeKey]:scope}});
+  const alice=await signIn('a'),bob=await signIn('b');
+  assert.equal((await read(alice,'/activity?section=publication')).status,400);
+  assert.equal((await read(alice,'/activity',bob.scope)).status,409);
+  assert.equal(calls.length,0);
+  const response=await read(alice);
+  assert.match(response.headers.get('Cache-Control'),/no-store/);
+  assert.equal(response.headers.get(scopeKey),alice.scope);
+  assert.equal((await response.json()).items[0].id,'skills:1');
+  assert.equal((await (await read(bob)).json()).items[0].id,'files:1');
+  assert.equal((await read(bob,'/version/skills:1')).status,403);
+  assert.equal((await read(alice,'/version/skills:1')).status,200);
+  assert.deepEqual(calls.map(({owner})=>owner),[auth.ids.A,auth.ids.B,auth.ids.B,auth.ids.A]);
 });
