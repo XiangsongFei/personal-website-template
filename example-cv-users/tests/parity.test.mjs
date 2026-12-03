@@ -226,7 +226,7 @@ test('ordinary change keeps the session fence if constructing a known rejection 
     await c.mf.dispose();
   }
 });
-test('the account client selects readable Chinese feedback for wrongCurrent', async t => {
+async function importAccountClient(){
   const accountSource = new URL('../lib/account/', import.meta.url).href;
   const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -235,12 +235,15 @@ test('the account client selects readable Chinese feedback for wrongCurrent', as
       return nextResolve(accountImport && !extname(specifier) ? specifier + '.ts' : specifier, context);
     }
   });
-  let client;
   try {
-    client = await import('../lib/account/client.ts');
+    return await import('../lib/account/client.ts');
   } finally {
     hook.deregister();
   }
+}
+
+test('the account client selects readable Chinese feedback for wrongCurrent', async t => {
+  const client = await importAccountClient();
   globalThis.document = {documentElement: {lang: 'zh'}};
   t.after(() => { delete globalThis.document; });
   t.mock.method(globalThis, 'fetch', async () => Response.json({
@@ -250,6 +253,57 @@ test('the account client selects readable Chinese feedback for wrongCurrent', as
   assert.equal(result.ok, false);
   assert.equal(result.correctable, true);
   assert.equal(result.message, '当前密码不正确，请重新输入。');
+});
+test('the account client retires old pending text only after a confirmed account transition',async t=>{
+  const {sendAccountAction}=await importAccountClient();
+  const {pendingTextPrefix}=await import('../lib/editor/pending-text-storage.ts');
+  const oldKey=pendingTextPrefix+'a'.repeat(64)+':links:old';
+  const newKey=pendingTextPrefix+'b'.repeat(64)+':links:new';
+  const items=new Map([[oldKey,'old'],['unrelated-setting','keep']]);
+  const localStorage={
+    get length(){return items.size;},
+    key:index=>[...items.keys()][index]??null,
+    removeItem:key=>{items.delete(key);},
+  };
+  globalThis.document={documentElement:{lang:'zh'}};
+  globalThis.window={localStorage};
+  t.after(()=>{delete globalThis.document;delete globalThis.window;});
+  let reply,expectedPath;
+  const fetch=t.mock.method(globalThis,'fetch',async path=>{
+    assert.equal(path,expectedPath);
+    return reply();
+  });
+
+  expectedPath='/api/account/login';
+  reply=()=>Response.json({ok:false,code:'invalidCredentials'},{status:401});
+  assert.equal((await sendAccountAction('login',{})).ok,false);
+  assert.equal(items.get(oldKey),'old');
+
+  reply=()=>Response.json({ok:true,code:'signedIn',next:'/account'});
+  assert.equal((await sendAccountAction('login',{})).ok,false);
+  assert.equal(items.get(oldKey),'old');
+
+  for(const [action,code,next] of [
+    ['login','signedIn','/account'],
+    ['verify-email','confirmed','/account'],
+    ['logout','signedOut','/login'],
+  ]){
+    items.set(oldKey,'old');
+    items.delete(newKey);
+    expectedPath='/api/account/'+action;
+    const body={ok:true,code,next,...(next==='/account'?{user:{id:'synthetic-owner'}}:{})};
+    reply=()=>Response.json({...body,code:'changed'});
+    await sendAccountAction(action,{});
+    assert.equal(items.get(oldKey),'old',action);
+
+    reply=()=>{
+      items.set(newKey,'new');
+      return Response.json(body);
+    };
+    assert.equal((await sendAccountAction(action,{})).ok,true,action);
+    assert.deepEqual([...items],[['unrelated-setting','keep'],[newKey,'new']],action);
+  }
+  assert.equal(fetch.mock.callCount(),8);
 });
 test('ordinary change with a lost receipt does not reopen a claimed session even for a fresh operation ID',async()=>{
   const c=await setup();

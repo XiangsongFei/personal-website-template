@@ -1,5 +1,8 @@
 import {uuid} from '../business/protocol.mjs';
 import {isTextSection, type TextReceiptKey, type TextSection} from './resume-text.ts';
+import {pendingTextPrefix} from './pending-text-storage.ts';
+
+export {removePendingScope} from './pending-text-storage.ts';
 
 export type PendingSection=TextSection|'introduction';
 export type PendingKey<S extends PendingSection=PendingSection>=Omit<TextReceiptKey,'section'>&{section:S};
@@ -12,10 +15,9 @@ export function pendingKey<S extends PendingSection>(input: unknown, section: S)
   return {section,siteId:value.siteId,requestId:value.requestId,expectedRevision:value.expectedRevision,digest:value.digest};
 }
 
-const prefix='ecv:pending-text:v1:';
 function sectionPrefix(scope:string,section:PendingSection) {
   if(!/^[a-f0-9]{64}$/.test(scope)||!(section==='introduction'||isTextSection(section))) throw Error('INVALID_PENDING_SCOPE');
-  return prefix+scope+':'+section+':';
+  return pendingTextPrefix+scope+':'+section+':';
 }
 function fromStorage<S extends PendingSection>(storage:Storage,key:string,section:S) {
   const raw=storage.getItem(key);
@@ -60,13 +62,5 @@ export function retirePendingTextAtRevision(storage:Storage,scope:string,section
       if(marker?.siteId===siteId&&marker.expectedRevision===revision&&key===stem+marker.requestId)
         removePendingText(storage,scope,marker);
     } catch { /* Retain a marker that cannot be identified. */ }
-  }
-}
-export function removePendingScope(storage:Storage,scope:string) {
-  if(!/^[a-f0-9]{64}$/.test(scope))return;
-  const scopePrefix=prefix+scope+':';
-  for(let i=storage.length-1;i>=0;i--){
-    const key=storage.key(i);
-    if(key?.startsWith(scopePrefix))storage.removeItem(key);
   }
 }

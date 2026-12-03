@@ -1,6 +1,7 @@
 import { AUTH_COPY, RECOVERY_COPY } from './recovery-copy';
 import { messages, type MessageCode } from './messages';
 import {announceAccountSessionChange} from './session-change';
+import {pendingTextScopes,removePendingScope} from '../editor/pending-text-storage.ts';
 
 type Action = 'login' | 'register' | 'verify-email' | 'resend-confirmation' | 'session' | 'refresh' |
   'logout' | 'change-password' | 'recovery-progress' | 'recovery-otp-send' | 'recovery-otp-verify' |
@@ -13,6 +14,13 @@ export type AccountResult = {
 export async function sendAccountAction(action: Action, input?: Record<string, string>): Promise<AccountResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 45_000);
+  // A fresh sign-in cannot reconcile originals owned by a prior Session.
+  // Capture only the scopes visible before dispatch. Another tab may start a
+  // new-scope operation after the browser receives the sign-in cookie.
+  let previousTextScopes: Set<string> | undefined;
+  if (action === 'login' || action === 'verify-email' || action === 'logout') {
+    try { previousTextScopes = pendingTextScopes(window.localStorage); } catch { /* Storage may be disabled. */ }
+  }
   try {
     const response = await fetch('/api/account/' + action, {
       method: input === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
@@ -33,6 +41,16 @@ export async function sendAccountAction(action: Action, input?: Record<string, s
     const signedIn = response.ok && (action === 'login' || action === 'verify-email');
     const signedOut = data.next === '/login' && (action === 'logout' || action === 'change-password');
     const expired = response.status === 401 && data.code === 'expiredSession';
+    const confirmedSessionChange = response.ok && (
+      (action === 'login' && signedIn && data.code === 'signedIn') ||
+      (action === 'verify-email' && signedIn && data.code === 'confirmed') ||
+      (action === 'logout' && signedOut && data.code === 'signedOut')
+    );
+    if (confirmedSessionChange) {
+      try {
+        for (const scope of previousTextScopes ?? []) removePendingScope(window.localStorage,scope);
+      } catch { /* Storage may be disabled. */ }
+    }
     if (signedIn || signedOut || expired) announceAccountSessionChange();
     return {...data, ok: response.ok, message: messages[data.code as MessageCode]};
   } catch {
