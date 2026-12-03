@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {TARGET} from '../lib/config.ts';
+import {realAuthority,TEST_KEY,TEST_OTP,TEST_PASSWORD} from './auth-fixture.mjs';
+import {runtime} from './runtime.mjs';
+
+const app='https://admin.example-cv.com';
+const authOrigin='https://'+TARGET+'.supabase.co';
+const endpoint='https://owner-qualification.internal.example-cv.com';
+
+async function scoped(t,enabled){
+  const auth=await realAuthority({url:authOrigin});
+  const calls=[];
+  const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:app,
+    USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
+    ...(enabled?{USERS_OWNER_QUALIFICATION_HANDOFF_MODE:'owner-r3-v1'}:{})},
+  outboundService:request=>auth.fetch(request),
+  serviceBindings:{async USERS_OWNER_QUALIFICATION_HANDOFF(request){
+    const url=new URL(request.url);
+    assert.equal(url.origin,endpoint);
+    assert.equal(url.search,'');
+    assert.equal(request.method,'POST');
+    assert.equal(request.headers.get('cookie'),null);
+    assert.equal(request.headers.get('referer'),null);
+    assert.equal(await request.text(),'');
+    const actor=auth.principal(request);
+    assert.ok(actor?.id);
+    calls.push({action:url.pathname,uid:actor.id,sid:actor.sid});
+    return new Response(null,{status:503});
+  }}});
+  t.after(()=>mf.dispose());
+  let cookie='';
+  async function request(action,body){
+    const response=await mf.dispatchFetch(app+'/api/account/'+action,{
+      method:body?'POST':'GET',headers:{Cookie:cookie,...(body?{Origin:app,'Content-Type':'application/json'}:{})},
+      ...(body?{body:JSON.stringify(body)}:{}),
+    });
+    const next=response.headers.getSetCookie();
+    if(next.length)cookie=next.filter(line=>!line.includes('Max-Age=0')).map(line=>line.split(';')[0]).join('; ');
+    return response;
+  }
+  return {auth,calls,request};
+}
+
+test('binding without enrollment keeps account login and refresh independent of qualification',async t=>{
+  const f=await scoped(t,false);
+  assert.equal((await f.request('login',{email:'user-a@example.invalid',password:TEST_PASSWORD})).status,200);
+  assert.equal((await f.request('refresh',{})).status,200);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('only successful native password login and same-session refresh hand off the verified bearer',async t=>{
+  const f=await scoped(t,true);
+  const email='new-owner@example.invalid';
+  assert.equal((await f.request('register',{email,password:TEST_PASSWORD,confirmPassword:TEST_PASSWORD})).status,200);
+  assert.equal((await f.request('verify-email',{email,token:TEST_OTP})).status,200);
+  assert.equal((await f.request('session')).status,200);
+  assert.deepEqual(f.calls,[]);
+  assert.equal((await f.request('logout',{})).status,200);
+  assert.equal((await f.request('login',{email,password:'bad-password'})).status,400);
+  const valid=await f.request('login',{email,password:TEST_PASSWORD});
+  assert.equal(valid.status,200,await valid.clone().text());
+  const {user:{id}}=await valid.json();
+  assert.equal((await f.request('refresh',{})).status,200);
+  assert.equal((await f.request('session')).status,200);
+  assert.equal((await f.request('logout',{})).status,200);
+  assert.deepEqual(f.calls.map(call=>call.action),['/after-password-login','/after-session-refresh']);
+  assert.ok(f.calls.every(call=>call.uid===id&&call.sid===f.calls[0].sid));
+});

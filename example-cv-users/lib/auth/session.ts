@@ -2,6 +2,11 @@ import { createServerClient } from '@supabase/ssr';
 import { COOKIE, POLICY, configuration, type UsersEnv, normalizeEmail } from '../config';
 import { authErrorCode } from './error-code';
 import { GRANT_SECONDS } from '../account/policy';
+function passwordSessionMethods(amr: unknown) {
+    if (!Array.isArray(amr)) return false;
+    return amr.some(entry => entry?.method === 'password') &&
+        !amr.some(entry => entry?.method === 'otp' || entry?.method === 'recovery');
+}
 function hasVerifiedOtpMethod(amr: unknown) {
     if (!Array.isArray(amr))
         return false;
@@ -116,7 +121,7 @@ export function createSession(env: UsersEnv, raw = '', scope: 'account' | 'recov
             const user = data.user;
             if (error || !user?.email || user.id !== c.sub || !user.email_confirmed_at || !Number.isFinite(Date.parse(user.email_confirmed_at)))
                 return null;
-            return { id: user.id, email: normalizeEmail(user.email), sessionId: c.session_id as string };
+            return { id: user.id, email: normalizeEmail(user.email), sessionId: c.session_id as string, passwordPurpose: passwordSessionMethods(c.amr) };
         }
         catch {
             return null;
