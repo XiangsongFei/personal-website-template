@@ -16,6 +16,7 @@ import {ownerReferenceOrigin,ownerReferenceRoutine,readOwnerReferenceCall,readOw
   type OwnerReferenceCall} from './owner-reference-contract';
 
 import {boundedBytes} from './bounded-body';
+import {ownerUploadCapabilitiesPath,ownerUploadOrigin,readOwnerUploadCapabilities} from './owner-upload-contract';
 
 const adapterOrigin='https://users.assets.example.invalid';
 const assetHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
@@ -29,6 +30,26 @@ export function ownerCatalogEnabled(env:UsersEnv){
   return env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&env.USERS_OWNER_FILE_CATALOG_MODE==='owner-read-v1'&&
     env.USERS_PRIVATE_ASSET_CONTENT_MODE==='owner-version'&&typeof env.USERS_PRIVATE_ASSET_CONTENT?.fetch==='function'&&
     typeof env.USERS_OWNER_FILE_CATALOG_RPC?.fetch==='function';
+}
+
+export function ownerUploadEnabled(env:UsersEnv){
+  return ownerCatalogEnabled(env)&&env.USERS_OWNER_FILE_UPLOAD_MODE==='native-v1'&&
+    typeof env.USERS_OWNER_FILE_UPLOAD?.fetch==='function';
+}
+
+async function ownerUploadCapabilities(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>){
+  if(!ownerUploadEnabled(env))return;
+  try{
+    const response=await withCredential(auth.handle,(token:string)=>env.USERS_OWNER_FILE_UPLOAD!.fetch(
+      ownerUploadOrigin+ownerUploadCapabilitiesPath,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(5000),
+        headers:{authorization:'Bearer '+token,'cache-control':'no-store'}}));
+    if(response.status!==200||response.redirected){
+      await response.body?.cancel();
+      return;
+    }
+    const bytes=await boundedBytes(response.body,1024);
+    return readOwnerUploadCapabilities(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+  }catch{return;}
 }
 
 export function ownerReferenceEnabled(env:UsersEnv){
@@ -67,8 +88,14 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
       }});
     const reference=ownerReferenceEnabled(env)?callOwnerReference(env,auth,{action:'status',args:{}})
       .then(value=>readOwnerReferenceStatus(value).enabled).catch(()=>false):false;
+    const upload=ownerUploadCapabilities(env,auth);
     const catalog=readOwnerCatalogReply(await rpc(auth.handle,ownerCatalogRoutine,{}));
     catalog.capabilities.reference=await reference;
+    const uploadCaps=await upload;
+    if(uploadCaps?.siteId===catalog.siteId){
+      catalog.capabilities.png=uploadCaps.png;
+      catalog.capabilities.pdf=uploadCaps.pdf;
+    }
     headers.set(workspaceScopeHeader,auth.scope);
     return Response.json(catalog,{headers});
   }catch(error){
@@ -107,6 +134,7 @@ export async function ownerReferenceAPI(request:Request,env:UsersEnv){
       call={action:'receipt',args:{requestId:route.requestId}};
     }
     const row=readOwnerReferenceReceipt(await callOwnerReference(env,auth,call),call.args.requestId);
+    if(route.action==='receipt'&&row.state==='unknown'&&ownerUploadEnabled(env))return privateAssetsAPI(request,env);
     return Response.json(row,{headers});
   }catch(error){
     const code=error instanceof BusinessError?error.code:'ASSET_UNAVAILABLE';
@@ -129,6 +157,8 @@ export function privateAssetAdapter(env:UsersEnv,path:string,method:string){
   if(isContentRead(path,method)&&typeof env.USERS_PRIVATE_ASSET_CONTENT?.fetch==='function'&&
     (env.USERS_MODE==='isolated'||(env.USERS_MODE==='production'&&env.USERS_PRIVATE_ASSET_CONTENT_MODE==='owner-version')))
     return env.USERS_PRIVATE_ASSET_CONTENT;
+  if(ownerUploadEnabled(env)&&(path===filesPath+'/upload'&&method==='POST'||ownerReferenceRoute(path,method)?.action==='receipt'))
+    return env.USERS_OWNER_FILE_UPLOAD;
   if(assetsEnabled(env))return env.USERS_PRIVATE_ASSETS;
 }
 
@@ -187,7 +217,8 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
     const timeout=AbortSignal.timeout(30_000);
     const upstream=await withCredential(auth.handle,(token:string)=>{
       forwarded.set('authorization','Bearer '+token);
-      return adapter.fetch(adapterOrigin+url.pathname,{
+      const origin=env.USERS_MODE==='production'&&(upload||lookup)?ownerUploadOrigin:adapterOrigin;
+      return adapter.fetch(origin+url.pathname,{
         method:request.method,body,headers:forwarded,redirect:'manual',
         signal:content?AbortSignal.any([request.signal,timeout]):timeout,
       });

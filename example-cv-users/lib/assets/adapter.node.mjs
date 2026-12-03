@@ -5,6 +5,7 @@ import {
 import {preparePrivatePng, privatePngResponse} from '../business/private-png-content.node.mjs';
 import {BusinessError, deny, sha256} from '../business/protocol.mjs';
 import {validateResumePdf} from './pdf.node.mjs';
+import {ownerUploadCapabilitiesPath,ownerUploadOrigin,readOwnerUploadCapabilities} from './owner-upload-contract.ts';
 
 const origin = 'https://users.assets.example.invalid';
 const allowed = new Set([400, 403, 404, 409, 413, 503]);
@@ -53,11 +54,29 @@ function receipt(value, requestId) {
 // Private service binding, consumed only by the isolated Users Worker.
 // Authority must resolve an active native Session, site ownership and current
 // Grant. The repository must recheck them in each effect transaction.
-export function createPrivateAssetAdapter({authority, repository, transport, observeWrite}) {
+export function createPrivateAssetAdapter(options) {
+  return assetAdapter(options,origin);
+}
+
+// Only this separate binding may advertise or admit ordinary uploads. Its
+// repository and native transport must establish their own current authority.
+export function createOwnerUploadAdapter({authority,repository,transport,uploadCapabilities,observeWrite}) {
+  if(![authority,repository?.admitUpload,repository?.sealReady,repository?.lookupUpload,
+    transport?.writeAndVerify,uploadCapabilities].every(value=>typeof value==='function'))
+    return deny('NATIVE_STORAGE_UNPROVEN',503);
+  return assetAdapter({authority,repository,transport,observeWrite},ownerUploadOrigin,uploadCapabilities);
+}
+
+function assetAdapter({authority,repository,transport,observeWrite},endpoint,uploadCapabilities) {
+  const ordinary=typeof uploadCapabilities==='function';
   return async function handle(request) {
     const target = new URL(request.url);
-    if (target.origin !== origin || target.search || !/^\/api\/files(?:\/|$)/.test(target.pathname) || request.headers.has('cookie')) return new Response(null, {status:404});
+    if (target.origin !== endpoint || target.search || !/^\/api\/files(?:\/|$)/.test(target.pathname) || request.headers.has('cookie')) return new Response(null, {status:404});
     const parts = target.pathname.split('/');
+    const lookup=request.method==='GET'&&parts.length===5&&parts[3]==='operations'&&assetId(parts[4]);
+    const status=request.method==='GET'&&target.pathname===ownerUploadCapabilitiesPath;
+    const upload=request.method==='POST'&&target.pathname==='/api/files/upload';
+    if(ordinary&&!lookup&&!status&&!upload)return new Response(null,{status:404});
     let writeKey;
     let uploadAdmitted = false;
     let observation;
@@ -75,13 +94,19 @@ export function createPrivateAssetAdapter({authority, repository, transport, obs
       const actor = await authority(request);
       if (!actor || ![actor.uid, actor.sid, actor.siteId, actor.grantId].every(assetId)) deny();
       const {method} = request;
+      if(ordinary&&status){
+        const caps=readOwnerUploadCapabilities(await uploadCapabilities(actor,request.signal));
+        if(caps.siteId!==actor.siteId)deny('BUSINESS_DENIED',403);
+        return Response.json(caps,{headers:{'Cache-Control':'no-store'}});
+      }
       if (method === 'GET' && target.pathname === '/api/files') {
         const catalog = parseCatalog(await repository.catalog(actor));
         if (!catalog || catalog.siteId !== actor.siteId) deny('ASSET_UNAVAILABLE', 503);
         return Response.json(catalog);
       }
-      if (method === 'GET' && parts.length === 5 && parts[3] === 'operations' && assetId(parts[4])) {
-        return receipt(await repository.lookup(actor, parts[4]), parts[4]);
+      if (lookup) {
+        const found=ordinary?await repository.lookupUpload(actor,parts[4]):await repository.lookup(actor,parts[4]);
+        return receipt(found,parts[4]);
       }
       if (method === 'GET' && parts.length === 5 && assetId(parts[3]) && parts[4] === 'content') {
         const expected = request.headers.get(expectedAssetSha256Header);
@@ -110,7 +135,13 @@ export function createPrivateAssetAdapter({authority, repository, transport, obs
         observation=observeWrite?.({operation:'reference',actor,intent:{...command,fingerprint:digest}});
         return writeReceipt(await repository.reference(actor, command, digest));
       }
-      if (method === 'POST' && target.pathname === '/api/files/upload') {
+      if (upload) {
+        if(ordinary){
+          const kind=request.headers.get('x-asset-kind');
+          if(!assetKind(kind))invalid();
+          const caps=readOwnerUploadCapabilities(await uploadCapabilities(actor,request.signal));
+          if(caps.siteId!==actor.siteId||!(isPdf(kind)?caps.pdf:caps.png))return deny('NATIVE_STORAGE_UNPROVEN',503);
+        }
         const input = await inspectedUpload(request, actor);
         writeKey = input.requestId;
         const {bytes, png, ...intent} = input;
