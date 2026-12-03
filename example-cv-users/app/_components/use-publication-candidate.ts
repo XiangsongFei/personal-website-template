@@ -5,11 +5,13 @@ import {watchAccountSession} from '../../lib/account/session-change';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {publicationPath} from '../../lib/publication/model';
+import {j6OwnerPath,type FullPublicationStatus} from '../../lib/publication/j6-release-contract';
 import type {OwnerPublication} from '../../lib/publication/owner-contract';
 import type {PublicationCommand} from '../../lib/publication/transaction';
 
 type Basis={siteId:string;command:PublicationCommand};
-type Read={state:'loading'|'no-site'|'denied'|'unavailable'}|{state:'ready';data:OwnerPublication};
+type PublicationRead<T>={state:'loading'|'no-site'|'denied'|'unavailable'}|{state:'ready';data:T};
+type Read=PublicationRead<OwnerPublication>;
 type Pending={state:'sending'|'checking'|'unknown';basis:Basis};
 type Result='confirmed'|'conflict'|'denied'|'unsent';
 const loading:Read={state:'loading'};
@@ -24,10 +26,14 @@ function getPending(scope:string):Basis|null {
   return parsed;
 }
 
+function fetchPublicationStatus(path:string,scope:string,signal:AbortSignal){
+  return fetch(path,{headers:{[workspaceScopeHeader]:scope},cache:'no-store',
+    credentials:'same-origin',redirect:'error',signal});
+}
+
 export async function readPublication(scope:string,signal:AbortSignal):Promise<Read>{
   try{
-    const response=await fetch(publicationPath,{headers:{[workspaceScopeHeader]:scope},cache:'no-store',
-      credentials:'same-origin',redirect:'error',signal});
+    const response=await fetchPublicationStatus(publicationPath,scope,signal);
     if([401,403].includes(response.status)||response.status===409)return {state:'denied'};
     if(!response.ok||response.headers.get(workspaceScopeHeader)!==scope)return {state:'unavailable'};
     const data=await response.json() as OwnerPublication;
@@ -35,6 +41,21 @@ export async function readPublication(scope:string,signal:AbortSignal):Promise<R
     if(!['unpublished','published','pending-update','withdrawn'].includes(data.status)||
       !uuid(data.siteId)||!Number.isSafeInteger(data.revision)||data.revision<0||
       !data.savedBasis||!data.review?.zh||!data.review.en||!data.preview)return {state:'unavailable'};
+    return {state:'ready',data};
+  }catch{return {state:'unavailable'};}
+}
+
+export async function readFullPublication(scope:string,signal=AbortSignal.timeout(15_000)):Promise<PublicationRead<FullPublicationStatus>>{
+  try{
+    const response=await fetchPublicationStatus(j6OwnerPath,scope,signal);
+    if([401,403,409].includes(response.status))return {state:'denied'};
+    if(response.status!==200||response.headers.get(workspaceScopeHeader)!==scope)return {state:'unavailable'};
+    // The release endpoint verifies the owner, snapshot and verified origin before returning this receipt.
+    const data=await response.json() as FullPublicationStatus;
+    if(!uuid(data?.siteId)||!Number.isSafeInteger(data.revision)||data.revision<0||
+      (data.snapshotId!==null&&!uuid(data.snapshotId))||
+      (data.sourceVersionId!==null&&(!uuid(data.sourceVersionId)||data.snapshotId===null))||
+      (data.verifiedOrigin!==null&&typeof data.verifiedOrigin!=='string'))return {state:'unavailable'};
     return {state:'ready',data};
   }catch{return {state:'unavailable'};}
 }

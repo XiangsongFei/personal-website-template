@@ -9,10 +9,12 @@ import {realAuthority,TEST_KEY,TEST_ORIGIN,TEST_PASSWORD} from '../auth-fixture.
 import {runtime} from '../runtime.mjs';
 import {publicationFixture} from '../fixtures/publication-rpc.mjs';
 import {fixturePng} from '../fixtures/private-assets.mjs';
+import {j6OwnerPath} from '../../lib/publication/j6-release-contract.ts';
 
 const browserName=process.argv[2];
 assert.ok(['chrome','safari','firefox','webkit'].includes(browserName));
-const candidate=process.argv.includes('--candidate');
+const fullStatus=process.argv.includes('--full-status');
+const candidate=fullStatus||process.argv.includes('--candidate');
 const evidence=process.env.S411_EVIDENCE;
 assert.ok(evidence);
 mkdirSync(evidence,{recursive:true,mode:0o700});
@@ -20,7 +22,26 @@ const temp=mkdtempSync(join(tmpdir(),'ecv-s411-ui-'));
 const production='https://admin.example-cv.com';
 const project='makwjnbubmrmopjhzror';
 let internalHttp=0;
-const fixture=candidate?await publicationFixture({combined:true,assetAccess:false,onRequest(kind){
+const fullReads=[];
+let snapshotId=crypto.randomUUID(),sourceVersionId=crypto.randomUUID(),releaseRevision=1,fullDenied=false;
+const fixture=candidate?await publicationFixture({combined:true,assetAccess:false,...(fullStatus?{
+  makeRuntime(options){
+    return runtime({...options,bindings:{...options.bindings,USERS_J5_METADATA_MODE:'candidate',USERS_J6_OWNER_MODE:'candidate'},
+      serviceBindings:{...options.serviceBindings,USERS_J5_METADATA_RPC:()=>assert.fail('Website needs no metadata request'),
+        async USERS_J6_OWNER_RPC(request){
+          assert.equal(new URL(request.url).pathname,'/rpc/j6_owner_release');
+          const actor=fixture.auth.principal(request);
+          const {target,view_key,command}=await request.json();
+          const alice=actor?.id===fixture.auth.ids.A;
+          assert.ok(alice||actor?.id===fixture.auth.ids.B);
+          assert.deepEqual([target,view_key,command],[alice?fixture.siteA:fixture.siteB,'status',null]);
+          fullReads.push(target);
+          if(fullDenied)return Response.json({code:'42501'},{status:403});
+          return Response.json({siteId:target,revision:alice?releaseRevision:0,snapshotId:alice?snapshotId:null,
+            sourceVersionId:alice?sourceVersionId:null,verifiedOrigin:alice?'https://alice.sites.example.test':null});
+        }}});
+  },
+}:{}),onRequest(kind){
   if(!['nativeMutation','nativeLookup','nativeSave'].includes(kind))internalHttp++;
 }}):null;
 const authority=candidate?null:await realAuthority({url:'https://'+project+'.supabase.co'});
@@ -98,7 +119,34 @@ try{
     assert.ok(Math.abs(after-before.scroll)<=2,label+': '+before.scroll+'→'+after);
     settingsReturns.push({label,close,url:before.url,scrollBefore:before.scroll,scrollAfter:after});
   }
-  if(candidate){
+  if(fullStatus){
+    const website='/dashboard/website';
+    const panel='[data-website-publication]';
+    const status=expected=>ready('return document.querySelector(arguments[0]+" [role=status]")?.textContent===arguments[1];',panel,expected);
+    const address=()=>exec('return document.querySelector(arguments[0]+" code")?.textContent??null;',panel);
+    await login('user-a@example.invalid');
+    await native.navigate(website);
+    await status('已发布');
+    assert.equal(await address(),'https://alice.sites.example.test');
+    snapshotId=null;sourceVersionId=null;releaseRevision=2;
+    await native.reload();
+    await status('已撤回');
+    fullDenied=true;
+    await native.reload();
+    await status('当前会话没有发布读取资格。');
+    assert.equal(await address(),null);
+    fullDenied=false;
+    await changeAccount();
+    await native.navigate(website);
+    await status('未发布');
+    assert.equal(await address(),null);
+    assert.deepEqual(fullReads,[fixture.siteA,fixture.siteA,fixture.siteA,fixture.siteB]);
+    assert.equal(fixture.nativeHits.length,0);
+    assert.equal(requests.filter(row=>row.path===j6OwnerPath&&row.method==='GET').length,4);
+    assert.ok(requests.every(row=>!row.body||row.path.startsWith('/api/account/')));
+    writeFileSync(join(evidence,browserName+'-full-status-result.json'),
+      JSON.stringify({synthetic:true,fullReleaseReads:fullReads.length,legacyReads:0,realWrites:0,passed:true},null,2)+'\n',{mode:0o600});
+  }else if(candidate){
     await native.navigate('/login');
     await login('user-a@example.invalid');
     await settingsReady();

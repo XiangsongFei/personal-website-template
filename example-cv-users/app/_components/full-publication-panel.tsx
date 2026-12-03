@@ -4,11 +4,12 @@ import {useEffect,useRef,useState} from 'react';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {requestDraftMetadata} from '../../lib/editor/draft-metadata-client';
-import {forgetFullPublication,fullPublicationMarker,j6OwnerPath,type FullPublicationCommand,type FullPublicationStatus} from '../../lib/publication/j6-release-contract';
+import {forgetFullPublication,fullPublicationMarker,fullPublicationState,j6OwnerPath,type FullPublicationCommand,type FullPublicationStatus} from '../../lib/publication/j6-release-contract';
 import {PublicationDetails} from './publication-details';
 import {PublicationReview} from './publication-review';
 import {useSiteVersionHistory} from './use-site-version-history';
 import {useUiLocale} from './ui-locale';
+import {readFullPublication} from './use-publication-candidate';
 
 function stored(scope:string):FullPublicationCommand|undefined{
   try{
@@ -32,10 +33,10 @@ export function FullPublicationPanel({scope,dirty}:{scope:string;dirty:boolean})
   const update=useRef(0);
   async function reload(){
     const next=++update.current;
-    const value=await requestDraftMetadata(scope,j6OwnerPath);
+    const value=await readFullPublication(scope);
     if(!active.current||next!==update.current)return;
-    if(value.status===200&&value.match&&value.value){
-      setState(value.value as FullPublicationStatus);
+    if(value.state==='ready'){
+      setState(value.data);
       setResult(prior=>prior==='waiting'||prior==='unavailable'?'none':prior);
     }else {setState(undefined);setResult('unavailable');}
   }
@@ -80,7 +81,8 @@ export function FullPublicationPanel({scope,dirty}:{scope:string;dirty:boolean})
   const source=versions.items.find(item=>item.id===selection);
   const action=intent?.action==='withdraw'?text('撤回发布','Withdraw publication'):published?
     text('更新发布','Publish update'):state?.revision?text('重新发布','Republish'):text('发布网站','Publish website');
-  const status=state?published?text('已发布','Published'):state.revision?text('已撤回','Withdrawn'):text('未发布','Unpublished'):
+  const status=state?{published:text('已发布','Published'),withdrawn:text('已撤回','Withdrawn'),
+    unpublished:text('未发布','Unpublished')}[fullPublicationState(state)]:
     result==='waiting'?text('正在读取发布状态','Reading publication status'):text('暂时无法确认发布状态','Publication status cannot be confirmed');
   const outcome={
     waiting:'',none:'',sent:text('持久回执已确认。','The durable receipt is confirmed.'),
