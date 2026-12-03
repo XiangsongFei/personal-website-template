@@ -1,6 +1,6 @@
 import type { RecoveryState } from '../worker/recovery-state';
-import { normalizeEmail } from './account/policy';
-export { normalizeEmail } from './account/policy';
+import { normalizeEmail } from './account/policy.ts';
+export { normalizeEmail } from './account/policy.ts';
 export interface UsersEnv {
     USERS_MODE: string;
     USERS_PROJECT_REF: string;
