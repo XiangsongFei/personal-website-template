@@ -2,7 +2,7 @@
 export const ACCOUNT_SITE_LIMIT = 1;
 export type SiteSummary = Readonly<{siteId: string; name?: string; slug?: string; contentLanguage?: 'zh' | 'en'}>;
 export type SiteSource = 'not-connected' | 'trusted-service' | 'synthetic';
-type Common = {source: SiteSource; creationEnabled: false};
+type Common = {source: SiteSource; creationEnabled: boolean};
 export type SiteViewModel = Common & (
   {state: 'loading' | 'empty' | 'denied' | 'revoked'} |
   {state: 'ready'; sites: readonly SiteSummary[]} |
