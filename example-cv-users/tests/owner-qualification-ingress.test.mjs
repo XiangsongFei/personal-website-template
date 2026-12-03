@@ -118,6 +118,22 @@ test('refresh dispatch is scoped to the existing Grant and its original expiry',
   assert.equal(f.written.length,3);
 });
 
+test('workspace activity accepts an older live password JWT only for the original Grant',async()=>{
+  const f=fixture();
+  const handle=createOwnerQualificationIngress(f.options);
+  f.time(passwordAt+1200);
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:403});
+  assert.deepEqual(await handle(inbound('activity'),peer,signal()),{status:204});
+  assert.equal(f.reads[0].connection.path,'/rpc/read_owner_renewal_context');
+  assert.equal(f.written[0].kind,'refresh');
+  f.claims.iat=passwordAt+1200;
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:204});
+  assert.equal(f.written[0].eventKey,f.written[1].eventKey);
+  f.time(f.claims.exp);
+  assert.deepEqual(await handle(inbound('activity'),peer,signal()),{status:403});
+  assert.equal(f.reads.length,2);
+});
+
 test('recovery, wrong project, inactive Auth and changed SQL subject never reach dispatch',async()=>{
   for(const mutate of [
     f=>{f.claims.amr.push({method:'recovery',timestamp:passwordAt});},

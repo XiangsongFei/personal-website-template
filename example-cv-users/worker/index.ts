@@ -1,5 +1,8 @@
 import handler from 'vinext/server/app-router-entry';
 import { accountAPI } from '../lib/account/api';
+import {ownerQualificationActivityEnabled} from '../lib/business/owner-qualification-handoff';
+import {ownerQualificationActivityPath} from '../lib/business/owner-qualification-contract.mjs';
+import {ownerQualificationActivityAPI} from '../lib/site/owner-qualification-activity-server';
 import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
@@ -110,6 +113,9 @@ export default {
             return new Response('Not found', { status: 404 });
         if (url.pathname === '/api/admin/v1' || url.pathname.startsWith('/api/admin/v1/'))
             return Response.json({ ok: false, message: '接口不可用。' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
+        if (namespace===ownerQualificationActivityPath||namespace.startsWith(ownerQualificationActivityPath+'/'))
+            return url.pathname===ownerQualificationActivityPath&&pagePath===url.pathname
+                ?ownerQualificationActivityAPI(request,env):closedFileRoute();
         if (url.pathname.startsWith('/api/account/'))
             return accountAPI(request, env);
         if(namespace===ownerSetupPath||namespace.startsWith(ownerSetupPath+'/'))
@@ -165,7 +171,8 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope, introduction, resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:aiMode(env), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
+            ownerQualificationActivity:dashboard&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env), introduction, resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:aiMode(env), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
