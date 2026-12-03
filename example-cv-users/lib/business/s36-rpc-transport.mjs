@@ -11,7 +11,7 @@ async function bounded(operation, milliseconds) {
   finally { clearTimeout(timer); }
 }
 // Only the server composition root supplies the client-certificate binding and Auth adapter.
-export function createS36RpcTransport({scope, checkRpc, rpcResponseLimit, enabled, project, endpoint, mtls, identity, timeoutMs = 10000, knownNotFound = false}) {
+export function createS36RpcTransport({scope, checkRpc, rpcResponseLimit, enabled, project, endpoint, mtls, identity, timeoutMs = 10000, knownNotFound = false, knownRateLimited = false}) {
   const {project:PROJECT,authIssuer,privateOrigin}=scope??{};
   const configured = !!scope && enabled === true && project === PROJECT && endpoint === privateOrigin &&
     typeof mtls?.fetch === 'function' && typeof identity?.verifyAccount === 'function' &&
@@ -36,6 +36,7 @@ export function createS36RpcTransport({scope, checkRpc, rpcResponseLimit, enable
         finally { await reader.cancel().catch(() => {}); }
         const data = JSON.parse(text + decoder.decode());
         if (!response.ok) {
+          if (knownRateLimited && response.status === 429 && data?.code === 'PT429') deny('RATE_LIMITED', 429);
           if (knownNotFound && response.status === 404 && data?.code === 'PT404') deny('NOT_FOUND', 404);
           const info = known.get(data?.code);
           if (info && info[1] === response.status) deny(...info);

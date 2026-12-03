@@ -29,19 +29,22 @@ async function fixture(t,{owner=false,reader=false,recipientOrigin=recipient}={}
   outboundService:request=>auth.fetch(request),serviceBindings:{
     async USERS_OWNER_PDF_SHARE(request){
       const url=new URL(request.url);
-      assert.equal(url.origin,ownerGateway);
+      assert.equal(url.href,ownerGateway+'/rpc/owner_pdf_share');
+      assert.equal(request.method,'POST');
+      const {view_key:view,command_raw:raw,fingerprint_arg:fingerprint}=await request.json();
       assert.equal(request.headers.get('cookie'),null);
       const account=auth.principal(request);
       assert.ok(account);
-      activity.push({operation:'owner',method:request.method});
-      if(account.id!==auth.ids.A)return new Response(null,{status:403});
-      if(request.method==='GET')return Response.json({assets:[asset],shares:active?[active.share]:[]});
-      const command=await request.json();
-      if(url.pathname===ownerSharePath+'/receipt'){
+      activity.push({operation:'owner',view});
+      if(account.id!==auth.ids.A)return Response.json({code:'42501'},{status:403});
+      if(view==='list')return Response.json({assets:[asset],shares:active?[active.share]:[]});
+      const command=JSON.parse(raw);
+      if(view==='receipt'){
         const saved=receipts.get(command.key);
-        return Response.json(saved?.fingerprint===command.fingerprint?saved.result:{key:command.key,state:'unknown'});
+        return Response.json(saved?.fingerprint===fingerprint?saved.result:{key:command.key,state:'unknown'});
       }
-      assert.equal(url.pathname,ownerSharePath);
+      assert.equal(view,'submit');
+      assert.equal(await shareFingerprint(command),fingerprint);
       const now=new Date();
       if(command.action==='create'){
         assert.equal(command.assetId,asset.id);
