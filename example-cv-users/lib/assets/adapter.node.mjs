@@ -105,7 +105,7 @@ function assetAdapter({authority,repository,transport,observeWrite},endpoint,upl
         return Response.json(catalog);
       }
       if (lookup) {
-        const found=ordinary?await repository.lookupUpload(actor,parts[4]):await repository.lookup(actor,parts[4]);
+        const found=ordinary?await repository.lookupUpload(actor,parts[4],request.signal):await repository.lookup(actor,parts[4]);
         return receipt(found,parts[4]);
       }
       if (method === 'GET' && parts.length === 5 && assetId(parts[3]) && parts[4] === 'content') {
@@ -148,7 +148,7 @@ function assetAdapter({authority,repository,transport,observeWrite},endpoint,upl
         // A settled receipt can replay. A previously admitted operation is
         // never dispatched again; recovery is an independent original-key read.
         observation=observeWrite?.({operation:'upload',actor,intent});
-        const admission = await repository.admitUpload(actor, intent);
+        const admission = await repository.admitUpload(actor,intent,request.signal);
         if (!admission.claim) return writeReceipt(admission.receipt);
         uploadAdmitted = true;
         const proof = await transport.writeAndVerify(actor, admission.claim, {bytes, png}, request.signal);

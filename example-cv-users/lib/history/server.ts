@@ -20,7 +20,8 @@ export function historyEnabled(env:UsersEnv){
 }
 
 export function historyPublicationEnabled(env:UsersEnv){
-  return env.USERS_MODE==='isolated'&&historyEnabled(env)&&env.USERS_PUBLICATION_HISTORY_MODE==='candidate';
+  return (ownerHistoryEnabled(env)&&env.USERS_PUBLICATION_HISTORY_MODE==='owner-release-v1')||
+    (env.USERS_MODE==='isolated'&&historyEnabled(env)&&env.USERS_PUBLICATION_HISTORY_MODE==='candidate');
 }
 
 export async function historyAPI(request:Request,env:UsersEnv){

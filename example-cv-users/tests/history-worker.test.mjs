@@ -139,3 +139,52 @@ test('production-shaped Owner history scopes revision and file data to the curre
   assert.equal((await read(alice,'/version/skills:1')).status,200);
   assert.deepEqual(calls.map(({owner})=>owner),[auth.ids.A,auth.ids.B,auth.ids.B,auth.ids.A]);
 });
+
+test('ordinary history release mode shows the same saved public version and keeps share events private',async t=>{
+  const appOrigin='https://admin.example-cv.com',authOrigin='https://'+TARGET+'.supabase.co';
+  const auth=await realAuthority({url:authOrigin});
+  const calls=[];
+  const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:appOrigin,
+    USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
+    USERS_HISTORY_MODE:'owner-read-v1',USERS_PUBLICATION_HISTORY_MODE:'owner-release-v1'},
+  outboundService:request=>auth.fetch(request),serviceBindings:{async USERS_OWNER_HISTORY_RPC(request){
+    assert.equal(request.url,ownerHistoryOrigin+'/rpc/'+ownerHistoryRoutine);
+    const actor=auth.principal(request);
+    const call=readOwnerHistoryCall(await request.json());
+    calls.push({id:actor.id,call});
+    assert.equal(call.args.include_publication,'yes');
+    if(actor.id!==auth.ids.A)return Response.json({code:'42501'},{status:403});
+    if(call.view_key==='version')return Response.json(readOwnerHistoryReply({
+      version:{id:'publication:1',at:time,section:'publication',number:1,kind:'published'},
+      content:{zh:{name:'公开姓名',introduction:'公开介绍'},en:{name:'Public fixture',introduction:'Published introduction'}},
+      current:null,
+    },call));
+    return Response.json(readOwnerHistoryReply({items:[
+      {id:'publication-event:2',at:time,section:'publication',action:'republish',revision:2,versionId:'publication:1'},
+      {id:'share-event:4e098acd-488b-445a-b389-f2a2b2f873f5',at:time,section:'files',action:'revoke-share'},
+    ],next:null},call));
+  }}});
+  t.after(()=>mf.dispose());
+  async function signIn(name){
+    const login=await mf.dispatchFetch(appOrigin+'/api/account/login',{method:'POST',
+      headers:{Origin:appOrigin,'Content-Type':'application/json'},
+      body:JSON.stringify({email:'user-'+name+'@example.invalid',password:TEST_PASSWORD})});
+    assert.equal(login.status,200);
+    const cookie=login.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+    const page=await mf.dispatchFetch(appOrigin+'/dashboard/history',{method:'HEAD',headers:{Cookie:cookie}});
+    return {cookie,scope:page.headers.get(scopeKey)};
+  }
+  const [alice,bob]=await Promise.all([signIn('a'),signIn('b')]);
+  const read=(actor,path)=>mf.dispatchFetch(appOrigin+root+path,{headers:{Cookie:actor.cookie,[scopeKey]:actor.scope}});
+  const activity=await (await read(alice,'/activity')).json();
+  assert.deepEqual(activity.items.map(row=>row.action),['republish','revoke-share']);
+  assert.equal(activity.items[0].versionId,'publication:1');
+  const version=await (await read(alice,'/version/publication:1')).json();
+  assert.equal(version.version.kind,'published');
+  assert.equal(version.current,null);
+  assert.deepEqual(version.content.fields.find(row=>row.key==='name'&&row.locale==='en'),
+    {key:'name',locale:'en',value:'Public fixture'});
+  assert.equal((await read(bob,'/version/publication:1')).status,403);
+  assert.equal((await read(alice,'/activity?include_publication=yes')).status,400);
+  assert.equal(calls.length,3);
+});
