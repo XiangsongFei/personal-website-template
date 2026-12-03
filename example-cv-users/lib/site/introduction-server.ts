@@ -1,5 +1,5 @@
 import {createSession, type Session} from '../auth/session';
-import {configuration, digest, type UsersEnv} from '../config';
+import {configuration, digest, TARGET, type UsersEnv} from '../config';
 import {accountContext, createIdentityAdapter} from '../business/identity.mjs';
 import {createIntroductionRepository} from '../business/introduction-repository.mjs';
 import {createIntroductionService} from '../business/introduction-service.mjs';
@@ -7,14 +7,20 @@ import {BusinessError, deny} from '../business/protocol.mjs';
 import {readWithSiteAdapter} from './server.ts';
 import {siteUnavailable, type SiteViewModel} from './model.ts';
 import {introductionPath, workspaceScopeHeader} from '../editor/introduction-dto.ts';
+import {ownerDraftTextOrigin} from './owner-text-contract.ts';
 
 const endpoint = 'https://users.draft.example.invalid';
 export {introductionPath};
 export const workspaceScope = (uid: string, sid: string) => digest(JSON.stringify(['workspace-draft', uid, sid]));
 
+function ownerIntroductionEnabled(env:UsersEnv){
+  return env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&env.USERS_INTRODUCTION_MODE==='owner-v1'&&
+    typeof env.USERS_OWNER_DRAFT_TEXT_RPC?.fetch==='function';
+}
+
 export function introductionEnabled(env: UsersEnv) {
-  return env.USERS_MODE === 'isolated' && env.USERS_INTRODUCTION_MODE === 'synthetic' &&
-    typeof env.USERS_INTRODUCTION_RPC?.fetch === 'function';
+  return ownerIntroductionEnabled(env)||(env.USERS_MODE === 'isolated' && env.USERS_INTRODUCTION_MODE === 'synthetic' &&
+    typeof env.USERS_INTRODUCTION_RPC?.fetch === 'function');
 }
 
 export async function authorizeDraft(env: UsersEnv, session: Session) {
@@ -37,7 +43,9 @@ export async function authorizeDraft(env: UsersEnv, session: Session) {
 }
 
 export function introductionService(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>) {
-  return createIntroductionService(createIntroductionRepository({...auth,endpoint,mtls:env.USERS_INTRODUCTION_RPC!}));
+  const owner=ownerIntroductionEnabled(env);
+  return createIntroductionService(createIntroductionRepository({...auth,endpoint:owner?ownerDraftTextOrigin:endpoint,
+    mtls:owner?env.USERS_OWNER_DRAFT_TEXT_RPC!:env.USERS_INTRODUCTION_RPC!}));
 }
 
 async function authorize(env: UsersEnv, session: Session) {

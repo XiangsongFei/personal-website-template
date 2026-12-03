@@ -1,9 +1,9 @@
-import {assetLimit,filename,slotKind} from '../assets/contract';
+import {assetLimit,filename,slotKind} from '../assets/contract.ts';
 import {exact,uuid} from '../business/protocol.mjs';
-import {parsePersistedAppearance} from './appearance-persistence';
-import {parsePersistedMethodPairs} from './method-pair-persistence';
-import {emptyTextContent,textSections} from './resume-text';
-import {parseSavedPreview} from './saved-preview';
+import {parsePersistedAppearance} from './appearance-persistence.ts';
+import {parsePersistedMethodPairs} from './method-pair-persistence.ts';
+import {emptyTextContent,textSections} from './resume-text.ts';
+import {parseSavedPreview} from './saved-preview.ts';
 
 export const siteVersionsPath='/api/site-versions';
 const axis=['introduction','appearance','methodPairs','files'] as const;

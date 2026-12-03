@@ -2,7 +2,7 @@ import {deny,exact,uuid} from '../business/protocol.mjs';
 import {
   optionalPreviewSections, previewChineseFonts, previewEnglishFonts, previewFonts, previewHeadingFonts,
   previewHex, previewLayouts, previewPalettes, type PreviewAppearance,
-} from './preview-appearance';
+} from './preview-appearance.ts';
 
 export const appearancePath='/api/appearance';
 export type AppearanceSnapshot={siteId:string;revision:number;appearance:PreviewAppearance|null};
