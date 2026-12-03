@@ -66,17 +66,16 @@ async function readQualificationResponse(response){
   return JSON.parse(text);
 }
 
-function readOwnerQualification(scope,kind,token,signal,openUnixRequest){
-  const path=kind==='login'?'/rpc/prepare_owner_qualification':'/rpc/read_owner_renewal_context';
+function readQualificationRpc(scope,path,body,token,signal,openUnixRequest){
   return new Promise((resolve,reject)=>{
     const req=openUnixRequest({socketPath:scope.socketPath,path,
       method:'POST',agent:false,signal,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
-        'Content-Length':'2','Content-Profile':'site_api','Accept-Profile':'site_api'}},async response=>{
+        'Content-Length':String(Buffer.byteLength(body)),'Content-Profile':'site_api','Accept-Profile':'site_api'}},async response=>{
       try{resolve(await readQualificationResponse(response));}
       catch(error){response.destroy();reject(error);}
     });
     req.once('error',reject);
-    req.end('{}');
+    req.end(body);
   });
 }
 
@@ -144,7 +143,10 @@ export function createOwnerQualificationIngress({
       if(timestamp===undefined)return denied;
       signal.throwIfAborted();
 
-      const row=await withCredential(handle,bearer=>readOwnerQualification(scope,kind,bearer,signal,openUnixRequest));
+      const query=(path,body,querySignal=signal)=>withCredential(handle,(bearer)=>
+        readQualificationRpc(scope,path,body,bearer,querySignal,openUnixRequest));
+      const path=kind==='login'?'/rpc/prepare_owner_qualification':'/rpc/read_owner_renewal_context';
+      const row=await query(path,'{}');
       signal.throwIfAborted();
       const context=qualificationContext(kind,row,who,clock);
       if(!context)return accepted;
@@ -157,7 +159,18 @@ export function createOwnerQualificationIngress({
       boundAccountContext(handle,identity,issuer);
       if(eventTimestamp(kind,claims,clock)!==timestamp)return denied;
       signal.throwIfAborted();
-      await dispatch(Object.freeze({kind:dispatchKind,eventKey,handle,identity,...context}),signal);
+      async function readReceipt(proofId){
+        if(!uuid(proofId))throw Error('QUALIFICATION_PROOF_ID_INVALID');
+        signal.throwIfAborted();
+        const receiptSignal=AbortSignal.any([signal,AbortSignal.timeout(3000)]);
+        const result=exact(await query('/rpc/read_owner_qualification_receipt',
+          JSON.stringify({original_proof_id:proofId}),receiptSignal),['state']);
+        if(!['unknown','registered','applied'].includes(result.state))throw Error('QUALIFICATION_RECEIPT_UNKNOWN');
+        boundAccountContext(handle,identity,issuer);
+        receiptSignal.throwIfAborted();
+        return result.state;
+      }
+      await dispatch(Object.freeze({kind:dispatchKind,eventKey,handle,identity,readReceipt,...context}),signal);
       signal.throwIfAborted();
       return accepted;
     }catch(error){
