@@ -4,6 +4,7 @@ import {textSections} from '../editor/resume-text';
 import {parseVersionMaterial} from '../editor/site-version-persistence';
 import {projectJ6PublishedText} from '../../scripts/j6/public-text-contract.mjs';
 import {readJ6PublishedFile} from '../../scripts/j6/public-file-contract.mjs';
+import {j6PublicPage,type J6PublicPageFile} from './j6-public-page';
 
 const privateProjection='https://users.j6-projection.example.invalid/current';
 const privateFile='https://users.j6-verified-file.example.invalid/bytes';
@@ -11,6 +12,20 @@ const cap=2_000_000;
 const headers={'Cache-Control':'no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
 const contentPath=/^\/media\/([a-f0-9-]{36})\/([0-9]{1,16})\/([a-f0-9-]{36})$/;
+
+function wantsHtml(accept:string){
+  // Require an explicit HTML preference so requests without Accept or with */* still receive JSON.
+  const quality=new Map<string,number>();
+  for(const range of accept.split(',')){
+    const [type,...params]=range.trim().toLowerCase().split(';');
+    if(type.trim()!=='text/html'&&type.trim()!=='application/json')continue;
+    const weight=params.map(param=>param.trim()).find(param=>param.startsWith('q='));
+    const value=weight===undefined?1:Number(weight.slice(2));
+    if(value>=0&&value<=1)quality.set(type.trim(),value);
+  }
+  const html=quality.get('text/html')??0;
+  return html>0&&html>=(quality.get('application/json')??0);
+}
 
 type Service=NonNullable<UsersEnv['USERS_J6_PUBLIC_RELEASE']>;
 async function bindingBody(binding:Service,target:string,data:object,limit:number){
@@ -47,7 +62,7 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
   if(!publication||url.origin!=='https://'+url.hostname||url.search||
     !['GET','HEAD'].includes(request.method))return closed(404);
   const location=contentPath.exec(url.pathname);
-  if(url.pathname!=='/'&&!location)return closed(404);
+  if(url.pathname!=='/'&&url.pathname!=='/en'&&!location)return closed(404);
   async function current(origin:string){
     const body=await bindingBody(publication!,privateProjection,{hostname:url.hostname},cap);
     if(body===null)return null;
@@ -100,13 +115,22 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
     const available=['introduction',...textSections].filter(section=>!snapshot.hidden.some(hidden=>hidden===section));
     if(Object.keys(sections).length!==available.length)return closed(503);
     const projects=snapshot.saved.sections.find(row=>row.section==='projects')!.content as {entries:{id:string}[]};
-    const files=snapshot.publicFiles.map(file=>({
+    const files=snapshot.publicFiles.map<J6PublicPageFile>(file=>({
       ...(file.slot==='avatar'?{slot:'avatar'}:{slot:'project',
         projectIndex:projects.entries.findIndex(project=>project.id===file.slot.slice(8))}),
       url:'/media/'+pointer.snapshotId+'/'+pointer.revision+'/'+file.referenceId,
     }));
     const body={publicationRevision:pointer.revision,sections,appearance:snapshot.appearance,files};
-    if(request.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Type':'application/json'}});
-    return Response.json(body,{headers});
+    const variants={...headers,Vary:'Accept'};
+    if(url.pathname==='/en'||wantsHtml(request.headers.get('Accept')??'')){
+      const language=url.pathname==='/en'?'en':'zh';
+      const nonce=crypto.randomUUID();
+      const policy="default-src 'none'; img-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
+        "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+      return new Response(request.method==='HEAD'?null:j6PublicPage(sections,files,snapshot.appearance,language,nonce),
+        {headers:{...variants,'Content-Type':'text/html; charset=utf-8','Content-Language':language,'Content-Security-Policy':policy}});
+    }
+    if(request.method==='HEAD')return new Response(null,{headers:{...variants,'Content-Type':'application/json'}});
+    return Response.json(body,{headers:variants});
   }catch{return closed(503);}
 }
