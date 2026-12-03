@@ -11,7 +11,8 @@ import {siteVersionsPath} from '../lib/editor/site-version-persistence';
 import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-server';
 import {appearancePath} from '../lib/editor/appearance-persistence';
 import {methodPairsPath} from '../lib/editor/method-pair-persistence';
-import {assetsEnabled,privateAssetAdapter,privateAssetsAPI} from '../lib/assets/server';
+import {assetsEnabled,ownerCatalogAPI,ownerCatalogEnabled,privateAssetAdapter,privateAssetsAPI} from '../lib/assets/server';
+import {filesPath} from '../lib/assets/contract';
 import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
 import {historyPath} from '../lib/history/model';
 import {publicationEnabled,ownerPublicationAPI} from '../lib/publication/server';
@@ -74,12 +75,14 @@ export default {
         if (/%[\da-f]{2}/i.test(pagePath) || /[\u0000-\u001f\u007f]/.test(pagePath) ||
             /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
             return closedFileRoute();
-        const privateAssets=assetsEnabled(env);
+        const ownerCatalog=ownerCatalogEnabled(env);
+        const privateAssets=assetsEnabled(env)||ownerCatalog;
         const pdfShareOwner=shareOwnerEnabled(env);
         if(namespace.replace(/\/+$/,'')===ownerSharePath||namespace.startsWith(ownerSharePath+'/'))
             return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
         if(namespace===recipientSharePath||namespace.startsWith(recipientSharePath+'/'))return shareUnavailable();
         const fileExperience=env.USERS_MODE==='production';
+        if(ownerCatalog&&url.pathname===filesPath&&request.method==='GET')return ownerCatalogAPI(request,env);
         if(pagePath===url.pathname&&namespace===pagePath&&privateAssetAdapter(env,pagePath,request.method))
             return privateAssetsAPI(request,env);
         if (namespace.replace(/\/+$/, '') === '/dashboard/files' &&

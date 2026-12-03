@@ -32,14 +32,14 @@ async function readJson(message,limit,invalid){
   }
 }
 
-function callPostgrest(route,socketPath,authorization,body,signal,open){
+function callPostgrest(route,socketPath,authorization,body,signal,open,responseLimit){
   return new Promise((resolve,reject)=>{
     const request=open({socketPath,path:route,method:'POST',agent:false,signal,
       headers:{authorization,'Content-Type':'application/json','Content-Profile':'site_api',
         'Accept-Profile':'site_api','Content-Length':Buffer.byteLength(body)}},async response=>{
       try{
         if(response.headers['content-type']?.split(';')[0]!=='application/json')throw Error('CONTENT_TYPE');
-        const {json}=await readJson(response,1024,false);
+        const {json}=await readJson(response,responseLimit,false);
         resolve({status:response.statusCode,json});
       }catch(error){response.destroy();reject(error);}
     });
@@ -48,7 +48,7 @@ function callPostgrest(route,socketPath,authorization,body,signal,open){
   });
 }
 
-export function createOwnerRpc({origin,routine,readCall,readReply}){
+export function createOwnerRpc({origin,routine,readCall,readReply,responseLimit=1024}){
   const route='/rpc/'+routine;
   const validScope=scope=>scope?.project===TARGET&&scope.authIssuer===projectIssuer&&scope.privateOrigin===origin&&!scope.testOnly;
 
@@ -79,7 +79,7 @@ export function createOwnerRpc({origin,routine,readCall,readReply}){
       boundAccountContext(handle,identity,scope.authIssuer);
       signal.throwIfAborted();
       issued=true;
-      const result=await callPostgrest(route,scope.socketPath,authorization,raw,signal,openUnixRequest);
+      const result=await callPostgrest(route,scope.socketPath,authorization,raw,signal,openUnixRequest,responseLimit);
       signal.throwIfAborted();
       if(result.status===200)return {status:200,json:readReply(result.json,call)};
       if(result.json&&refusals.get(result.json.code)===result.status)return {status:result.status,json:{code:result.json.code}};
