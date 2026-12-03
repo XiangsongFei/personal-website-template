@@ -15,6 +15,21 @@ export function assetsEnabled(env:UsersEnv){
     typeof env.USERS_PRIVATE_ASSETS?.fetch==='function';
 }
 
+function isContentRead(path:string,method:string){
+  const [id,action,...extra]=path.slice(filesPath.length+1).split('/');
+  return method==='GET'&&path.startsWith(filesPath+'/')&&extra.length===0&&action==='content'&&assetId(id);
+}
+
+export function privateAssetAdapter(env:UsersEnv,path:string,method:string){
+  if(path!==filesPath&&!path.startsWith(filesPath+'/'))return;
+  // The content service authorizes this specific read. Catalogs, uploads, and
+  // operation receipts still require the separate full asset binding.
+  if(env.USERS_MODE==='isolated'&&isContentRead(path,method)&&
+    typeof env.USERS_PRIVATE_ASSET_CONTENT?.fetch==='function')
+    return env.USERS_PRIVATE_ASSET_CONTENT;
+  if(assetsEnabled(env))return env.USERS_PRIVATE_ASSETS;
+}
+
 async function boundedBytes(body:ReadableStream<Uint8Array>|null,limit:number){
   if(!body)return deny('INVALID_CONTENT',400) as never;
   const reader=body.getReader();
@@ -46,7 +61,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
   const url=new URL(request.url);
   const suffix=url.pathname.slice(filesPath.length);
   const parts=suffix.split('/').slice(1);
-  const content=request.method==='GET'&&parts.length===2&&assetId(parts[0])&&parts[1]==='content';
+  const content=isContentRead(url.pathname,request.method);
   const lookup=request.method==='GET'&&parts.length===2&&parts[0]==='operations'&&assetId(parts[1]);
   const list=request.method==='GET'&&suffix==='';
   const upload=request.method==='POST'&&suffix==='/upload';
@@ -54,7 +69,8 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
   let writing=false;
   let requestId:string|undefined;
   try{
-    if(!assetsEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||url.search||!(list||content||lookup||upload||reference))
+    const adapter=privateAssetAdapter(env,url.pathname,request.method);
+    if(!adapter||url.origin!==env.USERS_APP_ORIGIN||url.search||!(list||content||lookup||upload||reference))
       return deny('NOT_FOUND',404);
     if(request.headers.get('sec-fetch-site')==='cross-site'||((upload||reference)&&request.headers.get('origin')!==url.origin))
       return deny('BUSINESS_DENIED',403);
@@ -90,7 +106,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
     writing=upload||reference;
     const upstream=await withCredential(auth.handle,(token:string)=>{
       forwarded.set('authorization','Bearer '+token);
-      return env.USERS_PRIVATE_ASSETS!.fetch(adapterOrigin+url.pathname,{
+      return adapter.fetch(adapterOrigin+url.pathname,{
         method:request.method,body,headers:forwarded,redirect:'manual',signal:AbortSignal.timeout(30_000),
       });
     });
