@@ -33,6 +33,7 @@ function fixture(overrides={}){
   const bootstrap={state:'eligible',uid:claims.sub,sessionId:claims.session_id,epoch:'9'};
   const renewal={state:'due',uid:claims.sub,sessionId:claims.session_id,epoch:'9',grantId:randomUUID(),
     keyId:'owner-runtime',expiresAt:(passwordAt+1490)*1000};
+  const receipt={state:'unknown'};
   const reads=[];
   const written=[];
   let now=passwordAt;
@@ -44,7 +45,13 @@ function fixture(overrides={}){
     const request=new EventEmitter();
     request.end=body=>{
       reads.push({connection,body});
-      const reply=Readable.from([Buffer.from(JSON.stringify(connection.path==='/rpc/prepare_owner_qualification'?bootstrap:renewal))]);
+      const response={
+        '/rpc/prepare_owner_qualification':bootstrap,
+        '/rpc/read_owner_renewal_context':renewal,
+        '/rpc/read_owner_qualification_receipt':receipt,
+      }[connection.path];
+      assert.ok(response);
+      const reply=Readable.from([Buffer.from(JSON.stringify(response))]);
       reply.complete=true;
       reply.statusCode=200;
       reply.headers={'content-type':'application/json; charset=utf-8'};
@@ -57,7 +64,7 @@ function fixture(overrides={}){
     const who=boundAccountContext(handle,identity,issuer);
     written.push({...event,...who});
   },...overrides};
-  return {options,claims,user,bootstrap,renewal,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
+  return {options,claims,user,bootstrap,renewal,receipt,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
 }
 
 function inbound(kind='login',{extra=[],body=[],complete=true}={}){
@@ -132,6 +139,35 @@ test('workspace activity accepts an older live password JWT only for the origina
   f.time(f.claims.exp);
   assert.deepEqual(await handle(inbound('activity'),peer,signal()),{status:403});
   assert.equal(f.reads.length,2);
+});
+
+test('dispatch reconciles the original proof through the native identity and bounded receipt contract',async()=>{
+  const f=fixture();
+  const proofId=randomUUID();
+  let saved;
+  const controller=new AbortController();
+  const handle=createOwnerQualificationIngress({...f.options,async dispatch(event){
+    saved=event.readReceipt;
+    for(const state of ['unknown','registered','applied']){
+      f.receipt.state=state;
+      assert.equal(await saved(proofId),state);
+    }
+    await assert.rejects(saved('different account'),/PROOF_ID_INVALID/);
+    f.receipt.extra='private metadata';
+    await assert.rejects(saved(proofId));
+  }});
+  assert.deepEqual(await handle(inbound(),peer,controller.signal),{status:204});
+  const receiptReads=f.reads.slice(1);
+  assert.equal(receiptReads.length,4);
+  for(const {connection,body} of receiptReads){
+    assert.equal(connection.path,'/rpc/read_owner_qualification_receipt');
+    assert.equal(connection.headers.Authorization,'Bearer '+bearer);
+    assert.deepEqual(JSON.parse(body),{original_proof_id:proofId});
+    assert.equal(Number(connection.headers['Content-Length']),Buffer.byteLength(body));
+  }
+  controller.abort();
+  await assert.rejects(saved(proofId));
+  assert.equal(f.reads.length,5);
 });
 
 test('recovery, wrong project, inactive Auth and changed SQL subject never reach dispatch',async()=>{
