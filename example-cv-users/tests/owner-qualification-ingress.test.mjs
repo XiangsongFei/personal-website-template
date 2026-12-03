@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {randomUUID,X509Certificate} from 'node:crypto';
+import {EventEmitter} from 'node:events';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {request} from 'node:https';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Readable} from 'node:stream';
+import {test} from 'node:test';
+import {TARGET} from '../lib/config.ts';
+import {createBusinessBinding} from '../lib/business/binding.mjs';
+import {boundAccountContext,withCredential} from '../lib/business/identity.mjs';
+import {ownerQualificationOrigin,ownerQualificationPaths} from '../lib/business/owner-qualification-contract.mjs';
+import {createOwnerQualificationIngress,createOwnerQualificationIngressServer} from
+  '../lib/business/owner-qualification-ingress.node.mjs';
+
+const origin=ownerQualificationOrigin;
+const host=new URL(origin).host;
+const issuer='https://'+TARGET+'.supabase.co/auth/v1';
+const peer='AA:'+('AA:'.repeat(30))+'AA';
+const bearer='verified.fixture.jwt';
+const binding=createBusinessBinding({project:TARGET,authIssuer:issuer,privateOrigin:origin,
+  registrarHost:'registrar.internal.example-cv.com'});
+const passwordAt=2_000_000_000;
+const signal=()=>new AbortController().signal;
+
+function fixture(overrides={}){
+  const claims={iss:issuer,sub:randomUUID(),session_id:randomUUID(),role:'authenticated',
+    aud:'authenticated',is_anonymous:false,iat:passwordAt,exp:passwordAt+3600,
+    amr:[{method:'password',timestamp:passwordAt}]};
+  const user={id:claims.sub,email_confirmed_at:'2033-05-18T03:33:20.000Z',is_anonymous:false};
+  const bootstrap={state:'eligible',uid:claims.sub,sessionId:claims.session_id,epoch:'9'};
+  const reads=[];
+  const written=[];
+  let now=passwordAt;
+  let authReads=0;
+  const options={enabled:true,binding,trustedFingerprint:peer,clock:()=>now,auth:{
+    async getClaims(token){assert.equal(token,bearer);authReads++;return {data:{claims}};},
+    async getUser(token){assert.equal(token,bearer);return {data:{user}};},
+  },openUnixRequest(connection,receive){
+    const request=new EventEmitter();
+    request.end=body=>{
+      reads.push({connection,body});
+      const reply=Readable.from([Buffer.from(JSON.stringify(bootstrap))]);
+      reply.complete=true;
+      reply.statusCode=200;
+      reply.headers={'content-type':'application/json; charset=utf-8'};
+      receive(reply);
+    };
+    return request;
+  },async dispatch(input){
+    const {handle,identity,...event}=input;
+    assert.equal(withCredential(handle,value=>value),bearer);
+    const who=boundAccountContext(handle,identity,issuer);
+    written.push({...event,...who});
+  },...overrides};
+  return {options,claims,user,bootstrap,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
+}
+
+function inbound(kind='login',{extra=[],body=[],complete=true}={}){
+  return Object.assign(Readable.from(body),{
+    rawHeaders:['host',host,'authorization','Bearer '+bearer,'content-length','0',...extra],
+    method:'POST',url:ownerQualificationPaths[kind],complete,
+  });
+}
+
+test('the same native password event obtains the same dispatch key and its SQL epoch',async()=>{
+  const f=fixture();
+  const handle=createOwnerQualificationIngress(f.options);
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  assert.equal(f.reads.length,2);
+  assert.equal(f.reads[0].connection.path,'/rpc/prepare_owner_qualification');
+  assert.equal(f.reads[0].connection.headers.Authorization,'Bearer '+bearer);
+  assert.equal(f.reads[0].connection.headers['Content-Profile'],'site_api');
+  assert.equal(f.reads[0].body,'{}');
+  assert.equal(f.written[0].eventKey,f.written[1].eventKey);
+  assert.equal(f.written[0].epoch,9);
+  assert.equal(f.written[0].uid,f.claims.sub);
+  assert.equal(f.written[0].session_id,f.claims.session_id);
+  f.time(passwordAt+1200);
+  f.claims.iat=passwordAt+1200;
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:204});
+  assert.equal(f.written[2].kind,'refresh');
+  assert.notEqual(f.written[2].eventKey,f.written[0].eventKey);
+  assert.equal(f.written[2].epoch,undefined);
+  assert.equal(f.reads.length,2);
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:403});
+});
+
+test('recovery, wrong project, inactive Auth and changed SQL subject never reach dispatch',async()=>{
+  for(const mutate of [
+    f=>{f.claims.amr.push({method:'recovery',timestamp:passwordAt});},
+    f=>{f.claims.amr=[{method:'otp',timestamp:passwordAt}];},
+    f=>{f.claims.amr.push({method:'token_refresh',timestamp:passwordAt});},
+    f=>{f.claims.amr[0].timestamp=passwordAt+1;},
+    f=>{f.claims.iss='https://other.supabase.co/auth/v1';},
+    f=>{f.claims.client_id='third-party';},
+    f=>{f.user.email_confirmed_at=null;},
+    f=>{f.user.banned_until='2099-01-01T00:00:00.000Z';},
+    f=>{f.user.id=randomUUID();},
+    f=>{f.time(passwordAt+61);},
+  ]){
+    const f=fixture();
+    mutate(f);
+    assert.deepEqual(await createOwnerQualificationIngress(f.options)(inbound(),peer,signal()),{status:403});
+    assert.deepEqual(f.reads,[]);
+    assert.deepEqual(f.written,[]);
+  }
+  for(const altered of [{sessionId:randomUUID()},{epoch:'9007199254740992'},{uid:randomUUID()}]){
+    const f=fixture();
+    Object.assign(f.bootstrap,altered);
+    assert.deepEqual(await createOwnerQualificationIngress(f.options)(inbound(),peer,signal()),{status:503});
+    assert.deepEqual(f.written,[]);
+  }
+});
+
+test('request framing and peer failures are rejected before Auth or SQL',async()=>{
+  const f=fixture();
+  const handle=createOwnerQualificationIngress(f.options);
+  assert.throws(()=>createOwnerQualificationIngress({...f.options,enabled:false}),/NOT_CONFIGURED/);
+  for(const req of [
+    inbound('login',{extra:['cookie','x=secret']}),
+    inbound('login',{extra:['authorization','Bearer forged.fixture.jwt']}),
+    inbound('login',{extra:['transfer-encoding','chunked']}),
+    inbound('login',{body:[Buffer.from('nonempty')]}),
+    inbound('login',{complete:false}),
+  ])assert.deepEqual(await handle(req,peer,signal()),{status:403});
+  assert.deepEqual(await handle(inbound(),'BB',signal()),{status:403});
+  assert.deepEqual(await handle(Object.assign(inbound(),{url:'/after-password-login?login=1'}),peer,signal()),{status:404});
+  const aborted=AbortSignal.abort();
+  assert.deepEqual(await handle(inbound(),peer,aborted),{status:503});
+  assert.equal(f.authReads(),0);
+  assert.deepEqual(f.reads,[]);
+});
+
+function material(root,name,extension){
+  const key=join(root,name+'.key'),cert=join(root,name+'.pem');
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1',
+    '-subj','/CN='+name,'-keyout',key,'-out',cert,'-addext',extension],{stdio:'ignore',timeout:10_000});
+  return {key:readFileSync(key,'utf8'),cert:readFileSync(cert,'utf8')};
+}
+
+test('the mTLS listener accepts the pinned Worker only and returns no identity in the response',
+  {timeout:20_000},async t=>{
+    const root=mkdtempSync(join(tmpdir(),'ecv-owner-qualification-'));
+    t.after(()=>rmSync(root,{recursive:true,force:true}));
+    const serverTls=material(root,'receiver','subjectAltName=DNS:'+host);
+    const clientTls=material(root,'worker','extendedKeyUsage=clientAuth');
+    const alternate=material(root,'other-worker','extendedKeyUsage=clientAuth');
+    const f=fixture({trustedFingerprint:new X509Certificate(clientTls.cert).fingerprint256});
+    const server=createOwnerQualificationIngressServer({...f.options,tls:{...serverTls,ca:[clientTls.cert,alternate.cert].join('\n')}});
+    t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const send=credentials=>new Promise((resolve,reject)=>{
+      const req=request({hostname:'127.0.0.1',port:server.address().port,path:ownerQualificationPaths.login,
+        method:'POST',...credentials,ca:serverTls.cert,agent:false,headers:{Host:host,
+          Authorization:'Bearer '+bearer,'Content-Length':'0'}},async res=>{
+        const chunks=[];
+        for await(const chunk of res)chunks.push(chunk);
+        resolve({status:res.statusCode,body:Buffer.concat(chunks).toString()});
+      });
+      req.once('error',reject);
+      req.end();
+    });
+    await assert.rejects(send({}));
+    assert.deepEqual(await send(alternate),{status:403,body:''});
+    assert.deepEqual(await send(clientTls),{status:204,body:''});
+    assert.equal(f.written.length,1);
+  });

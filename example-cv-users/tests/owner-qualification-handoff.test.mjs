@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {EventEmitter} from 'node:events';
+import {Readable} from 'node:stream';
+import {createClient} from '@supabase/supabase-js';
+import {createBusinessBinding} from '../lib/business/binding.mjs';
+import {boundAccountContext} from '../lib/business/identity.mjs';
+import {createOwnerQualificationIngress} from '../lib/business/owner-qualification-ingress.node.mjs';
 import {TARGET} from '../lib/config.ts';
 import {realAuthority,TEST_KEY,TEST_OTP,TEST_PASSWORD} from './auth-fixture.mjs';
 import {runtime} from './runtime.mjs';
@@ -8,8 +14,9 @@ const app='https://admin.example-cv.com';
 const authOrigin='https://'+TARGET+'.supabase.co';
 const endpoint='https://owner-qualification.internal.example-cv.com';
 
-async function scoped(t,enabled){
+async function scoped(t,enabled,createQualification){
   const auth=await realAuthority({url:authOrigin});
+  const qualification=createQualification?.(auth);
   const calls=[];
   const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:app,
     USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
@@ -26,7 +33,7 @@ async function scoped(t,enabled){
     const actor=auth.principal(request);
     assert.ok(actor?.id);
     calls.push({action:url.pathname,uid:actor.id,sid:actor.sid});
-    return new Response(null,{status:503});
+    return qualification?qualification(request):new Response(null,{status:503});
   }}});
   t.after(()=>mf.dispose());
   let cookie='';
@@ -66,4 +73,49 @@ test('only successful native password login and same-session refresh hand off th
   assert.equal((await f.request('logout',{})).status,200);
   assert.deepEqual(f.calls.map(call=>call.action),['/after-password-login','/after-session-refresh']);
   assert.ok(f.calls.every(call=>call.uid===id&&call.sid===f.calls[0].sid));
+});
+
+
+test('built Worker hands a signed login and refresh to the independently verifying ingress',async t=>{
+  const actions=[];
+  const f=await scoped(t,true,authority=>{
+    const auth=createClient(authOrigin,TEST_KEY,{auth:{persistSession:false,autoRefreshToken:false},
+      global:{fetch:authority.fetch}}).auth;
+    const authIssuer=authOrigin+'/auth/v1';
+    const binding=createBusinessBinding({project:TARGET,authIssuer,privateOrigin:endpoint,
+      registrarHost:'registrar.internal.example-cv.com'});
+    const peer=Array(32).fill('AA').join(':');
+    const handle=createOwnerQualificationIngress({enabled:true,binding,trustedFingerprint:peer,auth,
+      openUnixRequest(connection,receive){
+        const request=new EventEmitter();
+        request.end=body=>{
+          assert.equal(body,'{}');
+          assert.equal(connection.path,'/rpc/prepare_owner_qualification');
+          const identity=authority.principal(new Request(authOrigin,{headers:connection.headers}));
+          const reply=Readable.from([Buffer.from(JSON.stringify({
+            state:'eligible',uid:identity.id,sessionId:identity.sid,epoch:'0',
+          }))]);
+          reply.statusCode=200;
+          reply.headers={'content-type':'application/json'};
+          reply.complete=true;
+          receive(reply);
+        };
+        return request;
+      },async dispatch(event){
+        const who=boundAccountContext(event.handle,event.identity,authIssuer);
+        actions.push([event.kind,who.session_id,event.epoch]);
+      }});
+    return async request=>{
+      const url=new URL(request.url);
+      const incoming=Object.assign(Readable.from([]),{url:url.pathname,method:request.method,
+        rawHeaders:['host',url.host,'authorization',request.headers.get('authorization')],complete:true});
+      const {status}=await handle(incoming,peer,new AbortController().signal);
+      return new Response(null,{status});
+    };
+  });
+  assert.equal((await f.request('login',{email:'user-a@example.invalid',password:TEST_PASSWORD})).status,200);
+  assert.equal((await f.request('refresh',{})).status,200);
+  assert.equal((await f.request('logout',{})).status,200);
+  const sid=f.calls[0].sid;
+  assert.deepEqual(actions,[['login',sid,0],['refresh',sid,undefined]]);
 });
