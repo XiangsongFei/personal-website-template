@@ -11,7 +11,7 @@ export function TranslationSettings(){
   const info=useId();
   const [confirming,setConfirming]=useState(false);
   const toggle=useRef<HTMLButtonElement>(null), cancel=useRef<HTMLButtonElement>(null);
-  const enabled=useSyncExternalStore(subscribeTranslation,()=>readTranslation(scope),()=>false);
+  const enabled=useSyncExternalStore(subscribeTranslation,()=>readTranslation(scope,mode==='owner'),()=>false);
   useEffect(()=>{
     const panel=toggle.current?.closest('[popover]');
     function reset(event:Event) {
@@ -33,16 +33,17 @@ export function TranslationSettings(){
     </div>
     <button ref={toggle} className="translation-switch" type="button" role="switch" aria-checked={enabled} aria-describedby={info}
       aria-label={text('智能翻译','Smart translation')} onClick={()=>{
-        if(enabled)setTranslation(scope,false);
+        if(enabled)setTranslation(scope,false,mode==='owner');
         else setConfirming(true);
       }}><span aria-hidden="true"/></button>
     {confirming&&<div className="translation-confirm" role="group" aria-label={text('开启智能翻译','Enable smart translation')}>
       <p>{mode==='example'?text('合成示例只匹配固定示例文字，个人内容不会发送。','Synthetic suggestions use fixed examples. Personal text is never sent.'):
+        mode==='owner'?text('开启后，正在编辑的双语字段会发送给 OpenAI，并计入使用额度。','When enabled, edited bilingual fields are sent to OpenAI and count toward your quota.'):
         text('合成验收会发送所编辑的双语字段。正式开放时，所选文本会由 AI 处理并消耗额度。','Synthetic testing sends the edited bilingual field. When enabled for real use, selected text is sent to AI and uses quota.')}</p>
       <p>{text('只有确认采用才更新未保存草稿。你可随时关闭。','Only applying a suggestion updates the unsaved draft. You can turn this off at any time.')}</p>
       <div className="s412-ai-actions">
         <button ref={cancel} type="button" className="media-button" onClick={close}>{text('取消','Cancel')}</button>
-        <button type="button" className="media-button media-button-primary" onClick={()=>{setTranslation(scope,true);close();}}>{text('开启','Enable')}</button>
+        <button type="button" className="media-button media-button-primary" onClick={()=>{setTranslation(scope,true,mode==='owner');close();}}>{text('开启','Enable')}</button>
       </div>
     </div>}
   </section>;

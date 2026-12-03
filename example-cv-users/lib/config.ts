@@ -25,6 +25,8 @@ export interface UsersEnv {
     USERS_AI_MODE?: string;
     USERS_AI_ADMISSION?: Fetcher;
     USERS_AI_PROVIDER_REHEARSAL?: Fetcher;
+    USERS_OWNER_AI_ADMISSION?: Fetcher;
+    USERS_OWNER_AI_OPENAI_KEY?: string;
     USERS_HISTORY_MODE?: string;
     USERS_HISTORY_RPC?: Fetcher;
     USERS_PUBLICATION_MODE?: string;

@@ -18,7 +18,7 @@ export async function verifyAiWorkspace(scope:string,signal:AbortSignal){
   signal.throwIfAborted();
   return check.ok&&check.headers.get(workspaceScopeHeader)===scope;
 }
-export async function submitAi(scope:string,signal:AbortSignal,command:AiCommand):Promise<BrowserResult>{
+export async function submitAi(scope:string,signal:AbortSignal,command:AiCommand,synthetic=true):Promise<BrowserResult>{
   if(readAiRequest(scope))return {state:'pending'};
   if(active.has(scope))return {state:'concurrent'};
   active.add(scope);
@@ -40,7 +40,7 @@ export async function submitAi(scope:string,signal:AbortSignal,command:AiCommand
       if(!['unknown','timeout','unavailable','pending'].includes(state))forgetAiRequest(scope,item);
       return {state};
     }
-    const data=body?.state==='ready'&&body.requestId===item.requestId&&body.synthetic===true?parseSuggestion(body.data,selectedAiInput(command)):undefined;
+    const data=body?.state==='ready'&&body.requestId===item.requestId&&body.synthetic===synthetic?parseSuggestion(body.data,selectedAiInput(command)):undefined;
     if(!data)return {state:'output-invalid'};
     if(!await verifyAiWorkspace(scope,signal))return {state:'workspace-changed'};
     forgetAiRequest(scope,item);

@@ -2,13 +2,14 @@ import {strict as assert} from 'node:assert';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {aiModes,aiSections,maxInputBytes,maxOutputTokens,parseAiCommand,parseSuggestion,reservationTokens,selectedAiInput} from '../lib/ai/contract.ts';
+import {aiModes,aiSections,maxInputBytes,maxOutputTokens,parseAiCommand,parseSuggestion,selectedAiInput} from '../lib/ai/contract.ts';
 import {adoptAiDraft,aiDraftTarget,aiField} from '../lib/ai/draft.ts';
 import {aiFingerprint} from '../lib/ai/fingerprint.ts';
 import {emptyFacts,exampleInput} from '../lib/ai/mock.ts';
 import {historicPromptText,promptFor} from '../lib/ai/prompts.ts';
 import {mockProvider,responsesProvider,serializeResponseRequest} from '../lib/ai/provider.ts';
 import {suggest} from '../lib/ai/service.ts';
+import {forgetTranslation,readTranslation,setTranslation} from '../lib/ai/translation-preference.ts';
 import {generationChecks,generationEvidence} from '../lib/ai/generation-evidence.ts';
 import {translationFields} from '../lib/ai/translation-fields.ts';
 import {emptyDraft} from '../lib/editor/draft.ts';
@@ -17,6 +18,21 @@ import {newFocus,newStatus} from '../lib/editor/contact.ts';
 
 
 const suite=JSON.parse(readFileSync(new URL('./fixtures/s412-eval-v1.json',import.meta.url)));
+
+test('live inline translation requires its own explicit consent',t=>{
+  const scope='a'.repeat(64),peer='b'.repeat(64);
+  t.after(()=>forgetTranslation());
+  setTranslation(scope,true);
+  assert.equal(readTranslation(scope),true);
+  assert.equal(readTranslation(scope,true),false);
+  setTranslation(scope,true,true);
+  setTranslation(peer,true,true);
+  forgetTranslation(scope);
+  assert.equal(readTranslation(scope,true),true);
+  assert.equal(readTranslation(peer,true),false);
+  forgetTranslation();
+  assert.equal(readTranslation(scope,true),false);
+});
 const command=(input=exampleInput('translate','projects','zh'),binding=null,requestId=randomUUID())=>({...input,binding,requestId});
 const payload=suggestion=>({suggestion,change_notes:[],facts_to_confirm:[]});
 const sha=value=>createHash('sha256').update(value).digest('hex');
@@ -114,6 +130,7 @@ test('candidate separates provider failures, timeout and uncertain submissions w
   const input=exampleInput('translate','projects','zh');
   const cases=[
     ['provider-rate',()=>new Response('',{status:429})],
+    ['provider-error',()=>Response.redirect('https://other-provider.example.invalid',302)],
     ['provider-error',()=>new Response('',{status:403})],
     ['unknown',()=>new Response('',{status:500})],
     ['unknown',()=>{throw new TypeError('synthetic network error');}],
@@ -147,10 +164,10 @@ function ledger(){
     if(existing)return {state:existing.fingerprint===fingerprint?existing.state:'conflict'};
     const permit=randomUUID();rows.set(requestId,{fingerprint,permit,state:'pending'});
     return {state:'reserved',permit};
-  },async finish({requestId,fingerprint,permit,state,units}){
+  },async finish({requestId,fingerprint,permit,state,usage}){
     const row=rows.get(requestId);
     assert.deepEqual(row,{fingerprint,permit,state:'pending'});
-    rows.set(requestId,{fingerprint,permit,state,units});
+    rows.set(requestId,{fingerprint,permit,state,usage});
     return true;
   }};
 }
@@ -167,7 +184,7 @@ test('same original key dispatches once during concurrent calls and never replay
   assert.equal((await first).state,'ready');
   assert.deepEqual(await suggest(admission,provider,input),{state:'result-unavailable'});
   assert.equal(calls,1);
-  assert.deepEqual(Object.keys(admission.rows.get(input.requestId)).sort(),['fingerprint','permit','state','units']);
+  assert.deepEqual(Object.keys(admission.rows.get(input.requestId)).sort(),['fingerprint','permit','state','usage']);
 });
 
 test('denied, revoked, closed and capped reservations cause zero provider calls',async()=>{
@@ -180,7 +197,7 @@ test('denied, revoked, closed and capped reservations cause zero provider calls'
 test('timeout settles as UNKNOWN for the full reserve and does not dispatch again',async()=>{
   const admission=ledger(),input=command();
   assert.deepEqual(await suggest(admission,async()=>({state:'timeout'}),input),{state:'timeout'});
-  assert.equal(admission.rows.get(input.requestId).units,reservationTokens);
+  assert.equal(admission.rows.get(input.requestId).usage,null);
   assert.equal(admission.rows.get(input.requestId).state,'unknown');
   assert.deepEqual(await suggest(admission,()=>assert.fail('unexpected new dispatch'),input),{state:'unknown'});
 });
