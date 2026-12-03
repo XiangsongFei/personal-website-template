@@ -15,6 +15,8 @@ import {ownerCatalogOrigin,ownerCatalogResponseLimit,ownerCatalogRoutine,readOwn
 import {ownerReferenceOrigin,ownerReferenceRoutine,readOwnerReferenceCall,readOwnerReferenceReceipt,readOwnerReferenceStatus,
   type OwnerReferenceCall} from './owner-reference-contract';
 
+import {boundedBytes} from './bounded-body';
+
 const adapterOrigin='https://users.assets.example.invalid';
 const assetHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
   'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'};
@@ -128,29 +130,6 @@ export function privateAssetAdapter(env:UsersEnv,path:string,method:string){
     (env.USERS_MODE==='isolated'||(env.USERS_MODE==='production'&&env.USERS_PRIVATE_ASSET_CONTENT_MODE==='owner-version')))
     return env.USERS_PRIVATE_ASSET_CONTENT;
   if(assetsEnabled(env))return env.USERS_PRIVATE_ASSETS;
-}
-
-async function boundedBytes(body:ReadableStream<Uint8Array>|null,limit:number){
-  if(!body)return deny('INVALID_CONTENT',400) as never;
-  const reader=body.getReader();
-  const chunks:Uint8Array[]=[];
-  let size=0;
-  try{
-    for(;;){
-      const {value,done}=await reader.read();
-      if(done)break;
-      size+=value.byteLength;
-      if(size>limit)return deny('FILE_TOO_LARGE',413) as never;
-      chunks.push(value);
-    }
-  }finally{
-    await reader.cancel().catch(()=>{});
-  }
-  if(!size)return deny('INVALID_CONTENT',400) as never;
-  const bytes=new Uint8Array(size);
-  let offset=0;
-  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-  return bytes;
 }
 
 export async function privateAssetsAPI(request:Request,env:UsersEnv){

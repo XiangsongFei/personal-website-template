@@ -58,6 +58,9 @@ export interface UsersEnv {
     USERS_PDF_SHARE_ORIGIN?: string;
     USERS_PDF_SHARE_OWNER?: Fetcher;
     USERS_PDF_SHARE_READER?: Fetcher;
+    USERS_PDF_SHARE_RECIPIENT_MODE?: string;
+    USERS_OWNER_PDF_SHARE?: Fetcher;
+    USERS_VERIFIED_PDF_SHARE_READER?: Fetcher;
     USERS_RECOVERY_STATE: DurableObjectNamespace<RecoveryState>;
     ASSETS: Fetcher;
 }

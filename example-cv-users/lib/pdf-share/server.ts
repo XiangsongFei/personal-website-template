@@ -1,14 +1,18 @@
 import {createSession} from '../auth/session';
 import {withCredential} from '../business/identity.mjs';
-import {BusinessError} from '../business/protocol.mjs';
-import type {UsersEnv} from '../config';
+import {BusinessError,sha256} from '../business/protocol.mjs';
+import {TARGET,type UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {filename,pdfLimit} from '../assets/contract';
+import {boundedBytes} from '../assets/bounded-body';
 import {ownerSharePath,pdfDownloadName,recipientPdfPath,shareCatalog,shareCommand,shareDigestPattern,shareLookup,shareReceipt,shareTokenPattern,tokenDigest,utcInstant} from './contract';
 
 const ownerOrigin='https://users.pdf-share-owner.example.invalid';
 const readerOrigin='https://users.pdf-share-reader.example.invalid';
+export const ordinaryShareOwnerOrigin='https://owner-pdf-share.internal.example-cv.com';
+export const verifiedShareReaderOrigin='https://pdf-share-reader.internal.example-cv.com';
+export const ordinaryShareRecipientOrigin='https://share.example-cv.com';
 const unavailable=new Set([400,403,404,409,422,429]);
 const security={
   'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
@@ -23,10 +27,20 @@ export function recipientPageHeaders(headers:Headers){
 function isolated(env:UsersEnv){
   return env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&env.USERS_PDF_SHARE_MODE==='candidate';
 }
+function productionShare(env:UsersEnv){
+  return env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
+    env.USERS_APP_ORIGIN==='https://admin.example-cv.com'&&env.USERS_SUPABASE_URL==='https://'+TARGET+'.supabase.co';
+}
 export function shareOwnerEnabled(env:UsersEnv){
-  return isolated(env)&&typeof env.USERS_PDF_SHARE_OWNER?.fetch==='function';
+  return (productionShare(env)&&env.USERS_PDF_SHARE_MODE==='owner-v1'&&typeof env.USERS_OWNER_PDF_SHARE?.fetch==='function')||
+    (isolated(env)&&typeof env.USERS_PDF_SHARE_OWNER?.fetch==='function');
 }
 export function shareRecipientOrigin(env:UsersEnv){
+  if(productionShare(env)){
+    if(env.USERS_PDF_SHARE_RECIPIENT_MODE==='verified-v1'&&env.USERS_PDF_SHARE_ORIGIN===ordinaryShareRecipientOrigin&&
+       typeof env.USERS_VERIFIED_PDF_SHARE_READER?.fetch==='function')return ordinaryShareRecipientOrigin;
+    return undefined;
+  }
   if(!isolated(env)||typeof env.USERS_PDF_SHARE_READER?.fetch!=='function')return undefined;
   try{
     const origin=new URL(env.USERS_PDF_SHARE_ORIGIN??env.USERS_APP_ORIGIN);
@@ -48,19 +62,25 @@ export async function ownerShareAPI(request:Request,env:UsersEnv){
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return new Response(null,{status:409,headers});
     headers.set(workspaceScopeHeader,auth.scope);
     const input=list?undefined:await readDraftCommand(request,2048);
-    const command=receipt?shareLookup(input):shareCommand(input);
-    if(!list&&!command)return new Response(null,{status:400,headers});
-    key=command?.key;
-    const upstream=await withCredential(auth.handle,(token:string)=>env.USERS_PDF_SHARE_OWNER!.fetch(ownerOrigin+url.pathname,{
+    const command=receipt?undefined:shareCommand(input);
+    const lookup=receipt?shareLookup(input):undefined;
+    const payload=command??lookup;
+    if(!list&&!payload)return new Response(null,{status:400,headers});
+    const production=productionShare(env);
+    if(production&&command?.action==='create'&&!shareRecipientOrigin(env))return new Response(null,{status:409,headers});
+    key=payload?.key;
+    const binding=production?env.USERS_OWNER_PDF_SHARE!:env.USERS_PDF_SHARE_OWNER!;
+    const endpoint=production?ordinaryShareOwnerOrigin:ownerOrigin;
+    const upstream=await withCredential(auth.handle,(token:string)=>binding.fetch(endpoint+url.pathname,{
       method:request.method,headers:{authorization:'Bearer '+token,'content-type':'application/json','cache-control':'no-store'},
-      body:command?JSON.stringify(command):undefined,redirect:'manual',signal:AbortSignal.timeout(20_000),
+      body:payload?JSON.stringify(payload):undefined,redirect:'manual',signal:AbortSignal.timeout(20_000),
     }));
     if(!upstream.ok){
       await upstream.body?.cancel();
       if(unavailable.has(upstream.status))return new Response(null,{status:upstream.status,headers});
       throw Error('share unavailable');
     }
-    const value:unknown=await upstream.json();
+    const value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await boundedBytes(upstream.body,256*1024)));
     const parsed=list?shareCatalog(value):key?shareReceipt(value,key):undefined;
     if(!parsed)throw Error('share unavailable');
     return Response.json(list?{...parsed,recipientOrigin:shareRecipientOrigin(env)}:parsed,{headers});
@@ -69,6 +89,20 @@ export async function ownerShareAPI(request:Request,env:UsersEnv){
     return write&&key&&status>=500?Response.json({key,state:'unknown'},{status:503,headers}):new Response(null,{status,headers});
   }
 }
+function pdfMetadata(response:Response){
+  if(response.status!==200||response.redirected||response.headers.get('content-type')!=='application/pdf')return;
+  const rawName=response.headers.get('x-pdf-name')??'';
+  let name;
+  try{name=filename(decodeURIComponent(rawName));}catch{return;}
+  const end=response.headers.get('x-share-expires');
+  const hash=response.headers.get('x-asset-sha256')??'';
+  const lengthText=response.headers.get('content-length')??'';
+  const length=Number(lengthText);
+  if(!name||!utcInstant(end)||Date.parse(end)<=Date.now()||!shareDigestPattern.test(hash)||
+    !/^[1-9][0-9]{0,8}$/.test(lengthText)||length>pdfLimit)return;
+  return {name,end,hash,length};
+}
+
 export async function recipientPdfAPI(request:Request,env:UsersEnv){
   const url=new URL(request.url),origin=shareRecipientOrigin(env);
   if(!origin||url.origin!==origin||url.pathname!==recipientPdfPath||url.search||
@@ -80,20 +114,20 @@ export async function recipientPdfAPI(request:Request,env:UsersEnv){
   try{
     const digest=await tokenDigest(token);
     const range=request.headers.has('range');
-    const upstream=await env.USERS_PDF_SHARE_READER!.fetch(readerOrigin+recipientPdfPath,{
-      method:request.method==='HEAD'||range?'HEAD':'GET',
-      headers:{'x-share-digest':digest,'cache-control':'no-store'},redirect:'manual',signal:AbortSignal.timeout(30_000),
-    });
+    const production=productionShare(env);
+    const binding=production?env.USERS_VERIFIED_PDF_SHARE_READER!:env.USERS_PDF_SHARE_READER!;
+    const endpoint=production?verifiedShareReaderOrigin:readerOrigin;
+    const remaining=AbortSignal.any([request.signal,AbortSignal.timeout(30_000)]);
+    const read=(method:string)=>binding.fetch(endpoint+recipientPdfPath,{method,
+      headers:{'x-share-digest':digest,'cache-control':'no-store'},redirect:'manual',signal:remaining});
+    const upstream=await read(request.method==='HEAD'||range?'HEAD':'GET');
     if(upstream.status===410){await upstream.body?.cancel();return new Response(null,{status:410,headers:security});}
-    const rawName=upstream.headers.get('x-pdf-name')??'';
-    const name=filename(decodeURIComponent(rawName)), end=upstream.headers.get('x-share-expires');
-    const hash=upstream.headers.get('x-asset-sha256')??'';
-    const length=Number(upstream.headers.get('content-length'));
-    if(upstream.status!==200||!name||!utcInstant(end)||Date.parse(end)<=Date.now()||!shareDigestPattern.test(hash)||
-       upstream.headers.get('content-type')!=='application/pdf'||!Number.isInteger(length)||length<1||length>pdfLimit){
+    const metadata=pdfMetadata(upstream);
+    if(!metadata){
       await upstream.body?.cancel();
       return shareUnavailable();
     }
+    const {name,end,hash,length}=metadata;
     if(range){
       await upstream.body?.cancel();
       return new Response(null,{status:416,headers:{...security,'Accept-Ranges':'none','Content-Range':'bytes */'+length}});
@@ -103,7 +137,14 @@ export async function recipientPdfAPI(request:Request,env:UsersEnv){
       'Content-Security-Policy':"sandbox; default-src 'none'; frame-ancestors 'none'",
       'X-Pdf-Name':encodeURIComponent(name),'X-Share-Expires':end});
     if(request.method==='HEAD'){await upstream.body?.cancel();return new Response(null,{headers});}
-    // This internal binding exposes only the adapter's post-verification response.
-    return new Response(upstream.body,{headers});
+    if(!production)return new Response(upstream.body,{headers});
+    const bytes=await boundedBytes(upstream.body,length);
+    if(bytes.length!==length||await sha256(bytes)!==hash)return shareUnavailable();
+    const current=await read('HEAD');
+    const live=pdfMetadata(current);
+    await current.body?.cancel();
+    if(current.status===410)return new Response(null,{status:410,headers:security});
+    if(!live||live.hash!==hash||live.length!==length||live.end!==end||live.name!==name)return shareUnavailable();
+    return new Response(bytes,{headers});
   }catch{return shareUnavailable();}
 }
