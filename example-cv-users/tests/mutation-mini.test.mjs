@@ -13,7 +13,12 @@ const deadlineMs=19_500;
 async function setup({profile=CHANGE_PROFILE,fault,algorithm='ES256',timeoutClock}={}){
  let syntheticNow=Date.now();const auth=await realAuthority({url:AUTH,algorithm,now:()=>syntheticNow}),batch=makeBatch(profile,auth.ids.A),dir=mkdtempSync(resolve('.runtime/session-mini-'));let hits=0,escaped=0;
  const server=createServer(async(q,r)=>{try{hits++;const chunks=[];for await(const c of q)chunks.push(c);const targeted=q.method==='PUT'&&q.url==='/auth/v1/user';
- if(targeted&&fault==='timeout'){timeoutClock.tick(deadlineMs);return;}
+ if(targeted&&fault==='timeout'){
+  // The account handler can await logout before replying to the browser.
+  // Release the virtual clock before it registers the cleanup deadline.
+  try{timeoutClock.tick(deadlineMs);}finally{timeoutClock.reset();}
+  return;
+ }
  if(targeted&&fault==='limited'){r.writeHead(429,{'content-type':'application/json'});r.end(JSON.stringify({code:'over_request_rate_limit'}));return;}
  const out=await auth.fetch(new Request(AUTH+q.url,{method:q.method,headers:q.headers,...(!['GET','HEAD'].includes(q.method)?{body:Buffer.concat(chunks)}:{})}));
  if(targeted&&fault==='lost'){q.socket.destroy();return;}
