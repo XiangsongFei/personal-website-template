@@ -1,5 +1,5 @@
 import {createSession} from '../auth/session';
-import type {UsersEnv} from '../config';
+import {TARGET,type UsersEnv} from '../config';
 import {BusinessError, deny} from '../business/protocol.mjs';
 import {createResumeTextRepository} from '../business/resume-text-repository.ts';
 import {createResumeTextService} from '../business/resume-text-service.ts';
@@ -7,14 +7,19 @@ import {pendingKey} from '../editor/pending-text.ts';
 import {isTextSection, resumeTextPath} from '../editor/resume-text.ts';
 import {parseIntroduction,workspaceScopeHeader} from '../editor/introduction-dto.ts';
 import {authorizeDraft, introductionEnabled, introductionService, readDraftCommand} from './introduction-server.ts';
+import {ownerDraftTextOrigin} from './owner-text-contract.ts';
 
 import {readBatchedSavedPreview,readSavedPreview} from './saved-preview-server.ts';
 
 export {resumeTextPath};
 const endpoint='https://users.resume.example.invalid';
+function ownerResumeTextEnabled(env:UsersEnv){
+  return env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&env.USERS_RESUME_TEXT_MODE==='owner-v1'&&
+    typeof env.USERS_OWNER_DRAFT_TEXT_RPC?.fetch==='function';
+}
 export function resumeTextEnabled(env: UsersEnv) {
-  return env.USERS_MODE==='isolated' && env.USERS_RESUME_TEXT_MODE==='synthetic' &&
-    typeof env.USERS_RESUME_TEXT_RPC?.fetch==='function';
+  return ownerResumeTextEnabled(env)||(env.USERS_MODE==='isolated' && env.USERS_RESUME_TEXT_MODE==='synthetic' &&
+    typeof env.USERS_RESUME_TEXT_RPC?.fetch==='function');
 }
 export async function resumeTextAPI(request: Request, env: UsersEnv) {
   const headers=new Headers({'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
@@ -37,8 +42,10 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
     if(request.headers.get(workspaceScopeHeader)!==auth.scope) return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
     if(request.method==='HEAD'&&!preview) return new Response(null,{headers});
-    const repository=createResumeTextRepository({...auth,endpoint,mtls:env.USERS_RESUME_TEXT_RPC!});
-    const batched=env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private';
+    const owner=ownerResumeTextEnabled(env);
+    const repository=createResumeTextRepository({...auth,endpoint:owner?ownerDraftTextOrigin:endpoint,testOnly:!owner,
+      mtls:owner?env.USERS_OWNER_DRAFT_TEXT_RPC!:env.USERS_RESUME_TEXT_RPC!});
+    const batched=!owner&&env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private';
     const service=createResumeTextService(repository,{currentOwnerRead:batched});
     if(preview) {
       const intro=introductionService(env,auth);

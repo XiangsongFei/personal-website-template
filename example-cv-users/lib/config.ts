@@ -17,6 +17,7 @@ export interface UsersEnv {
     USERS_CONTROLLED_EGRESS?: Fetcher;
     USERS_INTRODUCTION_MODE?: string;
     USERS_INTRODUCTION_RPC?: Fetcher;
+    USERS_OWNER_DRAFT_TEXT_RPC?: Fetcher;
     USERS_OWNER_SITE_SETUP_MODE?: string;
     USERS_OWNER_SITE_SETUP_RPC?: Fetcher;
     USERS_RESUME_TEXT_MODE?: string;
@@ -24,6 +25,7 @@ export interface UsersEnv {
     USERS_RESUME_TEXT_PREVIEW_MODE?: string;
     USERS_J5_METADATA_MODE?: string;
     USERS_J5_METADATA_RPC?: Fetcher;
+    USERS_OWNER_DRAFT_METADATA_RPC?: Fetcher;
     USERS_AI_MODE?: string;
     USERS_AI_ADMISSION?: Fetcher;
     USERS_AI_PROVIDER_REHEARSAL?: Fetcher;

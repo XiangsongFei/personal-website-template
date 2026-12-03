@@ -48,8 +48,8 @@ function callPostgrest(route,socketPath,authorization,body,signal,open,responseL
   });
 }
 
-export function createOwnerRpc({origin,routine,readCall,readReply,responseLimit=1024}){
-  const route='/rpc/'+routine;
+export function createOwnerRpc({origin,routine,readCall,readReply,responseLimit=1024,routines}){
+  const allowed=new Map((routines??[{routine,readCall,readReply,responseLimit}]).map(config=>['/rpc/'+config.routine,config]));
   const validScope=scope=>scope?.project===TARGET&&scope.authIssuer===projectIssuer&&scope.privateOrigin===origin&&!scope.testOnly;
 
   // Only the dedicated mTLS listener supplies the peer pin. PostgREST verifies
@@ -60,7 +60,9 @@ export function createOwnerRpc({origin,routine,readCall,readReply,responseLimit=
       const scope=businessBinding(binding);
       if(!validScope(scope))return deny('NOT_CONFIGURED',503);
       if(!certificate.test(trustedFingerprint)||peerFingerprint!==trustedFingerprint)return deny();
-      if(req.method!=='POST'||req.url!==route)return {status:404,json:{code:'NOT_FOUND'}};
+      const route=req.url;
+      const policy=allowed.get(route);
+      if(req.method!=='POST'||!policy)return {status:404,json:{code:'NOT_FOUND'}};
       const headers=new Map();
       for(let index=0;index<req.rawHeaders.length;index+=2){
         const name=req.rawHeaders[index].toLowerCase();
@@ -71,17 +73,17 @@ export function createOwnerRpc({origin,routine,readCall,readReply,responseLimit=
       if(headers.get('host')!==scope.privateAuthority||headers.get('content-type')!=='application/json'||
         !authorization||authorization.length>16384||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization))
         return deny();
-      const {json,raw}=await readJson(req,2048,true);
+      const {json,raw}=await readJson(req,policy.requestLimit??2048,true);
       if(JSON.stringify(json)!==raw)return deny('INVALID_INPUT',400);
-      const call=readCall(json);
+      const call=policy.readCall(json);
       signal.throwIfAborted();
       const handle=await identity.verifyAccount(authorization.slice(7));
       boundAccountContext(handle,identity,scope.authIssuer);
       signal.throwIfAborted();
       issued=true;
-      const result=await callPostgrest(route,scope.socketPath,authorization,raw,signal,openUnixRequest,responseLimit);
+      const result=await callPostgrest(route,scope.socketPath,authorization,raw,signal,openUnixRequest,policy.responseLimit??1024);
       signal.throwIfAborted();
-      if(result.status===200)return {status:200,json:readReply(result.json,call)};
+      if(result.status===200)return {status:200,json:policy.readReply(result.json,call)};
       if(result.json&&refusals.get(result.json.code)===result.status)return {status:result.status,json:{code:result.json.code}};
     }catch(error){
       if(!issued&&error instanceof BusinessError){

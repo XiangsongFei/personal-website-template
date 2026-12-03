@@ -5,12 +5,12 @@ import {deny} from './protocol.mjs';
 import type {PendingKey} from '../editor/pending-text.ts';
 import type {ResumeTextRepository} from './resume-text-service.ts';
 
-export function createResumeTextRepository({project,authIssuer,endpoint,identity,mtls}: {
+export function createResumeTextRepository({project,authIssuer,endpoint,identity,mtls,testOnly=true}: {
   project:string; authIssuer:string; endpoint:string;
-  identity:{verifyAccount: (...args: never[]) => unknown}; mtls: Pick<Fetcher,'fetch'>;
+  identity:{verifyAccount: (...args: never[]) => unknown}; mtls: Pick<Fetcher,'fetch'>; testOnly?:boolean;
 }): ResumeTextRepository & {introductionReceipt(handle:object,key:PendingKey<'introduction'>):Promise<unknown>;
   readPreviewBatch(handle:object):Promise<unknown>} {
-  const settings={project,authIssuer,privateOrigin:endpoint,registrarHost:new URL(endpoint).hostname,testOnly:true};
+  const settings={project,authIssuer,privateOrigin:endpoint,registrarHost:new URL(endpoint).hostname,testOnly};
   const binding=createBusinessBinding(settings);
   const rpc=createS36RpcTransport({scope:businessBinding(binding),project,endpoint,mtls,identity,enabled:true,
     rpcResponseLimit:(name:string)=>name==='read_resume_text_preview'?2_000_000:200_000,

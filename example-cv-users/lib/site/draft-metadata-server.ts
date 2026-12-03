@@ -2,7 +2,7 @@ import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
 import {BusinessError,deny,exact,uuid} from '../business/protocol.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
-import type {UsersEnv} from '../config';
+import {TARGET,type UsersEnv} from '../config';
 import {appearancePath,parsePersistedAppearance} from '../editor/appearance-persistence';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {textSections} from '../editor/resume-text';
@@ -10,13 +10,19 @@ import {methodPairsPath,parsePersistedMethodPairs} from '../editor/method-pair-p
 import {parseSiteVersionBasis,parseVersionMaterial,siteVersionName,siteVersionsPath} from '../editor/site-version-persistence';
 import {siteVersionContent} from '../history/site-version-content';
 import {authorizeDraft,introductionEnabled,introductionService,readDraftCommand} from './introduction-server';
+import {ownerMetadataOrigin,readOwnerMetadataCall} from './owner-metadata-contract';
 
 const endpoint='https://users.appearance.example.invalid';
 const paths=[appearancePath,methodPairsPath] as const;
 
+function ownerMetadataEnabled(env:UsersEnv){
+  return env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&env.USERS_J5_METADATA_MODE==='owner-v1'&&
+    typeof env.USERS_OWNER_DRAFT_METADATA_RPC?.fetch==='function';
+}
+
 export function draftMetadataEnabled(env:UsersEnv) {
-  return introductionEnabled(env)&&env.USERS_J5_METADATA_MODE==='candidate'&&
-    typeof env.USERS_J5_METADATA_RPC?.fetch==='function';
+  return introductionEnabled(env)&&(ownerMetadataEnabled(env)||(env.USERS_MODE==='isolated'&&
+    env.USERS_J5_METADATA_MODE==='candidate'&&typeof env.USERS_J5_METADATA_RPC?.fetch==='function'));
 }
 
 function appearanceSnapshot(value:unknown,siteId:string) {
@@ -145,11 +151,15 @@ export async function draftMetadataAPI(request:Request,env:UsersEnv) {
     headers.set(workspaceScopeHeader,auth.scope);
     const siteId=await introductionService(env,auth).mine(auth.handle);
     if(siteId===null)return deny('BUSINESS_DENIED',403);
-    const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:endpoint,
-      registrarHost:new URL(endpoint).hostname,testOnly:true};
+    const owner=ownerMetadataEnabled(env),privateOrigin=owner?ownerMetadataOrigin:endpoint;
+    const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin,
+      registrarHost:new URL(privateOrigin).hostname,testOnly:!owner};
     const binding=createBusinessBinding(settings);
-    const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint,identity:auth.identity,
-      mtls:env.USERS_J5_METADATA_RPC!,enabled:true,checkRpc(name:string){if(name!==rpcName)deny('INVALID_INPUT',400);},
+    const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint:privateOrigin,identity:auth.identity,
+      mtls:owner?env.USERS_OWNER_DRAFT_METADATA_RPC!:env.USERS_J5_METADATA_RPC!,enabled:true,checkRpc(name:string,input:unknown){
+        if(name!==rpcName)deny('INVALID_INPUT',400);
+        if(owner)readOwnerMetadataCall(name,input);
+      },
       rpcResponseLimit:()=>limit+1024,knownNotFound:version?.restore===true});
     if(version)return await siteVersionReply(request,siteId,version,
       (action,command)=>rpc(auth.handle,rpcName,{target:siteId,action,command}),headers);
