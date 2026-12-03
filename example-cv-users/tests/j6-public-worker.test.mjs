@@ -17,6 +17,9 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   const entries=textSections.map(section=>[section,sampleText(section)]);
   const sections=Object.fromEntries(entries);
   sections.profile.translations.zh.name='甲 & <访客>';
+  sections.education.entries[0].translations.en.courseTitle='Course from a previous category';
+  sections.education.entries[1].category='summerSchool';
+  sections.education.entries[1].translations.en.courseTitle='Summer curriculum';
   const projectId=sections.projects.entries[0].id;
   const pdf=Buffer.from(await fixturePdf());
   const ready=(slot,kind,bytes)=>({slot,kind,assetId:randomUUID(),objectVersion:randomUUID(),nativeVersion:randomUUID(),
@@ -108,7 +111,10 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   assert.ok(nonce&&chinese.headers.get('Content-Security-Policy').includes("'nonce-"+nonce+"'")&&html.includes('<script nonce="'+nonce+'">'));
   const english=await visit('/en');
   assert.equal(english.headers.get('Content-Language'),'en');
-  assert.match(await english.text(),/<h1>Synthetic Alice<\/h1>.*Public introduction/);
+  const englishHtml=await english.text();
+  assert.match(englishHtml,/<h1>Synthetic Alice<\/h1>.*Public introduction/);
+  assert.match(englishHtml,/Summer curriculum/);
+  assert.doesNotMatch(englishHtml,/Course from a previous category/);
   const head=await visit('/en','HEAD');
   assert.equal(head.headers.get('Content-Type'),'text/html; charset=utf-8');
   assert.equal(await head.text(),'');

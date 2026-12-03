@@ -100,9 +100,11 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
   const education=timeline((sections.education??[]).map(({translations,category})=>{
     const {title,program,period,grade,courseTitle,courseDescription,customCategoryLabel}=local(translations);
     const categoryTitle=category==='custom'?customCategoryLabel:category?educationCategoryLabel(category,locale):undefined;
+    const course=category==='summerSchool'?line('p',courseTitle,'public-course')+
+      line('p',courseDescription,'public-course-detail'):'';
     return entry(line('h3',title||categoryTitle)+line('p',program,'public-program')+
       (categoryTitle!==title&&title?line('p',categoryTitle,'public-secondary'):'')+
-      line('p',courseTitle,'public-course')+line('p',courseDescription,'public-course-detail'),period,line('span',grade,'public-grades'));
+      course,period,line('span',grade,'public-grades'));
   }),heading('education'),'education','public-education');
   const experience=timeline((sections.experience??[]).map(row=>{
     const {organization,title,period,location,description}=local(row);
