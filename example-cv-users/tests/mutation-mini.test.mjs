@@ -9,15 +9,20 @@ import {outgoingHeaders} from '../scripts/local-https-boundary.mjs';
 import {EXECUTOR,ORIGIN,AUTH,PROJECT,LIMITS,CHANGE_PROFILE,RECOVERY_PROFILE,MUTATION_PROFILES,sha,bindings,createExecutor,validateBatch,approvalStateMatches} from '../scripts/controlled-real.mjs';
 const manifest={sourceSha256:'a'.repeat(64),artifactSha256:'b'.repeat(64),toolingSha256:'c'.repeat(64)};
 const makeBatch=(profile,id)=>{const m=MUTATION_PROFILES[profile];return {executor:EXECUTOR,id:'S2-USERS-REAL-MUTATION-OFFLINE',profile,primaryBrowser:'Chrome',maxEmails:m.emails,identityRequests:m.identityCap,maxUpstreamTotal:m.total,project:PROJECT,origin:ORIGIN,executionBuild:manifest.sourceSha256,artifactSha256:manifest.artifactSha256,toolingSha256:manifest.toolingSha256,maxUpstreamRequests:{...m.limits},expiresAt:Date.now()+20*60000,authorization:'OFFLINE_TRANSPORT_TEST',currentPasswordPolicy:'ON',accounts:{A:{email:'user-a@example.invalid',userIdSha256:sha(id)}}};};
-async function setup({profile=CHANGE_PROFILE,fault,algorithm='ES256'}={}){
+const deadlineMs=19_500;
+async function setup({profile=CHANGE_PROFILE,fault,algorithm='ES256',timeoutClock}={}){
  let syntheticNow=Date.now();const auth=await realAuthority({url:AUTH,algorithm,now:()=>syntheticNow}),batch=makeBatch(profile,auth.ids.A),dir=mkdtempSync(resolve('.runtime/session-mini-'));let hits=0,escaped=0;
  const server=createServer(async(q,r)=>{try{hits++;const chunks=[];for await(const c of q)chunks.push(c);const targeted=q.method==='PUT'&&q.url==='/auth/v1/user';
- if(targeted&&fault==='timeout')return;
+ if(targeted&&fault==='timeout'){timeoutClock.tick(deadlineMs);return;}
  if(targeted&&fault==='limited'){r.writeHead(429,{'content-type':'application/json'});r.end(JSON.stringify({code:'over_request_rate_limit'}));return;}
  const out=await auth.fetch(new Request(AUTH+q.url,{method:q.method,headers:q.headers,...(!['GET','HEAD'].includes(q.method)?{body:Buffer.concat(chunks)}:{})}));
  if(targeted&&fault==='lost'){q.socket.destroy();return;}
  r.writeHead(out.status,{'content-type':'application/json'});r.end(await out.text());}catch{q.socket.destroy();}});await new Promise(ok=>server.listen(0,'127.0.0.1',ok));const port=server.address().port;
- const executor=createExecutor({batch,manifest,dir,key:TEST_KEY,offline:true,...(fault==='timeout'?{timeoutMs:50}:{}),send:async r=>{assert.equal(new URL(r.url).origin,AUTH);assert.equal(r.headers.get('content-length'),null);assert.equal(r.headers.get('host'),null);if(profile===RECOVERY_PROFILE&&r.method==='PUT'){const store=await mf.unsafeGetDurableObjectStorage('example-cv-users','RecoveryState',{name:'account:v1:'+sha(PROJECT+'\0'+batch.accounts.A.email)});const rows=await store.exec("SELECT value FROM state WHERE key LIKE 'grant:%'");assert.equal(JSON.parse(rows[0].value).status,'attempted');}return fetch(new Request('http://127.0.0.1:'+port+new URL(r.url).pathname+new URL(r.url).search,{method:r.method,headers:r.headers,...(!['GET','HEAD'].includes(r.method)?{body:await r.arrayBuffer()}:{}),signal:r.signal}),{redirect:'manual'});}});
+ const executor=createExecutor({batch,manifest,dir,key:TEST_KEY,offline:true,timeoutMs:deadlineMs,send:async r=>{
+ // Enable the fake deadline before the executor registers its timer. The
+ // fixture advances it only after observing the targeted request bytes.
+ if(fault==='timeout'&&r.method==='PUT')timeoutClock.enable({apis:['setTimeout']});
+ assert.equal(new URL(r.url).origin,AUTH);assert.equal(r.headers.get('content-length'),null);assert.equal(r.headers.get('host'),null);if(profile===RECOVERY_PROFILE&&r.method==='PUT'){const store=await mf.unsafeGetDurableObjectStorage('example-cv-users','RecoveryState',{name:'account:v1:'+sha(PROJECT+'\0'+batch.accounts.A.email)});const rows=await store.exec("SELECT value FROM state WHERE key LIKE 'grant:%'");assert.equal(JSON.parse(rows[0].value).status,'attempted');}return fetch(new Request('http://127.0.0.1:'+port+new URL(r.url).pathname+new URL(r.url).search,{method:r.method,headers:r.headers,...(!['GET','HEAD'].includes(r.method)?{body:await r.arrayBuffer()}:{}),signal:r.signal}),{redirect:'manual'});}});
  const mf=runtime({bindings:bindings(batch,TEST_KEY),unsafeInspectDurableObjects:true,resourcePersistencePath:resolve(dir,'state'),serviceBindings:{USERS_CONTROLLED_EGRESS:r=>executor.outbound(r)},outboundService:()=>{escaped++;throw Error('forbidden');}}),jars={Chrome:new Map(),Safari:new Map()};
  async function request(path,data,browser='Chrome',override){const jar=jars[browser]??new Map();
  const req=new Request(ORIGIN+path,{method:data===undefined?'GET':'POST',headers:{Origin:ORIGIN,'Content-Type':'application/json',Cookie:override??[...jar].map(([k,v])=>k+'='+v).join('; ')},...(data===undefined?{}:{body:JSON.stringify(data)})});
@@ -50,8 +55,35 @@ for(const algorithm of ['ES256','HS256']){const c=await setup({profile:RECOVERY_
 test('lost update response keeps UNKNOWN and only allows predefined new-password check after confirmed cleanup',async()=>{
 for(const profile of [CHANGE_PROFILE,RECOVERY_PROFILE]){const c=await setup({profile,fault:'lost'});try{await ready(c);const action=profile===CHANGE_PROFILE?'change-password':'reset-password';c.executor.arm(profile===CHANGE_PROFILE?'a-change':'a-reset');const res=await c.request('/api/account/'+action,profile===CHANGE_PROFILE?change:reset);assert.equal(res.status,503);assert.equal(JSON.parse(res.body).code,'updateUnknown');assert.equal(c.executor.snapshot().openSessions,0);const hits=c.hits();assert.equal((await c.request('/api/account/'+action,profile===CHANGE_PROFILE?change:reset)).status,403);assert.equal(c.hits(),hits);assert.equal(c.executor.snapshot().counts.passwordUpdate,1);if(profile===RECOVERY_PROFILE)assert.equal((await grant(c))[0].status,'unknown');c.executor.permitUnknownCheck();await independent(c);assert.equal(c.executor.snapshot().unknownStep,profile===CHANGE_PROFILE?'a-change':'a-reset');assert.throws(()=>c.executor.permitUnknownCheck());}finally{await c.close();}}
 });
-test('update 429 and timeout never release write budget, never open status-login branch on explicit rejection',async()=>{
-for(const profile of [CHANGE_PROFILE,RECOVERY_PROFILE])for(const fault of ['limited','timeout']){const c=await setup({profile,fault});try{await ready(c);const action=profile===CHANGE_PROFILE?'change-password':'reset-password',id=profile===CHANGE_PROFILE?'a-change':'a-reset';c.executor.arm(id);const res=await c.request('/api/account/'+action,profile===CHANGE_PROFILE?change:reset);assert.ok(res.status>=400);const hits=c.hits();assert.equal((await c.request('/api/account/'+action,profile===CHANGE_PROFILE?change:reset)).status,403);assert.equal(c.hits(),hits);assert.equal(c.executor.snapshot().counts.passwordUpdate,1);assert.throws(()=>c.executor.arm(id));if(fault==='limited')assert.throws(()=>c.executor.permitUnknownCheck());assert.equal(await c.executor.cleanup(),true);}finally{await c.close();}}
+test('update 429 and timeout never release write budget, never open status-login branch on explicit rejection',async t=>{
+  for(const profile of [CHANGE_PROFILE,RECOVERY_PROFILE]){
+    for(const fault of ['limited','timeout']){
+      const c=await setup({profile,fault,timeoutClock:t.mock.timers});
+      try{
+        await ready(c);
+        const action=profile===CHANGE_PROFILE?'change-password':'reset-password';
+        const id=profile===CHANGE_PROFILE?'a-change':'a-reset';
+        c.executor.arm(id);
+        let res;
+        try{res=await c.request('/api/account/'+action,profile===CHANGE_PROFILE?change:reset);}
+        finally{if(fault==='timeout')t.mock.timers.reset();}
+        assert.ok(res.status>=400);
+        const hits=c.hits();
+        assert.equal((await c.request('/api/account/'+action,profile===CHANGE_PROFILE?change:reset)).status,403);
+        assert.equal(c.hits(),hits);
+        assert.equal(c.executor.snapshot().counts.passwordUpdate,1);
+        assert.throws(()=>c.executor.arm(id));
+        if(fault==='limited')assert.throws(()=>c.executor.permitUnknownCheck());
+        assert.equal(await c.executor.cleanup(),true);
+        if(fault==='timeout'){
+          const events=readFileSync(resolve(c.dir,'events.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
+          assert.equal(events.filter(e=>e.kind==='transport_failure'&&e.category==='passwordUpdate'&&
+            e.cancelReason==='executor_deadline'&&e.networkEntered).length,1);
+          assert.equal(events.some(e=>e.kind==='transport_failure'&&e.category==='localLogout'),false);
+        }
+      }finally{await c.close();}
+    }
+  }
 });
 test('wrong account or identity blocks write; shared identity exhaustion leaves cleanup quota',async()=>{
 for(const profile of [CHANGE_PROFILE,RECOVERY_PROFILE]){const c=await setup({profile});try{const first=profile===CHANGE_PROFILE?'a-login0':'a-recover',action=profile===CHANGE_PROFILE?'login':'recovery-otp-send';c.executor.arm(first);assert.equal((await c.request('/api/account/'+action,{...login(c),email:'other@example.invalid'})).status,403);assert.equal(c.hits(),0);}finally{await c.close();}}
