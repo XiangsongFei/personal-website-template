@@ -39,13 +39,13 @@ function readHeader(req,authority){
 function eventTimestamp(kind,claims,clock){
   const now=clock();
   const {iat,exp,amr}=claims;
-  if(!Number.isSafeInteger(now)||!Number.isSafeInteger(iat)||iat<1||iat>now||now-iat>freshnessSeconds||
+  if(!Number.isSafeInteger(now)||!Number.isSafeInteger(iat)||iat<1||iat>now||(kind!=='activity'&&now-iat>freshnessSeconds)||
      !Number.isSafeInteger(exp)||exp<=now||exp<=iat||!Array.isArray(amr)||claims.client_id!==undefined)return;
   if(amr.some(entry=>['otp','recovery'].includes(entry?.method)))return;
   const starts=amr.filter(entry=>entry?.method==='password').map(entry=>entry.timestamp);
   if(!starts.length||!starts.every(value=>Number.isSafeInteger(value)&&value>0&&value<=iat))return;
   const login=Math.max(...starts);
-  if(kind==='refresh')return iat;
+  if(kind!=='login')return iat;
   if(now-login<=freshnessSeconds&&!amr.some(entry=>entry?.method==='token_refresh'))return login;
 }
 
@@ -148,14 +148,16 @@ export function createOwnerQualificationIngress({
       signal.throwIfAborted();
       const context=qualificationContext(kind,row,who,clock);
       if(!context)return accepted;
-      const reference=kind==='login'?[timestamp]:[context.grantId,context.expiresAt];
+      const renewal=kind!=='login';
+      const dispatchKind=renewal?'refresh':'login';
+      const reference=renewal?[context.grantId,context.expiresAt]:[timestamp];
       const eventKey=await sha256(new TextEncoder().encode(JSON.stringify(
-        ['owner-qualification-v1',scope.project,kind,who.uid,who.session_id,...reference])));
-      // A native response that stalled cannot dispatch an event outside its freshness window.
+        ['owner-qualification-v1',scope.project,dispatchKind,who.uid,who.session_id,...reference])));
+      // Recheck the session after the private RPC and any freshness limit on its event.
       boundAccountContext(handle,identity,issuer);
       if(eventTimestamp(kind,claims,clock)!==timestamp)return denied;
       signal.throwIfAborted();
-      await dispatch(Object.freeze({kind,eventKey,handle,identity,...context}),signal);
+      await dispatch(Object.freeze({kind:dispatchKind,eventKey,handle,identity,...context}),signal);
       signal.throwIfAborted();
       return accepted;
     }catch(error){

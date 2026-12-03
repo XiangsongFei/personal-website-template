@@ -8,6 +8,8 @@ import {createBusinessBinding} from '../lib/business/binding.mjs';
 import {boundAccountContext} from '../lib/business/identity.mjs';
 import {createOwnerQualificationIngress} from '../lib/business/owner-qualification-ingress.node.mjs';
 import {TARGET} from '../lib/config.ts';
+import {ownerQualificationActivityPath} from '../lib/business/owner-qualification-contract.mjs';
+import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {realAuthority,TEST_KEY,TEST_OTP,TEST_PASSWORD} from './auth-fixture.mjs';
 import {runtime} from './runtime.mjs';
 
@@ -15,13 +17,14 @@ const app='https://admin.example-cv.com';
 const authOrigin='https://'+TARGET+'.supabase.co';
 const endpoint='https://owner-qualification.internal.example-cv.com';
 
-async function scoped(t,enabled,createQualification){
-  const auth=await realAuthority({url:authOrigin});
+async function scoped(t,enabled,createQualification,{activity=false,now}={}){
+  const auth=await realAuthority({url:authOrigin,now});
   const qualification=createQualification?.(auth);
   const calls=[];
   const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:app,
     USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
-    ...(enabled?{USERS_OWNER_QUALIFICATION_HANDOFF_MODE:'owner-r3-v1'}:{})},
+    ...(enabled?{USERS_OWNER_QUALIFICATION_HANDOFF_MODE:'owner-r3-v1'}:{}),
+    ...(activity?{USERS_OWNER_QUALIFICATION_ACTIVITY_MODE:'owner-r3-v1'}:{})},
   outboundService:request=>auth.fetch(request),
   serviceBindings:{async USERS_OWNER_QUALIFICATION_HANDOFF(request){
     const url=new URL(request.url);
@@ -47,7 +50,15 @@ async function scoped(t,enabled,createQualification){
     if(next.length)cookie=next.filter(line=>!line.includes('Max-Age=0')).map(line=>line.split(';')[0]).join('; ');
     return response;
   }
-  return {auth,calls,request};
+  async function workspaceScope(){
+    const response=await mf.dispatchFetch(app+'/dashboard/editor',{method:'HEAD',headers:{Cookie:cookie}});
+    assert.equal(response.status,200);
+    return response.headers.get(workspaceScopeHeader);
+  }
+  const activityRequest=(scope,options={})=>mf.dispatchFetch(app+ownerQualificationActivityPath,{
+    method:'POST',...options,headers:{Cookie:cookie,Origin:app,[workspaceScopeHeader]:scope,...options.headers},
+  });
+  return {auth,calls,request,workspaceScope,activityRequest};
 }
 
 test('binding without enrollment keeps account login and refresh independent of qualification',async t=>{
@@ -79,6 +90,7 @@ test('only successful native password login and same-session refresh hand off th
 
 test('built Worker hands a signed login and refresh to the independently verifying ingress',async t=>{
   const actions=[];
+  let now=Date.now();
   const f=await scoped(t,true,authority=>{
     const auth=createClient(authOrigin,TEST_KEY,{auth:{persistSession:false,autoRefreshToken:false},
       global:{fetch:authority.fetch}}).auth;
@@ -86,8 +98,8 @@ test('built Worker hands a signed login and refresh to the independently verifyi
     const binding=createBusinessBinding({project:TARGET,authIssuer,privateOrigin:endpoint,
       registrarHost:'registrar.internal.example-cv.com'});
     const peer=Array(32).fill('AA').join(':');
-    const grant={grantId:randomUUID(),keyId:'synthetic-r3',expiresAt:Date.now()+60_000};
-    const handle=createOwnerQualificationIngress({enabled:true,binding,trustedFingerprint:peer,auth,
+    const grant={grantId:randomUUID(),keyId:'synthetic-r3',expiresAt:now+30*60_000};
+    const handle=createOwnerQualificationIngress({enabled:true,binding,trustedFingerprint:peer,auth,clock:()=>Math.floor(now/1000),
       openUnixRequest(connection,receive){
         const request=new EventEmitter();
         request.end=body=>{
@@ -107,7 +119,7 @@ test('built Worker hands a signed login and refresh to the independently verifyi
         return request;
       },async dispatch(event){
         const who=boundAccountContext(event.handle,event.identity,authIssuer);
-        actions.push([event.kind,who.session_id,event.epoch]);
+        actions.push([event.kind,who.session_id,event.epoch,event.eventKey]);
       }});
     return async request=>{
       const url=new URL(request.url);
@@ -116,10 +128,41 @@ test('built Worker hands a signed login and refresh to the independently verifyi
       const {status}=await handle(incoming,peer,new AbortController().signal);
       return new Response(null,{status});
     };
-  });
+  },{activity:true,now:()=>now});
   assert.equal((await f.request('login',{email:'user-a@example.invalid',password:TEST_PASSWORD})).status,200);
+  const scope=await f.workspaceScope();
+  now+=26*60_000;
+  const observed=await f.activityRequest(scope);
+  assert.equal(observed.status,204);
+  assert.deepEqual(observed.headers.getSetCookie(),[]);
+  assert.equal(f.auth.events.filter(event=>event.grant==='refresh_token').length,0);
+  assert.equal((await f.activityRequest(scope)).status,429);
   assert.equal((await f.request('refresh',{})).status,200);
   assert.equal((await f.request('logout',{})).status,200);
   const sid=f.calls[0].sid;
-  assert.deepEqual(actions,[['login',sid,0],['refresh',sid,0]]);
+  assert.deepEqual(f.calls.map(call=>call.action),['/after-password-login','/during-workspace-activity','/after-session-refresh']);
+  assert.deepEqual(actions.map(action=>action.slice(0,3)),[['login',sid,0],['refresh',sid,0],['refresh',sid,0]]);
+  assert.equal(actions[1][3],actions[2][3]);
+});
+
+
+test('workspace activity neither uses a stale browser scope nor opens the disabled path',async t=>{
+  const disabled=await scoped(t,true);
+  assert.equal((await disabled.request('login',{email:'user-a@example.invalid',password:TEST_PASSWORD})).status,200);
+  const closed=await disabled.workspaceScope();
+  assert.equal((await disabled.activityRequest(closed)).status,404);
+  assert.equal(disabled.calls.length,1);
+
+  const enabled=await scoped(t,true,()=>async()=>new Response(null,{status:204}),{activity:true});
+  assert.equal((await enabled.activityRequest('0'.repeat(64))).status,401);
+  assert.equal((await enabled.request('login',{email:'user-a@example.invalid',password:TEST_PASSWORD})).status,200);
+  const oldScope=await enabled.workspaceScope();
+  assert.equal((await enabled.activityRequest(oldScope,{headers:{Origin:'https://outside.invalid'}})).status,403);
+  assert.equal((await enabled.activityRequest(oldScope,{body:'{}'})).status,403);
+  assert.equal((await enabled.request('login',{email:'user-b@example.invalid',password:TEST_PASSWORD})).status,200);
+  assert.equal((await enabled.activityRequest(oldScope)).status,409);
+  assert.deepEqual(enabled.calls.map(call=>call.action),['/after-password-login','/after-password-login']);
+  const newScope=await enabled.workspaceScope();
+  assert.equal((await enabled.activityRequest(newScope)).status,204);
+  assert.notEqual(enabled.calls[0].sid,enabled.calls[2].sid);
 });

@@ -9,6 +9,7 @@ import type {AiAccessMode} from '../../lib/ai/contract';
 import {forgetAiRequests} from '../../lib/ai/pending';
 import {forgetSetupReceipts} from '../../lib/site/owner-setup-client';
 import {watchAccountSession} from '../../lib/account/session-change';
+import {watchOwnerQualificationActivity} from '../../lib/site/owner-qualification-activity-client';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
 import {cancelModule, editorModules, emptyDraft, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
@@ -179,8 +180,8 @@ export function reloadInvalidWorkspace() {
   location.reload();
 }
 
-export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, aiMode='closed', shareNavigation=false, previewCapabilities={}, children}: {
-  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; shareNavigation?:boolean; aiMode?:AiAccessMode; previewCapabilities?:PreviewCapabilities; children: ReactNode;
+export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, ownerQualificationActivity, aiMode='closed', shareNavigation=false, previewCapabilities={}, children}: {
+  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; ownerQualificationActivity?: boolean; shareNavigation?:boolean; aiMode?:AiAccessMode; previewCapabilities?:PreviewCapabilities; children: ReactNode;
 }) {
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
@@ -194,6 +195,10 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>{forgetAiRequests();forgetSetupReceipts();forgetTranslation();},true);
   }, [scope, verifyFileSession]);
+
+  useEffect(() => {
+    if(scope&&ownerQualificationActivity&&!unavailable)return watchOwnerQualificationActivity(scope);
+  }, [ownerQualificationActivity, scope, unavailable]);
 
   useLayoutEffect(() => {
     const navigation = (window as Window & {navigation?: EventTarget}).navigation;

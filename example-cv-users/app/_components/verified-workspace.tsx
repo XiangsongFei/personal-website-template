@@ -6,6 +6,7 @@ export function VerifiedWorkspace({children}: {children: ReactNode}) {
   const ctx = requestContext.getStore();
   return <WorkspaceDraftScope scope={ctx?.workspaceDraftScope} path={ctx?.workspacePath}
     unavailable={!!ctx?.failure} verifyFileSession={ctx?.dashboard&&ctx.fileExperience}
+    ownerQualificationActivity={ctx?.ownerQualificationActivity}
     aiMode={ctx?.ai}
     shareNavigation={!!ctx?.workspaceDraftScope&&!!(ctx.pdfShareOwner||ctx.fileExperience)}
     previewCapabilities={{introduction:ctx?.introduction,text:ctx?.resumeText,draftMetadata:ctx?.draftMetadata,
