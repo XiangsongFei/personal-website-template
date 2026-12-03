@@ -5,6 +5,7 @@ import {parseVersionMaterial} from '../editor/site-version-persistence';
 import {projectJ6PublishedText} from '../../scripts/j6/public-text-contract.mjs';
 import {readJ6PublishedFile} from '../../scripts/j6/public-file-contract.mjs';
 import {j6PublicPage,type J6PublicPageFile} from './j6-public-page';
+import {ownerReleaseFileOrigin,ownerReleaseProjectionEnabled,ownerReleaseProjectionOrigin} from './owner-site-release-contract';
 
 const privateProjection='https://users.j6-projection.example.invalid/current';
 const privateFile='https://users.j6-verified-file.example.invalid/bytes';
@@ -56,15 +57,17 @@ async function bindingBody(binding:Service,target:string,data:object,limit:numbe
 }
 
 export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Promise<Response|undefined>{
-  if(env.USERS_PUBLICATION_PUBLIC_MODE!=='j6-candidate')return;
+  const production=ownerReleaseProjectionEnabled(env);
+  if(!production&&(env.USERS_MODE!=='isolated'||env.USERS_PUBLICATION_PUBLIC_MODE!=='j6-candidate'))return;
   const closed=(status:number)=>new Response(null,{status,headers});
-  const publication=env.USERS_J6_PUBLIC_RELEASE;
+  const publication=production?env.USERS_OWNER_RELEASE_PUBLIC:env.USERS_J6_PUBLIC_RELEASE;
+  const projectionEndpoint=production?ownerReleaseProjectionOrigin+'/current':privateProjection;
   if(!publication||url.origin!=='https://'+url.hostname||url.search||
     !['GET','HEAD'].includes(request.method))return closed(404);
   const location=contentPath.exec(url.pathname);
   if(url.pathname!=='/'&&url.pathname!=='/en'&&!location)return closed(404);
   async function current(origin:string){
-    const body=await bindingBody(publication!,privateProjection,{hostname:url.hostname},cap);
+    const body=await bindingBody(publication!,projectionEndpoint,{hostname:url.hostname},cap);
     if(body===null)return null;
     const output=exact(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body)),['origin','siteId','snapshotId','publicationRevision','snapshot','references']);
     const {siteId,snapshotId,publicationRevision,references}=output;
@@ -91,12 +94,12 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
   try{
     if(location){
       const [,snapshotId,revision,referenceId]=location;
-      const service=env.USERS_J6_PUBLIC_FILE;
+      const service=production?env.USERS_OWNER_RELEASE_PUBLIC_FILE:env.USERS_J6_PUBLIC_FILE;
       if(!service||!uuid(snapshotId)||!uuid(referenceId))return closed(404);
       const file=await readJ6PublishedFile({origin:url.origin,snapshotId,publicationRevision:Number(revision),referenceId},{
         readCurrentVerifiedAddress:current,
         async readPinnedVersion({siteId,asset,version,size}: {siteId:string;asset:string;version:string;size:number}){
-          return bindingBody(service,privateFile,{hostname:url.hostname,siteId,assetId:asset,version,snapshotId,
+          return bindingBody(service,production?ownerReleaseFileOrigin+'/bytes':privateFile,{hostname:url.hostname,siteId,assetId:asset,version,snapshotId,
             publicationRevision:Number(revision),referenceId},size);
         },
       });

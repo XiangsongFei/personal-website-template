@@ -48,8 +48,8 @@ function callPostgrest(route,socketPath,authorization,body,signal,open,responseL
   });
 }
 
-export function createOwnerRpc({origin,routine,readCall,readReply,responseLimit=1024,routines}){
-  const allowed=new Map((routines??[{routine,readCall,readReply,responseLimit}]).map(config=>['/rpc/'+config.routine,config]));
+export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2048,responseLimit=1024,routines}){
+  const allowed=new Map((routines??[{routine,readCall,readReply,requestLimit,responseLimit}]).map(config=>['/rpc/'+config.routine,config]));
   const validScope=scope=>scope?.project===TARGET&&scope.authIssuer===projectIssuer&&scope.privateOrigin===origin&&!scope.testOnly;
 
   // Only the dedicated mTLS listener supplies the peer pin. PostgREST verifies
