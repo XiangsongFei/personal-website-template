@@ -34,8 +34,11 @@ async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean)
     if(response.status===409)return {state:response.headers.get(workspaceScopeHeader)===scope?'changed':'denied'};
     if(response.headers.get(workspaceScopeHeader)!==scope)return {state:'unavailable'};
   };
-  async function readFiles():Promise<{catalog:Catalog}|{problem:SavedState}>{
+  async function readFiles():Promise<{catalog?:Catalog}|{problem:SavedState}>{
     const response=await fetch(filesPath,options);
+    // A scoped denial is for the file capability. The saved text still needs
+    // its own successful read and qualification confirmation below.
+    if(response.status===403&&response.headers.get(workspaceScopeHeader)===scope)return {};
     const problem=reportStatus(response);
     if(problem||!response.ok)return {problem:problem??{state:'unavailable'}};
     const catalog=parseCatalog(await response.json());
@@ -56,10 +59,11 @@ async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean)
     const confirmProblem=reportStatus(confirmation);
     if(confirmProblem||!confirmation.ok)return confirmProblem??{state:'unavailable'};
     if(!snapshot)return {state:'no-site'};
-    if(!before)return {state:'ready',snapshot};
+    if(!before?.catalog)return {state:'ready',snapshot};
     const after=await readFiles();
     if('problem'in after)return after.problem;
     const current=after.catalog;
+    if(!current)return {state:'ready',snapshot};
     const refs=(catalog:Catalog)=>JSON.stringify(Object.entries(catalog.references).sort());
     if(before.catalog.siteId!==snapshot.siteId||current.siteId!==snapshot.siteId||
       before.catalog.revision!==current.revision||refs(before.catalog)!==refs(current))return {state:'changed'};
