@@ -1,0 +1,41 @@
+import {createOwnerRpc} from '../business/owner-rpc.node.mjs';
+import {deny} from '../business/protocol.mjs';
+import {assetId,parseReceipt} from './contract.ts';
+import {createOwnerUploadAdapter} from './adapter.node.mjs';
+import {readUploadAdmissionCall,readUploadAdmissionReply,uploadAdmissionOrigin,uploadAdmissionRoutine}
+  from './owner-upload-admission-contract.ts';
+
+export const {handle:handleOwnerUploadAdmissionRpc,start:startOwnerUploadAdmissionService}=createOwnerRpc({
+  origin:uploadAdmissionOrigin,routine:uploadAdmissionRoutine,requestLimit:3072,responseLimit:2048,
+  readCall:readUploadAdmissionCall,readReply:readUploadAdmissionReply,
+});
+
+export function createOrdinaryNativeUpload({authority,callAdmission,transport,sealReady,observeWrite}){
+  if(typeof callAdmission!=='function'||typeof sealReady!=='function')return deny('NATIVE_STORAGE_UNPROVEN',503);
+  async function admitted(actor,action,args,signal){
+    const call=readUploadAdmissionCall({action,args});
+    return readUploadAdmissionReply(await callAdmission(actor,uploadAdmissionRoutine,call,signal),call);
+  }
+  return createOwnerUploadAdapter({
+    authority,transport,observeWrite,
+    async uploadCapabilities(actor,signal){
+      return admitted(actor,'status',{},signal);
+    },
+    repository:{
+      async admitUpload(actor,intent,signal){
+        const result=await admitted(actor,'prepare',intent,signal);
+        if(result.claim&&result.claim.siteId!==actor.siteId)return deny('BUSINESS_DENIED',403);
+        return result;
+      },
+      async lookupUpload(actor,requestId,signal){
+        return admitted(actor,'receipt',{requestId},signal);
+      },
+      async sealReady(actor,asset,proof){
+        const result=parseReceipt(await sealReady(actor,asset,proof),asset.requestId);
+        if(!result||result.state!=='ready'||!assetId(asset.id)||result.assetId!==asset.id)
+          return deny('NATIVE_STORAGE_UNPROVEN',503);
+        return result;
+      },
+    },
+  });
+}

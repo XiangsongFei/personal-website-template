@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
-import {createOwnerUploadAdapter} from '../lib/assets/adapter.node.mjs';
+import {createOrdinaryNativeUpload} from '../lib/assets/owner-upload-admission.node.mjs';
+import {uploadAdmissionRoutine} from '../lib/assets/owner-upload-admission-contract.ts';
 import {ownerCatalogOrigin} from '../lib/assets/owner-catalog-contract.ts';
 import {ownerReferenceOrigin} from '../lib/assets/owner-reference-contract.ts';
 import {ownerUploadCapabilitiesPath,ownerUploadOrigin} from '../lib/assets/owner-upload-contract.ts';
@@ -22,33 +23,35 @@ async function setup(t,enabled=true){
   const records=new Map(),calls=[];
   let writeCount=0,pdfAdmitted=true,loseAfterCommit=false,mismatchCapabilities=false;
   const pdf=Buffer.from(await fixturePdf());
-  const adapter=createOwnerUploadAdapter({
+  const adapter=createOrdinaryNativeUpload({
     authority(request){
       assert.equal(request.headers.get('cookie'),null);
       const actor=auth.principal(request);
       if(!actor)throw new BusinessError('BUSINESS_DENIED',403);
       return {uid:actor.id,sid:actor.sid,siteId:sites.get(actor.id),grantId:actor.sid};
     },
-    uploadCapabilities(actor){
-      return {siteId:mismatchCapabilities?sites.get(auth.ids.B):actor.siteId,png:true,pdf:pdfAdmitted};
+    callAdmission(actor,routine,{action,args}){
+      assert.equal(routine,uploadAdmissionRoutine);
+      if(action==='status')
+        return {siteId:mismatchCapabilities?sites.get(auth.ids.B):actor.siteId,png:true,pdf:pdfAdmitted};
+      const key=actor.sid+args.requestId;
+      const prior=records.get(key);
+      if(action==='receipt')return prior?.receipt??{requestId:args.requestId,state:'unknown'};
+      assert.equal(action,'prepare');
+      if(prior){
+        if(prior.fingerprint!==args.fingerprint)throw new BusinessError('ASSET_CONFLICT',409);
+        return {receipt:prior.receipt};
+      }
+      const id=randomUUID(),objectVersion=randomUUID();
+      records.set(key,{fingerprint:args.fingerprint,receipt:{requestId:args.requestId,state:'pending',assetId:id}});
+      return {claim:{id,siteId:actor.siteId,objectVersion,requestId:args.requestId,kind:args.kind,size:args.size,sha256:args.digest}};
     },
-    repository:{
-      admitUpload(actor,intent){
-        const key=actor.sid+intent.requestId;
-        const prior=records.get(key);
-        if(prior){
-          if(prior.fingerprint!==intent.fingerprint)throw new BusinessError('ASSET_CONFLICT',409);
-          return {receipt:prior.receipt};
-        }
-        return {claim:{...intent,id:randomUUID(),siteId:actor.siteId}};
-      },
-      sealReady(actor,claim,proof){
-        assert.equal(proof.verified,true);
-        const receipt={requestId:claim.requestId,state:'ready',assetId:claim.id};
-        records.set(actor.sid+claim.requestId,{receipt,fingerprint:claim.fingerprint});
-        return receipt;
-      },
-      lookupUpload(actor,key){return records.get(actor.sid+key)?.receipt??{requestId:key,state:'unknown'};},
+    sealReady(actor,claim,proof){
+      assert.equal(proof.verified,true);
+      const key=actor.sid+claim.requestId;
+      const receipt={requestId:claim.requestId,state:'ready',assetId:claim.id};
+      records.get(key).receipt=receipt;
+      return receipt;
     },
     transport:{writeAndVerify(actor,claim,{bytes,png}){
       assert.equal(claim.siteId,actor.siteId);
