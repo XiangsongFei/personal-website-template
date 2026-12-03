@@ -98,6 +98,39 @@ try {
       await other.waitFor(avatarSlot+' img');
     }finally{await other.close();}
   }
+  const ownerUid=fixture.auth.ids.A;
+  const ownerAssets=fixture.assetFixture.sites.get(ownerUid);
+  const savedTextOnly=()=>ready(`const dialog=document.querySelector('dialog[open]');
+    return dialog?.querySelector('[role="status"]')?.textContent==='已确认保存的私人草稿'&&
+      !!dialog.querySelector('[data-site-section="profile"]')&&!dialog.querySelector('img.private-asset-image');`);
+  ownerAssets.revoked=true;
+  try{
+    await click('.site-preview-retry');
+    await savedTextOnly();
+    fixture.controls.denied.add(ownerUid);
+    await click('.site-preview-retry');
+    await ready('return document.body.textContent.includes("当前会话或业务资格无法读取已保存草稿")');
+    assert.equal(await exec('return !!document.querySelector(\'dialog[open] [data-site-section="profile"]\')'),false);
+  }finally{
+    ownerAssets.revoked=false;
+    fixture.controls.denied.delete(ownerUid);
+  }
+  if(kind==='chrome'){
+    const first=await native.holdFirstReply('/api/files');
+    try{
+      try{
+        await click('.site-preview-retry');
+        const timedOut=new Promise((_,reject)=>{
+          setTimeout(()=>reject(Error('Saved preview did not request the first file catalog')),8000).unref();
+        });
+        assert.equal(await Promise.race([first.upstream,timedOut]),200);
+        ownerAssets.revoked=true;
+      }finally{first.release();}
+      await savedTextOnly();
+    }finally{ownerAssets.revoked=false;}
+  }
+  await click('.site-preview-retry');
+  await ready('return [...document.querySelectorAll("dialog[open] img.private-asset-image")].some(i=>i.complete&&i.naturalWidth===96)');
   fixture.assetFixture.controls.changedCatalogRead=2;
   await click('.site-preview-retry');
   await ready('return document.body.textContent.includes("草稿或文件引用版本发生变化，请重新读取")');
@@ -120,7 +153,6 @@ try {
   await selectFile('Accessible Map.png');
   await ready(loaded,'Accessible Map.png');
 
-  const ownerAssets=fixture.assetFixture.sites.get(fixture.auth.ids.A);
   const siteId=ownerAssets.siteId;
   const [imageProjectId]=fixture.textFixture.projectIds(siteId);
   const slot='project:'+imageProjectId;
@@ -249,7 +281,7 @@ try {
   },{writes:0,reads:0});
   assert.equal(counts.writes,kind==='chrome'?15:13);
   assert.ok(counts.reads>=3);
-  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',safariLifecycle,crossTabSavedReference:kind==='chrome'?'PASS':'NOT_RUN',twoIndependentPdfReferences:'PASS',preview:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',projectRenameReorderAndRefresh:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
+  result={browser:native.info,mode:'synthetic',pdfReplacement:kind==='chrome'?'PASS':'NOT_RUN',avatar:'PASS',safariLifecycle,crossTabSavedReference:kind==='chrome'?'PASS':'NOT_RUN',twoIndependentPdfReferences:'PASS',preview:'PASS',savedTextWithoutFileGrant:'PASS',changedSavedAssetRevision:'PASS',stableProjectReference:'PASS',projectRenameReorderAndRefresh:'PASS',originalKeyAndAccountSwitch:'PASS',...counts};
 } finally {
   try{await close();}finally{await fixture.mf.dispose();}
 }
