@@ -10,7 +10,7 @@ import {resumePreviewSource,type PublishedPreview} from '../../lib/editor/resume
 import {parseSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../../lib/editor/saved-preview';
 import {previewSections} from '../../lib/editor/site-text';
 import {filesPath,parseCatalog,type Catalog} from '../../lib/assets/contract';
-import {watchFileReferenceChanges} from '../../lib/assets/reference-change';
+import {watchSavedPreviewChanges} from '../../lib/editor/saved-preview-change';
 import type {AssetProjection} from './private-assets';
 import {FullSitePreview} from './full-site-preview';
 import {DashboardIcon} from './dashboard';
@@ -150,12 +150,12 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
     const controller=new AbortController();
     const deadline=AbortSignal.timeout(30_000);
     const signal=AbortSignal.any([controller.signal,deadline]);
-    const stop=includeAssets?watchFileReferenceChanges(scope,()=>{
+    const stop=watchSavedPreviewChanges(scope,includeAssets,()=>{
       controller.abort();
       setSaved({state:'changed'});
-    }):undefined;
+    });
     void fetchSaved(scope,signal,includeAssets).then(value=>{if(!controller.signal.aborted)setSaved(value);});
-    return ()=>{controller.abort();stop?.();};
+    return ()=>{controller.abort();stop();};
   },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets,exampleSaved]);
 
   function select(next:PreviewSource){

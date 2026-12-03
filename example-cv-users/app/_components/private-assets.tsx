@@ -5,7 +5,7 @@ import {
   assetId,assetLimit,assetMime,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
   type Asset,type AssetKind,type Catalog,
 } from '../../lib/assets/contract';
-import {announceFileReferenceChange} from '../../lib/assets/reference-change';
+import {announceSavedPreviewChange} from '../../lib/editor/saved-preview-change';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {assignExperienceFile,endFileExperience,experienceBlob,experienceProjectIds,experienceUrl,fileExperiencePhase,
@@ -109,7 +109,7 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
         if(!keep)saveKey(scope);
         setState(current=>({...current,scope,notice,pending:keep?key:undefined}));
         if(reference&&(notice==='ready'||notice==='conflict'||notice==='unknown'||notice==='pending'))
-          announceFileReferenceChange(scope);
+          announceSavedPreviewChange(scope,'files');
         if(notice==='ready'||notice==='conflict'){
           await load(signal);
           if(notice==='conflict'&&!signal.aborted)setState(current=>current?{...current,notice}:current);

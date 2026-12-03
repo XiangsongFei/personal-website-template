@@ -25,13 +25,14 @@ const saved={introduction:'恢复后简介',profile:'恢复后姓名',palette:'i
 const edited='';
 const mode=process.argv[3];
 const lost=mode==='receipt';
+const textOnly=mode==='text-only';
 const lateIntroduction=['late-saved','late-advanced','late-unknown'].includes(mode);
-assert.ok(lost||lateIntroduction||mode==='direct');
+assert.ok(lost||lateIntroduction||mode==='direct'||(textOnly&&kind==='chrome'));
 let revision=1,active=baseline,fixture;
 const writes=[],lookups=[],restoreStatuses=[],profileSaves=[];
 
 function basis(siteId,number){
-  return {siteId,introduction:number,appearance:number,methodPairs:number-1,files:number-1,
+  return {siteId,introduction:number,appearance:number,methodPairs:number-1,files:textOnly?0:number-1,
     sections:Object.fromEntries(textSections.map(section=>[section,section==='profile'?number:number-1]))};
 }
 
@@ -182,8 +183,8 @@ try{
     await native.navigate('/dashboard/editor#introduction');
     await field(introduction,baseline.introduction);
     await exec('window.j5Navigation=arguments[0];',marker);
-    await exec(`window.j5FileChanges=[];
-      window.addEventListener('ecv:workspace-file-references-changed',event=>window.j5FileChanges.push(event.detail));`);
+    await exec(`window.j5Restores=[];
+      window.addEventListener('ecv:workspace-draft-restored',event=>window.j5Restores.push(event.detail));`);
     let introKey;
     if(lateIntroduction){
       await exec(`const originalFetch=window.fetch.bind(window),scope=arguments[0],prior=arguments[1];
@@ -217,6 +218,16 @@ try{
     await section('profile');
     await field(profile,baseline.profile);
     await palette(baseline.palette,lost);
+    const savedName='dialog[open] [data-site-section="profile"] [data-preview-value="name"]';
+    const savedSource='dialog[open] .site-preview-toolbar select:has(option[value="saved"])';
+    const savedLanguage='dialog[open] .site-preview-toolbar select:has(option[value="zh"])';
+    const secondary=textOnly?await native.openTab('/dashboard/editor#profile'):undefined;
+    if(secondary){
+      await secondary.click('.dashboard-preview-button');
+      await secondary.selectOption(savedLanguage,'zh');
+      await secondary.selectOption(savedSource,'saved');
+      await secondary.ready('return document.querySelector(arguments[0])?.textContent===arguments[1];',savedName,baseline.profile);
+    }
     await exec('localStorage.setItem(arguments[0],JSON.stringify(arguments[1]));',pendingKey,pending);
     await history();
     await click('.history-important button');
@@ -225,7 +236,7 @@ try{
     if(lost){
       // A local clear must survive other sections reloading before Introduction.
       await ready('return Boolean([...document.querySelectorAll("dialog[open] [role=status]")].find(row=>/待核对|unconfirmed/.test(row.textContent)));');
-      assert.deepEqual(await exec('return window.j5FileChanges;'),[]);
+      assert.deepEqual(await exec('return window.j5Restores;'),[]);
       await click('dialog[open] header > button');
       await section('introduction');
       await field(introduction,baseline.introduction);
@@ -241,7 +252,15 @@ try{
       });
       await click('dialog[open] header > button');
     }
-    assert.deepEqual(await exec('return window.j5FileChanges;'),[scope]);
+    if(secondary){
+      await secondary.ready(`const status=document.querySelector('dialog[open] .site-preview-status [role="status"]');
+        return /草稿或文件引用版本发生变化|The draft or its file references changed/.test(status?.textContent??'')
+          &&!document.querySelector(arguments[0]);`,savedName);
+      await secondary.click('dialog[open] .site-preview-retry');
+      await secondary.ready('return document.querySelector(arguments[0])?.textContent===arguments[1];',savedName,saved.profile);
+      await secondary.close();
+    }
+    assert.deepEqual(await exec('return window.j5Restores;'),[scope]);
     await section('profile');
     await field(profile,saved.profile);
     await palette(lost?'evergreen':saved.palette);
@@ -272,7 +291,8 @@ try{
   assert.equal(writes.length,1);
   assert.deepEqual(lookups,lost?[writes[0].requestId]:[]);
   console.log(JSON.stringify({kind,confirmedVia:lost?'original-receipt':'direct',introduction:true,
-    profile:true,appearance:true,preservedLocalEdit:lost,savedOnRestoredRevision:true,...(lateIntroduction?{lateIntroduction:mode}:{}),isolatedSynthetic:true}));
+    profile:true,appearance:true,preservedLocalEdit:lost,savedOnRestoredRevision:true,...(lateIntroduction?{lateIntroduction:mode}:{}),
+    ...(textOnly?{savedPreviewInvalidatedWithUnchangedFiles:true}:{}),isolatedSynthetic:true}));
 }finally{
   try{if(server)assert.ok(await server.close());else await fixture?.miniflare.dispose();}
   finally{rmSync(root,{recursive:true});}
