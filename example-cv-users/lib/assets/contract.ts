@@ -1,4 +1,6 @@
 export const filesPath='/api/files';
+export const expectedAssetSha256Header='x-asset-expected-sha256';
+export const assetSha256=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 export const pngLimit=65_536;
 export const pdfLimit=5*1024*1024;
 export const maxFiles=64;
@@ -42,7 +44,7 @@ const natural=(value:unknown):value is number=>typeof value==='number'&&Number.i
 export function parseAsset(value:unknown):Asset|undefined{
   const v=object(value);
   if(!v||!assetId(v.id)||!assetKind(v.kind)||!natural(v.size)||v.size<1||v.size>assetLimit(v.kind)||
-    typeof v.sha256!=='string'||!/^[0-9a-f]{64}$/.test(v.sha256)||
+    !assetSha256(v.sha256)||
     (v.state!=='ready'&&v.state!=='pending'&&v.state!=='failed'))return;
   const name=filename(v.name);
   if(!name)return;

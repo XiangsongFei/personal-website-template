@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {assetMime,pdfLimit,pngLimit} from '../lib/assets/contract.ts';
+import {assetMime,expectedAssetSha256Header,pdfLimit,pngLimit} from '../lib/assets/contract.ts';
 import {createNativeAssetStorage} from '../lib/assets/native-storage.node.mjs';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {assetObjectKey} from '../lib/business/asset-protocol.mjs';
 import {sha256} from '../lib/business/protocol.mjs';
-import {TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
+import {realAuthority,TEST_KEY,TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
 import {request} from './helpers.mjs';
 import {runtime} from './runtime.mjs';
 import {introductionRuntime} from './fixtures/introduction-rpc.mjs';
@@ -76,6 +76,31 @@ test('a content-only binding reads an authorized fixed PDF while other file and 
 
   site.revoked=true;
   assert.equal((await hit(fixture,owner,path)).status,403);
+});
+
+test('a saved file reference rejects a same-size replacement even when its bytes match the service digest',async t=>{
+  const pdf=await fixturePdf();
+  const original=await sha256(pdf);
+  const replacement=Uint8Array.from(pdf);
+  replacement[replacement.length-1]^=1;
+  const replacementDigest=await sha256(replacement);
+  let bytes=pdf,digest=original;
+  const fixture=await introductionRuntime({
+    makeRuntime(options){
+      return runtime({...options,serviceBindings:{...options.serviceBindings,USERS_PRIVATE_ASSET_CONTENT:()=>
+        new Response(bytes,{headers:{'Content-Type':'application/pdf','x-asset-sha256':digest}})}});
+    },
+  });
+  t.after(()=>fixture.mf.dispose());
+  const owner=await login(fixture,'a','/dashboard/editor');
+  const path='/'+id()+'/content';
+  const expected={headers:{[expectedAssetSha256Header]:original}};
+  const match=await hit(fixture,owner,path,expected);
+  assert.equal(match.status,200);
+  assert.deepEqual(new Uint8Array(await match.arrayBuffer()),pdf);
+  bytes=replacement;
+  digest=replacementDigest;
+  assert.equal((await hit(fixture,owner,path,expected)).status,404);
 });
 
 test('private Worker rejects local-only image content and above-limit bilingual PDFs without creating an intent',async t=>{
@@ -236,6 +261,68 @@ test('asset routes and aliases remain closed outside an enabled isolated Worker'
     assert.equal(result.status,404,path);
     assert.match(result.headers.get('cache-control'),/no-store/,path);
   }
+});
+
+test('the production-shaped owner content binding requires a current workspace and the expected bytes',async t=>{
+  const origin='https://admin.example-cv.com',project='makwjnbubmrmopjhzror';
+  const supabase='https://'+project+'.supabase.co';
+  const auth=await realAuthority({url:supabase});
+  const pdf=await fixturePdf(),digest=await sha256(pdf),asset=id(),events=[];
+  let readAllowed=true;
+  const fixture=runtime({
+    bindings:{USERS_MODE:'production',USERS_APP_ORIGIN:origin,USERS_PROJECT_REF:project,
+      USERS_SUPABASE_URL:supabase,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_PRIVATE_ASSET_CONTENT_MODE:'owner-version',
+      USERS_PRIVATE_ASSETS_MODE:'candidate'},
+    outboundService:request=>auth.fetch(request),
+    serviceBindings:{
+      USERS_PRIVATE_ASSETS:()=>assert.fail('Owner-version reads must never reach the full asset service'),
+      USERS_PRIVATE_ASSET_CONTENT(request){
+        assert.equal(request.method,'GET');
+        assert.equal(request.url,'https://users.assets.example.invalid/api/files/'+asset+'/content');
+        assert.equal(request.headers.get('cookie'),null);
+        assert.equal(request.headers.get(workspaceScopeHeader),null);
+        assert.equal(request.headers.get(expectedAssetSha256Header),digest);
+        const actor=auth.principal(request);
+        events.push(actor?.id);
+        if(!readAllowed||actor?.id!==auth.ids.A)return new Response(null,{status:403});
+        return new Response(pdf,{headers:{'Content-Type':'application/pdf','x-asset-sha256':digest}});
+      },
+    },
+  });
+  t.after(()=>fixture.dispose());
+  async function actor(name){
+    const signed=await fixture.dispatchFetch(origin+'/api/account/login',{method:'POST',
+      headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({
+        email:'user-'+name+'@example.invalid',password:TEST_PASSWORD,
+      })});
+    assert.equal(signed.status,200,await signed.clone().text());
+    const cookie=signed.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+    const page=await fixture.dispatchFetch(origin+'/dashboard/editor',{method:'HEAD',headers:{cookie}});
+    const scope=page.headers.get(workspaceScopeHeader);
+    assert.match(scope,/^[a-f0-9]{64}$/);
+    return {cookie,[workspaceScopeHeader]:scope,[expectedAssetSha256Header]:digest};
+  }
+  const alice=await actor('a'),bob=await actor('b');
+  const base='/api/files',path=base+'/'+asset+'/content';
+  for(const [suffix,method] of [[base,'GET'],[base+'/upload','POST'],[base+'/reference','POST'],
+    [base+'/operations/'+id(),'GET'],[path,'POST'],['/api/sites/history/activity','GET'],
+    ['/api/sites/publication/releases','POST']]){
+    assert.equal((await fixture.dispatchFetch(origin+suffix,{method,headers:alice})).status,404,suffix);
+  }
+  assert.equal((await fixture.dispatchFetch(origin+path,{headers:{...alice,[expectedAssetSha256Header]:'not-a-digest'}})).status,400);
+  const withoutDigest={...alice};
+  delete withoutDigest[expectedAssetSha256Header];
+  assert.equal((await fixture.dispatchFetch(origin+path,{headers:withoutDigest})).status,400);
+  assert.equal((await fixture.dispatchFetch(origin+path,{headers:{...alice,[workspaceScopeHeader]:bob[workspaceScopeHeader]}})).status,409);
+  assert.equal(events.length,0);
+  assert.equal((await fixture.dispatchFetch(origin+path,{headers:bob})).status,403);
+  const response=await fixture.dispatchFetch(origin+path,{headers:alice});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('Cache-Control'),/private, no-store/);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()),pdf);
+  readAllowed=false;
+  assert.equal((await fixture.dispatchFetch(origin+path,{headers:alice})).status,403);
+  assert.deepEqual(events,[auth.ids.B,auth.ids.A,auth.ids.A]);
 });
 
 test('native request adapter requires create-only write, version-qualified independent read, current owner and witnesses',async()=>{

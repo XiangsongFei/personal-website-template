@@ -2,7 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore,type KeyboardEvent,type ReactNode} from 'react';
 import {
-  assetId,assetLimit,assetMime,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
+  assetId,assetLimit,assetMime,expectedAssetSha256Header,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
   type Asset,type AssetKind,type Catalog,
 } from '../../lib/assets/contract';
 import {announceSavedPreviewChange} from '../../lib/editor/saved-preview-change';
@@ -48,6 +48,9 @@ function requestAssets(scope:string,path:string,init:RequestInit={}){
   const headers=new Headers(init.headers);
   headers.set(workspaceScopeHeader,scope);
   return fetch(filesPath+path,{...init,headers,credentials:'same-origin',cache:'no-store',redirect:'error'});
+}
+function requestPinnedAsset(scope:string,id:string,sha256:string,signal:AbortSignal){
+  return requestAssets(scope,'/'+id+'/content',{headers:{[expectedAssetSha256Header]:sha256},signal});
 }
 const rejected=(response:Response)=>response.status===401||response.status===403;
 
@@ -210,11 +213,11 @@ export function referencedAsset(workspace:AssetProjection|undefined,slot:string)
 type ImageRead={controller:AbortController;promise:Promise<Blob|undefined>;users:number};
 const imageReads=new Map<string,ImageRead>();
 
-function readImage(scope:string,id:string,key:string){
+function readImage(scope:string,id:string,sha256:string,key:string){
   let read=imageReads.get(key);
   if(!read){
     const controller=new AbortController();
-    const promise=requestAssets(scope,'/'+id+'/content',{signal:controller.signal})
+    const promise=requestPinnedAsset(scope,id,sha256,controller.signal)
       .then(response=>response.ok&&response.headers.get('content-type')==='image/png'?response.blob():undefined)
       .finally(()=>{if(imageReads.get(key)?.controller===controller)imageReads.delete(key);});
     read={controller,promise,users:0};
@@ -235,7 +238,8 @@ export function PrivateAssetImage({scope,asset,lifetime,alt,fallback=null,deferr
   const [source,setSource]=useState<{key:string;url:string}>();
   const [loaded,setLoaded]=useState<string>();
   const id=asset?.id, size=asset?.size, state=asset?.state, kind=asset?.kind;
-  const key=id&&state==='local'&&lifetime?'local:'+id:scope&&id?scope+':'+id:undefined;
+  const sha256=asset?.state==='ready'?asset.sha256:undefined;
+  const key=id&&state==='local'&&lifetime?'local:'+id:scope&&id&&sha256?scope+':'+id+':'+sha256:undefined;
   useEffect(()=>{
     if(!id||!key||!kind||isLocalPdf(kind))return;
     if(state==='local'){
@@ -247,8 +251,8 @@ export function PrivateAssetImage({scope,asset,lifetime,alt,fallback=null,deferr
       queueMicrotask(()=>{if(active&&!lifetime.signal.aborted)setSource({key,url});});
       return ()=>{active=false;releaseExperienceUrl(url);};
     }
-    if(!scope||state!=='ready')return;
-    const read=readImage(scope,id,key);
+    if(!scope||!sha256)return;
+    const read=readImage(scope,id,sha256,key);
     let url:string|undefined;
     let active=true;
     const clear=()=>{
@@ -264,7 +268,7 @@ export function PrivateAssetImage({scope,asset,lifetime,alt,fallback=null,deferr
       setSource({key,url});
     }).catch(()=>{});
     return ()=>{stop?.();clear();};
-  },[scope,id,state,size,kind,key,lifetime]);
+  },[scope,id,state,size,kind,sha256,key,lifetime]);
   if(!source||source.key!==key||lifetime?.signal.aborted)return fallback;
   const ready=!showUntilLoaded||loaded===source.url;
   return <>
@@ -306,7 +310,7 @@ export function PrivatePdfDownload({scope,asset,lifetime,label,buttonClass='dash
     active.current=controller;
     setNotice(false);
     try{
-      const response=await requestAssets(scope,'/'+asset.id+'/content',{signal:controller.signal});
+      const response=await requestPinnedAsset(scope,asset.id,asset.sha256,controller.signal);
       if(!response.ok||response.headers.get('content-type')!=='application/pdf')throw Error('read denied');
       const bytes=await response.arrayBuffer();
       if(controller.signal.aborted||bytes.byteLength!==asset.size)return;
@@ -384,14 +388,14 @@ function NativePreviewButton({scope,asset,download,label}:{
   },[scope,asset.id,lifetime]);
   const mime=assetMime(asset.kind);
   const read=useCallback(async(signal:AbortSignal)=>{
-    const response=await requestAssets(scope,'/'+asset.id+'/content',{signal});
+    const response=await requestPinnedAsset(scope,asset.id,asset.sha256,signal);
     if(!response.ok||response.headers.get('content-type')!==mime){
       await response.body?.cancel();
       return;
     }
     const blob=await response.blob();
     return blob.size===asset.size?blob:undefined;
-  },[scope,asset.id,asset.size,mime]);
+  },[scope,asset.id,asset.size,asset.sha256,mime]);
   const pdf=isPdf(asset.kind);
   return <>
     <button ref={trigger} className="media-button" type="button" aria-haspopup="dialog"
