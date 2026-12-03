@@ -1,19 +1,56 @@
 import {createSession} from '../auth/session';
+import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
+import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
 import {withCredential} from '../business/identity.mjs';
 import {BusinessError,deny,sha256} from '../business/protocol.mjs';
-import type {UsersEnv} from '../config';
+import {TARGET,type UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {
   assetId,assetKind,assetLimit,assetMime,assetSha256,expectedAssetSha256Header,filename,filesPath,
   parseCatalog,parseReceipt,pdfLimit,referenceCommand,
 } from './contract';
+import {ownerCatalogOrigin,ownerCatalogResponseLimit,ownerCatalogRoutine,readOwnerCatalogCall,readOwnerCatalogReply}
+  from './owner-catalog-contract';
 
 const adapterOrigin='https://users.assets.example.invalid';
+const assetHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
+  'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'};
 
 export function assetsEnabled(env:UsersEnv){
   return env.USERS_MODE==='isolated'&&env.USERS_PRIVATE_ASSETS_MODE==='candidate'&&
     typeof env.USERS_PRIVATE_ASSETS?.fetch==='function';
+}
+export function ownerCatalogEnabled(env:UsersEnv){
+  return env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&env.USERS_OWNER_FILE_CATALOG_MODE==='owner-read-v1'&&
+    env.USERS_PRIVATE_ASSET_CONTENT_MODE==='owner-version'&&typeof env.USERS_PRIVATE_ASSET_CONTENT?.fetch==='function'&&
+    typeof env.USERS_OWNER_FILE_CATALOG_RPC?.fetch==='function';
+}
+
+export async function ownerCatalogAPI(request:Request,env:UsersEnv){
+  const headers=new Headers(assetHeaders);
+  try{
+    const url=new URL(request.url);
+    if(!ownerCatalogEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||url.pathname!==filesPath||url.search||request.method!=='GET')
+      return deny('NOT_FOUND',404);
+    if(request.headers.get('sec-fetch-site')==='cross-site')return deny('BUSINESS_DENIED',403);
+    const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
+    const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:ownerCatalogOrigin,
+      registrarHost:new URL(ownerCatalogOrigin).hostname,testOnly:false};
+    const rpc=createS36RpcTransport({scope:businessBinding(createBusinessBinding(settings)),enabled:true,
+      endpoint:ownerCatalogOrigin,project:auth.project,identity:auth.identity,mtls:env.USERS_OWNER_FILE_CATALOG_RPC,
+      timeoutMs:5000,rpcResponseLimit:()=>ownerCatalogResponseLimit,checkRpc(name:string,input:unknown){
+        if(name!==ownerCatalogRoutine)return deny('INVALID_INPUT',400);
+        readOwnerCatalogCall(input);
+      }});
+    const catalog=readOwnerCatalogReply(await rpc(auth.handle,ownerCatalogRoutine,{}));
+    headers.set(workspaceScopeHeader,auth.scope);
+    return Response.json(catalog,{headers});
+  }catch(error){
+    return Response.json({code:error instanceof BusinessError?error.code:'ASSET_UNAVAILABLE'},
+      {status:error instanceof BusinessError?error.status:503,headers});
+  }
 }
 
 function isContentRead(path:string,method:string){
@@ -55,10 +92,7 @@ async function boundedBytes(body:ReadableStream<Uint8Array>|null,limit:number){
 }
 
 export async function privateAssetsAPI(request:Request,env:UsersEnv){
-  const headers=new Headers({
-    'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
-    'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie',
-  });
+  const headers=new Headers(assetHeaders);
   const url=new URL(request.url);
   const suffix=url.pathname.slice(filesPath.length);
   const parts=suffix.split('/').slice(1);

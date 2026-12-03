@@ -44,6 +44,8 @@ export interface UsersEnv {
     USERS_PRIVATE_ASSETS?: Fetcher;
     USERS_PRIVATE_ASSET_CONTENT_MODE?: string;
     USERS_PRIVATE_ASSET_CONTENT?: Fetcher;
+    USERS_OWNER_FILE_CATALOG_MODE?: string;
+    USERS_OWNER_FILE_CATALOG_RPC?: Fetcher;
     USERS_PDF_SHARE_MODE?: string;
     USERS_PDF_SHARE_ORIGIN?: string;
     USERS_PDF_SHARE_OWNER?: Fetcher;
