@@ -18,7 +18,7 @@ import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/histor
 import {historyPath} from '../lib/history/model';
 import {publicationEnabled,ownerPublicationAPI} from '../lib/publication/server';
 import {publicationPath} from '../lib/publication/model';
-import {isolatedPublicPublication} from '../lib/publication/public-server';
+import {publicPublication} from '../lib/publication/public-server';
 import { requestContext } from '../lib/context';
 import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../lib/pdf-share/contract';
 import {ownerShareAPI,recipientPageHeaders,recipientPdfAPI,shareOwnerEnabled,shareRecipientOrigin,shareUnavailable} from '../lib/pdf-share/server';
@@ -63,7 +63,7 @@ export default {
             }
         }
         if (url.origin !== env.USERS_APP_ORIGIN) {
-            return await isolatedPublicPublication(request,url,env)??closedFileRoute(421);
+            return await publicPublication(request,url,env)??closedFileRoute(421);
         }
         // Reserve noncanonical aliases and all production file access before static assets.
         let pagePath: string;

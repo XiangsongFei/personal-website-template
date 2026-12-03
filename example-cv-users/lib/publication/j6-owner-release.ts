@@ -1,20 +1,24 @@
 import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
-import {BusinessError,deny,exact,uuid} from '../business/protocol.mjs';
+import {BusinessError,deny,exact} from '../business/protocol.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
 import type {UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,introductionEnabled,introductionService,readDraftCommand} from '../site/introduction-server';
 
+import {draftMetadataEnabled} from '../site/draft-metadata-server';
 import {j6OwnerPath} from './j6-release-contract';
+import {ownerReleaseProjectionEnabled,ownerReleaseRpcOrigin,ownerReleaseRoutine,readReleaseCall,
+  readReleaseCommand,readReleaseReply,releaseReplyLimit} from './owner-site-release-contract';
 export {j6OwnerPath};
-const endpoint='https://users.j6-owner-release.example.invalid';
-const rpcName='j6_owner_release';
-const validRevision=(value:unknown)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;
-const verifiedOrigin=(value:unknown)=>typeof value==='string'&&/^https:\/\/[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$/.test(value);
+const testEndpoint='https://users.j6-owner-release.example.invalid';
+const testRoutine='j6_owner_release';
 
 export function j6OwnerEnabled(env:UsersEnv){
-  return introductionEnabled(env)&&env.USERS_J6_OWNER_MODE==='candidate'&&typeof env.USERS_J6_OWNER_RPC?.fetch==='function';
+  if(!introductionEnabled(env))return false;
+  if(env.USERS_MODE==='production')return env.USERS_J6_OWNER_MODE==='owner-v1'&&
+    draftMetadataEnabled(env)&&ownerReleaseProjectionEnabled(env)&&typeof env.USERS_OWNER_RELEASE_RPC?.fetch==='function';
+  return env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='candidate'&&typeof env.USERS_J6_OWNER_RPC?.fetch==='function';
 }
 
 export async function j6OwnerRelease(request:Request,env:UsersEnv){
@@ -34,40 +38,28 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     headers.set(workspaceScopeHeader,auth.scope);
     const target=await introductionService(env,auth).mine(auth.handle);
     if(target===null)return deny('BUSINESS_DENIED',403);
+    const production=env.USERS_MODE==='production';
+    const endpoint=production?ownerReleaseRpcOrigin:testEndpoint;
+    const routine=production?ownerReleaseRoutine:testRoutine;
     const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:endpoint,
-      registrarHost:new URL(endpoint).hostname,testOnly:true};
+      registrarHost:new URL(endpoint).hostname,testOnly:!production};
     const binding=createBusinessBinding(settings);
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint,identity:auth.identity,
-      mtls:env.USERS_J6_OWNER_RPC!,enabled:true,checkRpc(name:string){if(name!==rpcName)deny('INVALID_INPUT',400);},
-      rpcResponseLimit:()=>4096});
+      mtls:production?env.USERS_OWNER_RELEASE_RPC:env.USERS_J6_OWNER_RPC,enabled:true,checkRpc(name:string,payload:unknown){
+        if(name!==routine)return deny('INVALID_INPUT',400);
+        readReleaseCall(payload);
+      },rpcResponseLimit:()=>releaseReplyLimit});
     let command:null|Record<string,unknown>=null;
     if(view!=='status'){
       const {siteId,...input}=exact(await readDraftCommand(request,4096),
         ['siteId','action','sourceVersionId','publicationRevision','requestId']);
       if(siteId!==target)return deny('BUSINESS_DENIED',403);
-      if(!uuid(input.requestId)||!validRevision(input.publicationRevision)||(
-        input.action==='publish'?!uuid(input.sourceVersionId):input.action!=='withdraw'||input.sourceVersionId!==null))
-        return deny('INVALID_INPUT',400);
-      command=input;
+      command=readReleaseCommand(input);
     }
-    const reply=await rpc(auth.handle,rpcName,{target,view_key:view,command});
+    const body={target,view_key:view,command};
+    const reply=await rpc(auth.handle,routine,body);
     try{
-      if(view==='status'){
-        const state=exact(reply,['siteId','revision','snapshotId','sourceVersionId','verifiedOrigin']);
-        if(state.siteId!==target||!validRevision(state.revision)||(state.snapshotId!==null&&!uuid(state.snapshotId))||
-          (state.sourceVersionId!==null&&(!uuid(state.sourceVersionId)||state.snapshotId===null))||
-          (state.verifiedOrigin!==null&&!verifiedOrigin(state.verifiedOrigin)))throw Error('J6_OWNER_STATUS');
-        return Response.json(state,{headers});
-      }
-      if(view==='receipt'&&JSON.stringify(reply)==='{"state":"unknown"}')return Response.json(reply,{headers});
-      const entry=exact(reply,['state','receipt']);
-      const receipt=exact(entry.receipt,['site_id','requestId','digest','changed','pointer']);
-      const pointer=exact(receipt.pointer,['revision','snapshotId']);
-      if(entry.state!=='confirmed'||receipt.site_id!==target||receipt.requestId!==command!.requestId||
-        typeof receipt.digest!=='string'||!/^[a-f0-9]{64}$/.test(receipt.digest)||typeof receipt.changed!=='boolean'||
-        !validRevision(pointer.revision)||pointer.revision!==(command!.publicationRevision as number)+Number(receipt.changed)||
-        (command!.action==='publish'?!uuid(pointer.snapshotId):pointer.snapshotId!==null))throw Error('J6_OWNER_RECEIPT');
-      return Response.json(entry,{headers});
+      return Response.json(readReleaseReply(reply,readReleaseCall(body),production),{headers});
     }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
   }catch(error){
     return Response.json({code:error instanceof BusinessError?error.code:'J6_RELEASE_UNAVAILABLE'},

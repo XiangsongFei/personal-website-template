@@ -1,5 +1,6 @@
 import {configuration,type UsersEnv} from '../config';
 import {j6PublicRelease} from './j6-public-release';
+import {ownerReleaseHost,ownerReleaseProjectionEnabled} from './owner-site-release-contract';
 import {readPublicationPublicText} from './public-text';
 
 const host=/^[a-z][a-z0-9-]{1,46}[a-z0-9]\.sites\.example\.test$/;
@@ -9,7 +10,11 @@ const headers={
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
 };
 
-export async function isolatedPublicPublication(request:Request,url:URL,env:UsersEnv):Promise<Response|undefined>{
+export async function publicPublication(request:Request,url:URL,env:UsersEnv):Promise<Response|undefined>{
+  if(ownerReleaseProjectionEnabled(env)&&ownerReleaseHost.test(url.hostname)){
+    try{configuration(env);return await j6PublicRelease(request,url,env);}
+    catch{return new Response(null,{status:503,headers});}
+  }
   if(env.USERS_MODE!=='isolated'||!host.test(url.hostname))return;
   if(env.USERS_PUBLICATION_PUBLIC_MODE==='j6-candidate'){
     try{configuration(env);return await j6PublicRelease(request,url,env);}
