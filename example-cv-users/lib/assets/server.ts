@@ -12,6 +12,8 @@ import {
 } from './contract';
 import {ownerCatalogOrigin,ownerCatalogResponseLimit,ownerCatalogRoutine,readOwnerCatalogCall,readOwnerCatalogReply}
   from './owner-catalog-contract';
+import {ownerReferenceOrigin,ownerReferenceRoutine,readOwnerReferenceCall,readOwnerReferenceReceipt,readOwnerReferenceStatus,
+  type OwnerReferenceCall} from './owner-reference-contract';
 
 const adapterOrigin='https://users.assets.example.invalid';
 const assetHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
@@ -25,6 +27,23 @@ export function ownerCatalogEnabled(env:UsersEnv){
   return env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&env.USERS_OWNER_FILE_CATALOG_MODE==='owner-read-v1'&&
     env.USERS_PRIVATE_ASSET_CONTENT_MODE==='owner-version'&&typeof env.USERS_PRIVATE_ASSET_CONTENT?.fetch==='function'&&
     typeof env.USERS_OWNER_FILE_CATALOG_RPC?.fetch==='function';
+}
+
+export function ownerReferenceEnabled(env:UsersEnv){
+  return ownerCatalogEnabled(env)&&env.USERS_OWNER_FILE_REFERENCE_MODE==='owner-v1'&&
+    typeof env.USERS_OWNER_FILE_REFERENCE_RPC?.fetch==='function';
+}
+
+function callOwnerReference(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,call:OwnerReferenceCall){
+  const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:ownerReferenceOrigin,
+    registrarHost:new URL(ownerReferenceOrigin).hostname,testOnly:false};
+  const rpc=createS36RpcTransport({scope:businessBinding(createBusinessBinding(settings)),enabled:ownerReferenceEnabled(env),
+    endpoint:ownerReferenceOrigin,project:auth.project,identity:auth.identity,mtls:env.USERS_OWNER_FILE_REFERENCE_RPC,
+    knownNotFound:true,timeoutMs:5000,rpcResponseLimit:()=>1024,checkRpc(name:string,input:unknown){
+      if(name!==ownerReferenceRoutine)return deny('INVALID_INPUT',400);
+      readOwnerReferenceCall(input);
+    }});
+  return rpc(auth.handle,ownerReferenceRoutine,call);
 }
 
 export async function ownerCatalogAPI(request:Request,env:UsersEnv){
@@ -44,12 +63,55 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
         if(name!==ownerCatalogRoutine)return deny('INVALID_INPUT',400);
         readOwnerCatalogCall(input);
       }});
+    const reference=ownerReferenceEnabled(env)?callOwnerReference(env,auth,{action:'status',args:{}})
+      .then(value=>readOwnerReferenceStatus(value).enabled).catch(()=>false):false;
     const catalog=readOwnerCatalogReply(await rpc(auth.handle,ownerCatalogRoutine,{}));
+    catalog.capabilities.reference=await reference;
     headers.set(workspaceScopeHeader,auth.scope);
     return Response.json(catalog,{headers});
   }catch(error){
     return Response.json({code:error instanceof BusinessError?error.code:'ASSET_UNAVAILABLE'},
       {status:error instanceof BusinessError?error.status:503,headers});
+  }
+}
+
+export function ownerReferenceRoute(path:string,method:string){
+  if(path===filesPath+'/reference'&&method==='POST')return {action:'reference' as const};
+  const prefix=filesPath+'/operations/';
+  const id=path.startsWith(prefix)?path.slice(prefix.length):undefined;
+  if(method==='GET'&&assetId(id))return {action:'receipt' as const,requestId:id};
+}
+
+export async function ownerReferenceAPI(request:Request,env:UsersEnv){
+  const headers=new Headers(assetHeaders);
+  const url=new URL(request.url);
+  const route=ownerReferenceRoute(url.pathname,request.method);
+  let writingRequest:string|undefined;
+  try{
+    if(!ownerReferenceEnabled(env)||!route||url.search||url.origin!==env.USERS_APP_ORIGIN)return deny('NOT_FOUND',404);
+    if(request.headers.get('sec-fetch-site')==='cross-site'||route.action==='reference'&&request.headers.get('origin')!==url.origin)
+      return deny('BUSINESS_DENIED',403);
+    const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
+    headers.set(workspaceScopeHeader,auth.scope);
+    let call:OwnerReferenceCall;
+    if(route.action==='reference'){
+      if(request.headers.get('content-type')!=='application/json')return deny('INVALID_INPUT',400);
+      const args=referenceCommand(await readDraftCommand(request,2048));
+      if(!args)return deny('INVALID_INPUT',400);
+      call={action:'reference',args};
+      writingRequest=args.requestId;
+    }else{
+      call={action:'receipt',args:{requestId:route.requestId}};
+    }
+    const row=readOwnerReferenceReceipt(await callOwnerReference(env,auth,call),call.args.requestId);
+    return Response.json(row,{headers});
+  }catch(error){
+    const code=error instanceof BusinessError?error.code:'ASSET_UNAVAILABLE';
+    const status=error instanceof BusinessError?error.status:503;
+    if(writingRequest&&status>=500&&code!=='NOT_CONFIGURED')return Response.json({state:'unknown',requestId:writingRequest},{status:503,headers});
+    return Response.json({code:code==='REQUEST_CONFLICT'?'ASSET_CONFLICT':code==='NOT_FOUND'?'ASSET_NOT_AVAILABLE':code},
+      {status,headers});
   }
 }
 

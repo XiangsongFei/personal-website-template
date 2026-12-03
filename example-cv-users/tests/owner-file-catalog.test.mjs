@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {ownerCatalogOrigin,ownerCatalogRoutine,readOwnerCatalogCall,readOwnerCatalogReply} from '../lib/assets/owner-catalog-contract.ts';
+import {ownerReferenceOrigin,ownerReferenceRoutine,readOwnerReferenceCall,readOwnerReferenceReply} from '../lib/assets/owner-reference-contract.ts';
 import {filesPath} from '../lib/assets/contract.ts';
 import {TARGET} from '../lib/config.ts';
 import {workspaceScopeHeader as scopeKey} from '../lib/editor/introduction-dto.ts';
@@ -17,14 +18,16 @@ function catalog(name){
     files:[{id:fileId,name,kind:'pdf-en',size:32,state:'ready',sha256:'a'.repeat(64)}]};
 }
 
-async function fixture(t,enabled=true){
+async function fixture(t,enabled=true,referenceEnabled=false){
   const auth=await realAuthority({url:authOrigin});
   const rows=new Map([[auth.ids.A,catalog('private-first.pdf')],[auth.ids.B,catalog('private-second.pdf')]]);
   const seen=[];
-  const controls={exposeWrite:false};
+  const actions=[],receipts=new Map();
+  const controls={exposeWrite:false,referenceEnabled:false};
   const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_SUPABASE_URL:authOrigin,USERS_APP_ORIGIN:origin,
     USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_PRIVATE_ASSET_CONTENT_MODE:'owner-version',
-    ...(enabled?{USERS_OWNER_FILE_CATALOG_MODE:'owner-read-v1'}:{})},
+    ...(enabled?{USERS_OWNER_FILE_CATALOG_MODE:'owner-read-v1'}:{}),
+    ...(referenceEnabled?{USERS_OWNER_FILE_REFERENCE_MODE:'owner-v1'}:{})},
     serviceBindings:{
       USERS_PRIVATE_ASSET_CONTENT:()=>assert.fail('catalog must not call Storage'),
       USERS_OWNER_FILE_CATALOG_RPC:async request=>{
@@ -38,9 +41,27 @@ async function fixture(t,enabled=true){
         const row=rows.get(who.id);
         return Response.json(controls.exposeWrite?{...row,capabilities:{...row.capabilities,pdf:true}}:row);
       },
+      USERS_OWNER_FILE_REFERENCE_RPC:async request=>{
+        assert.equal(request.url,ownerReferenceOrigin+'/rpc/'+ownerReferenceRoutine);
+        assert.equal(request.headers.has('cookie'),false);
+        const who=auth.principal(request);
+        assert.ok(who);
+        const call=readOwnerReferenceCall(await request.json());
+        actions.push({uid:who.id,action:call.action});
+        if(call.action==='status')return Response.json({enabled:controls.referenceEnabled});
+        const key=who.id+call.args.requestId;
+        if(call.action==='receipt')return Response.json(receipts.get(key)??{state:'unknown',requestId:call.args.requestId});
+        if(!controls.referenceEnabled)return Response.json({code:'PT503'},{status:503});
+        const row=rows.get(who.id);
+        if(call.args.expectedRevision!==row.revision)return Response.json({code:'PT409'},{status:409});
+        if(!row.files.some(item=>item.id===call.args.assetId))return Response.json({code:'PT404'},{status:404});
+        const receipt={requestId:call.args.requestId,state:'ready',assetId:call.args.assetId,revision:row.revision+1};
+        receipts.set(key,receipt);
+        return Response.json(readOwnerReferenceReply(receipt,call));
+      },
     },outboundService:request=>auth.fetch(request)});
   t.after(()=>mf.dispose());
-  return {mf,auth,seen,controls,rows};
+  return {mf,auth,seen,controls,rows,actions};
 }
 
 async function login(f,user){
@@ -92,4 +113,30 @@ test('the catalog wire contract accepts only an empty request and safe reference
   assert.throws(()=>readOwnerCatalogCall({siteId:randomUUID()}),{status:400});
   assert.deepEqual(readOwnerCatalogReply(ready),ready);
   assert.throws(()=>readOwnerCatalogReply({...ready,references:{'pdf-en':randomUUID()}}),{status:503});
+});
+
+test('the live catalog only enables reference mutation when the Owner reference RPC authorizes it',async t=>{
+  const f=await fixture(t,true,true),first=await login(f,'a'),second=await login(f,'b');
+  const id=f.rows.get(f.auth.ids.A).files[0].id;
+  const command={requestId:randomUUID(),expectedRevision:1,slot:'pdf-en',assetId:id};
+  const write=(actor,input,requestOrigin=origin)=>f.mf.dispatchFetch(origin+filesPath+'/reference',{
+    method:'POST',headers:{Cookie:actor.cookie,[scopeKey]:actor.scope,Origin:requestOrigin,'Content-Type':'application/json'},
+    body:JSON.stringify(input),
+  });
+  assert.equal((await (await request(f,first)).json()).capabilities.reference,false);
+  assert.equal((await write(first,command)).status,503);
+  f.controls.referenceEnabled=true;
+  assert.equal((await (await request(f,first)).json()).capabilities.reference,true);
+  assert.equal((await write(first,command,'https://other-origin.example.invalid')).status,403);
+  assert.equal((await write(second,command)).status,404);
+  assert.equal((await write(first,{...command,expectedRevision:9})).status,409);
+  const sent=await write(first,command);
+  assert.equal(sent.status,200,await sent.clone().text());
+  assert.equal((await sent.json()).revision,2);
+  f.controls.referenceEnabled=false;
+  const receiptPath=filesPath+'/operations/'+command.requestId;
+  assert.equal((await (await request(f,first,receiptPath)).json()).state,'ready');
+  assert.equal((await (await request(f,second,receiptPath)).json()).state,'unknown');
+  assert.equal((await request(f,first,filesPath+'/upload','POST')).status,404);
+  assert.equal(f.actions.filter(({action})=>action==='reference').length,4);
 });
