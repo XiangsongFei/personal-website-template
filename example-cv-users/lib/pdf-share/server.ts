@@ -1,5 +1,7 @@
 import {createSession} from '../auth/session';
 import {withCredential} from '../business/identity.mjs';
+import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
+import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
 import {BusinessError,sha256} from '../business/protocol.mjs';
 import {TARGET,type UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
@@ -8,9 +10,11 @@ import {filename,pdfLimit} from '../assets/contract';
 import {boundedBytes} from '../assets/bounded-body';
 import {ownerSharePath,pdfDownloadName,recipientPdfPath,shareCatalog,shareCommand,shareDigestPattern,shareLookup,shareReceipt,shareTokenPattern,tokenDigest,utcInstant} from './contract';
 
+import {ordinaryShareOwnerOrigin,ordinaryShareReplyLimit,ordinaryShareRoutine,ownerShareCall,readOwnerShareCall}
+  from './owner-pdf-share-rpc';
+
 const ownerOrigin='https://users.pdf-share-owner.example.invalid';
 const readerOrigin='https://users.pdf-share-reader.example.invalid';
-export const ordinaryShareOwnerOrigin='https://owner-pdf-share.internal.example-cv.com';
 export const verifiedShareReaderOrigin='https://pdf-share-reader.internal.example-cv.com';
 export const ordinaryShareRecipientOrigin='https://share.example-cv.com';
 const unavailable=new Set([400,403,404,409,422,429]);
@@ -69,18 +73,29 @@ export async function ownerShareAPI(request:Request,env:UsersEnv){
     const production=productionShare(env);
     if(production&&command?.action==='create'&&!shareRecipientOrigin(env))return new Response(null,{status:409,headers});
     key=payload?.key;
-    const binding=production?env.USERS_OWNER_PDF_SHARE!:env.USERS_PDF_SHARE_OWNER!;
-    const endpoint=production?ordinaryShareOwnerOrigin:ownerOrigin;
-    const upstream=await withCredential(auth.handle,(token:string)=>binding.fetch(endpoint+url.pathname,{
-      method:request.method,headers:{authorization:'Bearer '+token,'content-type':'application/json','cache-control':'no-store'},
-      body:payload?JSON.stringify(payload):undefined,redirect:'manual',signal:AbortSignal.timeout(20_000),
-    }));
-    if(!upstream.ok){
-      await upstream.body?.cancel();
-      if(unavailable.has(upstream.status))return new Response(null,{status:upstream.status,headers});
-      throw Error('share unavailable');
+    let value:unknown;
+    if(production){
+      const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:ordinaryShareOwnerOrigin,
+        registrarHost:new URL(ordinaryShareOwnerOrigin).hostname,testOnly:false};
+      const rpc=createS36RpcTransport({scope:businessBinding(createBusinessBinding(settings)),enabled:true,
+        project:auth.project,endpoint:ordinaryShareOwnerOrigin,identity:auth.identity,mtls:env.USERS_OWNER_PDF_SHARE,
+        knownNotFound:true,knownRateLimited:true,rpcResponseLimit:()=>ordinaryShareReplyLimit,checkRpc(name:string,input:unknown){
+          if(name!==ordinaryShareRoutine)throw new BusinessError('INVALID_INPUT',400);
+          readOwnerShareCall(input);
+        }});
+      value=await rpc(auth.handle,ordinaryShareRoutine,await ownerShareCall(command,lookup));
+    }else{
+      const upstream=await withCredential(auth.handle,(token:string)=>env.USERS_PDF_SHARE_OWNER!.fetch(ownerOrigin+url.pathname,{
+        method:request.method,headers:{authorization:'Bearer '+token,'content-type':'application/json','cache-control':'no-store'},
+        body:payload?JSON.stringify(payload):undefined,redirect:'manual',signal:AbortSignal.timeout(20_000),
+      }));
+      if(!upstream.ok){
+        await upstream.body?.cancel();
+        if(unavailable.has(upstream.status))return new Response(null,{status:upstream.status,headers});
+        throw Error('share unavailable');
+      }
+      value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await boundedBytes(upstream.body,ordinaryShareReplyLimit)));
     }
-    const value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await boundedBytes(upstream.body,256*1024)));
     const parsed=list?shareCatalog(value):key?shareReceipt(value,key):undefined;
     if(!parsed)throw Error('share unavailable');
     return Response.json(list?{...parsed,recipientOrigin:shareRecipientOrigin(env)}:parsed,{headers});
