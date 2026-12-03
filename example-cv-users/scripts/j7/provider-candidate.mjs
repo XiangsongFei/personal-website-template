@@ -13,7 +13,7 @@ const fixturePath='tests/fixtures/s412-eval-v3.json';
 const sources=[fixturePath,'package-lock.json','lib/ai/contract.ts','lib/ai/generation-evidence.ts',
   'lib/ai/mock.ts','lib/ai/prompts.ts','lib/ai/provider.ts','lib/ai/translation-fields.ts','lib/ai/translation-safety.ts',
   'lib/ai/service.ts','lib/ai/server.ts','lib/config.ts','worker/index.ts','scripts/j7/provider-candidate.mjs',
-  'scripts/j7/provider-admission.mjs','scripts/j7/provider-rehearsal.mjs'];
+  'scripts/j7/provider-admission.mjs','scripts/j7/provider-rehearsal.mjs','scripts/j7/provider-relay.mjs'];
 const read=path=>readFileSync(new URL('../../'+path,import.meta.url));
 const sha=value=>createHash('sha256').update(value).digest('hex');
 
