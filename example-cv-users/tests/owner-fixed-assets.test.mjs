@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {Readable} from 'node:stream';
 import test from 'node:test';
 import {expectedAssetSha256Header} from '../lib/assets/contract.ts';
+import {handleOwnerFixedAssetRpc} from '../lib/assets/owner-fixed-repository.node.mjs';
+import {createBusinessBinding} from '../lib/business/binding.mjs';
+import {createIdentityAdapter} from '../lib/business/identity.mjs';
 import {sha256} from '../lib/business/protocol.mjs';
 import {TARGET} from '../lib/config.ts';
 import {ownerFixedAsset} from '../worker/owner-fixed-assets.ts';
@@ -109,4 +114,68 @@ test('an untrusted route or unusable repository record cannot dispatch Storage',
     assert.ok([403,503].includes(response.status));
   }
   assert.deepEqual(f.calls,['qualify','qualify']);
+});
+
+test('the separate private gateway connects the Worker to the exact authenticated read RPC',async()=>{
+  const f=await fixture();
+  const privateOrigin='https://users.owner-file-repository.example.invalid';
+  const issuer=storageOrigin+'/auth/v1',pin=Array(32).fill('AC').join(':');
+  const binding=createBusinessBinding({project:TARGET,authIssuer:issuer,privateOrigin,
+    registrarHost:'pg.owner-file-repository.example.invalid'});
+  const identity=createIdentityAdapter({issuer,clock:()=>500,auth:{
+    async getClaims(token){
+      assert.equal('Bearer '+token,bearer);
+      return {data:{claims:{iss:issuer,aud:'authenticated',role:'authenticated',sub:f.row.uid,
+        session_id:f.row.sessionId,exp:501,is_anonymous:false,amr:[{method:'password'}]}}};
+    },
+    async getUser(){
+      return {data:{user:{id:f.row.uid,email_confirmed_at:'2026-01-01T00:00:00Z',is_anonymous:false}}};
+    },
+  }});
+  let state='valid';
+  const option={binding,identity,peerFingerprint:pin,trustedFingerprint:pin,
+    signal:new AbortController().signal,openUnixRequest(config,receive){
+      f.calls.push('private-rpc');
+      assert.equal(config.socketPath,binding.socketPath);
+      assert.equal(config.method,'POST');
+      assert.equal(config.path,'/rpc/owner_fixed_asset');
+      assert.equal(config.headers['Content-Profile'],'site_api');
+      assert.equal(config.headers.authorization,bearer);
+      const result=new EventEmitter();
+      result.end=body=>{
+        assert.deepEqual(JSON.parse(body),{asset_key:f.row.assetId,expected_sha256:f.row.sha256});
+        const output=state==='missing'?{status:404,json:{code:'PT404',details:'private'}}:
+          {status:200,json:state==='wrong-session'?{...f.row,sessionId:crypto.randomUUID()}:f.row};
+        receive(Object.assign(Readable.from([Buffer.from(JSON.stringify(output.json))]),{
+          complete:true,statusCode:output.status,headers:{'content-type':'application/json'},
+        }));
+      };
+      return result;
+    },
+  };
+  const upstream=async(url,init)=>{
+    const target=new URL(url),headers=new Headers(init.headers);
+    return handleOwnerFixedAssetRpc(Object.assign(Readable.from([Buffer.from(init.body)]),{
+      method:init.method,url:target.pathname,complete:true,
+      rawHeaders:['Host',target.host,'content-type',headers.get('content-type'),'authorization',headers.get('authorization')],
+    }),option);
+  };
+  f.env.USERS_OWNER_FIXED_ASSET_REPOSITORY.fetch=async(url,init)=>{
+    const {status,json}=await upstream(url,init);
+    return Response.json(json,{status});
+  };
+  const result=await f.run();
+  assert.equal(result.status,200);
+  assert.deepEqual(new Uint8Array(await result.arrayBuffer()),f.pdf);
+  assert.deepEqual(f.calls,['private-rpc','fixed-version','private-rpc']);
+  state='wrong-session';
+  assert.equal((await f.run()).status,503);
+  state='missing';
+  assert.equal((await f.run()).status,404);
+  const rejected=await upstream(privateOrigin+'/rpc/create_site',{method:'POST',body:'{}',
+    headers:{authorization:bearer,'Content-Type':'application/json'}});
+  assert.equal(rejected.status,404);
+  option.peerFingerprint=undefined;
+  assert.equal((await f.run()).status,403);
+  assert.deepEqual(f.calls,['private-rpc','fixed-version','private-rpc','private-rpc','private-rpc']);
 });

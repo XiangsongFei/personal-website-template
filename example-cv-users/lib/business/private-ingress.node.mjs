@@ -81,13 +81,7 @@ export async function handlePrivateRpc(req, {binding,peerFingerprint, trustedFin
     issued = true;
     const { status, json } = await send(name,raw,token,signal,openUnixRequest,binding);
     if (signal.aborted || !json || Array.isArray(json) || typeof json !== 'object') throw new Error('INCOMPLETE');
-    if (status === 200) {
-      if (name === 'owner_fixed_asset' && (json.uid !== who.uid || json.sessionId !== who.session_id))
-        return {status:503,json:{code:'RESULT_UNKNOWN'}};
-      return { status, json };
-    }
-    if (name === 'owner_fixed_asset' && status === 404 && json.code === 'PT404')
-      return { status, json:{code:'PT404'} };
+    if (status === 200) return { status, json };
     if (refusals.has(json.code) && refusals.get(json.code) === status) return { status,json:{code:json.code} };
   } catch (error) {
     if (!issued && error instanceof BusinessError) {

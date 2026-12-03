@@ -4,9 +4,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { createIdentityAdapter } from '../../lib/business/identity.mjs';
-import { createBusinessBinding } from '../../lib/business/binding.mjs';
 import {PROJECT} from './fixtures/binding.mjs';
-import { binding as fixtureBinding, privateOrigin, privateHost, authIssuer } from './fixtures/binding.mjs';
+import { privateOrigin, privateHost, authIssuer } from './fixtures/binding.mjs';
 import { handlePrivateRpc, createPrivateRpcServer } from './fixtures/private-ingress.mjs';
 import { createRpcRepository } from './fixtures/repository.mjs';
 
@@ -40,30 +39,6 @@ for(const [name,args] of Object.entries({get_my_site:{},read_create_operation:{i
     assert.equal(result.status,200); assert.deepEqual(ctx.calls,[[name,JSON.stringify(args),token]]);
   });
 }
-test('the fixed-file repository scope admits only its own read and matches the verified account session',async()=>{
-  const binding=createBusinessBinding({...fixtureBinding,rpcScope:'owner-fixed-asset'});
-  const args=JSON.stringify({asset_key:uid,expected_sha256:'1'.repeat(64)});
-  const ctx=transport({binding});
-  for(const [req,session] of [[request('owner_fixed_asset',args),transport()],[request('create_site',JSON.stringify({input})),ctx],
-    [request('owner_fixed_asset',JSON.stringify({asset_key:uid,expected_sha256:'wrong'})),ctx]]){
-    assert.equal((await handlePrivateRpc(req,session)).status,400);
-    assert.deepEqual(session.calls,[]);
-  }
-  for(const sample of [
-    {status:200,json:{version:1,uid,sessionId:sid}},
-    {status:200,json:{version:1,uid:sid,sessionId:sid}},
-    {status:404,json:{code:'PT404',details:'discarded'}},
-  ]){
-    const current=transport({binding,send:async(name,body,originalToken)=>{
-      assert.deepEqual([name,body,originalToken],['owner_fixed_asset',args,token]);
-      return sample;
-    }});
-    const result=await handlePrivateRpc(request('owner_fixed_asset',args),current);
-    const expected=sample.status===404?{status:404,json:{code:'PT404'}}:
-      sample.json.uid===uid?sample:{status:503,json:{code:'RESULT_UNKNOWN'}};
-    assert.deepEqual(result,expected);
-  }
-});
 const rejected=[
  ['registrar route',request('register_business_ticket')],
  ['table',request('sites')],['query string',request('get_my_site?x=1')],
