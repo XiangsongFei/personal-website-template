@@ -16,6 +16,7 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   const siteId=randomUUID(),snapshotId=randomUUID(),referenceId=randomUUID();
   const entries=textSections.map(section=>[section,sampleText(section)]);
   const sections=Object.fromEntries(entries);
+  sections.profile.translations.zh.name='甲 & <访客>';
   const projectId=sections.projects.entries[0].id;
   const pdf=Buffer.from(await fixturePdf());
   const ready=(slot,kind,bytes)=>({slot,kind,assetId:randomUUID(),objectVersion:randomUUID(),nativeVersion:randomUUID(),
@@ -79,8 +80,10 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
     },
   }});
   t.after(()=>mf.dispose());
-  const get=(path='/',hostname=origin,method='GET')=>mf.dispatchFetch(hostname+path,
-    {method,headers:{Cookie:'synthetic=cookie',Authorization:'Bearer synthetic','If-None-Match':'"old"',Range:'bytes=0-9'}});
+  const get=(path='/',hostname=origin,method='GET',accept)=>mf.dispatchFetch(hostname+path,
+    {method,headers:{Cookie:'synthetic=cookie',Authorization:'Bearer synthetic','If-None-Match':'"old"',Range:'bytes=0-9',
+      ...(accept?{Accept:accept}:{})}});
+  const visit=(path='/',method='GET')=>get(path,origin,method,'text/html,application/xhtml+xml,*/*;q=0.8');
   const home=await get();
   assert.equal(home.status,200,await home.clone().text());
   assert.equal(home.headers.get('Cache-Control'),'no-store');
@@ -90,6 +93,28 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   assert.deepEqual(output.files,[{slot:'project',projectIndex:0,url:'/media/'+snapshotId+'/1/'+referenceId}]);
   assert.doesNotMatch(JSON.stringify(output),new RegExp([privatePdf.assetId,image.assetId,image.nativeVersion,projectId].join('|')));
   const imageUrl=output.files[0].url;
+  const chinese=await visit();
+  assert.equal(chinese.status,200);
+  assert.equal(chinese.headers.get('Content-Type'),'text/html; charset=utf-8');
+  assert.equal(chinese.headers.get('Content-Language'),'zh');
+  assert.equal(chinese.headers.get('Vary'),'Accept');
+  assert.equal(chinese.headers.get('Cache-Control'),'no-store');
+  const html=await chinese.text();
+  assert.match(html,/<h1>甲 &amp; &lt;访客&gt;<\/h1>/);
+  assert.ok(html.includes('公开简介')&&html.includes('href="/en"')&&html.includes('src="'+imageUrl+'"'));
+  assert.ok(html.includes('href="mailto:public-resume@example.invalid"'));
+  assert.doesNotMatch(html,new RegExp([privatePdf.assetId,image.assetId,image.nativeVersion,projectId,siteId].join('|')));
+  const nonce=/<style nonce="([^"]+)">/.exec(html)?.[1];
+  assert.ok(nonce&&chinese.headers.get('Content-Security-Policy').includes("'nonce-"+nonce+"'")&&html.includes('<script nonce="'+nonce+'">'));
+  const english=await visit('/en');
+  assert.equal(english.headers.get('Content-Language'),'en');
+  assert.match(await english.text(),/<h1>Synthetic Alice<\/h1>.*Public introduction/);
+  const head=await visit('/en','HEAD');
+  assert.equal(head.headers.get('Content-Type'),'text/html; charset=utf-8');
+  assert.equal(await head.text(),'');
+  assert.equal((await get('/',origin,'GET','text/html;q=0, application/json')).headers.get('Content-Type'),'application/json');
+  assert.equal((await get('/',origin,'GET','text/html;q=0.5, application/json')).headers.get('Content-Type'),'application/json');
+  assert.equal((await visit('/en?preview=1')).status,404);
   const media=await get(imageUrl);
   assert.equal(media.status,200);
   assert.equal(media.headers.get('Content-Type'),'image/png');
@@ -101,6 +126,8 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   revokeDuringRead=true;
   assert.equal((await get(imageUrl)).status,404);
   assert.equal((await get()).status,404);
+  assert.equal((await visit()).status,404);
+  assert.equal((await visit('/en')).status,404);
   revokeDuringRead=false;
   current={...record,publicationRevision:3};
   assert.equal((await get(imageUrl)).status,404);
@@ -113,9 +140,24 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   const hidden=await (await get()).json();
   assert.equal(Object.hasOwn(hidden.sections,'projects'),false);
   assert.deepEqual(hidden.files,[]);
+  const hiddenPage=await (await visit('/en')).text();
+  assert.doesNotMatch(hiddenPage,/id="projects"|href="#projects"|Project details|src="\/media\//);
   assert.ok(requests.some(row=>row.path==='/bytes'));
   assert.equal(leaseCount,4);
   assert.equal(stockReads,4);
+});
+
+test('J6 visitor HTML stays closed in a production-shaped Worker even with candidate bindings',async t=>{
+  const mf=runtime({
+    bindings:{USERS_MODE:'production',USERS_APP_ORIGIN:'https://admin.example-cv.com',USERS_PUBLICATION_PUBLIC_MODE:'j6-candidate'},
+    serviceBindings:{USERS_J6_PUBLIC_RELEASE:()=>assert.fail('Production must not reach the candidate projection')},
+  });
+  t.after(()=>mf.dispose());
+  for(const path of ['/','/en']){
+    const response=await mf.dispatchFetch('https://visitor.sites.example.test'+path,{headers:{Accept:'text/html'}});
+    assert.equal(response.status,421);
+    assert.equal(await response.text(),'');
+  }
 });
 
 test('J6 Owner Worker keeps the publication receipt tied to the original operation and workspace',async t=>{

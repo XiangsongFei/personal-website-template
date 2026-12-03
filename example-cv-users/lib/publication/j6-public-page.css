@@ -1,0 +1,17 @@
+body { margin: 0; }
+.public-preview { min-height: 100vh; overflow-x: clip; }
+.public-preview :is(a, img) { box-sizing: border-box; }
+.public-preview .public-nav a { color: inherit; font-size: 15px; text-decoration: none; }
+.public-preview .public-nav a:hover, .public-preview .public-contact a:hover { text-decoration: underline; }
+.public-preview .public-actions a { color: inherit; text-decoration: none; }
+.public-preview .public-nav a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.public-preview :is(.public-section, .public-contact) { scroll-margin-top: 7rem; }
+.public-preview .public-project-image { display: block; max-width: 100%; height: auto; margin-block: 10px; }
+.public-preview .public-contact-extension { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.public-preview .public-status-list .public-status { display: block; }
+.public-preview .public-footer-meta { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.public-preview:not([data-portrait]) .public-hero { grid-template-columns: minmax(0, 1fr); }
+.public-preview .public-nav-links a { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .public-preview .public-nav a { font-size: 13px; padding-block: 5px; }
+}
