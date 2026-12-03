@@ -34,6 +34,9 @@ function fixture(overrides={}){
   const renewal={state:'due',uid:claims.sub,sessionId:claims.session_id,epoch:'9',grantId:randomUUID(),
     keyId:'owner-runtime',expiresAt:(passwordAt+1490)*1000};
   const receipt={state:'unknown'};
+  const intent={state:'claimed',proofId:randomUUID(),uid:claims.sub,sessionId:claims.session_id,epoch:'9',
+    keyId:'owner-runtime',validFrom:passwordAt,expiresAt:passwordAt+59};
+  const applyResult={grant_id:renewal.grantId,status:'active',expires_at:new Date((passwordAt+3000)*1000).toISOString()};
   const reads=[];
   const written=[];
   let now=passwordAt;
@@ -49,6 +52,8 @@ function fixture(overrides={}){
         '/rpc/prepare_owner_qualification':bootstrap,
         '/rpc/read_owner_renewal_context':renewal,
         '/rpc/read_owner_qualification_receipt':receipt,
+        '/rpc/reserve_owner_qualification_intent':intent,
+        '/rpc/apply_business_grant':applyResult,
       }[connection.path];
       assert.ok(response);
       const reply=Readable.from([Buffer.from(JSON.stringify(response))]);
@@ -64,7 +69,7 @@ function fixture(overrides={}){
     const who=boundAccountContext(handle,identity,issuer);
     written.push({...event,...who});
   },...overrides};
-  return {options,claims,user,bootstrap,renewal,receipt,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
+  return {options,claims,user,bootstrap,renewal,receipt,intent,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
 }
 
 function inbound(kind='login',{extra=[],body=[],complete=true}={}){
@@ -168,6 +173,68 @@ test('dispatch reconciles the original proof through the native identity and bou
   controller.abort();
   await assert.rejects(saved(proofId));
   assert.equal(f.reads.length,5);
+});
+
+test('the protected executor gets a signing window only from a matching native reservation',async()=>{
+  const f=fixture();
+  const proofId=f.intent.proofId;
+  let expectedEvent;
+  const handle=createOwnerQualificationIngress({...f.options,async dispatch(event){
+    expectedEvent=event.eventKey;
+    assert.deepEqual(await event.reserveIntent(),{state:'claimed',validFrom:passwordAt,expiresAt:passwordAt+59,
+      plan:{project:TARGET,action:'issue',uid:f.claims.sub,session_id:f.claims.session_id,
+        epoch:9,proof_id:proofId,key_id:'owner-runtime'}});
+    f.intent.sessionId=randomUUID();
+    await assert.rejects(event.reserveIntent(),/ACTOR_MISMATCH/);
+    f.intent.sessionId=f.claims.session_id;
+    f.intent.expiresAt=passwordAt+61;
+    await assert.rejects(event.reserveIntent(),/INTENT_UNKNOWN/);
+    for(const field of Object.keys(f.intent))delete f.intent[field];
+    Object.assign(f.intent,{state:'existing',proofId});
+    assert.deepEqual(await event.reserveIntent(),{state:'existing',proofId});
+  }});
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  for(const {connection,body} of f.reads.slice(1)){
+    assert.equal(connection.path,'/rpc/reserve_owner_qualification_intent');
+    assert.equal(connection.headers.Authorization,'Bearer '+bearer);
+    assert.deepEqual(JSON.parse(body),{event_action:'issue',expected_event_key:expectedEvent});
+  }
+});
+
+test('the configured ingress executes an ordinary renewal through the original R3 signer and native RPC',async()=>{
+  const f=fixture();
+  const renewalAt=passwordAt+1400;
+  f.time(renewalAt);
+  f.intent.validFrom=renewalAt;
+  f.intent.expiresAt=renewalAt+50;
+  const key={id:f.renewal.keyId,project:TARGET,revoked:false,notBefore:passwordAt,
+    signUntil:renewalAt+300,verifyUntil:renewalAt+360,macKey:await crypto.subtle.generateKey(
+      {name:'HMAC',hash:'SHA-256',length:256},false,['sign'])};
+  let registered;
+  const handle=createOwnerQualificationIngress({...f.options,renewal:{
+    enabled:true,
+    lookupKey:async()=>key,
+    lookupSigningKey:async()=>key,
+    registrar:{Client:class{
+      constructor(config){this.config=config;}
+      async connect(){
+        const {host,ssl}=this.config;
+        assert.equal(ssl.checkServerIdentity(host,{subjectaltname:'DNS:'+host}),undefined);
+      }
+      async query(sql,[payload]){
+        assert.equal(sql,'SELECT site_private.register_business_ticket($1::jsonb) AS registered');
+        registered=JSON.parse(payload);
+        return {command:'SELECT',rowCount:1,rows:[{registered:true}]};
+      }
+      async end(){}
+    },async credentials(){return {ca:'fixture',cert:'fixture',key:'fixture'};}},
+  }});
+  assert.deepEqual(await handle(inbound('activity'),peer,signal()),{status:204});
+  assert.deepEqual(f.written,[]);
+  assert.equal(registered.proof_id,f.intent.proofId);
+  assert.equal(registered.action,'renew');
+  assert.equal(f.reads.at(-1).connection.path,'/rpc/apply_business_grant');
+  assert.deepEqual(JSON.parse(f.reads.at(-1).body),{envelope:{proof:registered}});
 });
 
 test('recovery, wrong project, inactive Auth and changed SQL subject never reach dispatch',async()=>{

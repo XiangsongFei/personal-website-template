@@ -6,7 +6,8 @@ import {businessBinding} from './binding.mjs';
 import {boundAccountContext,createIdentityAdapter,withCredential} from './identity.mjs';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
 import {privateRpcPreflight} from './private-ingress.node.mjs';
-import {BusinessError,deny,exact,sha256,uuid} from './protocol.mjs';
+import {createOwnerRenewalDispatcher} from './owner-renewal-dispatch.node.mjs';
+import {BusinessError,deny,exact,sha256,uuid,validateProof} from './protocol.mjs';
 
 const issuer='https://'+TARGET+'.supabase.co/auth/v1';
 const events=new Map(Object.entries(ownerQualificationPaths).map(([kind,path])=>[path,kind]));
@@ -110,7 +111,7 @@ function qualificationContext(kind,row,who,clock){
 // The protected dispatcher owns durable deduplication by eventKey and R3 issuance.
 // The original JWT is accessible only through the established opaque identity handle.
 export function createOwnerQualificationIngress({
-  enabled=false,binding,auth,trustedFingerprint,dispatch,
+  enabled=false,binding,auth,trustedFingerprint,dispatch,renewal:renewalOptions,
   clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
 }={}){
   const scope=businessBinding(binding);
@@ -119,6 +120,8 @@ export function createOwnerQualificationIngress({
     typeof dispatch!=='function'||typeof clock!=='function'||typeof openUnixRequest!=='function')deny('NOT_CONFIGURED',503);
   const getClaims=auth.getClaims.bind(auth);
   const getUser=auth.getUser.bind(auth);
+  const dispatchRenewal=renewalOptions===undefined?dispatch:
+    createOwnerRenewalDispatcher({...renewalOptions,binding,clock});
 
   return async function handle(req,peerFingerprint,signal){
     const kind=events.get(req.url);
@@ -159,6 +162,37 @@ export function createOwnerQualificationIngress({
       boundAccountContext(handle,identity,issuer);
       if(eventTimestamp(kind,claims,clock)!==timestamp)return denied;
       signal.throwIfAborted();
+      let signingPlan;
+      let consumed=false;
+      async function reserveIntent(){
+        signal.throwIfAborted();
+        const reservationSignal=AbortSignal.any([signal,AbortSignal.timeout(3000)]);
+        const action=renewal?'renew':'issue';
+        const result=await query('/rpc/reserve_owner_qualification_intent',JSON.stringify({
+          event_action:action,expected_event_key:eventKey,
+        }),reservationSignal);
+        boundAccountContext(handle,identity,issuer);
+        reservationSignal.throwIfAborted();
+        if(result?.state==='existing'){
+          exact(result,['state','proofId']);
+          if(!uuid(result.proofId))throw Error('QUALIFICATION_INTENT_UNKNOWN');
+          return Object.freeze({state:'existing',proofId:result.proofId});
+        }
+        exact(result,['state','proofId','uid','sessionId','epoch','keyId','validFrom','expiresAt']);
+        const reservedEpoch=verifiedEpoch(result,who);
+        const now=clock();
+        if(result.state!=='claimed'||!uuid(result.proofId)||reservedEpoch!==context.epoch||
+          typeof result.keyId!=='string'||!/^[a-zA-Z0-9_-]{1,40}$/.test(result.keyId)||
+          renewal&&result.keyId!==context.keyId||!Number.isSafeInteger(result.validFrom)||
+          !Number.isSafeInteger(result.expiresAt)||result.validFrom<1||
+          !Number.isSafeInteger(now)||result.validFrom>now||now>=result.expiresAt||
+          result.expiresAt-result.validFrom>60||renewal&&result.expiresAt*1000>context.expiresAt){
+          throw Error('QUALIFICATION_INTENT_UNKNOWN');
+        }
+        signingPlan=Object.freeze({project:scope.project,action,uid:who.uid,session_id:who.session_id,
+          epoch:reservedEpoch,proof_id:result.proofId,key_id:result.keyId});
+        return Object.freeze({state:'claimed',validFrom:result.validFrom,expiresAt:result.expiresAt,plan:signingPlan});
+      }
       async function readReceipt(proofId){
         if(!uuid(proofId))throw Error('QUALIFICATION_PROOF_ID_INVALID');
         signal.throwIfAborted();
@@ -170,7 +204,16 @@ export function createOwnerQualificationIngress({
         receiptSignal.throwIfAborted();
         return result.state;
       }
-      await dispatch(Object.freeze({kind:dispatchKind,eventKey,handle,identity,readReceipt,...context}),signal);
+      async function applyRenewalProof(proof){
+        signal.throwIfAborted();
+        boundAccountContext(handle,identity,issuer);
+        const immutable=Object.freeze(validateProof({...proof},scope.project));
+        if(!renewal||!signingPlan||consumed||Object.keys(signingPlan).some(name=>immutable[name]!==signingPlan[name]))deny();
+        consumed=true;
+        return query('/rpc/apply_business_grant',JSON.stringify({envelope:{proof:immutable}}));
+      }
+      const event=Object.freeze({kind:dispatchKind,eventKey,handle,identity,reserveIntent,readReceipt,applyRenewalProof,...context});
+      await (renewal?dispatchRenewal:dispatch)(event,signal);
       signal.throwIfAborted();
       return accepted;
     }catch(error){
