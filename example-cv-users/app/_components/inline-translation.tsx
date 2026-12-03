@@ -3,7 +3,7 @@
 import {createContext,useContext,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type KeyboardEvent,type ReactNode} from 'react';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {submitAi,verifyAiWorkspace} from '../../lib/ai/browser-client';
-import {bytes,maxInputBytes,parseAiCommand,parseSuggestion,type AiFailure,type AiLanguage} from '../../lib/ai/contract';
+import {bytes,maxInputBytes,parseAiCommand,parseSuggestion,sendsAiRequest,type AiAccessMode,type AiFailure,type AiLanguage} from '../../lib/ai/contract';
 import {createInlineRequests,pausesInline,type InlineOutcome} from '../../lib/ai/inline-requests';
 import {adoptAiDraft,aiDraftTarget,aiField,type AiBaseline,type AiDraftSnapshot,type DraftLocation} from '../../lib/ai/draft';
 import {inlineExample,mockSuggestion} from '../../lib/ai/mock';
@@ -24,7 +24,7 @@ type Candidate=Request&{text:string;notes?:string[]};
 const other=(locale:AiLanguage):AiLanguage=>locale==='zh'?'en':'zh';
 
 const InlineContext=createContext<{
-  requests:ReturnType<typeof createInlineRequests>;enabled:boolean;scope?:string;mode:'example'|'mock'|'closed';
+  requests:ReturnType<typeof createInlineRequests>;enabled:boolean;scope?:string;mode:AiAccessMode;
   report:(state:AiFailure)=>void;
 }|null>(null);
 
@@ -33,10 +33,10 @@ export function InlineTranslation({module,children}:{module:string;children:Reac
   return <ScopedInline key={scope+'-'+mode} scope={scope} mode={mode} module={module}>{children}</ScopedInline>;
 }
 function ScopedInline({module,scope,mode,children}:{
-  module:string;scope?:string;mode:'example'|'mock'|'closed';children:ReactNode;
+  module:string;scope?:string;mode:AiAccessMode;children:ReactNode;
 }){
   const {locale}=useUiLocale(),t=(zh:string,en:string)=>locale==='zh'?zh:en;
-  const enabled=useSyncExternalStore(subscribeTranslation,()=>readTranslation(scope),()=>false);
+  const enabled=useSyncExternalStore(subscribeTranslation,()=>readTranslation(scope,mode==='owner'),()=>false);
   const [status,setStatus]=useState<AiFailure>();
   const [requests]=useState(createInlineRequests);
   const [activeChoice,setActiveChoice]=useState(enabled);
@@ -105,7 +105,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
     if(!aiField(editor.draft,location))return;
     const basis=editor.baseline(section),editSequence=editor.editSequence(),target=other(source);
     const binding=aiDraftTarget(location,basis);
-    if(inline.mode==='mock'&&!binding)return;
+    if(sendsAiRequest(inline.mode)&&!binding)return;
     if(inline.mode==='example'&&next!==inlineExample(section,source,rule.format))return;
     const input={mode:'translate' as const,section,source,target,text:next,...(rule.format?{format:rule.format,limit:rule.maxLength}:{})};
     const key=inline.mode==='example'?JSON.stringify([location,binding,source,next,translationPromptVersion(input.format)]):undefined;
@@ -128,7 +128,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
           if(signal.aborted||!isCurrent())return {text:''};
           const command=parseAiCommand({mode:'translate',section,source,target,text:next,binding,targetDigest,requestId:crypto.randomUUID()});
           if(!command)return {state:'invalid'};
-          const reply=await submitAi(inline.scope,signal,command);
+          const reply=await submitAi(inline.scope,signal,command,inline.mode!=='owner');
           return reply.state==='ready'?{text:reply.data.suggestion,notes:reply.data.facts_to_confirm}:reply;
         });
       }
@@ -149,7 +149,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
   function close(){dismiss();refocus();}
   async function apply(){
     if(!suggestion||!editor||!section||!inline?.scope||adopting.current)return;
-    if(inline.mode==='mock'){
+    if(sendsAiRequest(inline.mode)){
       const controller=new AbortController();
       adopting.current=controller;
       try{

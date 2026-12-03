@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type {AiAccessMode} from './ai/contract.ts';
 import type {SiteViewModel} from './site/model.ts';
 export type PreviewPanel = 'preview'|'appearance'|'publication';
 
@@ -11,7 +12,7 @@ export const requestContext = new AsyncLocalStorage<{
     fileExperience?: boolean;
     pdfShareOwner?: boolean;
     pdfShareRecipient?: boolean;
-    ai?: 'closed'|'example'|'mock';
+    ai?: AiAccessMode;
     historyRead?: boolean;
     historyPublication?: boolean;
     publicationCandidate?: boolean;

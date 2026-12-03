@@ -3,7 +3,7 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {reconcileAi,submitAi} from '../../lib/ai/browser-client';
-import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,
+import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,sendsAiRequest,
   type AiFailure,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type AiTarget} from '../../lib/ai/contract';
 import {emptyFacts,exampleInput,inlineExample,mockSuggestion} from '../../lib/ai/mock';
 import {readAiRequest,rememberAiRequest,type PendingAiRequest} from '../../lib/ai/pending';
@@ -110,7 +110,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     function restore(event:PageTransitionEvent){if(event.persisted)window.location.reload();}
     window.addEventListener('pagehide',hide);
     window.addEventListener('pageshow',restore);
-    if(scope&&ai==='mock')queueMicrotask(()=>{if(!controller.signal.aborted)setPending(readAiRequest(scope));});
+    if(scope&&sendsAiRequest(ai))queueMicrotask(()=>{if(!controller.signal.aborted)setPending(readAiRequest(scope));});
     return ()=>{controller.abort();stop();window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',restore);};
   },[scope,ai]);
 
@@ -131,7 +131,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
       if(signal.aborted)return;
       const command=parseAiCommand({requestId:crypto.randomUUID(),binding,...input,...(targetDigest?{targetDigest}:{})});
       if(!command){setProblem('invalid');return;}
-      const result=await submitAi(scope,signal,command);
+      const result=await submitAi(scope,signal,command,ai!=='owner');
       if(signal.aborted)return;
       setPending(readAiRequest(scope));
       if(result.state==='ready')setSuggestion(result.data);
@@ -214,8 +214,10 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     <div className="s412-ai-body">
     {!editorResult&&<div className="s412-ai-mode">
       <div className="s412-ai-source">
-        <strong>{isExample?t('示例体验 · 不发送私人资料，不产生 AI 费用。','Sample mode · No personal data is sent and no AI charges apply.'):t('合成验收模式','Synthetic test mode')}</strong>
+        <strong>{isExample?t('示例体验 · 不发送私人资料，不产生 AI 费用。','Sample mode · No personal data is sent and no AI charges apply.'):
+          ai==='owner'?t('AI 使用额度','AI quota'):t('合成验收模式','Synthetic test mode')}</strong>
         <p>{isExample?t('真实 AI 尚未开放。当前仅提供固定合成示例，真实服务仍待单独验收。','Live AI is not enabled. Fixed examples are available while the live connection awaits verification.'):
+          ai==='owner'?t('提交后，所选文本或确认的事实会发送给 OpenAI，并计入使用额度。','Submitting sends the selected text or confirmed facts to OpenAI and counts toward your quota.') :
           t('仅处理下方所示输入；当前使用 Mock，尚无真实模型调用。','Only the input shown below is processed. This mode uses a mock provider.')}</p>
       </div>
       {!editor&&<div className="s412-ai-menus" key={scope}>

@@ -5,6 +5,7 @@ import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-
 import {announceSavedPreviewChange} from '../../lib/editor/saved-preview-change';
 import {forgetFullPublication} from '../../lib/publication/j6-release-contract';
 import {forgetTranslation} from '../../lib/ai/translation-preference';
+import type {AiAccessMode} from '../../lib/ai/contract';
 import {forgetAiRequests} from '../../lib/ai/pending';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
@@ -41,7 +42,7 @@ const DraftScope = createContext<string | undefined>(undefined);
 type PreviewCapabilities={introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
 const ShareNavigationContext=createContext(false);
-const AiModeContext=createContext<'closed'|'example'|'mock'>('closed');
+const AiModeContext=createContext<AiAccessMode>('closed');
 export function useAiMode(){return useContext(AiModeContext);}
 export function useShareNavigation(){return useContext(ShareNavigationContext);}
 export function usePreviewCapabilities(){return useContext(PreviewCapabilitiesContext);}
@@ -176,7 +177,7 @@ export function reloadInvalidWorkspace() {
 }
 
 export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, aiMode='closed', shareNavigation=false, previewCapabilities={}, children}: {
-  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; shareNavigation?:boolean; aiMode?:'closed'|'example'|'mock'; previewCapabilities?:PreviewCapabilities; children: ReactNode;
+  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; shareNavigation?:boolean; aiMode?:AiAccessMode; previewCapabilities?:PreviewCapabilities; children: ReactNode;
 }) {
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);

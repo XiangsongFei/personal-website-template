@@ -10,6 +10,8 @@ export const translationPromptVersion=(format?:TranslationFormat)=>format?'trans
 export const aiModes=['refine','generate','translate'] as const;
 export type AiSection=typeof aiSections[number];
 export type AiMode=typeof aiModes[number];
+export type AiAccessMode='closed'|'example'|'mock'|'owner';
+export const sendsAiRequest=(mode:AiAccessMode)=>mode==='mock'||mode==='owner';
 export type AiLanguage='zh'|'en';
 export type AiTarget={siteId:string;section:TranslationSection;field:string;recordId:string|null;revision:number};
 type SelectedText={mode:'refine'|'translate';text:string; format?:TranslationFormat; limit?:number};

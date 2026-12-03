@@ -42,6 +42,65 @@ test('production AI workspace requires sign-in and closes API even with mock bin
   assert.equal(app.events.length,0);
 });
 
+test('Owner AI wire reserves before dispatch and only settles verified Standard usage',async t=>{
+  let servedTier='default',dispatches=0;
+  const selected=exampleInput('translate','projects','zh');
+  const app=await aiFixture({production:true,origin:productionOrigin,async ownerProvider(request){
+    dispatches++;
+    const body=await request.json();
+    assert.equal(body.model,'gpt-6.2-sol');
+    assert.equal(body.service_tier,'default');
+    assert.deepEqual(body.prompt_cache_options,{mode:'explicit',ttl:'30m'});
+    assert.equal(body.store,false);
+    assert.deepEqual(JSON.parse(body.input),selected);
+    assert.equal(body.tools,undefined);
+    assert.equal(app.events.at(-1)?.action,'reserve');
+    if(servedTier==='redirect')return Response.redirect('https://other-provider.example.invalid',307);
+    return Response.json({status:'completed',model:'gpt-6.2-sol',service_tier:servedTier,
+      output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
+        suggestion:'I checked 12 routes using QGIS.',change_notes:[],facts_to_confirm:[],
+      })}]}],usage:{input_tokens:1000,output_tokens:50}});
+  }});t.after(()=>app.mf.dispose());
+  const first=await login(app,'a',productionOrigin),second=await login(app,'b',productionOrigin);
+  const input={...selected,binding:null,requestId:randomUUID()};
+  const start=(actor,request)=>post(app,actor,request,{origin:productionOrigin});
+  app.controls.quota=true;
+  assert.equal((await start(first,input)).status,429);
+  assert.equal(dispatches,0);
+  app.controls.quota=false;
+  const result=await start(first,input);
+  if(app.providerErrors.length)throw app.providerErrors[0];
+  assert.equal(result.status,200,JSON.stringify({reply:await result.clone().json(),dispatches,
+    actions:app.events.map(event=>event.action),statuses:[...app.receipts.values()].map(row=>row.state)}));
+  assert.equal((await result.json()).synthetic,false);
+  assert.deepEqual([...app.receipts.values()].at(-1).usage,{input:1000,output:50});
+  assert.equal((await start(first,input)).status,409);
+  const receipt={requestId:input.requestId,fingerprint:await aiFingerprint(input)};
+  assert.deepEqual(await (await post(app,first,receipt,{origin:productionOrigin,path:'/receipt'})).json(),
+    {requestId:input.requestId,state:'complete'});
+  assert.equal(app.events.at(-1)?.action,'resolve');
+  assert.equal(dispatches,1);
+  const observed=bridgeBrowserClient(t,app,()=>first,productionOrigin);
+  assert.deepEqual(await submitAi(first.scope,new AbortController().signal,{...input,requestId:randomUUID()},false),
+    {state:'ready',data:{suggestion:'I checked 12 routes using QGIS.',change_notes:[],facts_to_confirm:[]}});
+  assert.deepEqual(observed.map(({path,method})=>[path,method]),[['/api/ai/suggest','POST'],['/dashboard/ai','HEAD']]);
+  assert.equal(dispatches,2);
+  servedTier='priority';
+  const mismatched=await start(first,{...input,requestId:randomUUID()});
+  assert.equal(mismatched.status,502);
+  assert.deepEqual(await mismatched.json(),{state:'output-invalid'});
+  assert.equal([...app.receipts.values()].at(-1).usage,null);
+  assert.equal([...app.receipts.values()].at(-1).state,'failed');
+  assert.equal(dispatches,3);
+  servedTier='redirect';
+  assert.equal((await start(first,{...input,requestId:randomUUID()})).status,502);
+  assert.equal([...app.receipts.values()].at(-1).usage,null);
+  assert.equal(dispatches,4);
+  app.controls.meter='unrecognized-meter';
+  assert.equal((await start(second,{...input,requestId:randomUUID()})).status,503);
+  assert.equal(dispatches,4);
+});
+
 test('isolated Worker enforces authenticity, request schema, scope, site, record and current revision before issuing suggestions',async t=>{
   const app=await aiFixture();t.after(()=>app.mf.dispose());
   const alice=await login(app,'a'),bob=await login(app,'b');
@@ -155,7 +214,7 @@ function jointEditorSeed(sites){
   })));
 }
 
-function bridgeBrowserClient(t,app,currentActor){
+function bridgeBrowserClient(t,app,currentActor,origin=localOrigin){
   const observed=[];
   t.after(()=>forgetAiRequests());
   t.mock.method(globalThis,'fetch',async (path,init)=>{
@@ -166,9 +225,9 @@ function bridgeBrowserClient(t,app,currentActor){
     headers.set('Cookie',actor.cookie);
     if(init.method==='POST'){
       assert.equal(init.credentials,'same-origin');
-      headers.set('Origin',localOrigin);
+      headers.set('Origin',origin);
     }
-    const response=await app.mf.dispatchFetch(localOrigin+path,{...init,headers});
+    const response=await app.mf.dispatchFetch(origin+path,{...init,headers});
     const body=init.method==='POST'?await response.clone().json():null;
     observed.push({path,method:init.method,status:response.status,body});
     if(response.ok&&init.method==='POST')assert.match(response.headers.get('cache-control'),/private, no-store/);

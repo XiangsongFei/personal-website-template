@@ -7,7 +7,7 @@ import {useUiLocale} from './ui-locale';
 import {useAiMode} from './workspace-draft';
 import {aiDraftTarget,aiField,adoptAiDraft,type AiBaseline,type AiDraftSnapshot,type DraftLocation} from '../../lib/ai/draft';
 import {translationField,type TranslationSection} from '../../lib/ai/translation-fields';
-import type {AiLanguage,AiMode,AiTarget} from '../../lib/ai/contract';
+import {sendsAiRequest,type AiLanguage,type AiMode,type AiTarget} from '../../lib/ai/contract';
 import type {LocalDraft} from '../../lib/editor/draft';
 
 export const AiEditorContext=createContext<{
@@ -52,7 +52,7 @@ export function EditorAiActions({location,label}:{location:DraftLocation;label:s
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M7 2l1.25 3.75L12 7 8.25 8.25 7 12 5.75 8.25 2 7l3.75-1.25L7 2zm5 7v4m-2-2h4" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" strokeLinecap="round"/></svg>
       </summary>
       <span className="editor-ai-options">{choices.map(([mode,source,name])=><button key={mode+source} type="button"
-        aria-haspopup="dialog" onKeyDown={handleEscape} disabled={access==='mock'&&mode!=='generate'&&!current[source].trim()}
+        aria-haspopup="dialog" onKeyDown={handleEscape} disabled={sendsAiRequest(access)&&mode!=='generate'&&!current[source].trim()}
         onClick={()=>{
           const basis=context.baseline(location.section);
           hideMenu();
@@ -62,7 +62,7 @@ export function EditorAiActions({location,label}:{location:DraftLocation;label:s
     {action&&<FileDialog title={choices.find(([mode])=>mode===action.mode&&mode!=='translate')?.[2] ??
       t('双向翻译','Translate')} close={close} className="s412-ai-dialog"
       headingAction={<button type="button" className="media-button media-button-subtle" onClick={close}>{t('关闭','Close')}</button>}>
-      {access==='mock'&&!action.binding?<p role="status">{t('请先加载已保存的本站记录。新记录需先保存后才能发送。','Load a saved record first. New records need to be saved before submitting.')}</p>:
+      {sendsAiRequest(access)&&!action.binding?<p role="status">{t('请先加载已保存的本站记录。新记录需先保存后才能发送。','Load a saved record first. New records need to be saved before submitting.')}</p>:
         <AiTask initialMode={action.mode} initialSource={action.source} initialSection={location.section} binding={action.binding}
           editor={{before:action.before,field:location.field??'description',label,apply:(target,suggestion)=>
             context.adopt(action.basis,action.editSequence,latest=>adoptAiDraft(latest,location,action.before,target,suggestion),location.section)}}/>}
