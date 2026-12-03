@@ -23,7 +23,8 @@ const sections={
     translations:translated(content.translations,['linkedInLabel','linkedInHref']),
   }),
   education:content=>content.entries.map(row=>({category:row.category,translations:translated(row.translations,
-    ['title','program','period','grade','courseTitle','courseDescription','customCategoryLabel'])})),
+    ['title','program','period','grade',...(row.category==='summerSchool'?['courseTitle','courseDescription']:[]),
+      ...(row.category==='custom'?['customCategoryLabel']:[])])})),
   experience:content=>rows(content.entries,['organization','title','period','description','location']),
   projects:content=>content.entries.map(row=>({
     translations:translated(row.translations,['title','subtitle','period','description','href']),

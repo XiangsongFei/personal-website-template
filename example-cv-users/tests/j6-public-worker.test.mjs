@@ -93,6 +93,8 @@ test('J6 isolated public Worker publishes only projected text and live fixed ima
   const output=await home.json();
   assert.equal(Object.keys(output.sections).length,10);
   assert.deepEqual(output.sections.introduction,{zh:'公开简介',en:'Public introduction'});
+  assert.equal(output.sections.education[1].translations.en.courseTitle,'Summer curriculum');
+  assert.equal(Object.hasOwn(output.sections.education[0].translations.en,'courseTitle'),false);
   assert.deepEqual(output.files,[{slot:'project',projectIndex:0,url:'/media/'+snapshotId+'/1/'+referenceId}]);
   assert.doesNotMatch(JSON.stringify(output),new RegExp([privatePdf.assetId,image.assetId,image.nativeVersion,projectId].join('|')));
   const imageUrl=output.files[0].url;
