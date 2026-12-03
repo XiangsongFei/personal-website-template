@@ -5,7 +5,8 @@ import type {UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {
-  assetId,assetKind,assetLimit,assetMime,filename,filesPath,parseCatalog,parseReceipt,pdfLimit,referenceCommand,
+  assetId,assetKind,assetLimit,assetMime,assetSha256,expectedAssetSha256Header,filename,filesPath,
+  parseCatalog,parseReceipt,pdfLimit,referenceCommand,
 } from './contract';
 
 const adapterOrigin='https://users.assets.example.invalid';
@@ -24,8 +25,8 @@ export function privateAssetAdapter(env:UsersEnv,path:string,method:string){
   if(path!==filesPath&&!path.startsWith(filesPath+'/'))return;
   // The content service authorizes this specific read. Catalogs, uploads, and
   // operation receipts still require the separate full asset binding.
-  if(env.USERS_MODE==='isolated'&&isContentRead(path,method)&&
-    typeof env.USERS_PRIVATE_ASSET_CONTENT?.fetch==='function')
+  if(isContentRead(path,method)&&typeof env.USERS_PRIVATE_ASSET_CONTENT?.fetch==='function'&&
+    (env.USERS_MODE==='isolated'||(env.USERS_MODE==='production'&&env.USERS_PRIVATE_ASSET_CONTENT_MODE==='owner-version')))
     return env.USERS_PRIVATE_ASSET_CONTENT;
   if(assetsEnabled(env))return env.USERS_PRIVATE_ASSETS;
 }
@@ -74,10 +75,14 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
       return deny('NOT_FOUND',404);
     if(request.headers.get('sec-fetch-site')==='cross-site'||((upload||reference)&&request.headers.get('origin')!==url.origin))
       return deny('BUSINESS_DENIED',403);
+    const expected=content?request.headers.get(expectedAssetSha256Header):null;
+    if(content&&(expected!==null||env.USERS_MODE==='production')&&!assetSha256(expected))
+      return deny('INVALID_CONTENT',400);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
     const forwarded=new Headers({'Cache-Control':'no-store'});
+    if(expected)forwarded.set(expectedAssetSha256Header,expected);
     let body:ArrayBuffer|string|undefined;
     if(upload){
       const kind=request.headers.get('x-asset-kind');
@@ -104,10 +109,12 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
       requestId=parts[1];
     }
     writing=upload||reference;
+    const timeout=AbortSignal.timeout(30_000);
     const upstream=await withCredential(auth.handle,(token:string)=>{
       forwarded.set('authorization','Bearer '+token);
       return adapter.fetch(adapterOrigin+url.pathname,{
-        method:request.method,body,headers:forwarded,redirect:'manual',signal:AbortSignal.timeout(30_000),
+        method:request.method,body,headers:forwarded,redirect:'manual',
+        signal:content?AbortSignal.any([request.signal,timeout]):timeout,
       });
     });
     if(upstream.redirected||upstream.status>=300&&upstream.status<400){
@@ -125,7 +132,8 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
     if(content){
       const mime=upstream.headers.get('content-type');
       const digest=upstream.headers.get('x-asset-sha256');
-      if(mime!=='image/png'&&mime!=='application/pdf'||!digest||!/^[a-f0-9]{64}$/.test(digest)){
+      if(upstream.status!==200||(mime!=='image/png'&&mime!=='application/pdf')||
+        !assetSha256(digest)||(expected!==null&&digest!==expected)){
         await upstream.body?.cancel();
         return deny('ASSET_NOT_AVAILABLE',404);
       }

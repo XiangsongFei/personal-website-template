@@ -1,5 +1,6 @@
 import {
-  assetId, assetKind, assetLimit, assetMime, filename, isPdf, parseCatalog, parseReceipt, referenceCommand,
+  assetId, assetKind, assetLimit, assetMime, assetSha256, expectedAssetSha256Header,
+  filename, isPdf, parseCatalog, parseReceipt, referenceCommand,
 } from './contract.ts';
 import {preparePrivatePng, privatePngResponse} from '../business/private-png-content.node.mjs';
 import {BusinessError, deny, sha256} from '../business/protocol.mjs';
@@ -83,8 +84,11 @@ export function createPrivateAssetAdapter({authority, repository, transport, obs
         return receipt(await repository.lookup(actor, parts[4]), parts[4]);
       }
       if (method === 'GET' && parts.length === 5 && assetId(parts[3]) && parts[4] === 'content') {
+        const expected = request.headers.get(expectedAssetSha256Header);
+        if (expected !== null && !assetSha256(expected)) invalid();
         const ready = await repository.ready(actor, parts[3]);
-        if (!ready || ready.siteId !== actor.siteId || ready.id !== parts[3] || ready.state !== 'ready') unavailable();
+        if (!ready || ready.siteId !== actor.siteId || ready.id !== parts[3] || ready.state !== 'ready' ||
+            (expected !== null && ready.sha256 !== expected)) unavailable();
         const bytes = await transport.readReady(actor, ready, request.signal);
         if (!(bytes instanceof Uint8Array) || bytes.length !== ready.size || await sha256(bytes) !== ready.sha256) unavailable();
         await repository.confirmCurrent(actor);
