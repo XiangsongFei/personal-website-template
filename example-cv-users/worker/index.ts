@@ -3,6 +3,8 @@ import { accountAPI } from '../lib/account/api';
 import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
+import {ownerSetupPath} from '../lib/site/owner-setup-contract';
+import {ownerSetupAPI,ownerSetupEnabled,readOwnerSite} from '../lib/site/owner-setup-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
 import {j6OwnerEnabled,j6OwnerPath,j6OwnerRelease} from '../lib/publication/j6-owner-release';
 import {siteVersionsPath} from '../lib/editor/site-version-persistence';
@@ -104,6 +106,8 @@ export default {
             return Response.json({ ok: false, message: '接口不可用。' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
         if (url.pathname.startsWith('/api/account/'))
             return accountAPI(request, env);
+        if(namespace===ownerSetupPath||namespace.startsWith(ownerSetupPath+'/'))
+            return pagePath===url.pathname&&namespace===pagePath?ownerSetupAPI(request,env):closedFileRoute();
         if ([appearancePath,methodPairsPath,siteVersionsPath].some(path=>namespace===path||namespace.startsWith(path+'/')))
             return pagePath === url.pathname && namespace === pagePath ? draftMetadataAPI(request,env) : closedFileRoute();
         const introduction = introductionEnabled(env);
@@ -148,8 +152,10 @@ export default {
         // This presentation key scopes in-memory edits. It is never an authorization input.
         const workspaceDraftScope = user ? await workspaceScope(user.id, user.sessionId) : undefined;
         const siteSession = session;
-        const readSite = introduction && user && siteSession && workspaceDraftScope && pagePath === '/dashboard/website' && request.method === 'GET'
-            ? () => readIntroductionSite(env, siteSession, user.id, workspaceDraftScope) : undefined;
+        const ownerSetup=ownerSetupEnabled(env);
+        const readSite = (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
+            pagePath === '/dashboard/website' && request.method === 'GET'
+            ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;

@@ -7,6 +7,7 @@ import {forgetFullPublication} from '../../lib/publication/j6-release-contract';
 import {forgetTranslation} from '../../lib/ai/translation-preference';
 import type {AiAccessMode} from '../../lib/ai/contract';
 import {forgetAiRequests} from '../../lib/ai/pending';
+import {forgetSetupReceipts} from '../../lib/site/owner-setup-client';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
@@ -155,6 +156,7 @@ function forgetTextScope(scope?: string) {
 export function leaveWorkspace() {
   clearFileExperience();
   forgetAiRequests();
+  forgetSetupReceipts();
   forgetTranslation();
   forgetSiteVersionOperation();
   forgetFullPublication();
@@ -167,6 +169,7 @@ export function leaveWorkspace() {
 export function reloadInvalidWorkspace() {
   clearFileExperience();
   forgetAiRequests();
+  forgetSetupReceipts();
   forgetTranslation();
   forgetSiteVersionOperation();
   forgetFullPublication();
@@ -182,14 +185,14 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
     if (!unavailable) {
-      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetTranslation(scope); forgetSiteVersionOperation(scope); forgetFullPublication(scope); clearWorkspaceDraft(); }
+      if (currentScope !== scope) { forgetTextScope(currentScope); forgetAiRequests(scope); forgetSetupReceipts(scope); forgetTranslation(scope); forgetSiteVersionOperation(scope); forgetFullPublication(scope); clearWorkspaceDraft(); }
       currentScope = scope;
     }
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);
   }, [scope, path, unavailable]);
 
   useLayoutEffect(() => {
-    if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>{forgetAiRequests();forgetTranslation();},true);
+    if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>{forgetAiRequests();forgetSetupReceipts();forgetTranslation();},true);
   }, [scope, verifyFileSession]);
 
   useLayoutEffect(() => {

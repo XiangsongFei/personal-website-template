@@ -17,6 +17,8 @@ export interface UsersEnv {
     USERS_CONTROLLED_EGRESS?: Fetcher;
     USERS_INTRODUCTION_MODE?: string;
     USERS_INTRODUCTION_RPC?: Fetcher;
+    USERS_OWNER_SITE_SETUP_MODE?: string;
+    USERS_OWNER_SITE_SETUP_RPC?: Fetcher;
     USERS_RESUME_TEXT_MODE?: string;
     USERS_RESUME_TEXT_RPC?: Fetcher;
     USERS_RESUME_TEXT_PREVIEW_MODE?: string;
