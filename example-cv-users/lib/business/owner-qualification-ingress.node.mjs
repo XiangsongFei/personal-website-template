@@ -6,7 +6,7 @@ import {businessBinding} from './binding.mjs';
 import {boundAccountContext,createIdentityAdapter,withCredential} from './identity.mjs';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
 import {privateRpcPreflight} from './private-ingress.node.mjs';
-import {BusinessError,deny,exact,sha256} from './protocol.mjs';
+import {BusinessError,deny,exact,sha256,uuid} from './protocol.mjs';
 
 const issuer='https://'+TARGET+'.supabase.co/auth/v1';
 const events=new Map(Object.entries(ownerQualificationPaths).map(([kind,path])=>[path,kind]));
@@ -49,34 +49,63 @@ function eventTimestamp(kind,claims,clock){
   if(now-login<=freshnessSeconds&&!amr.some(entry=>entry?.method==='token_refresh'))return login;
 }
 
-async function readBootstrap(response){
+async function readQualificationResponse(response){
   if(response.statusCode===403)deny();
   if(response.statusCode!==200||response.headers['content-type']?.split(';')[0]!=='application/json'){
-    throw Error('QUALIFICATION_BOOTSTRAP_UNKNOWN');
+    throw Error('QUALIFICATION_RPC_UNKNOWN');
   }
   let size=0;
   const chunks=[];
   for await(const chunk of response){
     size+=chunk.length;
-    if(size>512)throw Error('QUALIFICATION_BOOTSTRAP_UNKNOWN');
+    if(size>512)throw Error('QUALIFICATION_RPC_UNKNOWN');
     chunks.push(chunk);
   }
-  if(!response.complete)throw Error('QUALIFICATION_BOOTSTRAP_UNKNOWN');
+  if(!response.complete)throw Error('QUALIFICATION_RPC_UNKNOWN');
   const text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
-  return exact(JSON.parse(text),['state','uid','sessionId','epoch']);
+  return JSON.parse(text);
 }
 
-function prepareOwnerQualification(scope,token,signal,openUnixRequest){
+function readOwnerQualification(scope,kind,token,signal,openUnixRequest){
+  const path=kind==='login'?'/rpc/prepare_owner_qualification':'/rpc/read_owner_renewal_context';
   return new Promise((resolve,reject)=>{
-    const req=openUnixRequest({socketPath:scope.socketPath,path:'/rpc/prepare_owner_qualification',
+    const req=openUnixRequest({socketPath:scope.socketPath,path,
       method:'POST',agent:false,signal,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
         'Content-Length':'2','Content-Profile':'site_api','Accept-Profile':'site_api'}},async response=>{
-      try{resolve(await readBootstrap(response));}
+      try{resolve(await readQualificationResponse(response));}
       catch(error){response.destroy();reject(error);}
     });
     req.once('error',reject);
     req.end('{}');
   });
+}
+
+function verifiedEpoch(row,who){
+  if(row.uid!==who.uid||row.sessionId!==who.session_id||typeof row.epoch!=='string'||
+     !/^(?:0|[1-9][0-9]{0,15})$/.test(row.epoch)||!Number.isSafeInteger(Number(row.epoch))){
+    throw Error('QUALIFICATION_ACTOR_MISMATCH');
+  }
+  return Number(row.epoch);
+}
+
+function qualificationContext(kind,row,who,clock){
+  if(kind==='login'){
+    exact(row,['state','uid','sessionId','epoch']);
+    if(row.state!=='eligible')throw Error('QUALIFICATION_STATE');
+    return {epoch:verifiedEpoch(row,who)};
+  }
+  if(row?.state==='current'){
+    exact(row,['state']);
+    return null;
+  }
+  if(row?.state==='password_required'){
+    exact(row,['state']);
+    deny();
+  }
+  exact(row,['state','uid','sessionId','grantId','epoch','keyId','expiresAt']);
+  if(row.state!=='due'||!uuid(row.grantId)||typeof row.keyId!=='string'||!/^[A-Za-z0-9_-]{1,40}$/.test(row.keyId)||
+     !Number.isSafeInteger(row.expiresAt)||row.expiresAt<=clock()*1000)throw Error('QUALIFICATION_GRANT_MISMATCH');
+  return {epoch:verifiedEpoch(row,who),grantId:row.grantId,keyId:row.keyId,expiresAt:row.expiresAt};
 }
 
 // The protected dispatcher owns durable deduplication by eventKey and R3 issuance.
@@ -115,21 +144,18 @@ export function createOwnerQualificationIngress({
       if(timestamp===undefined)return denied;
       signal.throwIfAborted();
 
-      let epoch;
-      if(kind==='login'){
-        const row=await withCredential(handle,bearer=>prepareOwnerQualification(scope,bearer,signal,openUnixRequest));
-        if(row.state!=='eligible'||row.uid!==who.uid||row.sessionId!==who.session_id||
-           typeof row.epoch!=='string'||!/^(?:0|[1-9][0-9]{0,15})$/.test(row.epoch)||
-           !Number.isSafeInteger(Number(row.epoch)))return unavailable;
-        epoch=Number(row.epoch);
-      }
+      const row=await withCredential(handle,bearer=>readOwnerQualification(scope,kind,bearer,signal,openUnixRequest));
+      signal.throwIfAborted();
+      const context=qualificationContext(kind,row,who,clock);
+      if(!context)return accepted;
+      const reference=kind==='login'?[timestamp]:[context.grantId,context.expiresAt];
       const eventKey=await sha256(new TextEncoder().encode(JSON.stringify(
-        ['owner-qualification-v1',scope.project,kind,who.uid,who.session_id,timestamp])));
+        ['owner-qualification-v1',scope.project,kind,who.uid,who.session_id,...reference])));
       // A native response that stalled cannot dispatch an event outside its freshness window.
       boundAccountContext(handle,identity,issuer);
       if(eventTimestamp(kind,claims,clock)!==timestamp)return denied;
       signal.throwIfAborted();
-      await dispatch(Object.freeze({kind,eventKey,handle,identity,epoch}),signal);
+      await dispatch(Object.freeze({kind,eventKey,handle,identity,...context}),signal);
       signal.throwIfAborted();
       return accepted;
     }catch(error){

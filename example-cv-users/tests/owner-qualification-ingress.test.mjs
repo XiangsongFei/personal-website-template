@@ -31,6 +31,8 @@ function fixture(overrides={}){
     amr:[{method:'password',timestamp:passwordAt}]};
   const user={id:claims.sub,email_confirmed_at:'2033-05-18T03:33:20.000Z',is_anonymous:false};
   const bootstrap={state:'eligible',uid:claims.sub,sessionId:claims.session_id,epoch:'9'};
+  const renewal={state:'due',uid:claims.sub,sessionId:claims.session_id,epoch:'9',grantId:randomUUID(),
+    keyId:'owner-runtime',expiresAt:(passwordAt+1490)*1000};
   const reads=[];
   const written=[];
   let now=passwordAt;
@@ -42,7 +44,7 @@ function fixture(overrides={}){
     const request=new EventEmitter();
     request.end=body=>{
       reads.push({connection,body});
-      const reply=Readable.from([Buffer.from(JSON.stringify(bootstrap))]);
+      const reply=Readable.from([Buffer.from(JSON.stringify(connection.path==='/rpc/prepare_owner_qualification'?bootstrap:renewal))]);
       reply.complete=true;
       reply.statusCode=200;
       reply.headers={'content-type':'application/json; charset=utf-8'};
@@ -55,7 +57,7 @@ function fixture(overrides={}){
     const who=boundAccountContext(handle,identity,issuer);
     written.push({...event,...who});
   },...overrides};
-  return {options,claims,user,bootstrap,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
+  return {options,claims,user,bootstrap,renewal,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
 }
 
 function inbound(kind='login',{extra=[],body=[],complete=true}={}){
@@ -84,9 +86,36 @@ test('the same native password event obtains the same dispatch key and its SQL e
   assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:204});
   assert.equal(f.written[2].kind,'refresh');
   assert.notEqual(f.written[2].eventKey,f.written[0].eventKey);
-  assert.equal(f.written[2].epoch,undefined);
-  assert.equal(f.reads.length,2);
+  assert.equal(f.written[2].epoch,9);
+  assert.equal(f.written[2].grantId,f.renewal.grantId);
+  assert.equal(f.reads[2].connection.path,'/rpc/read_owner_renewal_context');
   assert.deepEqual(await handle(inbound(),peer,signal()),{status:403});
+});
+
+test('refresh dispatch is scoped to the existing Grant and its original expiry',async()=>{
+  const f=fixture();
+  const handle=createOwnerQualificationIngress(f.options);
+  f.time(passwordAt+1200);
+  f.claims.iat=passwordAt+1200;
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:204});
+  f.claims.iat+=1;
+  f.time(f.claims.iat);
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:204});
+  assert.equal(f.written[1].eventKey,f.written[0].eventKey);
+  f.renewal.expiresAt+=(1000*30);
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:204});
+  assert.notEqual(f.written[1].eventKey,f.written[2].eventKey);
+  f.renewal.expiresAt=f.claims.iat*1000;
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:503});
+  f.renewal.expiresAt=(f.claims.iat+120)*1000;
+  f.renewal.sessionId=randomUUID();
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:503});
+  Object.keys(f.renewal).forEach(name=>{delete f.renewal[name];});
+  f.renewal.state='current';
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:204});
+  f.renewal.state='password_required';
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:403});
+  assert.equal(f.written.length,3);
 });
 
 test('recovery, wrong project, inactive Auth and changed SQL subject never reach dispatch',async()=>{
