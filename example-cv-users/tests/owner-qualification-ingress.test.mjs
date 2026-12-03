@@ -37,6 +37,7 @@ function fixture(overrides={}){
   const intent={state:'claimed',proofId:randomUUID(),uid:claims.sub,sessionId:claims.session_id,epoch:'9',
     keyId:'owner-runtime',validFrom:passwordAt,expiresAt:passwordAt+59};
   const applyResult={grant_id:renewal.grantId,status:'active',expires_at:new Date((passwordAt+3000)*1000).toISOString()};
+  const simulation={};
   const reads=[];
   const written=[];
   let now=passwordAt;
@@ -48,6 +49,11 @@ function fixture(overrides={}){
     const request=new EventEmitter();
     request.end=body=>{
       reads.push({connection,body});
+      if(connection.path==='/rpc/apply_business_grant'&&simulation.loseApply){
+        receipt.state='applied';
+        request.emit('error',Error('synthetic response loss after commit'));
+        return;
+      }
       const response={
         '/rpc/prepare_owner_qualification':bootstrap,
         '/rpc/read_owner_renewal_context':renewal,
@@ -69,7 +75,7 @@ function fixture(overrides={}){
     const who=boundAccountContext(handle,identity,issuer);
     written.push({...event,...who});
   },...overrides};
-  return {options,claims,user,bootstrap,renewal,receipt,intent,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
+  return {options,claims,user,bootstrap,renewal,receipt,intent,simulation,reads,written,authReads:()=>authReads,time:value=>{now=value;}};
 }
 
 function inbound(kind='login',{extra=[],body=[],complete=true}={}){
@@ -235,6 +241,107 @@ test('the configured ingress executes an ordinary renewal through the original R
   assert.equal(registered.action,'renew');
   assert.equal(f.reads.at(-1).connection.path,'/rpc/apply_business_grant');
   assert.deepEqual(JSON.parse(f.reads.at(-1).body),{envelope:{proof:registered}});
+});
+
+async function initialFixture(mode='normal'){
+  const f=fixture();
+  const effects={signed:0,credentials:0,registered:[],closed:0};
+  const key={id:f.intent.keyId,project:TARGET,revoked:false,notBefore:passwordAt-10,
+    signUntil:passwordAt+110,verifyUntil:passwordAt+250,macKey:await crypto.subtle.generateKey(
+      {name:'HMAC',hash:'SHA-256',length:256},false,['sign'])};
+  const different={...key,macKey:await crypto.subtle.generateKey(
+    {name:'HMAC',hash:'SHA-256',length:256},false,['sign'])};
+  const configured={enabled:true,
+    async lookupSigningKey(){
+      effects.signed++;
+      if(mode==='stale-login')f.time(passwordAt+61);
+      return key;
+    },
+    async lookupKey(){return mode==='bad-signature'?different:key;},
+    registrar:{Client:class{
+      constructor(config){
+        assert.equal(config.user,'ecv_s3_registration_login');
+        assert.equal(config.database,'postgres');
+        assert.equal(config.ssl.rejectUnauthorized,true);
+        this.config=config;
+      }
+      async connect(){
+        const {host,ssl}=this.config;
+        const error=ssl.checkServerIdentity(host,{subjectaltname:'DNS:'+(mode==='wrong-peer'?'other.invalid':host)});
+        if(error)throw error;
+      }
+      async query(sql,[payload]){
+        assert.equal(sql,'SELECT site_private.register_business_ticket($1::jsonb) AS registered');
+        effects.registered.push(JSON.parse(payload));
+        if(mode==='lost-registration'){
+          f.receipt.state='registered';
+          throw Error('synthetic reply loss after registration');
+        }
+        return {command:'SELECT',rowCount:1,rows:[{registered:true}]};
+      }
+      async end(){effects.closed++;}
+    },async credentials(){
+      effects.credentials++;
+      return {ca:'fixture CA',cert:'fixture cert',key:'fixture key'};
+    }},
+  };
+  if(mode==='lost-apply')f.simulation.loseApply=true;
+  const proofId=f.intent.proofId;
+  const retry=()=>{
+    for(const key of Object.keys(f.intent))delete f.intent[key];
+    Object.assign(f.intent,{state:'existing',proofId});
+  };
+  return {f,effects,retry,proofId,handle:createOwnerQualificationIngress({...f.options,initial:configured})};
+}
+
+test('fresh mTLS login executes initial issue once and reads the original Proof on replay',async()=>{
+  const {f,handle,effects,retry,proofId}=await initialFixture();
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  const register=effects.registered[0];
+  assert.ok(register);
+  assert.deepEqual([register.proof_id,register.action,register.event,register.uid,register.session_id],
+    [proofId,'issue','password-login',f.claims.sub,f.claims.session_id]);
+  assert.equal(f.reads.at(-1).connection.path,'/rpc/apply_business_grant');
+  assert.equal(f.reads.at(-1).connection.headers.Authorization,'Bearer '+bearer);
+  assert.deepEqual(JSON.parse(f.reads.at(-1).body),{envelope:{proof:register}});
+  assert.deepEqual(f.written,[]);
+  f.receipt.state='applied';
+  retry();
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  assert.equal(effects.credentials,1);
+  assert.equal(effects.signed,1);
+  assert.equal(effects.closed,1);
+  assert.equal(effects.registered.length,1);
+  assert.deepEqual(JSON.parse(f.reads.at(-1).body),{original_proof_id:proofId});
+});
+
+test('initial issue checks its own login attestation, independent key and mTLS registrar peer',async()=>{
+  for(const [mode,status] of [['bad-signature',403],['wrong-peer',503],['stale-login',403]]){
+    const {f,handle,effects}=await initialFixture(mode);
+    assert.deepEqual(await handle(inbound(),peer,signal()),{status});
+    assert.equal(effects.registered.length,0);
+    assert.ok(!f.reads.some(row=>row.connection.path==='/rpc/apply_business_grant'));
+    assert.equal(effects.credentials,mode==='wrong-peer'?1:0);
+  }
+  const {f,handle,effects}=await initialFixture();
+  assert.deepEqual(await handle(inbound(),'BB',signal()),{status:403});
+  f.claims.amr.push({method:'token_refresh',timestamp:passwordAt});
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:403});
+  assert.equal(effects.signed,0);
+  assert.deepEqual(f.reads,[]);
+});
+
+test('registration and commit response loss use the original Proof without repeating the mutation',async()=>{
+  for(const [mode,status,applyAttempts] of [['lost-registration',503,0],['lost-apply',204,1]]){
+    const {f,handle,effects,retry,proofId}=await initialFixture(mode);
+    assert.deepEqual(await handle(inbound(),peer,signal()),{status});
+    retry();
+    assert.deepEqual(await handle(inbound(),peer,signal()),{status});
+    assert.equal(effects.registered.length,1);
+    assert.equal(f.reads.filter(row=>row.connection.path==='/rpc/apply_business_grant').length,applyAttempts);
+    const receipts=f.reads.filter(row=>row.connection.path==='/rpc/read_owner_qualification_receipt');
+    assert.deepEqual(receipts.map(row=>JSON.parse(row.body)),Array(2).fill({original_proof_id:proofId}));
+  }
 });
 
 test('recovery, wrong project, inactive Auth and changed SQL subject never reach dispatch',async()=>{
