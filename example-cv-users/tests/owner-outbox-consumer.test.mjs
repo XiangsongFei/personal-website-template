@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createHash,randomUUID,X509Certificate} from 'node:crypto';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {createServer} from 'node:https';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+import {createOwnerOutboxConsumer,createPublicationInvalidationSender}
+  from '../lib/publication/owner-outbox-consumer.node.mjs';
+
+function fixture(s,{enabled=true,pointer=5,mode='normal',leaseRemaining=20_000}={}){
+  const row={id:randomUUID(),site_id:randomUUID(),publication_revision:5,event_type:'published',
+    state:'pending',lease_generation:0,dispatch_started_at:null};
+  const calls=[];
+  const query=async(sql,values)=>{
+    assert.match(sql,/current_database\(\)='postgres'\s+AND session_user='ecv_owner_outbox_login' AND current_user=session_user/);
+    const action=/THEN site_private\.(\w+)\(/.exec(sql)[1];
+    calls.push(action);
+    if(!enabled)throw Error('OUTBOX_DISABLED');
+    if(action!=='list_owner_outbox')assert.equal(values[0],action==='read_text_outbox_publication'?row.site_id:row.id);
+    const result=()=>[{result:{...row}}];
+    switch(action){
+      case 'list_owner_outbox':return [{result:['pending','failed','leased'].includes(row.state)?[row.id]:[]}];
+      case 'read_text_outbox':return result();
+      case 'claim_text_outbox':{
+        const [,worker,token,generation,retry,leaseMs]=values;
+        assert.equal(leaseMs,20_000);
+        assert.equal(retry,row.state==='failed');
+        if(generation!==row.lease_generation||row.state==='leased')throw Error('LEASE_BUSY');
+        Object.assign(row,{lease_owner:worker,lease_token:token,lease_generation:generation+1,
+          lease_until:Date.now()+leaseRemaining,dispatch_started_at:null,state:'leased'});
+        return [{result:{claimed:true,record:{...row}}}];
+      }
+      case 'read_text_outbox_publication':return [{result:{publication_revision:pointer,state:'published'}}];
+    }
+    assert.deepEqual(values.slice(1,4),[row.lease_owner,row.lease_token,row.lease_generation]);
+    switch(action){
+      case 'start_text_outbox':
+        row.dispatch_started_at=Date.now();
+        if(mode==='lost-start')throw Error('LOST_START_REPLY');
+        return result();
+      case 'finish_text_outbox':
+        if(mode==='finish-rejected')throw Error('POINTER_CHANGED');
+        assert.equal(values[5],pointer);
+        row.state=values[4];
+        if(mode==='lost-finish')throw Error('LOST_FINISH_REPLY');
+        return result();
+      case 'unknown_text_outbox':
+        assert.ok(row.dispatch_started_at!==null);
+        row.state='unknown';
+        return result();
+      default:throw Error('UNEXPECTED_SQL');
+    }
+  };
+  return {row,calls,...createOwnerOutboxConsumer({enabled:true,query,send:s})};
+}
+
+test('a single consumer owns each dispatch and reconciliation reads a committed receipt',async()=>{
+  const deliveries=[];
+  const f=fixture(async event=>deliveries.push(event),{mode:'lost-finish'});
+  const race=await Promise.all([f.consume(f.row.id),f.consume(f.row.id)]);
+  assert.ok(race.includes('delivered'));
+  assert.equal(await f.consume(f.row.id),'delivered');
+  assert.deepEqual(deliveries,[{event_id:f.row.id,site_id:f.row.site_id,publication_revision:5,event_type:'published'}]);
+  assert.equal(f.calls.filter(c=>c==='start_text_outbox').length,1);
+  assert.ok(!f.calls.includes('unknown_text_outbox'));
+});
+
+test('stale pointers retire before egress and uncertain dispatch stays terminal',async()=>{
+  for(const [options,result,sent] of [
+    [{pointer:6},'superseded',0],
+    [{mode:'lost-start'},'unknown',0],
+    [{leaseRemaining:3000},'unknown',0],
+    [{mode:'finish-rejected'},'unknown',1],
+    [{},'unknown',1],
+  ]){
+    let delivered=0;
+    const f=fixture(async()=>{
+      delivered++;
+      if(options.mode!=='finish-rejected')throw Error('LOST_RECIPIENT_REPLY');
+    },options);
+    assert.equal(await f.consume(f.row.id),result);
+    assert.equal(await f.consume(f.row.id),result);
+    assert.equal(delivered,sent);
+  }
+});
+
+test('bounded discovery excludes completed work and invalid batches have zero egress',async()=>{
+  let deliveries=0;
+  const f=fixture(async()=>{deliveries++;});
+  assert.deepEqual(await f.drain(1),['delivered']);
+  assert.deepEqual(await f.drain(1),[]);
+  await assert.rejects(f.drain(6),/BATCH_SIZE_INVALID/);
+  assert.equal(deliveries,1);
+  const invalid=createOwnerOutboxConsumer({enabled:true,query:async()=>[{result:[f.row.id,f.row.id]}],
+    send:async()=>assert.fail('duplicate batch dispatched')});
+  await assert.rejects(invalid.drain(2),/BATCH_INVALID/);
+});
+
+test('a disabled SQL gate and a missing event cannot reach the sender',async()=>{
+  assert.throws(()=>createOwnerOutboxConsumer(),/NOT_CONFIGURED/);
+  const f=fixture(async()=>assert.fail('disabled consumer dispatched'),{enabled:false});
+  assert.equal(await f.consume(f.row.id),'deferred');
+  const missing=createOwnerOutboxConsumer({enabled:true,query:async()=>[{result:null}],
+    send:async()=>assert.fail('missing event dispatched')}).consume;
+  assert.equal(await missing(f.row.id),'unavailable');
+});
+
+function tlsMaterial(root,name,extension){
+  const key=join(root,name+'.key');
+  const cert=join(root,name+'.pem');
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','1',
+    '-subj','/CN='+name,'-keyout',key,'-out',cert,'-addext',extension],{stdio:'ignore',timeout:10_000});
+  return {key:readFileSync(key,'utf8'),cert:readFileSync(cert,'utf8')};
+}
+
+test('the fixed recipient needs mutual TLS and returns a receipt for the exact bytes',{timeout:20_000},async t=>{
+  const root=mkdtempSync(join(tmpdir(),'ecv-owner-outbox-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const head=tlsMaterial(root,'recipient','subjectAltName=IP:127.0.0.1');
+  const client=tlsMaterial(root,'sender','extendedKeyUsage=clientAuth');
+  const recipientFingerprint=new X509Certificate(head.cert).fingerprint256;
+  const event={event_id:randomUUID(),site_id:randomUUID(),publication_revision:5,event_type:'published'};
+  const received=[];
+  let reply='ok';
+  const server=createServer({...head,ca:client.cert,requestCert:true,rejectUnauthorized:true},async(req,res)=>{
+    try{
+      assert.equal(req.socket.authorized,true);
+      assert.equal(req.url,'/invalidate');
+      assert.equal(req.method,'POST');
+      assert.equal(req.headers['idempotency-key'],event.event_id);
+      const chunks=[];
+      for await(const chunk of req)chunks.push(chunk);
+      const body=Buffer.concat(chunks);
+      assert.deepEqual(JSON.parse(body),event);
+      received.push(body);
+      if(reply==='drop'){res.destroy();return;}
+      if(reply==='redirect'){res.writeHead(307,{Location:'/elsewhere'}).end();return;}
+      const bodySHA256=reply==='bad-hash'?'0'.repeat(64):createHash('sha256').update(body).digest('hex');
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({accepted:true,bodySHA256}));
+    }catch(error){
+      res.destroy(error);
+    }
+  });
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin='https://127.0.0.1:'+server.address().port;
+  const config={origin,tls:{...client,ca:head.cert},recipientFingerprint};
+  const send=createPublicationInvalidationSender(config);
+  await send(event);
+  for(const invalid of ['bad-hash','redirect','drop']){
+    reply=invalid;
+    await assert.rejects(send(event));
+  }
+  await assert.rejects(createPublicationInvalidationSender({...config,
+    recipientFingerprint:new X509Certificate(client.cert).fingerprint256})(event),/RECIPIENT_IDENTITY/);
+  await assert.rejects(createPublicationInvalidationSender({...config,
+    tls:{...head,ca:head.cert}})(event));
+  assert.equal(received.length,4);
+  assert.throws(()=>createPublicationInvalidationSender({...config,origin:origin+'/alternate'}),/NOT_CONFIGURED/);
+});
