@@ -3,6 +3,7 @@ import test from 'node:test';
 import {assetMime,pdfLimit,pngLimit} from '../lib/assets/contract.ts';
 import {createNativeAssetStorage} from '../lib/assets/native-storage.node.mjs';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
+import {assetObjectKey} from '../lib/business/asset-protocol.mjs';
 import {sha256} from '../lib/business/protocol.mjs';
 import {TEST_ORIGIN,TEST_PASSWORD} from './auth-fixture.mjs';
 import {request} from './helpers.mjs';
@@ -13,11 +14,11 @@ import {fixtureWebp,sizedPdfParts} from './fixtures/s49-local-media.mjs';
 
 const id = () => crypto.randomUUID();
 const cookie = jar => [...jar].map(([key,value])=>key+'='+value).join('; ');
-async function login(fixture,name){
+async function login(fixture,name,workspace='/dashboard/files'){
   const jar = new Map();
   const auth = {...fixture,jar};
   assert.equal((await request(auth,'login',{email:'user-'+name+'@example.invalid',password:TEST_PASSWORD})).status,200);
-  const response = await fixture.mf.dispatchFetch(TEST_ORIGIN+'/dashboard/files',{method:'HEAD',headers:{Cookie:cookie(jar)}});
+  const response = await fixture.mf.dispatchFetch(TEST_ORIGIN+workspace,{method:'HEAD',headers:{Cookie:cookie(jar)}});
   assert.equal(response.status,200);
   const scope=response.headers.get(workspaceScopeHeader);
   assert.match(scope,/^[a-f0-9]{64}$/);
@@ -36,6 +37,46 @@ function associate(fixture,actor,slot,assetId,expectedRevision,requestId=id()){
   return hit(fixture,actor,'/reference',{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({slot,assetId,expectedRevision,requestId})});
 }
+
+test('a content-only binding reads an authorized fixed PDF while other file and history routes stay closed',async t=>{
+  const fixture=await introductionRuntime({
+    privateAssets:privateAssetsFixture,
+    makeRuntime(options){
+      const {USERS_PRIVATE_ASSETS,...serviceBindings}=options.serviceBindings;
+      return runtime({...options,serviceBindings:{...serviceBindings,USERS_PRIVATE_ASSET_CONTENT:USERS_PRIVATE_ASSETS}});
+    },
+  });
+  t.after(()=>fixture.mf.dispose());
+  const owner=await login(fixture,'a','/dashboard/editor');
+  const other=await login(fixture,'b','/dashboard/editor');
+  const {sites,objects,hits}=fixture.assetFixture;
+  const site=sites.get(fixture.auth.ids.A);
+  const assetId=id(),objectVersion=id(),pdf=await fixturePdf();
+  const objectKey=assetObjectKey({site_id:site.siteId,asset_id:assetId,object_version:objectVersion,mime_type:'application/pdf'});
+  site.files.set(assetId,{id:assetId,siteId:site.siteId,objectVersion,kind:'pdf-zh',state:'ready',
+    size:pdf.length,sha256:await sha256(pdf),png:{object_key:objectKey}});
+  objects.set(objectKey,{version:objectVersion,bytes:pdf});
+
+  const path='/'+assetId+'/content';
+  const response=await hit(fixture,owner,path);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()),pdf);
+  assert.equal((await hit(fixture,other,path)).status,404);
+  assert.equal((await hit(fixture,{jar:other.jar,scope:owner.scope},path)).status,409);
+  const contentCalls=hits.length;
+  assert.equal((await hit(fixture,owner,'')).status,404);
+  assert.equal((await upload(fixture,owner,'pdf-zh',pdf,'resume.pdf')).status,404);
+  assert.equal((await associate(fixture,owner,'pdf-zh',assetId,0)).status,404);
+  assert.equal((await hit(fixture,owner,'/operations/'+id())).status,404);
+  assert.equal((await hit(fixture,owner,path,{method:'POST'})).status,404);
+  assert.equal((await fixture.mf.dispatchFetch(TEST_ORIGIN+'/api/sites/history/activity')).status,404);
+  assert.equal(hits.length,contentCalls);
+  assert.equal(site.operations.size,0);
+
+  site.revoked=true;
+  assert.equal((await hit(fixture,owner,path)).status,403);
+});
 
 test('private Worker rejects local-only image content and above-limit bilingual PDFs without creating an intent',async t=>{
   const fixture=await introductionRuntime({receiptRecovery:true,combinedText:true,privateAssets:privateAssetsFixture});
@@ -184,10 +225,13 @@ test('S4.9 built Worker contracts, immutable asset lifecycle, reference history 
 test('asset routes and aliases remain closed outside an enabled isolated Worker',async t=>{
   const fixture=runtime({
     bindings:{USERS_MODE:'production',USERS_APP_ORIGIN:TEST_ORIGIN,USERS_PRIVATE_ASSETS_MODE:'candidate'},
-    serviceBindings:{USERS_PRIVATE_ASSETS:()=>assert.fail('Production cannot reach the asset binding')},
+    serviceBindings:{
+      USERS_PRIVATE_ASSETS:()=>assert.fail('Production cannot reach the asset binding'),
+      USERS_PRIVATE_ASSET_CONTENT:()=>assert.fail('Production cannot reach the content binding'),
+    },
   });
   t.after(()=>fixture.dispose());
-  for(const path of ['/api/files','/api/files/upload','/api/%66iles','/dashboard/%66iles','/dashboard/files/','/dashboard/FILES','/dashboard//files','/storage/v1/object']){
+  for(const path of ['/api/files','/api/files/'+id()+'/content','/api/files/upload','/api/%66iles','/dashboard/%66iles','/dashboard/files/','/dashboard/FILES','/dashboard//files','/storage/v1/object']){
     const result=await fixture.dispatchFetch(TEST_ORIGIN+path);
     assert.equal(result.status,404,path);
     assert.match(result.headers.get('cache-control'),/no-store/,path);

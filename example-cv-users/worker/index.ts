@@ -9,8 +9,7 @@ import {siteVersionsPath} from '../lib/editor/site-version-persistence';
 import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-server';
 import {appearancePath} from '../lib/editor/appearance-persistence';
 import {methodPairsPath} from '../lib/editor/method-pair-persistence';
-import {assetsEnabled,privateAssetsAPI} from '../lib/assets/server';
-import {filesPath} from '../lib/assets/contract';
+import {assetsEnabled,privateAssetAdapter,privateAssetsAPI} from '../lib/assets/server';
 import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
 import {historyPath} from '../lib/history/model';
 import {publicationEnabled,ownerPublicationAPI} from '../lib/publication/server';
@@ -79,8 +78,7 @@ export default {
             return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
         if(namespace===recipientSharePath||namespace.startsWith(recipientSharePath+'/'))return shareUnavailable();
         const fileExperience=env.USERS_MODE==='production';
-        if(privateAssets&&pagePath===url.pathname&&namespace===pagePath&&
-            (pagePath===filesPath||pagePath.startsWith(filesPath+'/')))
+        if(pagePath===url.pathname&&namespace===pagePath&&privateAssetAdapter(env,pagePath,request.method))
             return privateAssetsAPI(request,env);
         if (namespace.replace(/\/+$/, '') === '/dashboard/files' &&
             (!(privateAssets || fileExperience || pdfShareOwner) || url.pathname !== '/dashboard/files'))
