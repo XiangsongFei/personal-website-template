@@ -1,5 +1,6 @@
 import { configuration, COOKIE, accountKey, digest, normalizeEmail, safeReturn, type UsersEnv } from '../config';
 import { createSession, readCookies, cookieLine } from '../auth/session';
+import {handoffOwnerQualification} from '../business/owner-qualification-handoff';
 import { AUTH_COPY, RECOVERY_COPY } from './recovery-copy';
 import { messages, codeOf, translate } from './messages';
 import {
@@ -148,8 +149,9 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             return response;
         }
         if (action === 'refresh') {
-            const { error } = await session.client.auth.refreshSession();
+            const { data, error } = await session.client.auth.refreshSession();
             const who = !error && await session.identity();
+            if(who&&who.passwordPurpose&&data.session?.user.id===who.id)await handoffOwnerQualification(env,'refresh',data.session.access_token);
             return who ? out(200, messages.refreshed, {user: {id: who.id, email: who.email}}) : noIdentity();
         }
         if (action === 'login') {
@@ -164,6 +166,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             if (!who || who.email !== email || who.id !== data.user?.id || who.id !== data.session?.user.id) {
                 return identityDenied();
             }
+            if(who.passwordPurpose)await handoffOwnerQualification(env,'login',data.session?.access_token);
             session.retirePriorChunks(raw);
             return out(200, messages.signedIn, { next: '/account', user: { id: who.id, email: who.email } });
         }
