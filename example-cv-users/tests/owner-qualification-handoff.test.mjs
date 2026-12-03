@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {EventEmitter} from 'node:events';
+import {randomUUID} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {createClient} from '@supabase/supabase-js';
 import {createBusinessBinding} from '../lib/business/binding.mjs';
@@ -85,15 +86,18 @@ test('built Worker hands a signed login and refresh to the independently verifyi
     const binding=createBusinessBinding({project:TARGET,authIssuer,privateOrigin:endpoint,
       registrarHost:'registrar.internal.example-cv.com'});
     const peer=Array(32).fill('AA').join(':');
+    const grant={grantId:randomUUID(),keyId:'synthetic-r3',expiresAt:Date.now()+60_000};
     const handle=createOwnerQualificationIngress({enabled:true,binding,trustedFingerprint:peer,auth,
       openUnixRequest(connection,receive){
         const request=new EventEmitter();
         request.end=body=>{
           assert.equal(body,'{}');
-          assert.equal(connection.path,'/rpc/prepare_owner_qualification');
+          const login=connection.path==='/rpc/prepare_owner_qualification';
+          if(!login)assert.equal(connection.path,'/rpc/read_owner_renewal_context');
           const identity=authority.principal(new Request(authOrigin,{headers:connection.headers}));
           const reply=Readable.from([Buffer.from(JSON.stringify({
-            state:'eligible',uid:identity.id,sessionId:identity.sid,epoch:'0',
+            state:login?'eligible':'due',uid:identity.id,sessionId:identity.sid,epoch:'0',
+            ...(login?{}:grant),
           }))]);
           reply.statusCode=200;
           reply.headers={'content-type':'application/json'};
@@ -117,5 +121,5 @@ test('built Worker hands a signed login and refresh to the independently verifyi
   assert.equal((await f.request('refresh',{})).status,200);
   assert.equal((await f.request('logout',{})).status,200);
   const sid=f.calls[0].sid;
-  assert.deepEqual(actions,[['login',sid,0],['refresh',sid,undefined]]);
+  assert.deepEqual(actions,[['login',sid,0],['refresh',sid,0]]);
 });
