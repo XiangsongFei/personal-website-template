@@ -2,6 +2,7 @@
 
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
 import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
+import {announceFileReferenceChange} from '../../lib/assets/reference-change';
 import {forgetFullPublication} from '../../lib/publication/j6-release-contract';
 import {forgetTranslation} from '../../lib/ai/translation-preference';
 import {forgetAiRequests} from '../../lib/ai/pending';
@@ -140,6 +141,7 @@ export function invalidateRestoredWorkspaceDraft(scope:string,before:SiteVersion
   restoreSequence++;
   updateDraftGuards();
   notify();
+  if(after.files>before.files)announceFileReferenceChange(scope);
 }
 
 function forgetTextScope(scope?: string) {

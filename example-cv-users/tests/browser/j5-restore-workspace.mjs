@@ -31,7 +31,7 @@ let revision=1,active=baseline,fixture;
 const writes=[],lookups=[],restoreStatuses=[],profileSaves=[];
 
 function basis(siteId,number){
-  return {siteId,introduction:number,appearance:number,methodPairs:number-1,files:0,
+  return {siteId,introduction:number,appearance:number,methodPairs:number-1,files:number-1,
     sections:Object.fromEntries(textSections.map(section=>[section,section==='profile'?number:number-1]))};
 }
 
@@ -182,6 +182,8 @@ try{
     await native.navigate('/dashboard/editor#introduction');
     await field(introduction,baseline.introduction);
     await exec('window.j5Navigation=arguments[0];',marker);
+    await exec(`window.j5FileChanges=[];
+      window.addEventListener('ecv:workspace-file-references-changed',event=>window.j5FileChanges.push(event.detail));`);
     let introKey;
     if(lateIntroduction){
       await exec(`const originalFetch=window.fetch.bind(window),scope=arguments[0],prior=arguments[1];
@@ -223,6 +225,7 @@ try{
     if(lost){
       // A local clear must survive other sections reloading before Introduction.
       await ready('return Boolean([...document.querySelectorAll("dialog[open] [role=status]")].find(row=>/待核对|unconfirmed/.test(row.textContent)));');
+      assert.deepEqual(await exec('return window.j5FileChanges;'),[]);
       await click('dialog[open] header > button');
       await section('introduction');
       await field(introduction,baseline.introduction);
@@ -238,6 +241,7 @@ try{
       });
       await click('dialog[open] header > button');
     }
+    assert.deepEqual(await exec('return window.j5FileChanges;'),[scope]);
     await section('profile');
     await field(profile,saved.profile);
     await palette(lost?'evergreen':saved.palette);
