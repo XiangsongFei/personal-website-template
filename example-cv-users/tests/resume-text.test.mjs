@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {emptyDraft} from '../lib/editor/draft.ts';
 import {applyTextContent, emptyTextContent, textCommand, textCommandDigest, textContent, validateTextContent} from '../lib/editor/resume-text.ts';
 import {readPendingText, recordPendingText, removePendingText, removePendingScope, retirePendingTextAtRevision} from '../lib/editor/pending-text.ts';
+import {pendingTextScopes} from '../lib/editor/pending-text-storage.ts';
 import {newFocus, newStatus} from '../lib/editor/contact.ts';
 import {fillingGuide} from '../lib/editor/filling-guide.ts';
 import {editBothTranslations, newEducation, changeEducationCategory, newProject, sharedUrlState} from '../lib/editor/records.ts';
@@ -168,4 +169,22 @@ test('a confirmed restore retires only same-site save keys at its exact prior se
     local.setItem('ecv:pending-text:v1:'+keyScope+':'+marker.section+':'+marker.requestId,JSON.stringify(marker));
   retirePendingTextAtRevision(local,scope,'links',siteId,20);
   assert.deepEqual([...local.entries.values()].map(JSON.parse),retained.map(([,marker])=>marker));
+});
+
+test('confirmed account changes retire previous scopes and retain a concurrent new Session marker',()=>{
+  const local=storage(),nextScope='b'.repeat(64);
+  const old={siteId:uuid(),section:'links',expectedRevision:5,requestId:uuid(),digest:'c'.repeat(64)};
+  const newer={...old,siteId:uuid(),requestId:uuid()};
+  assert.ok(recordPendingText(local,scope,old));
+  local.setItem('unrelated-setting','keep');
+  const previousScopes=pendingTextScopes(local);
+  assert.deepEqual([...previousScopes],[scope]);
+
+  assert.ok(recordPendingText(local,nextScope,newer));
+  assert.ok(recordPendingText(local,scope,{...old,section:'profile',requestId:uuid()}));
+  for(const previous of previousScopes)removePendingScope(local,previous);
+  assert.equal(readPendingText(local,scope,'links'),undefined);
+  assert.equal(readPendingText(local,scope,'profile'),undefined);
+  assert.deepEqual(readPendingText(local,nextScope,'links'),newer);
+  assert.equal(local.getItem('unrelated-setting'),'keep');
 });
