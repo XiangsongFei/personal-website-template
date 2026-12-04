@@ -44,9 +44,9 @@ export function readPinnedPublicationHeaders(req,authority,additional=[]){
   if(supplied.get('host')===authority)return supplied;
 }
 
-export async function readPinnedPublicationRequest(req,authority,requestPath,limit){
+export async function readPinnedPublicationRequest(req,authority,requestPath,limit,additional=[]){
   if(req.method!=='POST'||req.url!==requestPath)return;
-  const supplied=readPinnedPublicationHeaders(req,authority);
+  const supplied=readPinnedPublicationHeaders(req,authority,additional);
   if(supplied?.get('content-type')!=='application/json')return;
   const chunks=[];
   let size=0;
