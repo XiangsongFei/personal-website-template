@@ -6,15 +6,16 @@ SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='20s';
 
 DO $install$
-DECLARE roles oid[]:=ARRAY['ecv_s3_owner'::regrole::oid,'ecv_owner_setup_executor'::regrole::oid];
+DECLARE roles oid[]:=ARRAY['ecv_s3_owner'::regrole::oid,'ecv_owner_setup_executor'::regrole::oid,
+ 'ecv_s3_command_writer'::regrole::oid];
 BEGIN
  IF current_database()<>'postgres' OR session_user<>'postgres' OR current_user<>session_user
     OR current_setting('server_version_num')<>'170011'
     OR NOT EXISTS(SELECT FROM pg_roles WHERE oid=10 AND rolname='supabase_admin' AND rolsuper)
     OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND rolcreaterole AND NOT rolsuper)
     OR (SELECT count(*) FROM pg_roles WHERE oid=ANY(roles) AND NOT
-       (rolcanlogin OR rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolinherit OR rolbypassrls))<>2
-    OR (SELECT count(*) FROM pg_auth_members WHERE roleid=ANY(roles))<>2
+       (rolcanlogin OR rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolinherit OR rolbypassrls))<>3
+    OR (SELECT count(*) FROM pg_auth_members WHERE roleid=ANY(roles))<>3
     OR EXISTS(SELECT FROM pg_auth_members WHERE roleid=ANY(roles)
          AND (member<>'postgres'::regrole OR grantor<>10 OR NOT admin_option OR inherit_option OR set_option))
     OR EXISTS(SELECT FROM unnest(roles) r(oid)
@@ -22,13 +23,15 @@ BEGIN
  THEN RAISE EXCEPTION 'WORKSPACE_ACTIVATION_INSTALL_SCOPE'; END IF;
 END;
 $install$;
-GRANT ecv_s3_owner,ecv_owner_setup_executor TO postgres
+GRANT ecv_s3_owner,ecv_owner_setup_executor,ecv_s3_command_writer TO postgres
  WITH ADMIN FALSE,INHERIT TRUE,SET TRUE GRANTED BY postgres;
 
 DO $predecessors$
 BEGIN
  IF NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready
       AND project_ref='makwjnbubmrmopjhzror' AND auth_issuer='https://makwjnbubmrmopjhzror.supabase.co/auth/v1')
+    OR has_schema_privilege('ecv_owner_setup_executor','site_api','CREATE')
+    OR has_schema_privilege('ecv_s3_command_writer','site_api','CREATE')
     OR NOT EXISTS(SELECT FROM site_private.owner_setup_runtime WHERE singleton AND NOT enabled)
     OR NOT EXISTS(SELECT FROM site_private.owner_release_runtime
         WHERE singleton AND NOT write_enabled AND NOT read_enabled AND NOT media_enabled)
@@ -37,7 +40,8 @@ BEGIN
        AND c.relowner='ecv_s3_owner'::regrole AND c.relrowsecurity AND c.relforcerowsecurity)<>3
     OR EXISTS(SELECT FROM (VALUES
       ('site_api.owner_site_setup(text,jsonb)','ecv_owner_setup_executor','ae7fd991511212eef203b70b062755e7946616dcc57423047f660ac0b855d54a'),
-      ('site_api.prepare_owner_workspace()','ecv_s3_command_writer','bd6bebde0e47d6d980ada39b206c43ef8e8881982a648a477f2a5bcf25828d66')
+      ('site_api.prepare_owner_workspace()','ecv_s3_command_writer','bd6bebde0e47d6d980ada39b206c43ef8e8881982a648a477f2a5bcf25828d66'),
+      ('site_api.create_site(jsonb)','ecv_s3_command_writer','018ada4d6b24342710fe2619f470490a4d253a5e2b626da5b9e649d3f3402fde')
      ) expected(signature,owner_name,body_hash)
      WHERE NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure(expected.signature)
         AND p.proowner=to_regrole(expected.owner_name) AND p.prosecdef AND p.proconfig=ARRAY['search_path=""']
@@ -76,7 +80,23 @@ CREATE POLICY owner_workspace_activate_domain ON site_data.site_domains FOR INSE
 CREATE POLICY owner_workspace_activate_settings ON site_data.site_settings FOR INSERT TO ecv_owner_setup_executor
  WITH CHECK(site_private.business_site_complete(site_id)
   AND EXISTS(SELECT FROM site_private.owner_setup_runtime WHERE singleton AND enabled));
-GRANT CREATE ON SCHEMA site_api TO ecv_owner_setup_executor;
+GRANT CREATE ON SCHEMA site_api TO ecv_owner_setup_executor,ecv_s3_command_writer;
+RESET ROLE;
+
+-- The legacy setup route must still report a slug collision after a new
+-- workspace claims that slug under the real platform hostname.
+SET LOCAL ROLE ecv_s3_command_writer;
+DO $legacy_slug$
+DECLARE
+ definition text:=pg_get_functiondef('site_api.create_site(jsonb)'::regprocedure);
+ before text:=$old$'site_domains_hostname_normalized_key','create_site_request_key'$old$;
+ after text:=$new$'site_domains_hostname_normalized_key','owner_site_slug_key','create_site_request_key'$new$;
+BEGIN
+ IF length(definition)-length(replace(definition,before,''))<>length(before)
+ THEN RAISE EXCEPTION 'WORKSPACE_ACTIVATION_LEGACY_SLUG'; END IF;
+ EXECUTE replace(definition,before,after);
+END;
+$legacy_slug$;
 RESET ROLE;
 SET LOCAL ROLE ecv_owner_setup_executor;
 
@@ -161,18 +181,19 @@ $activation$;
 REVOKE ALL ON FUNCTION site_api.owner_workspace_setup(text,jsonb) FROM PUBLIC,anon,authenticated,authenticator,service_role;
 RESET ROLE;
 SET LOCAL ROLE ecv_s3_owner;
-REVOKE CREATE ON SCHEMA site_api FROM ecv_owner_setup_executor;
+REVOKE CREATE ON SCHEMA site_api FROM ecv_owner_setup_executor,ecv_s3_command_writer;
 RESET ROLE;
 
 DO $closed$
 DECLARE executor oid:='ecv_owner_setup_executor'::regrole;
 BEGIN
  IF has_schema_privilege(executor,'site_api','CREATE')
+    OR has_schema_privilege('ecv_s3_command_writer','site_api','CREATE')
     OR NOT EXISTS(SELECT FROM pg_proc WHERE oid='site_api.owner_workspace_setup(text,jsonb)'::regprocedure AND proowner=executor AND prosecdef)
     OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
        WHERE p.oid='site_api.owner_workspace_setup(text,jsonb)'::regprocedure AND a.grantee<>p.proowner)
  THEN RAISE EXCEPTION 'WORKSPACE_ACTIVATION_MUST_REMAIN_CLOSED'; END IF;
 END;
 $closed$;
-REVOKE ecv_s3_owner,ecv_owner_setup_executor FROM postgres GRANTED BY postgres RESTRICT;
+REVOKE ecv_s3_owner,ecv_owner_setup_executor,ecv_s3_command_writer FROM postgres GRANTED BY postgres RESTRICT;
 COMMIT;
