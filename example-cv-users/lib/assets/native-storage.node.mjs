@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {ASSET_BUCKET, assetObjectKey} from '../business/asset-protocol.mjs';
 import {BusinessError, deny, sha256, uuid} from '../business/protocol.mjs';
 import {assetKind, assetLimit, assetMime} from './contract.ts';
+import {servedFromGatewayCache} from './gateway-response.mjs';
 
 const unavailable = () => deny('NATIVE_STORAGE_UNPROVEN', 503);
 
@@ -68,6 +69,11 @@ export function createNativeAssetStorage({
         method:create?'POST':'GET',body,headers,signal,redirect:'error',cache:'no-store',
       });
     });
+    // Bytes served by a gateway cache cannot satisfy a native Storage lease.
+    if (!standalone && servedFromGatewayCache(response.headers)) {
+      await response.body?.cancel().catch(() => {});
+      return unavailable();
+    }
     const responseId = response.headers.get('sb-request-id');
     const requestId = traceId ?? responseId;
     if (!(create ? [200,201].includes(response.status) : response.status === 200) ||

@@ -98,6 +98,23 @@ test('a missing fixed version, redirects, and wrong bytes never trigger a fallba
   }
 });
 
+test('a gateway cache hit cannot deliver an otherwise valid fixed version',async()=>{
+  const f=await fixture();
+  let cancelled=false;
+  const cached=new ReadableStream({
+    start(controller){controller.enqueue(f.pdf);controller.close();},
+    cancel(){cancelled=true;},
+  });
+  f.controls.storage=()=>new Response(cached,{headers:{
+    'Content-Type':'application/pdf','Content-Length':String(f.pdf.length),'CF-Cache-Status':'HIT',
+  }});
+  const response=await f.run();
+  assert.equal(response.status,503);
+  assert.equal(response.headers.get('x-asset-sha256'),null);
+  assert.equal(cancelled,true);
+  assert.deepEqual(f.calls,['qualify','fixed-version']);
+});
+
 test('an untrusted route or unusable repository record cannot dispatch Storage',async()=>{
   const f=await fixture();
   for(const [options,status] of [
