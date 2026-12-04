@@ -39,3 +39,13 @@ Both instances read separate `settings`, `db-ca`, `db-password`, `tls-ca`, `tls-
 Start the approved `ecv-outbox@invalidation.service` first and verify the loopback HAProxy endpoint on port 9460. The recipient listens on port 9456, bound to loopback. Start `ecv-outbox@sender.service` only after the recipient, HAProxy and the database dispatch gate are ready. Its systemd start requires the two units to be active. The scheduler waits 15 seconds between batches of up to five events, and reports batch outcomes without event identifiers.
 
 Stop the sender before the recipient to leave time for any in-flight dispatch and receipt reconciliation. The sender stops discovering new events and awaits its current work. Stop or enable the database dispatch gate under its own release procedure.
+
+## Visitor receivers
+
+Place `visitor.mjs`, `visitor-query.mjs` and `receiver-credentials.mjs` in the services directory. Unpack the verified public-media and PDF recipient archives under `services/visitor-media/` and `services/visitor-pdf/`. Install the existing pinned PostgreSQL driver package in `services/visitor-driver/`. The projection instance uses the projection module in the media archive and needs no Storage credentials.
+
+Install `ecv-visitor@.service` and use the appropriate instance name. The projection and image units require the approved `ecv_owner_projection_login` database identity, with distinct per-unit files and mTLS certificates. The PDF unit uses `ecv_owner_pdf_recipient_login`. Each unit's `settings` supplies `enabled: true`, `databaseHost` and the approved mTLS client's `peerFingerprint`. Supply the unit's dedicated `db-ca`, `db-password`, `tls-ca`, `tls-cert` and `tls-key`. The receiver uses the fixed loopback port and a fresh read-only transaction with a database identity check for each RPC.
+
+For media and PDF, install `visitor-storage.conf` as a drop-in for each corresponding instance and supply `storage-publishable-key` for the fixed Supabase project. Each needs its own separately approved `storage-provider.mjs` in its archive directory. That deployment module exports `createScopedStorageBindings({ credentialsDirectory })`, which supplies `leaseVersion` and `observe` for the existing fixed-version and native witness checks. The release package contains no provider for either unit. Both stay closed without their own approved provider. The launcher supplies the Storage transport and the receiver scopes its target to the fixed project.
+
+The listener, database activation, Storage provider, Worker mTLS and public route each need their applicable approval. Stop the named instance to withdraw that visitor transport.
