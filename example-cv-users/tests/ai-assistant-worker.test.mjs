@@ -4,10 +4,10 @@ import {test} from 'node:test';
 import {workspaceScopeHeader as scopeKey} from '../lib/editor/introduction-dto.ts';
 import {emptyDraft} from '../lib/editor/draft.ts';
 import {applyTextContent,resumeTextPath,textCommand,textContent} from '../lib/editor/resume-text.ts';
-import {submitAi} from '../lib/ai/browser-client.ts';
+import {reconcileAi,submitAi} from '../lib/ai/browser-client.ts';
 import {adoptAiDraft,aiDraftTarget,aiField} from '../lib/ai/draft.ts';
 import {aiFingerprint} from '../lib/ai/fingerprint.ts';
-import {forgetAiRequests,readAiRequest} from '../lib/ai/pending.ts';
+import {forgetAiRequests,readAiRequest,rememberAiRequest} from '../lib/ai/pending.ts';
 import {exampleInput} from '../lib/ai/mock.ts';
 import {aiFixture} from './fixtures/ai-assistant.mjs';
 import {TEST_PASSWORD} from './auth-fixture.mjs';
@@ -99,6 +99,40 @@ test('Owner AI wire reserves before dispatch and only settles verified Standard 
   app.controls.meter='unrecognized-meter';
   assert.equal((await start(second,{...input,requestId:randomUUID()})).status,503);
   assert.equal(dispatches,4);
+});
+
+test('removing the Owner provider key blocks new dispatch but preserves original receipt checks',async t=>{
+  let dispatched=0;
+  const app=await aiFixture({production:true,origin:productionOrigin,ownerProvider(){
+    dispatched++;
+    return Response.json({status:'completed',model:'gpt-6.2-sol',service_tier:'default',
+      output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
+        suggestion:'I checked 12 routes using QGIS.',change_notes:[],facts_to_confirm:[],
+      })}]}],usage:{input_tokens:1000,output_tokens:50}});
+  }});
+  t.after(()=>app.mf.dispose());
+  const alice=await login(app,'a',productionOrigin),bob=await login(app,'b',productionOrigin);
+  const input=fixture();
+  assert.equal((await post(app,alice,input,{origin:productionOrigin})).status,200);
+  const receipt={requestId:input.requestId,fingerprint:await aiFingerprint(input)};
+  const stopped={mf:app.withoutOwnerProviderKey()};
+  t.after(()=>stopped.mf.dispose());
+  assert.equal((await post(stopped,alice,fixture(),{origin:productionOrigin})).status,404);
+  const receive=(actor,body,headers)=>post(stopped,actor,body,{origin:productionOrigin,path:'/receipt',headers});
+  assert.equal((await receive(alice,receipt,{[scopeKey]:bob.scope})).status,409);
+  assert.equal((await receive(alice,{...receipt,fingerprint:'b'.repeat(64)})).status,409);
+  assert.deepEqual(await (await receive(bob,receipt)).json(),{requestId:input.requestId,state:'unknown'});
+  const newSession=await login(stopped,'a',productionOrigin);
+  assert.equal((await receive(newSession,receipt)).status,403);
+
+  const observed=bridgeBrowserClient(t,stopped,()=>alice,productionOrigin);
+  rememberAiRequest(alice.scope,receipt);
+  assert.equal(await reconcileAi(alice.scope,new AbortController().signal,receipt),'result-unavailable');
+  assert.equal(readAiRequest(alice.scope),undefined);
+  assert.deepEqual(observed.map(({path,method})=>[path,method]),[['/api/ai/suggest/receipt','POST']]);
+  assert.equal(dispatched,1);
+  assert.deepEqual(app.events.map(row=>row.action),['reserve','finish','resolve','resolve','resolve','resolve']);
+  assert.equal(app.receipts.size,1);
 });
 
 test('isolated Worker enforces authenticity, request schema, scope, site, record and current revision before issuing suggestions',async t=>{
@@ -218,7 +252,7 @@ function bridgeBrowserClient(t,app,currentActor,origin=localOrigin){
   const observed=[];
   t.after(()=>forgetAiRequests());
   t.mock.method(globalThis,'fetch',async (path,init)=>{
-    assert.ok(['/dashboard/ai','/api/ai/suggest'].includes(path),'unexpected browser client destination');
+    assert.ok(['/dashboard/ai','/api/ai/suggest','/api/ai/suggest/receipt'].includes(path),'unexpected browser client destination');
     assert.equal(init.cache,'no-store');
     const actor=currentActor();
     const headers=new Headers(init.headers);

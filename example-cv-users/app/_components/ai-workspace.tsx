@@ -3,7 +3,7 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {reconcileAi,submitAi} from '../../lib/ai/browser-client';
-import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,sendsAiRequest,
+import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,
   type AiFailure,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type AiTarget} from '../../lib/ai/contract';
 import {emptyFacts,exampleInput,inlineExample,mockSuggestion} from '../../lib/ai/mock';
 import {readAiRequest,rememberAiRequest,type PendingAiRequest} from '../../lib/ai/pending';
@@ -110,7 +110,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     function restore(event:PageTransitionEvent){if(event.persisted)window.location.reload();}
     window.addEventListener('pagehide',hide);
     window.addEventListener('pageshow',restore);
-    if(scope&&sendsAiRequest(ai))queueMicrotask(()=>{if(!controller.signal.aborted)setPending(readAiRequest(scope));});
+    if(scope&&ai!=='closed')queueMicrotask(()=>{if(!controller.signal.aborted)setPending(readAiRequest(scope));});
     return ()=>{controller.abort();stop();window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',restore);};
   },[scope,ai]);
 

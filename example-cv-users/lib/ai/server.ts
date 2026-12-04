@@ -14,10 +14,14 @@ const privateHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'n
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'};
 const isProjectKey=(key:unknown):key is string=>typeof key==='string'&&/^sk-proj-[A-Za-z0-9_-]{20,512}$/.test(key);
 
+function ownerAiLedgerAvailable(env:UsersEnv){
+  return env.USERS_MODE==='production'&&env.USERS_AI_MODE==='owner-meter-v1'&&env.USERS_PROJECT_REF===TARGET&&
+    typeof env.USERS_OWNER_AI_ADMISSION?.fetch==='function';
+}
+
 export function aiMode(env:UsersEnv):AiAccessMode{
   if(env.USERS_MODE==='production'){
-    if(env.USERS_AI_MODE==='owner-meter-v1'&&env.USERS_PROJECT_REF===TARGET&&
-      typeof env.USERS_OWNER_AI_ADMISSION?.fetch==='function'&&isProjectKey(env.USERS_OWNER_AI_OPENAI_KEY))return 'owner';
+    if(ownerAiLedgerAvailable(env)&&isProjectKey(env.USERS_OWNER_AI_OPENAI_KEY))return 'owner';
     return 'example';
   }
   if(env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&(env.USERS_AI_MODE==='mock'||(env.USERS_AI_MODE==='mock-wire'&&
@@ -52,7 +56,7 @@ export async function aiAPI(request:Request,env:UsersEnv){
   const headers=new Headers(privateHeaders);
   const fail=(state:AiFailure,code=status[state]??503)=>Response.json({state},{status:code,headers});
   const checking=url.pathname===aiPath+'/receipt';
-  const mode=aiMode(env),owner=mode==='owner';
+  const mode=aiMode(env),owner=mode==='owner'||checking&&ownerAiLedgerAvailable(env);
   if((!owner&&mode!=='mock')||request.method!=='POST'||url.origin!==env.USERS_APP_ORIGIN||url.search||
     !checking&&url.pathname!==aiPath)return fail('closed');
   if(request.headers.get('origin')!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'||
