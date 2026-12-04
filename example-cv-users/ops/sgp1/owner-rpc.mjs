@@ -1,7 +1,5 @@
-import { X509Certificate } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
+import { clientFingerprint, readCredential, readReceiverCredentials } from './receiver-credentials.mjs';
 
 const project = 'makwjnbubmrmopjhzror';
 const rpcServices = new Map([
@@ -16,23 +14,6 @@ const rpcServices = new Map([
   ['owner-site-release', [9451, 'startOwnerSiteReleaseRpcService']],
   ['owner-pdf-share', [9452, 'startOwnerPdfShareRpcService']],
 ]);
-const fingerprint = /^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
-
-async function readCredential(directory, name) {
-  const file = await open(join(directory, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size < 1 || stat.size > 64 * 1024) {
-      throw new Error('OWNER_RPC_CREDENTIAL_FILE');
-    }
-    const bytes = Buffer.alloc(stat.size + 1);
-    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-    if (bytesRead !== stat.size) throw new Error('OWNER_RPC_CREDENTIAL_CHANGED');
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, bytesRead));
-  } finally {
-    await file.close();
-  }
-}
 
 // The receiver bundle is sealed independently from the host launcher. No module
 // path, project, socket or listener can be selected by service credentials.
@@ -44,20 +25,12 @@ export async function openOwnerRpc(service, directory, loadReceivers = () => imp
 
   const settings = JSON.parse(await readCredential(directory, 'settings'));
   if (settings?.enabled !== true || Object.keys(settings).length !== 2 ||
-      typeof settings.trustedFingerprint !== 'string' || !fingerprint.test(settings.trustedFingerprint)) {
+      !clientFingerprint(settings.trustedFingerprint)) {
     throw new Error('OWNER_RPC_SERVICE_CLOSED');
   }
 
-  const [ca, cert, key, publishableKey] = await Promise.all(
-    ['tls-ca', 'tls-cert', 'tls-key', 'publishable-key'].map(name => readCredential(directory, name)),
-  );
   const host = service + '.internal.example-cv.com';
-  const leaf = new X509Certificate(cert);
-  const now = Date.now();
-  if (!leaf.checkHost(host, { subject: 'never', wildcards: false }) || now < Date.parse(leaf.validFrom) ||
-      now >= Date.parse(leaf.validTo) || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey.trim())) {
-    throw new Error('OWNER_RPC_CREDENTIAL_SCOPE');
-  }
+  const { tls, publishableKey } = await readReceiverCredentials(directory, host);
 
   const [listenPort, starter] = entry;
   const receivers = await loadReceivers();
@@ -75,8 +48,8 @@ export async function openOwnerRpc(service, directory, loadReceivers = () => imp
     listenPort,
     peerPolicy: { uid: 711, gid: 729, access: 'group' },
     trustedFingerprint: settings.trustedFingerprint,
-    tls: { ca, cert, key },
-    publishableKey: publishableKey.trim(),
+    tls,
+    publishableKey,
   });
 }
 
