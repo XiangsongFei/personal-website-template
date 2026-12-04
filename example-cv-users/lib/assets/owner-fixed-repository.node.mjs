@@ -5,13 +5,21 @@ import {businessBinding} from '../business/binding.mjs';
 import {boundAccountContext} from '../business/identity.mjs';
 import {privateRpcPreflight} from '../business/private-ingress.node.mjs';
 import {BusinessError,deny,exact,uuid} from '../business/protocol.mjs';
+import {TARGET} from '../config.ts';
 import {assetSha256} from './contract.ts';
+import {ownerFixedRepositoryOrigin,ownerFixedRepositoryPath} from './owner-fixed-repository-contract.mjs';
 
-const route='/rpc/owner_fixed_asset';
 const refusals=new Map([['42501',403],['PT404',404],['PT503',503],['22023',400]]);
 const allowedHeaders=new Set(['host','authorization','content-type','content-length','connection','accept',
   'user-agent','accept-encoding','transfer-encoding']);
 const fingerprint=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
+
+function ownerFixedRepositoryScope(binding){
+  const scope=businessBinding(binding);
+  if(scope?.project!==TARGET||scope.authIssuer!=='https://'+TARGET+'.supabase.co/auth/v1'||
+    scope.privateOrigin!==ownerFixedRepositoryOrigin||scope.testOnly)return deny('NOT_CONFIGURED',503);
+  return scope;
+}
 
 async function readJson(stream){
   let length=0;
@@ -27,7 +35,7 @@ async function readJson(stream){
 
 function dispatchOwnerFixedAsset(socketPath,body,authorization,signal,open){
   return new Promise((resolve,reject)=>{
-    const request=open({socketPath,path:route,method:'POST',agent:false,signal,
+    const request=open({socketPath,path:ownerFixedRepositoryPath,method:'POST',agent:false,signal,
       headers:{authorization,'Content-Type':'application/json','Content-Length':Buffer.byteLength(body),
         'Content-Profile':'site_api','Accept-Profile':'site_api'}},async response=>{
       try{
@@ -46,10 +54,9 @@ export async function handleOwnerFixedAssetRpc(req,{binding,peerFingerprint,trus
   openUnixRequest=unixRequest}){
   let dispatched=false;
   try{
-    const scope=businessBinding(binding);
-    if(!scope)return deny('NOT_CONFIGURED',503);
+    const scope=ownerFixedRepositoryScope(binding);
     if(!fingerprint.test(trustedFingerprint)||peerFingerprint!==trustedFingerprint)return deny();
-    if(req.method!=='POST'||req.url!==route)return deny('NOT_FOUND',404);
+    if(req.method!=='POST'||req.url!==ownerFixedRepositoryPath)return deny('NOT_FOUND',404);
     const headers=new Map();
     for(let index=0;index<req.rawHeaders.length;index+=2){
       const name=req.rawHeaders[index].toLowerCase();
@@ -85,6 +92,7 @@ export async function handleOwnerFixedAssetRpc(req,{binding,peerFingerprint,trus
 // owner and the listener is configured with the approved peer certificate.
 export async function startOwnerFixedAssetRpcService(options){
   const config=await privateRpcPreflight(options);
+  ownerFixedRepositoryScope(config.binding);
   const {tls,identity,trustedFingerprint}=config;
   if(!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
     typeof identity?.verifyAccount!=='function'||!fingerprint.test(trustedFingerprint))return deny('NOT_CONFIGURED',503);

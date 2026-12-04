@@ -1,10 +1,11 @@
 import {assetId,assetKind,assetLimit,assetMime,assetSha256,expectedAssetSha256Header} from '../lib/assets/contract.ts';
+import {ownerFixedRepositoryOrigin,ownerFixedRepositoryPath} from '../lib/assets/owner-fixed-repository-contract.mjs';
 import {ASSET_BUCKET,assetObjectKey} from '../lib/business/asset-protocol.mjs';
 import {BusinessError,deny,exact,sha256} from '../lib/business/protocol.mjs';
 import {TARGET} from '../lib/config.ts';
 
 const origin='https://users.assets.example.invalid';
-const repositoryUrl='https://users.owner-file-repository.example.invalid/rpc/owner_fixed_asset';
+const repositoryUrl=ownerFixedRepositoryOrigin+ownerFixedRepositoryPath;
 const storageOrigin='https://'+TARGET+'.supabase.co';
 const contentPath=/^\/api\/files\/([^/]+)\/content$/;
 const noStore={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
