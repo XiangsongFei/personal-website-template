@@ -34,36 +34,39 @@ export function createPublicProjectionReader({queryReadOnly}){
   };
 }
 
-async function readRequest(req){
-  if(req.method!=='POST'||req.url!==path)return;
+export async function readPinnedPublicationRequest(req,authority,requestPath,limit){
+  if(req.method!=='POST'||req.url!==requestPath)return;
   const supplied=new Map();
   for(let i=0;i<req.rawHeaders.length;i+=2){
     const name=req.rawHeaders[i].toLowerCase();
     if(!allowedHeaders.has(name)||supplied.has(name))return;
     supplied.set(name,req.rawHeaders[i+1]);
   }
-  if(supplied.get('host')!==host||supplied.get('content-type')!=='application/json')return;
+  if(supplied.get('host')!==authority||supplied.get('content-type')!=='application/json')return;
   const chunks=[];
   let size=0;
   for await(const part of req){
     size+=part.length;
-    if(size>requestLimit)return;
+    if(size>limit)return;
     chunks.push(part);
   }
   if(req.complete!==true)return;
   const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size));
   const input=JSON.parse(raw);
   if(JSON.stringify(input)!==raw)return;
-  const {hostname}=exact(input,['hostname']);
-  if(typeof hostname==='string'&&ownerReleaseHost.test(hostname))return hostname;
+  return input;
 }
 
-// Exported for policy tests. Only the TLS listener resolves the peer pin.
+export function matchesPublicationPeer(peerFingerprint,trustedFingerprint){
+  return fingerprint256.test(trustedFingerprint)&&peerFingerprint===trustedFingerprint;
+}
+
+// Only the TLS listener resolves the peer pin.
 export async function handleOwnerPublicProjection(req,{peerFingerprint,trustedFingerprint,read,signal}){
-  if(!fingerprint256.test(trustedFingerprint)||peerFingerprint!==trustedFingerprint)return closed;
+  if(!matchesPublicationPeer(peerFingerprint,trustedFingerprint))return closed;
   let hostname;
-  try{hostname=await readRequest(req);}catch{return closed;}
-  if(!hostname)return closed;
+  try{({hostname}=exact(await readPinnedPublicationRequest(req,host,path,requestLimit),['hostname']));}catch{return closed;}
+  if(typeof hostname!=='string'||!ownerReleaseHost.test(hostname))return closed;
   try{
     signal.throwIfAborted();
     const output=await read(hostname,signal);
@@ -82,10 +85,16 @@ export async function handleOwnerPublicProjection(req,{peerFingerprint,trustedFi
 export async function startOwnerPublicProjectionService({
   enabled=false,tls,trustedFingerprint,listenHost,listenPort,queryReadOnly,
 }={}){
-  if(enabled!==true||!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
+  if(enabled!==true)throw Error('PUBLIC_PROJECTION_NOT_CONFIGURED');
+  const read=createPublicProjectionReader({queryReadOnly});
+  return startPinnedPublicationService({tls,trustedFingerprint,listenHost,listenPort,
+    handle:(req,peer)=>handleOwnerPublicProjection(req,{...peer,read, trustedFingerprint})});
+}
+
+export async function startPinnedPublicationService({tls,trustedFingerprint,listenHost,listenPort,handle}){
+  if(!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
     !fingerprint256.test(trustedFingerprint)||typeof listenHost!=='string'||!listenHost.length||
     !Number.isSafeInteger(listenPort)||listenPort<1024||listenPort>65535)throw Error('PUBLIC_PROJECTION_NOT_CONFIGURED');
-  const read=createPublicProjectionReader({queryReadOnly});
   const server=createServer({ca:tls.ca,cert:tls.cert,key:tls.key,requestCert:true,rejectUnauthorized:true,
     minVersion:'TLSv1.2',headersTimeout:5000,requestTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
     const socket=req.socket;
@@ -95,9 +104,9 @@ export async function startOwnerPublicProjectionService({
     res.once('close',stop);
     const timer=setTimeout(()=>{stop();res.destroy();},5000);
     try{
-      const reply=await handleOwnerPublicProjection(req,{peerFingerprint,trustedFingerprint,read,signal:controller.signal});
+      const reply=await handle(req,{peerFingerprint,signal:controller.signal});
       if(!res.destroyed){
-        res.writeHead(reply.status,headers);
+        res.writeHead(reply.status,reply.headers??headers);
         res.end(reply.body);
       }
     }finally{clearTimeout(timer);res.off('close',stop);}

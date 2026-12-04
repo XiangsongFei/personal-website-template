@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
+import {Readable} from 'node:stream';
 import {test} from 'node:test';
 import {TARGET} from '../lib/config.ts';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {textSections} from '../lib/editor/resume-text.ts';
 import {j6OwnerPath} from '../lib/publication/j6-release-contract.ts';
+import {handleOwnerPublicMedia} from '../lib/publication/owner-public-media.node.mjs';
 import {ownerReleaseFileOrigin,ownerReleaseProjectionOrigin,ownerReleaseRpcOrigin,ownerReleaseRoutine,readReleaseCall}
   from '../lib/publication/owner-site-release-contract.ts';
 import {ownerDraftTextOrigin} from '../lib/site/owner-text-contract.ts';
@@ -18,6 +20,7 @@ const authOrigin='https://'+TARGET+'.supabase.co';
 const host='ordinary-alice.sites.example-cv.com';
 const publicOrigin='https://'+host;
 const hash=value=>createHash('sha256').update(value).digest('hex');
+const fixturePin=Array(32).fill('AB').join(':');
 
 async function fixture(t,enabled){
   const auth=await realAuthority({url:authOrigin});
@@ -37,6 +40,11 @@ async function fixture(t,enabled){
   const receipts=new Map();
   const calls={owner:0,public:0,media:0};
   let staleStatus=false,tamperMedia=false;
+  function projection(hostname){
+    if(hostname!==host||!live.snapshotId)return null;
+    return {origin:publicOrigin,siteId,snapshotId:live.snapshotId,publicationRevision:live.revision,
+      snapshot,references:[{slot:image.slot,referenceId}]};
+  }
   const mf=runtime({
     bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:origin,
       USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
@@ -81,20 +89,30 @@ async function fixture(t,enabled){
         assert.equal(request.headers.get('if-none-match'),null);
         const body=await request.json();
         assert.deepEqual(Object.keys(body),['hostname']);
-        if(body.hostname!==host||!live.snapshotId)return new Response(null,{status:404});
-        return Response.json({origin:publicOrigin,siteId,snapshotId:live.snapshotId,publicationRevision:live.revision,
-          snapshot,references:[{slot:image.slot,referenceId}]});
+        const output=projection(body.hostname);
+        return output?Response.json(output):new Response(null,{status:404});
       },
       async USERS_OWNER_RELEASE_PUBLIC_FILE(request){
         calls.media++;
         assert.equal(request.url,ownerReleaseFileOrigin+'/bytes');
         assert.equal(request.headers.get('authorization'),null);
         assert.equal(request.headers.get('cookie'),null);
-        assert.deepEqual(await request.json(),{hostname:host,siteId,assetId:image.assetId,version:image.nativeVersion,
-          snapshotId:live.snapshotId,publicationRevision:live.revision,referenceId});
-        const bytes=Buffer.from(fixturePng);
-        if(tamperMedia)bytes[bytes.length-1]^=1;
-        return new Response(bytes);
+        const address=new URL(request.url);
+        const nativeRequest=Object.assign(Readable.from([Buffer.from(await request.arrayBuffer())]),{
+          method:request.method,url:address.pathname+address.search,complete:true,
+          rawHeaders:[...request.headers].flat(),
+        });
+        const reply=await handleOwnerPublicMedia(nativeRequest,{readProjection:projection,signal:request.signal,
+          peerFingerprint:fixturePin,trustedFingerprint:fixturePin,
+          readPinned(selected){
+            assert.equal(selected.nativeVersion,image.nativeVersion);
+            assert.equal(selected.objectVersion,image.objectVersion);
+            const bytes=Buffer.from(fixturePng);
+            if(tamperMedia)bytes[bytes.length-1]^=1;
+            return bytes;
+          },
+        });
+        return new Response(reply.body,{status:reply.status,headers:reply.headers});
       },
     },
   });
@@ -156,7 +174,9 @@ test('ordinary publish and withdraw stay scoped and recheck public pointers and 
   assert.match(await en.text(),/Published fixture/);
   assert.equal(projection.files.length,1);
   const path=projection.files[0].url;
-  assert.deepEqual(Buffer.from(await (await visit(path)).arrayBuffer()),fixturePng);
+  const image=await visit(path);
+  assert.equal(image.status,200);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()),fixturePng);
   f.alterBytes();
   assert.equal((await visit(path)).status,404);
   assert.equal((await visit(path,'https://ordinary-bob.sites.example-cv.com')).status,404);
