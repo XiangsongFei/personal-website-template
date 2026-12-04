@@ -1,0 +1,43 @@
+[Unit]
+Description=Example CV Owner qualification receiver
+After=ecv-postgrest.service
+BindsTo=ecv-postgrest.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=ecv-owner-qualification
+Group=ecv-owner-qualification
+SupplementaryGroups=ecv-pgrst
+Slice=ecv.slice
+WorkingDirectory=/opt/ecv/current
+UMask=0077
+Environment=NODE_ENV=production
+LoadCredential=settings:/run/ecv-credentials/owner-qualification/settings
+LoadCredential=tls-ca:/run/ecv-credentials/owner-qualification/tls-ca
+LoadCredential=tls-cert:/run/ecv-credentials/owner-qualification/tls-cert
+LoadCredential=tls-key:/run/ecv-credentials/owner-qualification/tls-key
+LoadCredential=publishable-key:/run/ecv-credentials/owner-qualification/publishable-key
+LoadCredential=registrar-ca:/run/ecv-credentials/owner-qualification/registrar-ca
+LoadCredential=registrar-cert:/run/ecv-credentials/owner-qualification/registrar-cert
+LoadCredential=registrar-key:/run/ecv-credentials/owner-qualification/registrar-key
+LoadCredential=signing-keys:/run/ecv-credentials/owner-qualification/signing-keys
+ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/services/owner-qualification.mjs
+ReadOnlyPaths=/run/ecv-private
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+MemoryHigh=256M
+MemoryMax=320M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
