@@ -25,15 +25,26 @@ export async function readCredential(directory, name) {
   }
 }
 
-export async function readReceiverCredentials(directory, host) {
-  const [ca, cert, key, publishableKey] = await Promise.all(
-    ['tls-ca', 'tls-cert', 'tls-key', 'publishable-key'].map(name => readCredential(directory, name)),
+export async function readTlsCredentials(directory) {
+  const [ca, cert, key] = await Promise.all(
+    ['tls-ca', 'tls-cert', 'tls-key'].map(name => readCredential(directory, name)),
   );
-  const leaf = new X509Certificate(cert);
+  return { ca, cert, key };
+}
+
+export function checkServerName(certificate, host) {
+  const leaf = new X509Certificate(certificate);
   const now = Date.now();
   if (!leaf.checkHost(host, { subject: 'never', wildcards: false }) || now < Date.parse(leaf.validFrom) ||
-      now >= Date.parse(leaf.validTo) || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey.trim())) {
+      now >= Date.parse(leaf.validTo)) throw new Error('OWNER_RPC_CREDENTIAL_SCOPE');
+}
+
+export async function readReceiverCredentials(directory, host) {
+  const [tls, key] = await Promise.all([readTlsCredentials(directory), readCredential(directory, 'publishable-key')]);
+  checkServerName(tls.cert, host);
+  const publishableKey = key.trim();
+  if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey)) {
     throw new Error('OWNER_RPC_CREDENTIAL_SCOPE');
   }
-  return { tls: { ca, cert, key }, publishableKey: publishableKey.trim() };
+  return { tls, publishableKey };
 }
