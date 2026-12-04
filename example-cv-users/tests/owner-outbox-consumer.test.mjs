@@ -6,7 +6,8 @@ import {createServer} from 'node:https';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {createOwnerOutboxConsumer,createPublicationInvalidationSender}
+import {setTimeout as wait} from 'node:timers/promises';
+import {createOwnerOutboxConsumer,createPublicationInvalidationSender,startOwnerOutboxScheduler}
   from '../lib/publication/owner-outbox-consumer.node.mjs';
 
 function fixture(s,{enabled=true,pointer=5,mode='normal',leaseRemaining=20_000}={}){
@@ -53,7 +54,7 @@ function fixture(s,{enabled=true,pointer=5,mode='normal',leaseRemaining=20_000}=
       default:throw Error('UNEXPECTED_SQL');
     }
   };
-  return {row,calls,...createOwnerOutboxConsumer({enabled:true,query,send:s})};
+  return {row,calls,query,...createOwnerOutboxConsumer({enabled:true,query,send:s})};
 }
 
 test('a single consumer owns each dispatch and reconciliation reads a committed receipt',async()=>{
@@ -114,6 +115,72 @@ function tlsMaterial(root,name,extension){
     '-subj','/CN='+name,'-keyout',key,'-out',cert,'-addext',extension],{stdio:'ignore',timeout:10_000});
   return {key:readFileSync(key,'utf8'),cert:readFileSync(cert,'utf8')};
 }
+
+test('the scheduler resumes discovery after a failure and stops before the next event',{timeout:15_000},async t=>{
+  assert.throws(()=>startOwnerOutboxScheduler(),/OUTBOX_SCHEDULER_NOT_CONFIGURED/);
+  const root=mkdtempSync(join(tmpdir(),'ecv-owner-outbox-scheduler-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const serverTls=tlsMaterial(root,'recipient','subjectAltName=IP:127.0.0.1');
+  const clientTls=tlsMaterial(root,'sender','extendedKeyUsage=clientAuth');
+  const rows=[fixture(()=>assert.fail('unexpected fixture sender')),fixture(()=>assert.fail('unexpected fixture sender'))];
+  const arrived=Promise.withResolvers();
+  const release=Promise.withResolvers();
+  const received=[];
+  const server=createServer({...serverTls,ca:clientTls.cert,requestCert:true,rejectUnauthorized:true},async(req,res)=>{
+    try{
+      assert.equal(req.socket.authorized,true);
+      assert.equal(req.url,'/invalidate');
+      const chunks=[];
+      for await(const chunk of req)chunks.push(chunk);
+      const body=Buffer.concat(chunks);
+      const event=JSON.parse(body);
+      assert.equal(req.headers['idempotency-key'],event.event_id);
+      received.push(event.event_id);
+      arrived.resolve();
+      await release.promise;
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({accepted:true,bodySHA256:createHash('sha256').update(body).digest('hex')}));
+    }catch(error){
+      arrived.reject(error);
+      res.destroy();
+    }
+  });
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+
+  let lists=0;
+  const reports=[];
+  const scheduler=startOwnerOutboxScheduler({
+    enabled:true,intervalMs:5,batchSize:2,report:result=>reports.push(result),
+    recipient:{
+      origin:'https://127.0.0.1:'+server.address().port,
+      tls:{...clientTls,ca:serverTls.cert},
+      recipientFingerprint:new X509Certificate(serverTls.cert).fingerprint256,
+    },
+    async query(sql,values){
+      if(sql.includes('list_owner_outbox')){
+        if(++lists===1)throw Error('TEMPORARY_DISCOVERY_FAILURE');
+        return [{result:rows.map(({row})=>row.id)}];
+      }
+      const owned=rows.find(({row})=>row.id===values[0]||row.site_id===values[0]);
+      assert.ok(owned);
+      return owned.query(sql,values);
+    },
+  });
+  t.after(()=>{scheduler.stop();release.resolve();return scheduler.done;});
+  await arrived.promise;
+  // There is still one in-flight batch after multiple configured intervals.
+  await wait(30);
+  assert.equal(lists,2);
+  scheduler.stop();
+  release.resolve();
+  await scheduler.done;
+  assert.equal(lists,2);
+  assert.deepEqual(received,[rows[0].row.id]);
+  assert.equal(rows[0].row.state,'delivered');
+  assert.deepEqual(rows[1].calls,[]);
+  assert.deepEqual(reports,[{state:'unavailable'},{state:'batch',outcomes:['delivered']}]);
+});
 
 test('the fixed recipient needs mutual TLS and returns a receipt for the exact bytes',{timeout:20_000},async t=>{
   const root=mkdtempSync(join(tmpdir(),'ecv-owner-outbox-'));

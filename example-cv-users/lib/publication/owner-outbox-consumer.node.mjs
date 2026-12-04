@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {request} from 'node:https';
 import {checkServerIdentity} from 'node:tls';
+import {setTimeout as wait} from 'node:timers/promises';
 import {exact,uuid} from '../business/protocol.mjs';
 
 const commands={
@@ -18,6 +19,9 @@ const fingerprint=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
 const terminal=new Set(['delivered','superseded','unknown']);
 const eventTypes=new Set(['published','unpublished']);
 const revision=value=>Number.isSafeInteger(value)&&value>0;
+function checkBatchSize(size){
+  if(!Number.isSafeInteger(size)||size<1||size>5)throw Error('OUTBOX_BATCH_SIZE_INVALID');
+}
 
 export function createPublicationInvalidationSender({origin,tls,recipientFingerprint}={}){
   const base=typeof origin==='string'?URL.parse(origin):null;
@@ -169,16 +173,44 @@ export function createOwnerOutboxConsumer({enabled=false,query,send}={}){
     }
   }
 
-  async function drain(batchSize=5){
-    if(!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>5)throw Error('OUTBOX_BATCH_SIZE_INVALID');
+  async function drain(batchSize=5,{signal}={}){
+    checkBatchSize(batchSize);
+    if(signal?.aborted)return [];
     const ids=await call('list',[batchSize]);
     if(!Array.isArray(ids)||ids.length>batchSize||!ids.every(uuid)||new Set(ids).size!==ids.length){
       throw Error('OUTBOX_BATCH_INVALID');
     }
     const outcomes=[];
-    for(const id of ids)outcomes.push(await consume(id));
+    for(const id of ids){
+      if(signal?.aborted)break;
+      outcomes.push(await consume(id));
+    }
     return outcomes;
   }
 
   return Object.freeze({consume,drain});
+}
+
+export function startOwnerOutboxScheduler({enabled=false,query,recipient,intervalMs,batchSize=5,report}={}){
+  if(enabled!==true||typeof query!=='function'||!Number.isSafeInteger(intervalMs)||
+    intervalMs<1||intervalMs>2_147_483_647||(report!==undefined&&typeof report!=='function')){
+    throw Error('OUTBOX_SCHEDULER_NOT_CONFIGURED');
+  }
+  checkBatchSize(batchSize);
+  const send=createPublicationInvalidationSender(recipient);
+  const {drain}=createOwnerOutboxConsumer({enabled,query,send});
+  const controller=new AbortController();
+  const {signal}=controller;
+  const done=(async()=>{
+    while(!signal.aborted){
+      let outcomes;
+      try{outcomes=await drain(batchSize,{signal});}
+      catch{report?.({state:'unavailable'});}
+      if(outcomes?.length)report?.({state:'batch',outcomes});
+      if(signal.aborted)break;
+      try{await wait(intervalMs,undefined,{signal});}
+      catch(error){if(!signal.aborted)throw error;}
+    }
+  })();
+  return Object.freeze({done,stop(){controller.abort();}});
 }
