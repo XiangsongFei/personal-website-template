@@ -5,7 +5,7 @@ import {TARGET} from '../config.ts';
 import {businessBinding} from './binding.mjs';
 import {boundAccountContext,createIdentityAdapter,withCredential} from './identity.mjs';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
-import {privateRpcPreflight} from './private-ingress.node.mjs';
+import {ownerRpcPreflight} from './owner-ingress.node.mjs';
 import {createOwnerInitialIssueDispatcher} from './owner-initial-issue.node.mjs';
 import {createOwnerRenewalDispatcher} from './owner-renewal-dispatch.node.mjs';
 import {BusinessError,deny,exact,sha256,uuid,validateProof} from './protocol.mjs';
@@ -255,7 +255,7 @@ export function createOwnerQualificationIngressServer(options={}){
 }
 
 export async function startOwnerQualificationIngressService(options={}){
-  const config=await privateRpcPreflight(options);
+  const config=await ownerRpcPreflight(options);
   const server=createOwnerQualificationIngressServer({...options,...config});
   await new Promise((resolve,reject)=>{
     server.once('error',reject);

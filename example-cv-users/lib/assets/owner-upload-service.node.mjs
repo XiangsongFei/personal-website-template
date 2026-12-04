@@ -4,7 +4,7 @@ import {ASSET_BUCKET,assetObjectKey} from '../business/asset-protocol.mjs';
 import {businessBinding} from '../business/binding.mjs';
 import {boundAccountContext,withCredential} from '../business/identity.mjs';
 import {callPostgrest} from '../business/owner-rpc.node.mjs';
-import {privateRpcPreflight} from '../business/private-ingress.node.mjs';
+import {ownerRpcPreflight} from '../business/owner-ingress.node.mjs';
 import {BusinessError,deny,exact,sha256,uuid} from '../business/protocol.mjs';
 import {TARGET} from '../config.ts';
 import {matchesPublicationPeer,readPinnedPublicationHeaders,startPinnedPublicationService}
@@ -142,7 +142,7 @@ export async function handleOwnerUploadRequest(req,{peerFingerprint,trustedFinge
 }
 
 export async function startOwnerUploadService(options={}){
-  const config=await privateRpcPreflight(options);
+  const config=await ownerRpcPreflight(options);
   const handle=createOwnerUploadService({...options,...config});
   const {tls,trustedFingerprint,listenHost,listenPort}=config;
   return startPinnedPublicationService({tls,trustedFingerprint,listenHost,listenPort,responseTimeoutMs:28_000,requestTimeoutMs:25_000,

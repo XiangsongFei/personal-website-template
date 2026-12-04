@@ -44,6 +44,12 @@
 
 Site URL 当时为本机开发默认地址，允许列表保留旧恢复流程规则；本批数字码 API 不传 redirectTo，不依赖链接交换。正式域名、回调及允许来源仍需独立核对，不能把历史规则直接当作发布配置。
 
+## Goal C 私有 RPC 的 Unix socket
+
+Owner RPC、R3 资格接收器、上传接收器及固定版本读取接收器接受两个显式部署方式。原组挂载方式核对目录 `0770` 和 socket `0660`，使用经批准的只读挂载和 UID、GID。使用私有 PostgREST 启动器的 `0700` 目录及 `0600` socket 时，在接收器的 `peerPolicy` 设置 `access: 'owner-only'` 及实际 UID、GID。接收器进程的有效 UID 必须等于 socket 所有者。两种方式都核对目录和 socket 的实际所有权、权限和检查期间的设备及 inode。
+
+两种方式均由现有业务开关、专用 mTLS 和 Auth 检查控制。现场独立核对 PostgREST 的数据库连接、JWT、角色和目标。
+
 ## 本地 HTTPS 工具配置
 
 `scripts/https/policy.json` 只含公开指纹、固定来源与Node版本/可执行文件摘要，不含个人路径、账户或钥匙串状态。现有 Node 可执行文件必须匹配已核实的相同字节与版本，检查的是当前进程 PID 对应的 process.execPath，不依据名称 node、argv0 或 process.title 放行。
