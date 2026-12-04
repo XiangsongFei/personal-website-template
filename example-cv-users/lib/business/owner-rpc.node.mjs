@@ -3,7 +3,7 @@ import {createServer} from 'node:https';
 import {TLSSocket} from 'node:tls';
 import {businessBinding} from './binding.mjs';
 import {boundAccountContext} from './identity.mjs';
-import {privateRpcPreflight} from './private-ingress.node.mjs';
+import {ownerRpcPreflight} from './owner-ingress.node.mjs';
 import {BusinessError,deny} from './protocol.mjs';
 import {TARGET} from '../config.ts';
 const projectIssuer='https://'+TARGET+'.supabase.co/auth/v1';
@@ -95,7 +95,7 @@ export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2
   }
 
   async function start(options){
-    const config=await privateRpcPreflight(options);
+  const config=await ownerRpcPreflight(options);
     const {tls,identity,trustedFingerprint}=config;
     if(!validScope(businessBinding(config.binding))||!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
       typeof identity?.verifyAccount!=='function'||!certificate.test(trustedFingerprint))return deny('NOT_CONFIGURED',503);

@@ -3,7 +3,7 @@ import {request as unixRequest} from 'node:http';
 import {TLSSocket} from 'node:tls';
 import {businessBinding} from '../business/binding.mjs';
 import {boundAccountContext} from '../business/identity.mjs';
-import {privateRpcPreflight} from '../business/private-ingress.node.mjs';
+import {ownerRpcPreflight} from '../business/owner-ingress.node.mjs';
 import {BusinessError,deny,exact,uuid} from '../business/protocol.mjs';
 import {TARGET} from '../config.ts';
 import {assetSha256} from './contract.ts';
@@ -91,7 +91,7 @@ export async function handleOwnerFixedAssetRpc(req,{binding,peerFingerprint,trus
 // Start only after the existing deployment preflight checks the private socket
 // owner and the listener is configured with the approved peer certificate.
 export async function startOwnerFixedAssetRpcService(options){
-  const config=await privateRpcPreflight(options);
+  const config=await ownerRpcPreflight(options);
   ownerFixedRepositoryScope(config.binding);
   const {tls,identity,trustedFingerprint}=config;
   if(!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
