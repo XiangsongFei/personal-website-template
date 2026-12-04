@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {setup,request,recover,EMAIL,apiCount,names} from './helpers.mjs';
 import {TEST_PASSWORD,TEST_OTP,TEST_ORIGIN} from './auth-fixture.mjs';
 const NEW='SYNTHETIC_NEW_PASSWORD_ONLY';
-test('actual Worker: registration, confirmation, password login, refresh and local logout',async()=>{
+test('S2 historical flow: Worker registration, confirmation, password login, refresh and local logout',async()=>{
  const ctx=await setup();try{
   const email='new-user@example.invalid';
   assert.equal((await request(ctx,'register',{email,password:TEST_PASSWORD,confirmPassword:TEST_PASSWORD})).status,200);
@@ -22,7 +22,7 @@ test('actual Worker: registration, confirmation, password login, refresh and loc
   assert.ok(ctx.auth.events.filter(e=>e.path.endsWith('/logout')).length===2);
  }finally{await ctx.mf.dispose();}
 });
-test('actual Worker: full recovery, one update, fresh new login and old password rejection',async()=>{
+test('S2 historical flow: Worker recovery, one update, fresh new login and old password rejection',async()=>{
  const ctx=await setup();try{
   await recover(ctx);
   assert.equal((await request(ctx,'recovery-session')).status,200);

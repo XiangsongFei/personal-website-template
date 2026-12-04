@@ -55,7 +55,7 @@ test('default/production/isolated remain closed to local real target; controlled
  assert.equal(approvalStateMatches(live),true);assert.throws(()=>validateBatch(live,manifest),/approval_policy_denied/);
  for(const patch of [{executable:false},{authorization:'NOT_GRANTED'},{configurationLiveRead:'PENDING_LIVE_RECHECK'},{registrationStatus:'PENDING_CONFIRMATION'},{currentPasswordPolicy:'UNVERIFIED'}])assert.equal(approvalStateMatches({...live,...patch}),false);
 });
-test('actual real-target Worker branch runs signup/login/refresh/change/recovery through API and SQLite DO; no external network',async t=>{
+test('S2 historical flow: Worker signup, login, refresh, change and recovery through isolated transport and SQLite DO',async t=>{
  const ctx=await context();try{
   await until(ctx,'a-verify');
   const storage=await ctx.mf.unsafeGetDurableObjectStorage('example-cv-users','RecoveryState',{name:'account:v1:'+sha(PROJECT+'\0'+ctx.batch.accounts.A.email)});

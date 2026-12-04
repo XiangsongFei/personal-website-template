@@ -8,6 +8,8 @@
 
 使用锁定 Node 24.22.1，在本包中运行 `npm run build`、`npm run typecheck`、`npm test`。测试默认真实 workerd、本机 SQLite DO、合成上游，禁止远程资源与真实认证回退。部分超时测试等待18秒或30秒；不要因等待时间而重试写操作。
 
+Goal C 采用 `S2_HISTORICAL_ACCEPTANCE_REUSED`。`npm test` 和调用它的 Required CI 跳过标为 `S2 historical flow:` 的三条完整流程回放。认证边界、错误处理、凭据变更安全及 Goal C 的新增接线测试仍按原范围执行。旧账户代码直接变更时，可在构建后用 `node --test --test-name-pattern='<受影响的用例名称>' tests/<对应测试文件>.test.mjs` 选跑相关用例。最终上线的既有账号兼容性检查和获准的真实 SMTP 投递各有独立验收记录。 [S2 历史结项](S2-CLOSEOUT.md)
+
 - routes/account/session/parity：根入口、所有页面/API/静态资源、字段、双语错误、Cookie/刷新/退出、来源与缓存。
 - durability/failure：SQLite文件落盘；销毁并重建workerd；并发只消费一次；领取后中断、过期、丢失回执及UNKNOWN不重放。
 - controlled-real与三个mini测试：真实目标配置判断被覆盖，但最终网络边界被本机接收端/合成替身接管；前置额度、身份和操作限制、响应Cookie/传输故障；不是托管真实请求。
