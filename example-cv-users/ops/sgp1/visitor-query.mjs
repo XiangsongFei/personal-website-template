@@ -1,3 +1,5 @@
+import { withinPgDeadline } from './pg-deadline.mjs';
+
 const target = 'makwjnbubmrmopjhzror';
 const directHost = 'db.' + target + '.supabase.co';
 const sessionPooler = /^aws-[0-9]+-ap-southeast-1\.pooler\.supabase\.com$/;
@@ -9,20 +11,6 @@ const identitySql = `SELECT current_database()='postgres'
   pg_catalog.set_config('search_path','pg_catalog',true),
   pg_catalog.set_config('statement_timeout','2000',true),
   pg_catalog.set_config('lock_timeout','1000',true)`;
-
-async function within(operation, signal) {
-  signal.throwIfAborted();
-  let abort;
-  const stopped = new Promise((_, reject) => {
-    abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-  });
-  try {
-    return await Promise.race([operation(), stopped]);
-  } finally {
-    signal.removeEventListener('abort', abort);
-  }
-}
 
 // Only the in-process receiver supplies SQL. Every call gets its own verified
 // session and read-only transaction, including the post-read revocation check.
@@ -48,9 +36,9 @@ export function createVisitorQuery({ Client, host, role, ca, password }) {
       },
     });
     client.on('error', () => {});
-    const query = (text, parameters) => within(() => client.query(text, parameters), signal);
+    const query = (text, parameters) => withinPgDeadline(() => client.query(text, parameters), signal);
     try {
-      await within(() => client.connect(), signal);
+      await withinPgDeadline(() => client.connect(), signal);
       const begin = await query('BEGIN READ ONLY');
       if (begin.command !== 'BEGIN') throw new Error('VISITOR_DATABASE_TRANSACTION');
       const identity = await query(identitySql, [role]);
@@ -64,7 +52,7 @@ export function createVisitorQuery({ Client, host, role, ca, password }) {
       signal.throwIfAborted();
       return result.rows;
     } finally {
-      await within(() => client.end(), AbortSignal.timeout(deadlineMs));
+      await withinPgDeadline(() => client.end(), AbortSignal.timeout(deadlineMs));
     }
   };
 }

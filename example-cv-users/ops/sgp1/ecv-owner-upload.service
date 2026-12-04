@@ -1,0 +1,41 @@
+[Unit]
+Description=Example CV Owner upload receiver
+After=ecv-postgrest.service
+BindsTo=ecv-postgrest.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=ecv-owner-file-upload
+Group=ecv-owner-file-upload
+SupplementaryGroups=ecv-pgrst
+Slice=ecv.slice
+WorkingDirectory=/opt/ecv/current
+UMask=0077
+Environment=NODE_ENV=production
+LoadCredential=settings:/run/ecv-credentials/owner-file-upload/settings
+LoadCredential=tls-ca:/run/ecv-credentials/owner-file-upload/tls-ca
+LoadCredential=tls-cert:/run/ecv-credentials/owner-file-upload/tls-cert
+LoadCredential=tls-key:/run/ecv-credentials/owner-file-upload/tls-key
+LoadCredential=publishable-key:/run/ecv-credentials/owner-file-upload/publishable-key
+LoadCredential=verifier-ca:/run/ecv-credentials/owner-file-upload/verifier-ca
+LoadCredential=verifier-password:/run/ecv-credentials/owner-file-upload/verifier-password
+ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/services/owner-upload.mjs
+ReadOnlyPaths=/run/ecv-private
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+MemoryHigh=256M
+MemoryMax=384M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
