@@ -4,6 +4,7 @@ import {TLSSocket} from 'node:tls';
 import {businessBinding} from './binding.mjs';
 import {boundAccountContext} from './identity.mjs';
 import {ownerRpcPreflight} from './owner-ingress.node.mjs';
+import {workerOriginHeaders} from './worker-origin-headers.node.mjs';
 import {BusinessError,deny} from './protocol.mjs';
 import {TARGET} from '../config.ts';
 const projectIssuer='https://'+TARGET+'.supabase.co/auth/v1';
@@ -11,8 +12,7 @@ const certificate=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
 const refusals=new Map([['42501',403],['22023',400],['PT404',404],['PT409',409],['PT429',429],['PT503',503]]);
 // Proxy metadata has no role in authentication and is discarded.
 const allowedHeaders=new Set(['host','authorization','content-type','content-length','connection',
-  'accept','accept-encoding','user-agent','transfer-encoding','cf-connecting-ip','cf-worker','cf-ray',
-  'cf-visitor','cdn-loop','x-forwarded-proto','x-forwarded-for']);
+  'accept','accept-encoding','user-agent','transfer-encoding',...workerOriginHeaders]);
 
 async function readJson(message,limit,invalid){
   let size=0;

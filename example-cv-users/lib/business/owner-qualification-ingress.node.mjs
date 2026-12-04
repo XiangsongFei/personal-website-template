@@ -6,6 +6,7 @@ import {businessBinding} from './binding.mjs';
 import {boundAccountContext,createIdentityAdapter,withCredential} from './identity.mjs';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
 import {ownerRpcPreflight} from './owner-ingress.node.mjs';
+import {workerOriginHeaders} from './worker-origin-headers.node.mjs';
 import {createOwnerInitialIssueDispatcher} from './owner-initial-issue.node.mjs';
 import {createOwnerRenewalDispatcher} from './owner-renewal-dispatch.node.mjs';
 import {BusinessError,deny,exact,sha256,uuid,validateProof} from './protocol.mjs';
@@ -13,8 +14,7 @@ import {BusinessError,deny,exact,sha256,uuid,validateProof} from './protocol.mjs
 const issuer='https://'+TARGET+'.supabase.co/auth/v1';
 const events=new Map(Object.entries(ownerQualificationPaths).map(([kind,path])=>[path,kind]));
 const allowedHeaders=new Set(['host','authorization','cache-control','content-length','connection',
-  'accept','accept-encoding','user-agent','cf-connecting-ip','cf-worker','cf-ray','cf-visitor','cdn-loop',
-  'x-forwarded-proto','x-forwarded-for']);
+  'accept','accept-encoding','user-agent',...workerOriginHeaders]);
 const certificate=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
 const freshnessSeconds=60;
 const denied=Object.freeze({status:403});

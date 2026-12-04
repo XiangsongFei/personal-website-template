@@ -158,6 +158,8 @@ test('the separate private gateway connects the Worker to the exact authenticate
       assert.equal(config.path,'/rpc/owner_fixed_asset');
       assert.equal(config.headers['Content-Profile'],'site_api');
       assert.equal(config.headers.authorization,bearer);
+      assert.deepEqual(Object.keys(config.headers).sort(),
+        ['authorization','Content-Type','Content-Length','Content-Profile','Accept-Profile'].sort());
       const result=new EventEmitter();
       result.end=body=>{
         assert.deepEqual(JSON.parse(body),{asset_key:f.row.assetId,expected_sha256:f.row.sha256});
@@ -170,11 +172,13 @@ test('the separate private gateway connects the Worker to the exact authenticate
       return result;
     },
   };
-  const upstream=async(url,init)=>{
+  const upstream=async(url,init,extraHeaders=[])=>{
     const target=new URL(url),headers=new Headers(init.headers);
     return handleOwnerFixedAssetRpc(Object.assign(Readable.from([Buffer.from(init.body)]),{
       method:init.method,url:target.pathname,complete:true,
-      rawHeaders:['Host',target.host,'content-type',headers.get('content-type'),'authorization',headers.get('authorization')],
+      rawHeaders:['Host',target.host,'content-type',headers.get('content-type'),'authorization',headers.get('authorization'),
+        'CF-Worker','example.com','CF-Connecting-IP','192.0.2.1','CF-Ray','test-ray','CF-Visitor','{"scheme":"https"}',
+        'CDN-Loop','cloudflare','CF-EW-Via','edge','X-Forwarded-Proto','https','X-Forwarded-For','192.0.2.1',...extraHeaders],
     }),option);
   };
   f.env.USERS_OWNER_FIXED_ASSET_REPOSITORY.fetch=async(url,init)=>{
@@ -192,6 +196,12 @@ test('the separate private gateway connects the Worker to the exact authenticate
   const rejected=await upstream(privateOrigin+'/rpc/create_site',{method:'POST',body:'{}',
     headers:{authorization:bearer,'Content-Type':'application/json'}});
   assert.equal(rejected.status,404);
+  for(const extraHeaders of [['cf-worker','duplicate.example'],['x-unexpected','unknown']]){
+    const rejected=await upstream(privateOrigin+'/rpc/owner_fixed_asset',{method:'POST',
+      body:JSON.stringify({asset_key:f.row.assetId,expected_sha256:f.row.sha256}),
+      headers:{authorization:bearer,'Content-Type':'application/json'}},extraHeaders);
+    assert.equal(rejected.status,400);
+  }
   for(const outsideScope of [
     {privateOrigin:'https://other.internal.example-cv.com'},
     {project:'other-project'},

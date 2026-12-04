@@ -1,6 +1,7 @@
 import {createServer} from 'node:https';
 import {TLSSocket} from 'node:tls';
 import {exact,uuid} from '../business/protocol.mjs';
+import {workerOriginHeaders} from '../business/worker-origin-headers.node.mjs';
 import {ownerReleaseHost,ownerReleaseProjectionOrigin} from './owner-site-release-contract.ts';
 
 const host=new URL(ownerReleaseProjectionOrigin).host;
@@ -13,8 +14,7 @@ const projectionSQL=`SELECT CASE
  END AS release`;
 const fingerprint256=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
 const allowedHeaders=new Set(['host','connection','content-type','content-length','transfer-encoding',
-  'accept','accept-encoding','user-agent','cf-connecting-ip','cf-worker','cf-ray','cf-visitor','cdn-loop',
-  'x-forwarded-proto','x-forwarded-for']);
+  'accept','accept-encoding','user-agent',...workerOriginHeaders]);
 const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
 const closed=Object.freeze({status:404,body:'{"code":"PUBLIC_NOT_FOUND"}'});
 const unavailable=Object.freeze({status:503,body:'{"code":"PROJECTION_UNAVAILABLE"}'});
