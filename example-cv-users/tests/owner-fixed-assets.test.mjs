@@ -28,7 +28,7 @@ async function fixture(){
   const env={USERS_PROJECT_REF:TARGET,USERS_SUPABASE_URL:storageOrigin,USERS_PUBLISHABLE_KEY:publishableKey,
     USERS_OWNER_FIXED_ASSET_REPOSITORY:{async fetch(url,init){
       calls.push('qualify');
-      assert.equal(url,'https://users.owner-file-repository.example.invalid/rpc/owner_fixed_asset');
+      assert.equal(url,'https://owner-fixed-assets.internal.example-cv.com/rpc/owner_fixed_asset');
       assert.equal(init.method,'POST');
       assert.equal(init.redirect,'manual');
       assert.ok(init.signal instanceof AbortSignal);
@@ -118,7 +118,7 @@ test('an untrusted route or unusable repository record cannot dispatch Storage',
 
 test('the separate private gateway connects the Worker to the exact authenticated read RPC',async()=>{
   const f=await fixture();
-  const privateOrigin='https://users.owner-file-repository.example.invalid';
+  const privateOrigin='https://owner-fixed-assets.internal.example-cv.com';
   const issuer=storageOrigin+'/auth/v1',pin=Array(32).fill('AC').join(':');
   const binding=createBusinessBinding({project:TARGET,authIssuer:issuer,privateOrigin,
     registrarHost:'pg.owner-file-repository.example.invalid'});
@@ -175,6 +175,17 @@ test('the separate private gateway connects the Worker to the exact authenticate
   const rejected=await upstream(privateOrigin+'/rpc/create_site',{method:'POST',body:'{}',
     headers:{authorization:bearer,'Content-Type':'application/json'}});
   assert.equal(rejected.status,404);
+  for(const outsideScope of [
+    {privateOrigin:'https://other.internal.example-cv.com'},
+    {project:'other-project'},
+    {authIssuer:'https://other.supabase.co/auth/v1'},
+    {testOnly:true},
+  ]){
+    option.binding=createBusinessBinding({project:TARGET,authIssuer:issuer,privateOrigin,
+      registrarHost:'pg.owner-file-repository.example.invalid',...outsideScope});
+    assert.equal((await f.run()).status,503);
+  }
+  option.binding=binding;
   option.peerFingerprint=undefined;
   assert.equal((await f.run()).status,403);
   assert.deepEqual(f.calls,['private-rpc','fixed-version','private-rpc','private-rpc','private-rpc']);

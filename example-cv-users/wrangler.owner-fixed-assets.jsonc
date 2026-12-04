@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "example-cv-users-fixed-assets",
+  "main": "worker/owner-fixed-assets.ts",
+  "compatibility_date": "2026-08-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "vars": {
+    "USERS_PROJECT_REF": "makwjnbubmrmopjhzror",
+    "USERS_SUPABASE_URL": "https://makwjnbubmrmopjhzror.supabase.co"
+  }
+}
