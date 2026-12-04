@@ -7,7 +7,7 @@ import { configuration, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {ownerSetupPath} from '../lib/site/owner-setup-contract';
-import {ownerSetupAPI,ownerSetupEnabled,readOwnerSite} from '../lib/site/owner-setup-server';
+import {ownerSetupAPI,ownerSetupEnabled,ownerWorkspaceSetupEnabled,readOwnerSite} from '../lib/site/owner-setup-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
 import {j6OwnerEnabled,j6OwnerPath,j6OwnerRelease} from '../lib/publication/j6-owner-release';
 import {siteVersionsPath} from '../lib/editor/site-version-persistence';
@@ -166,7 +166,8 @@ export default {
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
         const readSite = (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
-            pagePath === '/dashboard/website' && request.method === 'GET'
+            (pagePath === '/dashboard/website' || (pagePath === '/dashboard' && ownerWorkspaceSetupEnabled(env))) &&
+            request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1

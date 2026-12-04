@@ -5,6 +5,7 @@ export type SiteSource = 'not-connected' | 'trusted-service' | 'synthetic';
 type Common = {source: SiteSource; creationEnabled: boolean};
 export type SiteViewModel = Common & (
   {state: 'loading' | 'empty' | 'denied' | 'revoked'} |
+  {state: 'private'; siteId: string} |
   {state: 'ready'; sites: readonly SiteSummary[]} |
   {state: 'unavailable'; reason: 'not-connected' | 'temporary' | 'invalid-receipt'}
 );
@@ -13,6 +14,7 @@ export function siteStatusTitle(model: SiteViewModel, locale: 'zh' | 'en') {
   const labels = {
     loading: {zh: '正在读取站点状态', en: 'Reading website status'},
     empty: {zh: '已确认没有网站', en: 'No website found'},
+    private: {zh: '私人工作区已就绪', en: 'Your private workspace is ready'},
     ready: {zh: '我的网站', en: 'Your website'},
     denied: {zh: '暂无站点访问权限', en: 'Website access denied'},
     revoked: {zh: '建站资格已撤销', en: 'Website eligibility revoked'},
@@ -26,7 +28,7 @@ export function siteStatusTitle(model: SiteViewModel, locale: 'zh' | 'en') {
 // Proposed application port, not the S3 wire schema and not an enabled API.
 export type SiteReadReceipt = {
   version: 1; accountId: string; complete: true;
-} & ({state: 'empty'; sites: []} | {state: 'ready'; sites: SiteSummary[]} | {state: 'denied' | 'revoked'});
+} & ({state: 'empty'; sites: []} | {state: 'private'; siteId: string} | {state: 'ready'; sites: SiteSummary[]} | {state: 'denied' | 'revoked'});
 export type SiteStatusReader = {readForCurrentAccount: () => Promise<unknown>};
 export type SiteCreationIntent = {name: string; slug: string; contentLanguage: 'zh' | 'en'; initialTemplate: 'minimal-resume'};
 // Future server-scoped implementation must recheck eligibility, ownership, capacity,
@@ -53,6 +55,7 @@ export function siteViewModel(receipt: unknown, accountId: string, source: 'trus
     if (!accountId || !record(receipt) || receipt.version !== 1 || receipt.accountId !== accountId || receipt.complete !== true) return invalid();
     const common = {source, creationEnabled: false as const};
     if (receipt.state === 'denied' || receipt.state === 'revoked') return {...common, state: receipt.state};
+    if (receipt.state === 'private') return uuid(receipt.siteId) ? {...common, state: 'private', siteId: receipt.siteId} : invalid();
     if (!Array.isArray(receipt.sites)) return invalid();
     if (receipt.state === 'empty' && receipt.sites.length === 0) return {...common, state: 'empty'};
     if (receipt.state !== 'ready' || receipt.sites.length !== ACCOUNT_SITE_LIMIT) return invalid();
