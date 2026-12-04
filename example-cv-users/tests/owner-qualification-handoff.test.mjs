@@ -68,14 +68,16 @@ test('binding without enrollment keeps account login and refresh independent of 
   assert.deepEqual(f.calls,[]);
 });
 
-test('only successful native password login and same-session refresh hand off the verified bearer',async t=>{
+test('signup confirmation leads to password login before handing off the verified bearer',async t=>{
   const f=await scoped(t,true);
   const email='new-owner@example.invalid';
   assert.equal((await f.request('register',{email,password:TEST_PASSWORD,confirmPassword:TEST_PASSWORD})).status,200);
-  assert.equal((await f.request('verify-email',{email,token:TEST_OTP})).status,200);
+  const confirmed=await f.request('verify-email',{email,token:TEST_OTP});
+  assert.equal(confirmed.status,200);
+  const confirmation=await confirmed.json();
+  assert.deepEqual([confirmation.code,confirmation.next],['confirmedSignInRequired','/login']);
   assert.equal((await f.request('session')).status,200);
   assert.deepEqual(f.calls,[]);
-  assert.equal((await f.request('logout',{})).status,200);
   assert.equal((await f.request('login',{email,password:'bad-password'})).status,400);
   const valid=await f.request('login',{email,password:TEST_PASSWORD});
   assert.equal(valid.status,200,await valid.clone().text());
