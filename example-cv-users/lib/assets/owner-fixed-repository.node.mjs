@@ -4,6 +4,7 @@ import {TLSSocket} from 'node:tls';
 import {businessBinding} from '../business/binding.mjs';
 import {boundAccountContext} from '../business/identity.mjs';
 import {ownerRpcPreflight} from '../business/owner-ingress.node.mjs';
+import {workerOriginHeaders} from '../business/worker-origin-headers.node.mjs';
 import {BusinessError,deny,exact,uuid} from '../business/protocol.mjs';
 import {TARGET} from '../config.ts';
 import {assetSha256} from './contract.ts';
@@ -11,7 +12,7 @@ import {ownerFixedRepositoryOrigin,ownerFixedRepositoryPath} from './owner-fixed
 
 const refusals=new Map([['42501',403],['PT404',404],['PT503',503],['22023',400]]);
 const allowedHeaders=new Set(['host','authorization','content-type','content-length','connection','accept',
-  'user-agent','accept-encoding','transfer-encoding']);
+  'user-agent','accept-encoding','transfer-encoding',...workerOriginHeaders]);
 const fingerprint=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
 
 function ownerFixedRepositoryScope(binding){
