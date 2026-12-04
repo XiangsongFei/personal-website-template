@@ -8,6 +8,7 @@ import {createBusinessBinding} from '../lib/business/binding.mjs';
 import {boundAccountContext} from '../lib/business/identity.mjs';
 import {createOwnerQualificationIngress} from '../lib/business/owner-qualification-ingress.node.mjs';
 import {TARGET} from '../lib/config.ts';
+import {handoffOwnerQualification} from '../lib/business/owner-qualification-handoff.ts';
 import {ownerQualificationActivityPath} from '../lib/business/owner-qualification-contract.mjs';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {realAuthority,TEST_KEY,TEST_OTP,TEST_PASSWORD} from './auth-fixture.mjs';
@@ -21,7 +22,7 @@ async function scoped(t,enabled,createQualification,{activity=false,now}={}){
   const auth=await realAuthority({url:authOrigin,now});
   const qualification=createQualification?.(auth);
   const calls=[];
-  const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:app,
+  const mf=runtime({compatibilityFlags:['nodejs_compat','enable_request_signal'],bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:app,
     USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
     ...(enabled?{USERS_OWNER_QUALIFICATION_HANDOFF_MODE:'owner-r3-v1'}:{}),
     ...(activity?{USERS_OWNER_QUALIFICATION_ACTIVITY_MODE:'owner-r3-v1'}:{})},
@@ -60,6 +61,40 @@ async function scoped(t,enabled,createQualification,{activity=false,now}={}){
   });
   return {auth,calls,request,workspaceScope,activityRequest};
 }
+
+test('a canceled account request prevents R3 dispatch and releases an in-flight handoff',async t=>{
+  const controller=new AbortController();
+  const canceled=new AbortController();
+  canceled.abort();
+  let bindingSignal;
+  let bodyCanceled=false;
+  const reply=Promise.withResolvers();
+  t.after(()=>reply.resolve(new Response(null,{status:204})));
+  const env={USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_SUPABASE_URL:authOrigin,
+    USERS_OWNER_QUALIFICATION_HANDOFF_MODE:'owner-r3-v1',
+    USERS_OWNER_QUALIFICATION_HANDOFF:{fetch(_url,{signal}){
+      bindingSignal=signal;
+      return reply.promise;
+    }}};
+
+  assert.equal(await handoffOwnerQualification(env,'login','synthetic.test.token',canceled.signal),false);
+  assert.equal(bindingSignal,undefined);
+
+  const pending=handoffOwnerQualification(env,'refresh','synthetic.test.token',controller.signal);
+  assert.equal(bindingSignal.aborted,false);
+  controller.abort();
+  assert.equal(bindingSignal.aborted,true);
+  // A binding that ignores abort must release the caller before it replies.
+  const deadline=AbortSignal.timeout(1000);
+  const result=await Promise.race([pending,new Promise((_,reject)=>{
+    deadline.addEventListener('abort',()=>reject(Error('R3 handoff still awaited the binding')),{once:true});
+  })]);
+  assert.equal(result,false);
+
+  reply.resolve(new Response(new ReadableStream({cancel(){bodyCanceled=true;}}),{status:200}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bodyCanceled,true);
+});
 
 test('binding without enrollment keeps account login and refresh independent of qualification',async t=>{
   const f=await scoped(t,false);

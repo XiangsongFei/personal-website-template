@@ -1,4 +1,4 @@
-import {TARGET,type UsersEnv} from '../config';
+import {TARGET,type UsersEnv} from '../config.ts';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
 
 function qualificationBinding(env:UsersEnv){
@@ -21,10 +21,12 @@ export async function handoffOwnerQualification(env:UsersEnv,event:keyof typeof 
 
   const controller=new AbortController();
   const signal=requestSignal?AbortSignal.any([controller.signal,requestSignal]):controller.signal;
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  const deadline=new Promise<boolean>(resolve=>{
-    timer=setTimeout(()=>{controller.abort();resolve(false);},4500);
+  let onAbort!:()=>void;
+  const aborted=new Promise<false>(resolve=>{
+    onAbort=()=>resolve(false);
+    signal.addEventListener('abort',onAbort,{once:true});
   });
+  const timer=setTimeout(()=>controller.abort(),4500);
   try{
     const pending=binding.fetch(ownerQualificationOrigin+ownerQualificationPaths[event],{method:'POST',redirect:'manual',signal,
       headers:{Authorization:'Bearer '+accessToken,'Cache-Control':'no-store'}})
@@ -32,7 +34,10 @@ export async function handoffOwnerQualification(env:UsersEnv,event:keyof typeof 
         await response.body?.cancel();
         return !signal.aborted&&response.status===204;
       }).catch(()=>false);
-    return await Promise.race([pending,deadline]);
+    return await Promise.race([pending,aborted]);
   }catch{return false;}
-  finally{clearTimeout(timer);}
+  finally{
+    clearTimeout(timer);
+    signal.removeEventListener('abort',onAbort);
+  }
 }

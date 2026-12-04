@@ -151,7 +151,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
         if (action === 'refresh') {
             const { data, error } = await session.client.auth.refreshSession();
             const who = !error && await session.identity();
-            if(who&&who.passwordPurpose&&data.session?.user.id===who.id)await handoffOwnerQualification(env,'refresh',data.session.access_token);
+            if(who&&who.passwordPurpose&&data.session?.user.id===who.id)await handoffOwnerQualification(env,'refresh',data.session.access_token,request.signal);
             return who ? out(200, messages.refreshed, {user: {id: who.id, email: who.email}}) : noIdentity();
         }
         if (action === 'login') {
@@ -166,7 +166,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             if (!who || who.email !== email || who.id !== data.user?.id || who.id !== data.session?.user.id) {
                 return identityDenied();
             }
-            if(who.passwordPurpose)await handoffOwnerQualification(env,'login',data.session?.access_token);
+            if(who.passwordPurpose)await handoffOwnerQualification(env,'login',data.session?.access_token,request.signal);
             session.retirePriorChunks(raw);
             return out(200, messages.signedIn, { next: '/account', user: { id: who.id, email: who.email } });
         }
