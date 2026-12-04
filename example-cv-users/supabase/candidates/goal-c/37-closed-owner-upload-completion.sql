@@ -57,7 +57,7 @@ CREATE TABLE site_private.owner_upload_observations(
  create_trace uuid NOT NULL UNIQUE,
  verify_trace uuid NOT NULL UNIQUE CHECK(verify_trace<>create_trace),
  evidence_sha256 text NOT NULL CHECK(evidence_sha256~'^[0-9a-f]{64}$'),
- expires_at timestamptz NOT NULL,
+ observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(site_id,request_id),
  FOREIGN KEY(site_id,request_id,asset_id)
    REFERENCES site_private.s49_file_operations(site_id,request_id,asset_id) ON DELETE RESTRICT,
@@ -134,8 +134,9 @@ BEGIN
     (a.site_id,a.request_id) IS DISTINCT FROM (site_key,request_key)
     AND (a.create_trace IN (create_key,verify_key) OR a.verify_trace IN (create_key,verify_key)))
  THEN RAISE EXCEPTION 'OWNER_UPLOAD_OBSERVATION_CONFLICT' USING ERRCODE='PT409'; END IF;
- INSERT INTO site_private.owner_upload_observations VALUES(
-   site_key,request_key,asset_key,version_key,native_key,create_key,verify_key,evidence,clock_timestamp()+interval '5 minutes')
+ INSERT INTO site_private.owner_upload_observations(
+   site_id,request_id,asset_id,object_version,native_version,create_trace,verify_trace,evidence_sha256)
+ VALUES(site_key,request_key,asset_key,version_key,native_key,create_key,verify_key,evidence)
  ON CONFLICT(site_id,request_id) DO NOTHING;
  IF NOT EXISTS(SELECT FROM site_private.owner_upload_observations a WHERE
     (a.site_id,a.request_id,a.asset_id,a.object_version,a.native_version,a.create_trace,a.verify_trace,a.evidence_sha256)=
@@ -190,8 +191,8 @@ BEGIN
    THEN receipt_state:='pending'; END IF;
    RETURN jsonb_build_object('requestId',request_key,'state',receipt_state,'assetId',original.asset_id);
  END IF;
- SELECT * INTO witness FROM site_private.owner_upload_observations a WHERE (a.site_id,a.request_id)=(scope,request_key)
-   AND a.expires_at>clock_timestamp();
+ -- Keep the immutable observation available for retries under the original live grant.
+ SELECT * INTO witness FROM site_private.owner_upload_observations a WHERE (a.site_id,a.request_id)=(scope,request_key);
  IF NOT FOUND THEN RETURN jsonb_build_object('requestId',request_key,'state','pending','assetId',original.asset_id); END IF;
  SELECT f.kind INTO STRICT content_kind FROM site_private.s49_files f
    WHERE (f.site_id,f.asset_id,f.object_version)=(scope,original.asset_id,witness.object_version);
