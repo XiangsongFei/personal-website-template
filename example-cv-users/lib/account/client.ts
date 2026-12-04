@@ -32,10 +32,14 @@ export async function sendAccountAction(action: Action, input?: Record<string, s
         (data.next !== undefined && !['/account', '/login', '/verify-email', '/reset-password'].includes(data.next))) {
       throw Error('invalid_account_reply');
     }
+    const verificationNeedsPassword = action === 'verify-email' &&
+      data.code === 'confirmedSignInRequired' && data.next === '/login';
     if (response.ok && (
         (action === 'reset-password' && data.code !== 'resetUpdated') ||
         (action === 'change-password' && data.code !== 'changed') ||
-        (['verify-email','login'].includes(action) && (data.next !== '/account' || !data.user?.id)) ||
+        (action === 'login' && (data.next !== '/account' || !data.user?.id)) ||
+        (action === 'verify-email' && (!data.user?.id ||
+          (!(data.code === 'confirmed' && data.next === '/account') && !verificationNeedsPassword))) ||
         (action === 'recovery-progress' && !['start','verify','reset'].includes(data.step ?? ''))
     )) throw Error('unexpected_account_receipt');
     const signedIn = response.ok && (action === 'login' || action === 'verify-email');
@@ -43,7 +47,7 @@ export async function sendAccountAction(action: Action, input?: Record<string, s
     const expired = response.status === 401 && data.code === 'expiredSession';
     const confirmedSessionChange = response.ok && (
       (action === 'login' && signedIn && data.code === 'signedIn') ||
-      (action === 'verify-email' && signedIn && data.code === 'confirmed') ||
+      (action === 'verify-email' && signedIn && (data.code === 'confirmed' || verificationNeedsPassword)) ||
       (action === 'logout' && signedOut && data.code === 'signedOut')
     );
     if (confirmedSessionChange) {

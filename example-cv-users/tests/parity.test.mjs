@@ -286,12 +286,13 @@ test('the account client retires old pending text only after a confirmed account
   for(const [action,code,next] of [
     ['login','signedIn','/account'],
     ['verify-email','confirmed','/account'],
+    ['verify-email','confirmedSignInRequired','/login'],
     ['logout','signedOut','/login'],
   ]){
     items.set(oldKey,'old');
     items.delete(newKey);
     expectedPath='/api/account/'+action;
-    const body={ok:true,code,next,...(next==='/account'?{user:{id:'synthetic-owner'}}:{})};
+    const body={ok:true,code,next,...(action!=='logout'?{user:{id:'synthetic-owner'}}:{})};
     reply=()=>Response.json({...body,code:'changed'});
     await sendAccountAction(action,{});
     assert.equal(items.get(oldKey),'old',action);
@@ -303,7 +304,7 @@ test('the account client retires old pending text only after a confirmed account
     assert.equal((await sendAccountAction(action,{})).ok,true,action);
     assert.deepEqual([...items],[['unrelated-setting','keep'],[newKey,'new']],action);
   }
-  assert.equal(fetch.mock.callCount(),8);
+  assert.equal(fetch.mock.callCount(),10);
 });
 test('ordinary change with a lost receipt does not reopen a claimed session even for a fresh operation ID',async()=>{
   const c=await setup();

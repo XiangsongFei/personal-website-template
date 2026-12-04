@@ -1,6 +1,6 @@
 import { configuration, COOKIE, accountKey, digest, normalizeEmail, safeReturn, type UsersEnv } from '../config';
 import { createSession, readCookies, cookieLine } from '../auth/session';
-import {handoffOwnerQualification} from '../business/owner-qualification-handoff';
+import {handoffOwnerQualification,ownerQualificationHandoffEnabled} from '../business/owner-qualification-handoff';
 import { AUTH_COPY, RECOVERY_COPY } from './recovery-copy';
 import { messages, codeOf, translate } from './messages';
 import {
@@ -199,7 +199,11 @@ export async function accountAPI(request: Request, env: UsersEnv) {
                 return identityDenied();
             }
             session.retirePriorChunks(raw);
-            return out(200, messages.confirmed, {next: '/account', user: {id: who.id, email: who.email}});
+            const user = {id: who.id, email: who.email};
+            // Confirmation establishes account access. Ordinary Owner admission starts at password login.
+            if (ownerQualificationHandoffEnabled(env))
+                return out(200, messages.confirmedSignInRequired, {next: '/login', user});
+            return out(200, messages.confirmed, {next: '/account', user});
         }
         if (action === 'change-password') {
             // This deployment acknowledgement is set only after checking the project policy.

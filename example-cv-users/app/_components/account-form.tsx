@@ -63,6 +63,8 @@ export function AccountForm({mode}: {mode: FormMode}) {
       setResult(response);
       if (response.ok && mode === 'signup' && response.next === '/verify-email')
         window.location.assign('/verify-email?email=' + encodeURIComponent(email));
+      else if (response.ok && mode === 'verify' && response.next === '/login')
+        window.location.assign('/login');
       else if (response.ok && response.next === '/account') window.location.assign('/account');
       else if (!response.ok && response.next === '/verify-email') setVerificationEmail(email);
     } finally {

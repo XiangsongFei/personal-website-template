@@ -8,8 +8,10 @@ function qualificationBinding(env:UsersEnv){
     env.USERS_OWNER_QUALIFICATION_HANDOFF_MODE==='owner-r3-v1'&&typeof binding?.fetch==='function')return binding;
 }
 
+export const ownerQualificationHandoffEnabled=(env:UsersEnv)=>!!qualificationBinding(env);
+
 export const ownerQualificationActivityEnabled=(env:UsersEnv)=>
-  env.USERS_OWNER_QUALIFICATION_ACTIVITY_MODE==='owner-r3-v1'&&!!qualificationBinding(env);
+  env.USERS_OWNER_QUALIFICATION_ACTIVITY_MODE==='owner-r3-v1'&&ownerQualificationHandoffEnabled(env);
 
 export async function handoffOwnerQualification(env:UsersEnv,event:keyof typeof ownerQualificationPaths,
   accessToken:unknown,requestSignal?:AbortSignal){
