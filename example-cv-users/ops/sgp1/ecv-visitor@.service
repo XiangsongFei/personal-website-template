@@ -1,0 +1,38 @@
+[Unit]
+Description=Example CV visitor receiver (%i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=ecv-%i
+Group=ecv-%i
+Slice=ecv.slice
+WorkingDirectory=/opt/ecv/current
+UMask=0077
+Environment=NODE_ENV=production
+LoadCredential=settings:/run/ecv-credentials/%i/settings
+LoadCredential=db-ca:/run/ecv-credentials/%i/db-ca
+LoadCredential=db-password:/run/ecv-credentials/%i/db-password
+LoadCredential=tls-ca:/run/ecv-credentials/%i/tls-ca
+LoadCredential=tls-cert:/run/ecv-credentials/%i/tls-cert
+LoadCredential=tls-key:/run/ecv-credentials/%i/tls-key
+ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/services/visitor.mjs %i
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+MemoryHigh=128M
+MemoryMax=192M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
