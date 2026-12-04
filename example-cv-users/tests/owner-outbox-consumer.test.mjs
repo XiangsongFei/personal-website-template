@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash,randomUUID,X509Certificate} from 'node:crypto';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:https';
+import {createServer as createTcpServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createOwnerOutboxConsumer,createPublicationInvalidationSender,startOwnerOutboxScheduler}
   from '../lib/publication/owner-outbox-consumer.node.mjs';
+import {startPublicationInvalidationRecipient} from '../lib/publication/owner-outbox-recipient.node.mjs';
+import {openOutbox} from '../ops/sgp1/outbox.mjs';
 
 function fixture(s,{enabled=true,pointer=5,mode='normal',leaseRemaining=20_000}={}){
   const row={id:randomUUID(),site_id:randomUUID(),publication_revision:5,event_type:'published',
@@ -115,6 +118,92 @@ function tlsMaterial(root,name,extension){
     '-subj','/CN='+name,'-keyout',key,'-out',cert,'-addext',extension],{stdio:'ignore',timeout:10_000});
   return {key:readFileSync(key,'utf8'),cert:readFileSync(cert,'utf8')};
 }
+
+test('SGP1 starts each Outbox identity with separate credentials and drains one local mTLS receipt',
+  {timeout:15_000}, async t=>{
+    const root=mkdtempSync(join(tmpdir(),'ecv-outbox-service-'));
+    t.after(()=>rmSync(root,{recursive:true,force:true}));
+    const recipientHost='outbox-invalidation.internal.example-cv.com';
+    const recipientTls=tlsMaterial(root,'sgp1-invalidation','subjectAltName=DNS:'+recipientHost+',IP:127.0.0.1');
+    const senderTls=tlsMaterial(root,'sgp1-dispatch','extendedKeyUsage=clientAuth');
+    const pin=tls=>new X509Certificate(tls.cert).fingerprint256;
+    const databaseHost='db.makwjnbubmrmopjhzror.supabase.co';
+    function makeCredentials(name,tls,peer,password){
+      const directory=join(root,name);
+      mkdirSync(directory);
+      for (const [file,value] of Object.entries({
+        settings:JSON.stringify({enabled:true,databaseHost,peerFingerprint:pin(peer)}),
+        'db-ca':recipientTls.cert,'db-password':password,
+        'tls-ca':peer.cert,'tls-cert':tls.cert,'tls-key':tls.key,
+      })) writeFileSync(join(directory,file),value);
+      return directory;
+    }
+    const senderDirectory=makeCredentials('sender',senderTls,recipientTls,' sender fixture ');
+    const recipientDirectory=makeCredentials('invalidation',recipientTls,senderTls,' recipient fixture ');
+    const unused=()=>assert.fail('closed service loaded the Outbox bundle');
+    await assert.rejects(openOutbox('other',senderDirectory,{load:unused}),/OUTBOX_NOT_CONFIGURED/);
+    const controller=new AbortController();
+    controller.abort();
+    await assert.rejects(openOutbox('sender',senderDirectory,{
+      signal:controller.signal,load:async()=>({startOwnerOutboxScheduler:unused}),
+    }),{name:'AbortError'});
+    const reservation=createTcpServer();
+    await new Promise(resolve=>reservation.listen(0,'127.0.0.1',resolve));
+    const localPort=reservation.address().port;
+    await new Promise(resolve=>reservation.close(resolve));
+    const localOrigin='https://127.0.0.1:'+localPort;
+    const event=fixture(()=>assert.fail('test must use the mTLS receiver'));
+    const receipts=[];
+    class Client { constructor(){ assert.fail('test must stay offline'); } }
+    function assertIdentity(options,password){
+      assert.equal(options.enabled,true);
+      assert.equal(options.database.Client,Client);
+      assert.equal(options.database.host,databaseHost);
+      assert.equal(options.database.timeoutMs,3000);
+      assert.equal(options.database.readPassword(),password);
+    }
+    const recipient=await openOutbox('invalidation',recipientDirectory,{load:async role=>{
+      assert.equal(role,'invalidation');
+      return {Client,startPublicationInvalidationRecipient(options){
+        assertIdentity(options,' recipient fixture ');
+        assert.equal(options.origin,'https://'+recipientHost+':9460');
+        assert.equal(options.listenHost,'127.0.0.1');
+        assert.equal(options.listenPort,9456);
+        assert.equal(options.trustedFingerprint,pin(senderTls));
+        const {database,...config}=options;
+        return startPublicationInvalidationRecipient({...config,listenPort:localPort,origin:localOrigin,
+          async executeCommitted(sql,values){
+            assert.match(sql,/site_private\.accept_publication_invalidation/);
+            receipts.push(values);
+            return [{accepted:true}];
+          },
+        });
+      }};
+    }});
+    t.after(()=>{recipient.stop();return recipient.done;});
+    const report=Promise.withResolvers();
+    const sender=await openOutbox('sender',senderDirectory,{report:report.resolve,load:async role=>{
+      assert.equal(role,'sender');
+      return {Client,startOwnerOutboxScheduler(options){
+        assertIdentity(options,' sender fixture ');
+        assert.equal(options.intervalMs,15_000);
+        assert.equal(options.batchSize,5);
+        assert.equal(options.recipient.origin,'https://'+recipientHost+':9460');
+        assert.equal(options.recipient.recipientFingerprint,pin(recipientTls));
+        const {database,...config}=options;
+        return startOwnerOutboxScheduler({...config,query:event.query,recipient:{...config.recipient,origin:localOrigin}});
+      }};
+    }});
+    t.after(()=>{sender.stop();return sender.done;});
+    assert.deepEqual(await report.promise,{state:'batch',outcomes:['delivered']});
+    sender.stop();
+    await sender.done;
+    assert.equal(receipts.length,1);
+    assert.deepEqual(receipts[0].slice(0,4),[event.row.id,event.row.site_id,5,'published']);
+    assert.match(receipts[0][4],/^[a-f0-9]{64}$/);
+    assert.equal(event.row.state,'delivered');
+    assert.equal(event.calls.filter(action=>action==='list_owner_outbox').length,1);
+  });
 
 test('the scheduler resumes discovery after a failure and stops before the next event',{timeout:15_000},async t=>{
   assert.throws(()=>startOwnerOutboxScheduler(),/OUTBOX_SCHEDULER_NOT_CONFIGURED/);

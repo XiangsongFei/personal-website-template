@@ -14,7 +14,7 @@ The unit runs only the named receiver. The launcher fixes the Supabase project, 
 
 The unit has no install target. Explicitly start an approved instance, for example `systemctl start ecv-owner-rpc@owner-setup.service`. Stop the same instance to withdraw that transport. Authorization, database activation, DNS, and Worker bindings have their own release steps.
 
-The launcher includes setup, draft text and metadata, history, file catalog and references, B06 fixed-version metadata, AI admission, site release, and Owner PDF sharing. Uploads, visitor reads and Outbox use their own credentials and startup contracts.
+The launcher includes setup, draft text and metadata, history, file catalog and references, B06 fixed-version metadata, AI admission, site release, and Owner PDF sharing. Uploads and visitor reads use their own credentials and startup contracts.
 
 ## R3 qualification service
 
@@ -29,3 +29,13 @@ In addition to the inbound receiver credentials above, this unit needs the follo
 | `signing-keys` | JSON array of key records with `id`, Unix-second `notBefore`, `signUntil`, `verifyUntil`, boolean `revoked` and `material`. Use the existing approved key IDs and windows. Active and verification-only material is a canonical 32-byte base64url value. Revoked records have null material. |
 
 The original receiver validates the registrar's exact DNS SAN and uses the fixed database login identity. It refuses a password challenge. R3 must have the actual certificate-to-role mapping approved and verified before startup. Keep provisioning files in the per-unit protected temporary credential source. The service imports key material as non-extractable HMAC keys, selects the exact key ID, and needs a controlled restart to reload updated credentials.
+
+## Outbox services
+
+Place `outbox.mjs` in the services directory next to `receiver-credentials.mjs`. Unpack the two frozen source archives under `services/outbox-sender/` and `services/outbox-invalidation/`. Install the pinned PostgreSQL driver and lock under `services/outbox-driver/`. Install the unit and sender drop-in, and place `outbox.hosts` at `/etc/ecv/outbox.hosts`. The hosts map is visible to the sender instance alone.
+
+Both instances read separate `settings`, `db-ca`, `db-password`, `tls-ca`, `tls-cert` and `tls-key` credentials. `settings` contains `enabled: true`, the approved `databaseHost` and the peer's SHA-256 leaf fingerprint under `peerFingerprint`. Provide each instance its own dedicated role's exact PostgreSQL password bytes. The sender uses its client key and pins the recipient's server leaf. The recipient uses its server key and pins the sender's client leaf.
+
+Start the approved `ecv-outbox@invalidation.service` first and verify the loopback HAProxy endpoint on port 9460. The recipient listens on port 9456, bound to loopback. Start `ecv-outbox@sender.service` only after the recipient, HAProxy and the database dispatch gate are ready. Its systemd start requires the two units to be active. The scheduler waits 15 seconds between batches of up to five events, and reports batch outcomes without event identifiers.
+
+Stop the sender before the recipient to leave time for any in-flight dispatch and receipt reconciliation. The sender stops discovering new events and awaits its current work. Stop or enable the database dispatch gate under its own release procedure.
