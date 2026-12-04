@@ -331,6 +331,8 @@ test('native request adapter requires create-only write, version-qualified indep
     sha256:await sha256(fixturePng),size:fixturePng.length};
   const calls=[], leases=new Map();
   let mismatched=false;
+  let cached=false;
+  let observations=0;
   const expectedRole={sessionUser:'supabase_storage_admin',effectiveRole:'service_role'};
   const service=createNativeAssetStorage({
     nativeRoles:{create:expectedRole,verify:expectedRole,read:expectedRole},
@@ -344,9 +346,11 @@ test('native request adapter requires create-only write, version-qualified indep
     fetcher(url,options){
       calls.push({url,options});
       return new Response(options.method==='GET'?fixturePng:'{}',{status:options.method==='GET'?200:201,
-        headers:{'sb-request-id':id(),'content-type':'image/png','content-length':String(fixturePng.length)}});
+        headers:{'sb-request-id':id(),'content-type':'image/png','content-length':String(fixturePng.length),
+          ...(cached&&options.method==='GET'?{'cf-cache-status':'HIT'}:{})}});
     },
     observe({requestId,operation,objectKey,leaseId}){
+      observations++;
       const {uid,sid,role}=leases.get(leaseId);
       return {...expectedRole,requestId,operation,objectKey,leaseId,uid,sid,role,bucket:'users-site-assets-private',
         nativeVersion:mismatched?id():nativeVersion,noCache:true};
@@ -360,6 +364,13 @@ test('native request adapter requires create-only write, version-qualified indep
   assert.equal(new URL(calls[1].url).searchParams.get('versionId'),nativeVersion);
   assert.equal(calls[1].options.cache,'no-store');
   assert.deepEqual(Buffer.from(await service.readReady(actor,{...asset,nativeVersion})),fixturePng);
+  cached=true;
+  const before=observations;
+  await assert.rejects(()=>service.readReady(actor,{...asset,nativeVersion}),{code:'NATIVE_STORAGE_UNPROVEN'});
+  assert.equal(observations,before);
+  await assert.rejects(()=>service.writeAndVerify(actor,asset,{bytes:fixturePng}),{code:'NATIVE_STORAGE_UNPROVEN'});
+  assert.equal(observations,before+1);
+  cached=false;
   mismatched=true;
   await assert.rejects(()=>service.readReady(actor,{...asset,nativeVersion}),{code:'NATIVE_STORAGE_UNPROVEN'});
 });

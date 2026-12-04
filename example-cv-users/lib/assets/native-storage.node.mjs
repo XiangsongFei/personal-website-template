@@ -68,6 +68,11 @@ export function createNativeAssetStorage({
         method:create?'POST':'GET',body,headers,signal,redirect:'error',cache:'no-store',
       });
     });
+    // A gateway cache hit never reaches native Storage and cannot satisfy a lease.
+    if (!standalone && response.headers.get('cf-cache-status')?.toUpperCase() === 'HIT') {
+      await response.body?.cancel().catch(() => {});
+      return unavailable();
+    }
     const responseId = response.headers.get('sb-request-id');
     const requestId = traceId ?? responseId;
     if (!(create ? [200,201].includes(response.status) : response.status === 200) ||

@@ -96,6 +96,10 @@ export async function ownerFixedAsset(request:Request,env:Env,fetchStorage:typeo
     signal.throwIfAborted();
     const response=await fetchStorage(target.href,{method:'GET',redirect:'manual',cache:'no-store',signal,
       headers:{authorization,apikey:env.USERS_PUBLISHABLE_KEY,'Cache-Control':'no-store'}});
+    if(response.headers.get('cf-cache-status')?.toUpperCase()==='HIT'){
+      await response.body?.cancel().catch(()=>{});
+      return unavailable();
+    }
     await inspect(response);
     const length=response.headers.get('content-length');
     if(response.headers.get('content-type')!==mime||(length!==null&&length!==String(selected.size))){
