@@ -8,14 +8,14 @@ import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {filename,pdfLimit} from '../assets/contract';
 import {boundedBytes} from '../assets/bounded-body';
-import {ownerSharePath,pdfDownloadName,recipientPdfPath,shareCatalog,shareCommand,shareDigestPattern,shareLookup,shareReceipt,shareTokenPattern,tokenDigest,utcInstant} from './contract';
+import {ownerSharePath,pdfDownloadName,recipientPdfPath,shareCatalog,shareCommand,shareDigestPattern,shareLookup,shareReceipt,shareTokenPattern,tokenDigest,utcInstant,verifiedShareReaderOrigin} from './contract';
 
 import {ordinaryShareOwnerOrigin,ordinaryShareReplyLimit,ordinaryShareRoutine,ownerShareCall,readOwnerShareCall}
   from './owner-pdf-share-rpc';
 
 const ownerOrigin='https://users.pdf-share-owner.example.invalid';
 const readerOrigin='https://users.pdf-share-reader.example.invalid';
-export const verifiedShareReaderOrigin='https://pdf-share-reader.internal.example-cv.com';
+export {verifiedShareReaderOrigin} from './contract';
 export const ordinaryShareRecipientOrigin='https://share.example-cv.com';
 const unavailable=new Set([400,403,404,409,422,429]);
 const security={

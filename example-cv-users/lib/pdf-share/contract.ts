@@ -3,6 +3,7 @@ import {assetId,filename} from '../assets/contract.ts';
 export const ownerSharePath='/api/resume-shares';
 export const recipientSharePath='/share/resume';
 export const recipientPdfPath=recipientSharePath+'/pdf';
+export const verifiedShareReaderOrigin='https://pdf-share-reader.internal.example-cv.com';
 export const shareTokenPattern=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 export const shareDigestPattern=/^[a-f0-9]{64}$/;
 export const sharePresets=[1,7,30] as const;

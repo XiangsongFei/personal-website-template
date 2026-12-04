@@ -34,15 +34,20 @@ export function createPublicProjectionReader({queryReadOnly}){
   };
 }
 
-export async function readPinnedPublicationRequest(req,authority,requestPath,limit){
-  if(req.method!=='POST'||req.url!==requestPath)return;
+export function readPinnedPublicationHeaders(req,authority,additional=[]){
   const supplied=new Map();
   for(let i=0;i<req.rawHeaders.length;i+=2){
     const name=req.rawHeaders[i].toLowerCase();
-    if(!allowedHeaders.has(name)||supplied.has(name))return;
+    if((!allowedHeaders.has(name)&&!additional.includes(name))||supplied.has(name))return;
     supplied.set(name,req.rawHeaders[i+1]);
   }
-  if(supplied.get('host')!==authority||supplied.get('content-type')!=='application/json')return;
+  if(supplied.get('host')===authority)return supplied;
+}
+
+export async function readPinnedPublicationRequest(req,authority,requestPath,limit){
+  if(req.method!=='POST'||req.url!==requestPath)return;
+  const supplied=readPinnedPublicationHeaders(req,authority);
+  if(supplied?.get('content-type')!=='application/json')return;
   const chunks=[];
   let size=0;
   for await(const part of req){
@@ -91,7 +96,7 @@ export async function startOwnerPublicProjectionService({
     handle:(req,peer)=>handleOwnerPublicProjection(req,{...peer,read, trustedFingerprint})});
 }
 
-export async function startPinnedPublicationService({tls,trustedFingerprint,listenHost,listenPort,handle}){
+export async function startPinnedPublicationService({tls,trustedFingerprint,listenHost,listenPort,handle,responseTimeoutMs=5000}){
   if(!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
     !fingerprint256.test(trustedFingerprint)||typeof listenHost!=='string'||!listenHost.length||
     !Number.isSafeInteger(listenPort)||listenPort<1024||listenPort>65535)throw Error('PUBLIC_PROJECTION_NOT_CONFIGURED');
@@ -102,7 +107,7 @@ export async function startPinnedPublicationService({tls,trustedFingerprint,list
     const controller=new AbortController();
     const stop=()=>controller.abort();
     res.once('close',stop);
-    const timer=setTimeout(()=>{stop();res.destroy();},5000);
+    const timer=setTimeout(()=>{stop();res.destroy();},responseTimeoutMs);
     try{
       const reply=await handle(req,{peerFingerprint,signal:controller.signal});
       if(!res.destroyed){
