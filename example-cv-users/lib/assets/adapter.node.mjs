@@ -152,7 +152,7 @@ function assetAdapter({authority,repository,transport,observeWrite},endpoint,upl
         if (!admission.claim) return writeReceipt(admission.receipt);
         uploadAdmitted = true;
         const proof = await transport.writeAndVerify(actor, admission.claim, {bytes, png}, request.signal);
-        return writeReceipt(await repository.sealReady(actor, admission.claim, proof));
+        return writeReceipt(await repository.sealReady(actor, admission.claim, proof, request.signal));
       }
       return new Response(null, {status:404});
     } catch (error) {

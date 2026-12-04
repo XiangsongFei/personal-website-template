@@ -10,11 +10,17 @@ export const {handle:handleOwnerUploadAdmissionRpc,start:startOwnerUploadAdmissi
   readCall:readUploadAdmissionCall,readReply:readUploadAdmissionReply,
 });
 
-export function createOrdinaryNativeUpload({authority,callAdmission,transport,sealReady,observeWrite}){
+export function createOrdinaryNativeUpload({authority,callAdmission,transport,sealReady,recoverUpload,observeWrite}){
   if(typeof callAdmission!=='function'||typeof sealReady!=='function')return deny('NATIVE_STORAGE_UNPROVEN',503);
   async function admitted(actor,action,args,signal){
     const call=readUploadAdmissionCall({action,args});
     return readUploadAdmissionReply(await callAdmission(actor,uploadAdmissionRoutine,call,signal),call);
+  }
+  async function recover(actor,receipt,signal){
+    if(receipt?.state!=='pending'||!recoverUpload)return receipt;
+    const result=parseReceipt(await recoverUpload(actor,receipt.requestId,signal),receipt.requestId);
+    if(!result||result.assetId!==receipt.assetId)return deny('NATIVE_STORAGE_UNPROVEN',503);
+    return result;
   }
   return createOwnerUploadAdapter({
     authority,transport,observeWrite,
@@ -25,13 +31,13 @@ export function createOrdinaryNativeUpload({authority,callAdmission,transport,se
       async admitUpload(actor,intent,signal){
         const result=await admitted(actor,'prepare',intent,signal);
         if(result.claim&&result.claim.siteId!==actor.siteId)return deny('BUSINESS_DENIED',403);
-        return result;
+        return result.claim?result:{receipt:await recover(actor,result.receipt,signal)};
       },
       async lookupUpload(actor,requestId,signal){
-        return admitted(actor,'receipt',{requestId},signal);
+        return recover(actor,await admitted(actor,'receipt',{requestId},signal),signal);
       },
-      async sealReady(actor,asset,proof){
-        const result=parseReceipt(await sealReady(actor,asset,proof),asset.requestId);
+      async sealReady(actor,asset,proof,signal){
+        const result=parseReceipt(await sealReady(actor,asset,proof,signal),asset.requestId);
         if(!result||result.state!=='ready'||!assetId(asset.id)||result.assetId!==asset.id)
           return deny('NATIVE_STORAGE_UNPROVEN',503);
         return result;
