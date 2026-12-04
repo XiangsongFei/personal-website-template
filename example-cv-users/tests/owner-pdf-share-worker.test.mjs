@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
+import {Readable} from 'node:stream';
 import {test} from 'node:test';
 import {TARGET} from '../lib/config.ts';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {createShareToken,ownerSharePath,recipientPdfPath,recipientSharePath,shareCommand,shareFingerprint,tokenDigest} from '../lib/pdf-share/contract.ts';
+import {handleOwnerPdfRecipient} from '../lib/pdf-share/owner-pdf-recipient.node.mjs';
 import {realAuthority,TEST_KEY,TEST_PASSWORD} from './auth-fixture.mjs';
 import {fixturePdf} from './fixtures/private-assets.mjs';
 import {runtime} from './runtime.mjs';
@@ -13,14 +15,16 @@ const authOrigin='https://'+TARGET+'.supabase.co';
 const recipient='https://share.example-cv.com';
 const ownerGateway='https://owner-pdf-share.internal.example-cv.com';
 const recipientGateway='https://pdf-share-reader.internal.example-cv.com';
+const fixturePin=Array(32).fill('AB').join(':');
 
 async function fixture(t,{owner=false,reader=false,recipientOrigin=recipient}={}){
   const auth=await realAuthority({url:authOrigin});
   const asset={id:randomUUID(),version:randomUUID(),name:'English résumé.pdf',language:'en'};
+  const siteId=randomUUID(),objectVersion=randomUUID();
   const bytes=Buffer.from(await fixturePdf());
   const hash=createHash('sha256').update(bytes).digest('hex');
   let active;
-  let tamper=false,stopAfterGet=false;
+  let tamper=false,stopAfterGet=false,stopDuringGet=false;
   const receipts=new Map(),activity=[];
   const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORIGIN:origin,
     USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
@@ -67,19 +71,33 @@ async function fixture(t,{owner=false,reader=false,recipientOrigin=recipient}={}
       assert.equal(request.headers.get('authorization'),null);
       assert.equal(request.headers.get('range'),null);
       activity.push({operation:'recipient',method:request.method});
-      if(!active||request.headers.get('x-share-digest')!==active.digest)return new Response(null,{status:404});
-      if(active.ended)return new Response(null,{status:410});
-      const headers={'content-type':'application/pdf','content-length':String(bytes.length),
-        'x-pdf-name':encodeURIComponent(asset.name),'x-share-expires':active.share.expiresAt,'x-asset-sha256':hash};
-      if(request.method==='HEAD')return new Response(null,{headers});
-      const data=Buffer.from(bytes);
-      if(tamper)data[data.length-1]^=1;
-      if(stopAfterGet)active.ended=true;
-      return new Response(data,{headers});
+      const address=new URL(request.url);
+      const req=Object.assign(Readable.from([]),{method:request.method,url:address.pathname+address.search,
+        complete:true,rawHeaders:[...request.headers].flat()});
+      const reply=await handleOwnerPdfRecipient(req,{signal:request.signal,
+        peerFingerprint:fixturePin,trustedFingerprint:fixturePin,
+        resolve(digest){
+          if(!active||digest!==active.digest)return null;
+          if(active.ended)return {state:'ended'};
+          return {state:'ready',shareId:active.share.shareId,siteId,assetId:asset.id,objectVersion,nativeVersion:asset.version,
+            name:asset.name,kind:'pdf-en',size:bytes.length,sha256:hash,expiresAt:active.share.expiresAt};
+        },
+        readPinned(selected){
+          assert.equal(selected.nativeVersion,asset.version);
+          assert.equal(selected.objectVersion,objectVersion);
+          const data=Buffer.from(bytes);
+          if(tamper)data[data.length-1]^=1;
+          if(stopDuringGet)active.ended=true;
+          return data;
+        },
+      });
+      if(stopAfterGet&&reply.status===200&&request.method==='GET')active.ended=true;
+      return new Response(reply.body,{status:reply.status,headers:reply.headers});
     },
   }});
   t.after(()=>mf.dispose());
   return {mf,asset,bytes,activity,setTamper:value=>{tamper=value;},endAfterReading:()=>{stopAfterGet=true;},
+    endDuringReading(){stopAfterGet=false;stopDuringGet=true;},
     seedEndedShare(digest){
       const now=new Date();
       active={share:{...asset,shareId:randomUUID(),createdAt:now.toISOString(),
@@ -166,4 +184,11 @@ test('ordinary PDF share scopes owner mutations and verifies bytes and current a
   assert.equal(ended.status,410);
   assert.equal(await ended.text(),'');
   assert.deepEqual(f.activity.filter(row=>row.operation==='recipient').slice(-2).map(row=>row.method),['GET','HEAD']);
+  const during=createShareToken();
+  f.seedEndedShare(await tokenDigest(during));
+  f.endDuringReading();
+  const stopped=await get(f.mf,during);
+  assert.equal(stopped.status,410);
+  assert.equal(await stopped.text(),'');
+  assert.equal(f.activity.at(-1).method,'GET');
 });

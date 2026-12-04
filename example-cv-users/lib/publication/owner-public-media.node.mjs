@@ -1,8 +1,7 @@
 import {assetLimit,assetMime,assetSha256,slotKind} from '../assets/contract.ts';
-import {createNativeAssetStorage} from '../assets/native-storage.node.mjs';
+import {createScopedVersionReader} from '../assets/scoped-version-reader.node.mjs';
 import {assetObjectKey} from '../business/asset-protocol.mjs';
 import {BusinessError,exact,sha256,uuid} from '../business/protocol.mjs';
-import {TARGET} from '../config.ts';
 import {ownerReleaseFileOrigin,ownerReleaseHost} from './owner-site-release-contract.ts';
 import {
   createPublicProjectionReader,matchesPublicationPeer,readPinnedPublicationRequest,startPinnedPublicationService,
@@ -14,7 +13,6 @@ const headers={'Cache-Control':'no-store','CDN-Cache-Control':'no-store','Cloudf
   'X-Content-Type-Options':'nosniff'};
 const notFound=Object.freeze({status:404,headers});
 const unavailable=Object.freeze({status:503,headers});
-const nativeRole={sessionUser:'supabase_storage_admin',effectiveRole:'authenticated'};
 
 function mediaRequest(value){
   const row=exact(value,fields);
@@ -50,26 +48,7 @@ function selectedMedia(value,request){
   return Object.freeze({...request,objectKey,objectVersion,nativeVersion,kind,mime,size,sha256:digest});
 }
 
-// Only the pinned service supplies an independently witnessed, read-only
-// Storage lease. The visitor request never supplies a credential or object key.
-export function createOwnerPublicMediaStorage({publishableKey,fetcher,leaseVersion,observe}={}){
-  if(typeof leaseVersion!=='function')throw Error('PUBLIC_MEDIA_NOT_CONFIGURED');
-  const storage=createNativeAssetStorage({storageOrigin:'https://'+TARGET+'.supabase.co',publishableKey,fetcher,observe,
-    nativeRoles:{create:nativeRole,verify:nativeRole,read:nativeRole},
-    async lease({asset,operation}){
-      if(operation==='read')return asset.permit;
-    },
-    proof(){throw Error('PUBLIC_MEDIA_READ_ONLY');},
-  });
-  return async(selected,signal)=>{
-    signal.throwIfAborted();
-    const permit=await leaseVersion(selected,signal);
-    if(!uuid(permit?.uid)||!uuid(permit?.sid))throw Error('PUBLIC_MEDIA_LEASE_UNAVAILABLE');
-    signal.throwIfAborted();
-    return storage.readReady({siteId:selected.siteId,uid:permit.uid,sid:permit.sid},
-      {...selected,id:selected.assetId,permit},signal);
-  };
-}
+export const createOwnerPublicMediaStorage=createScopedVersionReader;
 
 export async function handleOwnerPublicMedia(req,{peerFingerprint,trustedFingerprint,readProjection,readPinned,signal}){
   if(!matchesPublicationPeer(peerFingerprint,trustedFingerprint))return notFound;
