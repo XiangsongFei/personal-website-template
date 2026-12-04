@@ -38,6 +38,7 @@ function fixture(overrides={}){
     keyId:'owner-runtime',validFrom:passwordAt,expiresAt:passwordAt+59};
   const applyResult={grant_id:renewal.grantId,status:'active',expires_at:new Date((passwordAt+3000)*1000).toISOString()};
   const simulation={};
+  const workspace={siteId:randomUUID()};
   const reads=[];
   const written=[];
   let now=passwordAt;
@@ -56,6 +57,7 @@ function fixture(overrides={}){
       }
       const response={
         '/rpc/prepare_owner_qualification':bootstrap,
+        '/rpc/prepare_owner_workspace':workspace,
         '/rpc/read_owner_renewal_context':renewal,
         '/rpc/read_owner_qualification_receipt':receipt,
         '/rpc/reserve_owner_qualification_intent':intent,
@@ -108,6 +110,23 @@ test('the same native password event obtains the same dispatch key and its SQL e
   assert.equal(f.written[2].grantId,f.renewal.grantId);
   assert.equal(f.reads[2].connection.path,'/rpc/read_owner_renewal_context');
   assert.deepEqual(await handle(inbound(),peer,signal()),{status:403});
+});
+
+test('private workspace preparation follows successful fresh password qualification',async()=>{
+  const f=fixture();
+  const handle=createOwnerQualificationIngress({...f.options,preparePrivateWorkspace:true});
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  assert.equal(f.written.length,1);
+  assert.deepEqual(f.reads.map(r=>r.connection.path),['/rpc/prepare_owner_qualification','/rpc/prepare_owner_workspace']);
+  assert.equal(f.reads[1].body,'{}');
+  assert.equal(f.reads[1].connection.headers.Authorization,'Bearer '+bearer);
+
+  const rejected=fixture();
+  const denied=createOwnerQualificationIngress({...rejected.options,preparePrivateWorkspace:true,
+    async dispatch(){throw Error('QUALIFICATION_APPLY_UNCONFIRMED');},
+  });
+  assert.deepEqual(await denied(inbound(),peer,signal()),{status:503});
+  assert.deepEqual(rejected.reads.map(r=>r.connection.path),['/rpc/prepare_owner_qualification']);
 });
 
 test('refresh dispatch is scoped to the existing Grant and its original expiry',async()=>{

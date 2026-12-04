@@ -113,10 +113,10 @@ function qualificationContext(kind,row,who,clock){
 // The original JWT is accessible only through the established opaque identity handle.
 export function createOwnerQualificationIngress({
   enabled=false,binding,auth,trustedFingerprint,dispatch,initial:initialOptions,renewal:renewalOptions,
-  clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
+  preparePrivateWorkspace=false,clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
 }={}){
   const scope=businessBinding(binding);
-  if(enabled!==true||!validScope(scope)||!certificate.test(trustedFingerprint)||
+  if(enabled!==true||typeof preparePrivateWorkspace!=='boolean'||!validScope(scope)||!certificate.test(trustedFingerprint)||
     typeof auth?.getClaims!=='function'||typeof auth?.getUser!=='function'||
     (typeof dispatch!=='function'&&(initialOptions===undefined||renewalOptions===undefined))||typeof clock!=='function'||typeof openUnixRequest!=='function')deny('NOT_CONFIGURED',503);
   const getClaims=auth.getClaims.bind(auth);
@@ -228,6 +228,12 @@ export function createOwnerQualificationIngress({
       if(!renewal&&initialOptions!==undefined)loginAttestations.add(event);
       await (renewal?dispatchRenewal:dispatchInitial)(event,signal);
       signal.throwIfAborted();
+      if(!renewal&&preparePrivateWorkspace){
+        assertFreshLogin();
+        const workspace=exact(await query('/rpc/prepare_owner_workspace','{}'),['siteId']);
+        if(!uuid(workspace.siteId))throw Error('PRIVATE_WORKSPACE_UNCONFIRMED');
+        signal.throwIfAborted();
+      }
       return accepted;
     }catch(error){
       return error instanceof BusinessError&&(error.status===401||error.status===403)?denied:unavailable;
