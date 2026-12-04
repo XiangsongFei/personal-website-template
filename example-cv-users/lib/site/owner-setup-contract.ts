@@ -3,12 +3,14 @@ import {validSiteSlug} from './model.ts';
 
 export const ownerSetupPath='/api/sites/setup';
 export const ownerSetupRoutine='owner_site_setup';
+export const ownerWorkspaceSetupRoutine='owner_workspace_setup';
 export const ownerSetupOrigin='https://owner-setup.internal.example-cv.com';
 export type SetupLocale='zh'|'en';
 export type SetupCreate={requestId:string;name:string;slug:string;contentLanguage:SetupLocale};
 export type SetupReceipt={requestId:string;fingerprint:string};
 export type SetupCall={action:'status';args:Record<string,never>}|{action:'create';args:SetupCreate}|{action:'resolve';args:SetupReceipt};
 export type SetupReply={state:'empty';creationEnabled:boolean}|
+  {state:'private';siteId:string;creationEnabled:boolean}|
   {state:'ready';siteId:string;name:string|null;slug:string;contentLanguage:SetupLocale}|
   {state:'created';siteId:string;requestId:string}|{state:'unknown'|'conflict'|'closed'};
 
@@ -42,12 +44,16 @@ export function readOwnerSetupCall(value:unknown):SetupCall{
   }
 }
 
-export function readOwnerSetupReply(value:unknown,call:SetupCall):SetupReply{
+export function readOwnerSetupReply(value:unknown,call:SetupCall,privateWorkspace=false):SetupReply{
   if(!value||typeof value!=='object'||!('state' in value))return deny('RESULT_UNKNOWN',503);
   if(call.action==='status'){
     if(value.state==='empty'){
       const row=exact(value,['state','creationEnabled']);
       if(typeof row.creationEnabled==='boolean')return row;
+    }
+    if(privateWorkspace&&value.state==='private'){
+      const row=exact(value,['state','siteId','creationEnabled']);
+      if(uuid(row.siteId)&&typeof row.creationEnabled==='boolean')return row;
     }
     if(value.state==='ready'){
       const row=exact(value,['state','siteId','name','slug','contentLanguage']);

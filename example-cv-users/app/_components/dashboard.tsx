@@ -277,9 +277,11 @@ export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNaviga
           <h2 id="dashboard-website-title">{text('我的网站', 'My website')}</h2>
           <p>{siteStatusTitle(site, locale)}</p>
           <p>{site.state === 'ready' ? text('在网站页核对公开地址。', 'Check the public address on your website page.') :
-            text('暂无可核对的公开地址。', 'No verified public address is available here.')}</p>
+            site.state === 'private' ? text('你现在可以编辑和预览简历。准备好后可在网站页激活。',
+              'You can edit and preview your resume now. Activate your website when you are ready.') : text('暂无可核对的公开地址。', 'No verified public address is available here.')}</p>
         </div></div>
-        <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{text('查看网站状态', 'View website status')}<DashboardIcon kind="arrow"/></WorkspaceLink>
+        <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{site.state === 'private' && site.creationEnabled ?
+          text('激活网站', 'Activate website') : text('查看网站状态', 'View website status')}<DashboardIcon kind="arrow"/></WorkspaceLink>
       </section>
     </div>
     <section className="dashboard-content" aria-labelledby="dashboard-content-title" aria-describedby="dashboard-availability">

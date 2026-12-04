@@ -9,7 +9,7 @@ import {createIdentityAdapter} from '../lib/business/identity.mjs';
 import {TARGET} from '../lib/config.ts';
 import {workspaceScopeHeader as scopeKey} from '../lib/editor/introduction-dto.ts';
 import {forgetSetupReceipts,readSetupReceipt,submitOwnerSetup} from '../lib/site/owner-setup-client.ts';
-import {ownerSetupOrigin,ownerSetupPath,ownerSetupRoutine,setupFingerprint} from '../lib/site/owner-setup-contract.ts';
+import {ownerSetupOrigin,ownerSetupPath,ownerSetupRoutine,ownerWorkspaceSetupRoutine,setupFingerprint} from '../lib/site/owner-setup-contract.ts';
 import {handleOwnerSetupRpc} from '../lib/site/owner-setup-repository.node.mjs';
 import {realAuthority,TEST_KEY,TEST_PASSWORD} from './auth-fixture.mjs';
 import {runtime} from './runtime.mjs';
@@ -21,6 +21,8 @@ const pin=Array(32).fill('ED').join(':');
 const host=new URL(ownerSetupOrigin).host;
 
 async function fixture(t,enabled=true){
+  const privateWorkspace=enabled==='owner-workspace-v1';
+  const expectedRoute=privateWorkspace?'/rpc/'+ownerWorkspaceSetupRoutine:route;
   const auth=await realAuthority({url:authOrigin});
   const binding=createBusinessBinding({project:TARGET,authIssuer:issuer,privateOrigin:ownerSetupOrigin,registrarHost:host});
   const client=createClient(authOrigin,TEST_KEY,{global:{fetch:auth.fetch},auth:{persistSession:false,autoRefreshToken:false}});
@@ -31,6 +33,8 @@ async function fixture(t,enabled=true){
     const {action,args}=call;
     const row=sites.get(uid);
     events.push(action);
+    if(action==='status'&&privateWorkspace&&row&&!row.slug)
+      return {state:'private',siteId:row.siteId,creationEnabled:controls.allowCreation};
     if(action==='status')return row?{state:'ready',siteId:row.siteId,name:row.name,slug:row.slug,contentLanguage:row.contentLanguage}:
       {state:'empty',creationEnabled:controls.allowCreation};
     if(action==='resolve'){
@@ -39,10 +43,11 @@ async function fixture(t,enabled=true){
       return {state:'created',siteId:row.siteId,requestId:row.requestId};
     }
     const fingerprint=await setupFingerprint(args);
-    if(row)return row.requestId===args.requestId&&fingerprint===row.fingerprint?
+    if(row?.slug)return row.requestId===args.requestId&&fingerprint===row.fingerprint?
       {state:'created',siteId:row.siteId,requestId:row.requestId}:{state:'conflict'};
-    if(!controls.allowCreation)return {state:'closed'};
-    const siteId=randomUUID();
+    if(!controls.allowCreation||(privateWorkspace&&!row))return {state:'closed'};
+    if(privateWorkspace&&[...sites.values()].some(site=>site.slug===args.slug))return {state:'conflict'};
+    const siteId=row?.siteId??randomUUID();
     sites.set(uid,{siteId,...args,fingerprint});
     if(controls.replyLost)return null;
     return {state:'created',siteId,requestId:args.requestId};
@@ -58,7 +63,7 @@ async function fixture(t,enabled=true){
       ],
     }),{binding,peerFingerprint:pin,trustedFingerprint:pin,identity,signal:AbortSignal.timeout(4500),
       openUnixRequest(config,receive){
-        assert.equal(config.path,route);
+        assert.equal(config.path,expectedRoute);
         assert.equal(config.headers.authorization,request.headers.get('authorization'));
         assert.equal(config.headers['Content-Profile'],'site_api');
         const wire=new EventEmitter();
@@ -72,7 +77,7 @@ async function fixture(t,enabled=true){
     return Response.json(result.json,{status:result.status});
   };
   const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_SUPABASE_URL:authOrigin,USERS_APP_ORIGIN:appOrigin,
-    USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',...(enabled?{USERS_OWNER_SITE_SETUP_MODE:'owner-v1'}:{})},
+    USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',...(enabled?{USERS_OWNER_SITE_SETUP_MODE:privateWorkspace?enabled:'owner-v1'}:{})},
     serviceBindings:{USERS_OWNER_SITE_SETUP_RPC:outbound},outboundService:request=>auth.fetch(request)});
   t.after(()=>mf.dispose());
   t.after(()=>forgetSetupReceipts());
@@ -126,6 +131,33 @@ test('first-site setup uses the private Owner RPC, reads back the name and isola
   assert.equal((await post(f,bob,pending,ownerSetupPath+'/receipt')).status,503);
   assert.equal((await post(f,alice,{...request,name:'Different name'})).status,409);
   assert.equal(f.sites.size,1);
+});
+
+test('a private workspace can be edited first and can later activate the same site',async t=>{
+  const f=await fixture(t,'owner-workspace-v1');
+  const alice=await session(f,'a'),bob=await session(f,'b');
+  const siteId=randomUUID();
+  const draft={siteId,privateContent:'existing draft'};
+  f.sites.set(f.auth.ids.A,draft);
+  const homepage=await f.mf.dispatchFetch(appOrigin+'/dashboard',{headers:{Cookie:alice.cookie}});
+  const html=await homepage.text();
+  assert.match(html,/私人工作区已就绪/);
+  assert.match(html,/继续编辑/);
+  assert.match(html,/激活网站/);
+  assert.doesNotMatch(await (await page(f,bob)).text(),/私人工作区已就绪/);
+  assert.deepEqual(f.sites.get(f.auth.ids.A),draft);
+
+  const input=createInput();
+  assert.equal((await post(f,bob,input)).status,404);
+  f.controls.replyLost=true;
+  assert.equal((await post(f,alice,input)).status,503);
+  const receipt={requestId:input.requestId,fingerprint:await setupFingerprint(input)};
+  const reply=await post(f,alice,receipt,ownerSetupPath+'/receipt');
+  assert.equal(reply.status,200);
+  assert.deepEqual(await reply.json(),{state:'created',siteId,requestId:input.requestId});
+  assert.match(await (await page(f,alice)).text(),/独立站点名称/);
+  assert.equal(f.sites.get(f.auth.ids.A).siteId,siteId);
+  assert.equal((await post(f,bob,receipt,ownerSetupPath+'/receipt')).status,503);
 });
 
 test('a lost response can be reconciled with the original fingerprint and without a second create',async t=>{

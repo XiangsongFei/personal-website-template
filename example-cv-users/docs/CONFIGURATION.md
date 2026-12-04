@@ -52,6 +52,12 @@ Owner RPC、R3 资格接收器、上传接收器及固定版本读取接收器�
 
 接收器可将生产项目的 `USERS_PUBLISHABLE_KEY` 作为启动选项 `publishableKey`。它会为普通 RPC 建立 `identity`，为资格接收器建立 `auth`。适配器核对固定项目的已签名 JWT 和当前 Auth 用户，只读取 JWKS 与 `/auth/v1/user`。服务继续使用原始用户 bearer 交由私有 PostgREST 核对会话和业务资格。
 
+## 私人工作区和正式网站激活
+
+第 39 段待审批 SQL 在原有站点身份上准备私人工作区。R3 接收器用显式启动选项 preparePrivateWorkspace 接入，默认关闭。只有已验证的普通密码会话完成资格首次签发或确认原凭证后才准备工作区。重复登录复用原站点身份。
+
+第 40 段在同一站点上确认真实名称、Slug 和默认语言。Admin Worker 使用 USERS_OWNER_SITE_SETUP_MODE=owner-workspace-v1 及现有私有 RPC 绑定。初始化调用、网站设置启用和正式发布分别通过原有权限与开关控制。私有工作区在未获审核前没有域名、正式设置、公开快照或发布派发。网站激活不会生成发布快照。
+
 ## AI 停止新请求与原回执
 
 生产候选移除 `USERS_OWNER_AI_OPENAI_KEY` 后关闭新派发。保留 `USERS_AI_MODE=owner-meter-v1` 和专用 `USERS_OWNER_AI_ADMISSION` 绑定，可让原工作区和同一有效会话继续核对已提交请求。回执查询只读账本，不调用 OpenAI。数据库派发开关可以独立关闭新预留。

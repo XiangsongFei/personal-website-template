@@ -6,23 +6,29 @@ import {TARGET,type UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from './introduction-server';
 import {siteUnavailable,siteViewModel,type SiteViewModel} from './model';
-import {ownerSetupOrigin,ownerSetupPath,ownerSetupRoutine,readOwnerSetupCall,readOwnerSetupReply,type SetupCall} from './owner-setup-contract';
+import {ownerSetupOrigin,ownerSetupPath,ownerSetupRoutine,ownerWorkspaceSetupRoutine,readOwnerSetupCall,readOwnerSetupReply,type SetupCall} from './owner-setup-contract';
 
-export const ownerSetupEnabled=(env:UsersEnv)=>env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
-  env.USERS_OWNER_SITE_SETUP_MODE==='owner-v1'&&typeof env.USERS_OWNER_SITE_SETUP_RPC?.fetch==='function';
+const ownerSetupBound=(env:UsersEnv)=>env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
+  typeof env.USERS_OWNER_SITE_SETUP_RPC?.fetch==='function';
+export const ownerWorkspaceSetupEnabled=(env:UsersEnv)=>ownerSetupBound(env)&&
+  env.USERS_OWNER_SITE_SETUP_MODE==='owner-workspace-v1';
+export const ownerSetupEnabled=(env:UsersEnv)=>ownerWorkspaceSetupEnabled(env)||
+  (ownerSetupBound(env)&&env.USERS_OWNER_SITE_SETUP_MODE==='owner-v1');
 
 function setupRpc(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>){
   const endpoint=ownerSetupOrigin;
+  const privateWorkspace=ownerWorkspaceSetupEnabled(env);
+  const routine=privateWorkspace?ownerWorkspaceSetupRoutine:ownerSetupRoutine;
   const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:endpoint,
     registrarHost:new URL(endpoint).hostname,testOnly:false};
   const binding=createBusinessBinding(settings);
   const rpc=createS36RpcTransport({scope:businessBinding(binding),enabled:ownerSetupEnabled(env),
     project:auth.project,endpoint,mtls:env.USERS_OWNER_SITE_SETUP_RPC,identity:auth.identity,timeoutMs:5000,
     rpcResponseLimit:()=>1024,checkRpc(name:string,input:unknown){
-      if(name!==ownerSetupRoutine)throw Error('OWNER_SITE_SETUP_INVALID');
+      if(name!==routine)throw Error('OWNER_SITE_SETUP_INVALID');
       readOwnerSetupCall(input);
     }});
-  return async (call:SetupCall)=>readOwnerSetupReply(await rpc(auth.handle,ownerSetupRoutine,call),call);
+  return async (call:SetupCall)=>readOwnerSetupReply(await rpc(auth.handle,routine,call),call,privateWorkspace);
 }
 
 export async function readOwnerSite(env:UsersEnv,session:Session,uid:string,scope:string):Promise<SiteViewModel>{
@@ -32,6 +38,8 @@ export async function readOwnerSite(env:UsersEnv,session:Session,uid:string,scop
     const view=await setupRpc(env,auth)({action:'status',args:{}});
     const common={version:1,accountId:uid,complete:true};
     if(view.state==='empty')return {...siteViewModel({...common,state:'empty',sites:[]},uid,'trusted-service'),
+      creationEnabled:view.creationEnabled};
+    if(view.state==='private')return {...siteViewModel({...common,state:'private',siteId:view.siteId},uid,'trusted-service'),
       creationEnabled:view.creationEnabled};
     if(view.state==='ready'){
       const {siteId,name,slug,contentLanguage}=view;
