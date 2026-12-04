@@ -1,5 +1,6 @@
 import {assetId,assetKind,assetLimit,assetMime,assetSha256,expectedAssetSha256Header} from '../lib/assets/contract.ts';
 import {ownerFixedRepositoryOrigin,ownerFixedRepositoryPath} from '../lib/assets/owner-fixed-repository-contract.mjs';
+import {servedFromGatewayCache} from '../lib/assets/gateway-response.mjs';
 import {ASSET_BUCKET,assetObjectKey} from '../lib/business/asset-protocol.mjs';
 import {BusinessError,deny,exact,sha256} from '../lib/business/protocol.mjs';
 import {TARGET} from '../lib/config.ts';
@@ -96,7 +97,7 @@ export async function ownerFixedAsset(request:Request,env:Env,fetchStorage:typeo
     signal.throwIfAborted();
     const response=await fetchStorage(target.href,{method:'GET',redirect:'manual',cache:'no-store',signal,
       headers:{authorization,apikey:env.USERS_PUBLISHABLE_KEY,'Cache-Control':'no-store'}});
-    if(response.headers.get('cf-cache-status')?.toUpperCase()==='HIT'){
+    if(servedFromGatewayCache(response.headers)){
       await response.body?.cancel().catch(()=>{});
       return unavailable();
     }
