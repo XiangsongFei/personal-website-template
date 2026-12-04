@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createBusinessBinding } from '../lib/business/binding.mjs';
 import { ownerRpcPreflight } from '../lib/business/owner-ingress.node.mjs';
+import { TEST_KEY } from './auth-fixture.mjs';
 
 test('Owner receivers support the owner-only PostgREST socket only with the exact service identity and mode', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ecv-owner-socket-'));
@@ -37,6 +38,9 @@ test('Owner receivers support the owner-only PostgREST socket only with the exac
   const config = await ownerRpcPreflight(options, inspect);
   assert.deepEqual(config.peerPolicy, peerPolicy);
   assert.ok(Object.isFrozen(config.peerPolicy));
+  const configured = await ownerRpcPreflight({ ...options, publishableKey: TEST_KEY }, inspect);
+  assert.equal(typeof configured.identity.verifyAccount, 'function');
+  assert.equal(typeof configured.auth.getClaims, 'function');
   await assert.rejects(ownerRpcPreflight({ ...options, peerPolicy: { uid, gid } }, inspect), { code: 'PRIVATE_SOCKET_UNSAFE' });
   await assert.rejects(ownerRpcPreflight({ ...options, peerPolicy: { ...peerPolicy, uid: uid + 1 } }, inspect), { code: 'NOT_CONFIGURED' });
   await assert.rejects(ownerRpcPreflight({ ...options, peerPolicy: { ...peerPolicy, gid: gid + 1 } }, inspect), { code: 'PRIVATE_SOCKET_UNSAFE' });

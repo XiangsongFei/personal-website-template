@@ -1,14 +1,19 @@
 import { lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { businessBinding } from './binding.mjs';
+import { createOwnerAuth } from './owner-auth.node.mjs';
 import { privateRpcPreflight } from './private-ingress.node.mjs';
 import { deny } from './protocol.mjs';
 
 export async function ownerRpcPreflight(options = {}, inspect = lstat) {
+  const { identity, auth, publishableKey } = options;
+  const withAuth = config => identity === undefined && auth === undefined && publishableKey !== undefined
+    ? Object.freeze({ ...config, ...createOwnerAuth({ publishableKey }) })
+    : config;
   if (options.peerPolicy?.access === undefined || options.peerPolicy.access === 'group') {
-    return privateRpcPreflight(options, inspect);
+    return withAuth(await privateRpcPreflight(options, inspect));
   }
-  const { enabled, binding, peerPolicy, listenHost, listenPort, identity, trustedFingerprint, tls } = options;
+  const { enabled, binding, peerPolicy, listenHost, listenPort, trustedFingerprint, tls } = options;
   const { uid, gid, access } = peerPolicy;
   const scope = businessBinding(binding);
   if (enabled !== true || access !== 'owner-only' || !scope ||
@@ -40,5 +45,5 @@ export async function ownerRpcPreflight(options = {}, inspect = lstat) {
       socket.dev !== finalSocket.dev || socket.ino !== finalSocket.ino) {
     return deny('PRIVATE_SOCKET_UNSAFE', 503);
   }
-  return config;
+  return withAuth(config);
 }
