@@ -52,6 +52,10 @@ Owner RPC、R3 资格接收器、上传接收器及固定版本读取接收器�
 
 接收器可将生产项目的 `USERS_PUBLISHABLE_KEY` 作为启动选项 `publishableKey`。它会为普通 RPC 建立 `identity`，为资格接收器建立 `auth`。适配器核对固定项目的已签名 JWT 和当前 Auth 用户，只读取 JWKS 与 `/auth/v1/user`。服务继续使用原始用户 bearer 交由私有 PostgREST 核对会话和业务资格。
 
+## AI 停止新请求与原回执
+
+生产候选移除 `USERS_OWNER_AI_OPENAI_KEY` 后关闭新派发。保留 `USERS_AI_MODE=owner-meter-v1` 和专用 `USERS_OWNER_AI_ADMISSION` 绑定，可让原工作区和同一有效会话继续核对已提交请求。回执查询只读账本，不调用 OpenAI。数据库派发开关可以独立关闭新预留。
+
 ## 本地 HTTPS 工具配置
 
 `scripts/https/policy.json` 只含公开指纹、固定来源与Node版本/可执行文件摘要，不含个人路径、账户或钥匙串状态。现有 Node 可执行文件必须匹配已核实的相同字节与版本，检查的是当前进程 PID 对应的 process.execPath，不依据名称 node、argv0 或 process.title 放行。

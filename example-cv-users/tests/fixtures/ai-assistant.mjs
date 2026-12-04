@@ -22,7 +22,7 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
   const events=[],receipts=new Map(),providerErrors=[];
   const pending=row=>row.state==='pending'&&!controls.agedRequests.has(row.requestId);
   const reply=state=>Response.json({state});
-  const mf=runtime({
+  const runtimeOptions={
     bindings:{USERS_MODE:production?'production':'isolated',USERS_PROJECT_REF:project,USERS_AI_MODE:ownerProvider?'owner-meter-v1':providerRehearsal?'mock-wire':'mock',
       USERS_SUPABASE_URL:authUrl,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_APP_ORIGIN:origin,
       ...(ownerProvider?{USERS_OWNER_AI_OPENAI_KEY:testProjectKey}:{}),
@@ -81,6 +81,13 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
       return auth.fetch(request);
     },
     ...withRuntime,
-  },artifact);
-  return {mf,auth,sites,controls,events,receipts,editor,providerErrors};
+  };
+  const mf=runtime(runtimeOptions,artifact);
+  return {mf,auth,sites,controls,events,receipts,editor,providerErrors,
+    withoutOwnerProviderKey(){
+      const {USERS_OWNER_AI_OPENAI_KEY,...bindings}=runtimeOptions.bindings;
+      assert.ok(USERS_OWNER_AI_OPENAI_KEY);
+      return runtime({...runtimeOptions,bindings},artifact);
+    },
+  };
 }
