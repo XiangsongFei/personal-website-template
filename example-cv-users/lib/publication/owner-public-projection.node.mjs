@@ -96,12 +96,14 @@ export async function startOwnerPublicProjectionService({
     handle:(req,peer)=>handleOwnerPublicProjection(req,{...peer,read, trustedFingerprint})});
 }
 
-export async function startPinnedPublicationService({tls,trustedFingerprint,listenHost,listenPort,handle,responseTimeoutMs=5000}){
+export async function startPinnedPublicationService({
+  tls,trustedFingerprint,listenHost,listenPort,handle,responseTimeoutMs=5000,requestTimeoutMs=10000,maxHeaderSize=8192,
+}){
   if(!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
     !fingerprint256.test(trustedFingerprint)||typeof listenHost!=='string'||!listenHost.length||
     !Number.isSafeInteger(listenPort)||listenPort<1024||listenPort>65535)throw Error('PUBLIC_PROJECTION_NOT_CONFIGURED');
   const server=createServer({ca:tls.ca,cert:tls.cert,key:tls.key,requestCert:true,rejectUnauthorized:true,
-    minVersion:'TLSv1.2',headersTimeout:5000,requestTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
+    minVersion:'TLSv1.2',headersTimeout:5000,requestTimeout:requestTimeoutMs,maxHeaderSize},async(req,res)=>{
     const socket=req.socket;
     const peerFingerprint=socket instanceof TLSSocket&&socket.authorized?socket.getPeerCertificate().fingerprint256:undefined;
     const controller=new AbortController();

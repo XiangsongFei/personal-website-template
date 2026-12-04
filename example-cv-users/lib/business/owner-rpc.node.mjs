@@ -32,7 +32,7 @@ async function readJson(message,limit,invalid){
   }
 }
 
-function callPostgrest(route,socketPath,authorization,body,signal,open,responseLimit){
+export function callPostgrest(route,socketPath,authorization,body,signal,open,responseLimit){
   return new Promise((resolve,reject)=>{
     const request=open({socketPath,path:route,method:'POST',agent:false,signal,
       headers:{authorization,'Content-Type':'application/json','Content-Profile':'site_api',
