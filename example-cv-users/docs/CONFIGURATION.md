@@ -58,7 +58,9 @@ Owner RPC、R3 资格接收器、上传接收器及固定版本读取接收器�
 
 ## 发布 Outbox 调度
 
-审批后的调度宿主调用 `startOwnerOutboxScheduler`，提供现有独立 Outbox 登录身份的有超时数据库查询、接收端 mTLS 配置、调度间隔和显式 `enabled: true`。调度按第 29 段每批最多五项的合同串行消费，并按第 38 段核对原事件回执。
+审批后的调度宿主调用 `startOwnerOutboxScheduler`，接收宿主调用 `startPublicationInvalidationRecipient`。分别提供获准的接收端 mTLS 配置和显式 `enabled: true`，调度端独立设置轮询间隔。第 29 段每批最多五项，按第 38 段核对原事件回执。
+
+两端可通过 `database` 启用同一数据库连接实现，各自传入锁定的 `pg` Client、目标项目直连或同区域 Session pooler 的主机名、CA、独立角色的受保护 `readPassword` 与最多 3000ms 的超时。调度端固定为 `ecv_owner_outbox_login`，接收端固定为 `ecv_owner_invalidation_login`。每次使用独立事务，核对 TLS、数据库名、连接角色与执行角色，收到 COMMIT 回执后才返回结果。网关或数据库异常沿用原事件对账流程。已有嵌入宿主可继续提供经核准的 `query` 或 `executeCommitted`；同一服务的两种方式互斥。
 
 宿主接到停发信号时调用 `stop()` 并等待 `done`，让当前事件按原租约完成或对账。调度会退出等待，停止领取下一项。另行关闭数据库派发开关可停止其他已配置的调度实例。
 

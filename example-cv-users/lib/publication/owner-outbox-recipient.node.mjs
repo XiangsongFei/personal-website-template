@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {exact,uuid} from '../business/protocol.mjs';
+import {resolveOutboxRecipientQuery} from './owner-outbox-database.node.mjs';
 import {
   matchesPublicationPeer,readPinnedPublicationHeaders,readPinnedPublicationRequest,startPinnedPublicationService,
 } from './owner-public-projection.node.mjs';
@@ -42,10 +43,12 @@ export function createPublicationInvalidationRecipient({origin,executeCommitted}
 }
 
 export async function startPublicationInvalidationRecipient({
-  enabled=false,tls,trustedFingerprint,listenHost,listenPort,origin,executeCommitted,
+  enabled=false,tls,trustedFingerprint,listenHost,listenPort,origin,executeCommitted,database,
 }={}){
   if(enabled!==true)throw Error('OUTBOX_RECIPIENT_NOT_CONFIGURED');
-  const receive=createPublicationInvalidationRecipient({origin,executeCommitted});
+  const receive=createPublicationInvalidationRecipient({
+    origin,executeCommitted:resolveOutboxRecipientQuery(executeCommitted,database),
+  });
   return startPinnedPublicationService({tls,trustedFingerprint,listenHost,listenPort,responseTimeoutMs:3500,
     handle:(req,peer)=>receive(req,{...peer,trustedFingerprint})});
 }

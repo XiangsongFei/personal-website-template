@@ -3,6 +3,7 @@ import {request} from 'node:https';
 import {checkServerIdentity} from 'node:tls';
 import {setTimeout as wait} from 'node:timers/promises';
 import {exact,uuid} from '../business/protocol.mjs';
+import {resolveOutboxSenderQuery} from './owner-outbox-database.node.mjs';
 
 const commands={
   list:'list_owner_outbox($1::integer)',
@@ -191,14 +192,16 @@ export function createOwnerOutboxConsumer({enabled=false,query,send}={}){
   return Object.freeze({consume,drain});
 }
 
-export function startOwnerOutboxScheduler({enabled=false,query,recipient,intervalMs,batchSize=5,report}={}){
-  if(enabled!==true||typeof query!=='function'||!Number.isSafeInteger(intervalMs)||
+export function startOwnerOutboxScheduler({enabled=false,query,database,recipient,intervalMs,batchSize=5,report}={}){
+  if(enabled!==true||!Number.isSafeInteger(intervalMs)||
     intervalMs<1||intervalMs>2_147_483_647||(report!==undefined&&typeof report!=='function')){
     throw Error('OUTBOX_SCHEDULER_NOT_CONFIGURED');
   }
+  const queryOutbox=resolveOutboxSenderQuery(query,database);
+  if(typeof queryOutbox!=='function')throw Error('OUTBOX_SCHEDULER_NOT_CONFIGURED');
   checkBatchSize(batchSize);
   const send=createPublicationInvalidationSender(recipient);
-  const {drain}=createOwnerOutboxConsumer({enabled,query,send});
+  const {drain}=createOwnerOutboxConsumer({enabled,query:queryOutbox,send});
   const controller=new AbortController();
   const {signal}=controller;
   const done=(async()=>{
