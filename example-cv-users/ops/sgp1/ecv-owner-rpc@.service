@@ -1,0 +1,39 @@
+[Unit]
+Description=Example CV private Owner RPC (%i)
+After=ecv-postgrest.service
+BindsTo=ecv-postgrest.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=ecv-%i
+Group=ecv-%i
+SupplementaryGroups=ecv-pgrst
+Slice=ecv.slice
+WorkingDirectory=/opt/ecv/current
+UMask=0077
+Environment=NODE_ENV=production
+LoadCredential=settings:/run/ecv-credentials/%i/settings
+LoadCredential=tls-ca:/run/ecv-credentials/%i/tls-ca
+LoadCredential=tls-cert:/run/ecv-credentials/%i/tls-cert
+LoadCredential=tls-key:/run/ecv-credentials/%i/tls-key
+LoadCredential=publishable-key:/run/ecv-credentials/%i/publishable-key
+ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/services/owner-rpc.mjs %i
+ReadOnlyPaths=/run/ecv-private
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25
+MemoryHigh=128M
+MemoryMax=192M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
