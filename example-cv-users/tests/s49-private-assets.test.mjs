@@ -303,6 +303,23 @@ test('the production-shaped owner content binding requires a current workspace a
     return {cookie,[workspaceScopeHeader]:scope,[expectedAssetSha256Header]:digest};
   }
   const alice=await actor('a'),bob=await actor('b');
+  const filesPage=origin+'/dashboard/files';
+  for(const user of [alice,bob]){
+    const probe=await fixture.dispatchFetch(filesPage,{method:'HEAD',headers:{cookie:user.cookie}});
+    assert.equal(probe.status,200);
+    assert.equal(probe.headers.get(workspaceScopeHeader),user[workspaceScopeHeader]);
+    assert.equal(probe.headers.get('cache-control'),'private, no-store');
+    assert.equal(probe.headers.get('content-type'),null,'The local file probe does not render HTML');
+    assert.equal(probe.body,null);
+  }
+  assert.notEqual(alice[workspaceScopeHeader],bob[workspaceScopeHeader]);
+  const guest=await fixture.dispatchFetch(filesPage,{method:'HEAD',redirect:'manual'});
+  assert.equal(guest.status,303);
+  assert.equal(guest.headers.get(workspaceScopeHeader),null);
+  assert.equal((await fixture.dispatchFetch(filesPage+'/',{method:'HEAD',headers:alice})).status,404);
+  const page=await fixture.dispatchFetch(filesPage,{headers:{cookie:alice.cookie}});
+  assert.equal(page.status,200);
+  assert.match(await page.text(),/media-workspace/);
   const base='/api/files',path=base+'/'+asset+'/content';
   for(const [suffix,method] of [[base,'GET'],[base+'/upload','POST'],[base+'/reference','POST'],
     [base+'/operations/'+id(),'GET'],[path,'POST'],['/api/sites/history/activity','GET'],

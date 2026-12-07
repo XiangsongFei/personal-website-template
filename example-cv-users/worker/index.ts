@@ -163,6 +163,16 @@ export default {
         }
         // This presentation key scopes in-memory edits. It is never an authorization input.
         const workspaceDraftScope = user ? await workspaceScope(user.id, user.sessionId) : undefined;
+        if (request.method === 'HEAD' && url.pathname === '/dashboard/files' && fileExperience && !privateAssets && workspaceDraftScope && session) {
+            // The local file picker verifies the current account without rendering the files page.
+            return session.apply(new Response(null, {status: 200, headers: {
+                'Cache-Control': 'private, no-store',
+                'Referrer-Policy': 'no-referrer',
+                'X-Content-Type-Options': 'nosniff',
+                'X-Workspace-Draft-Scope': workspaceDraftScope,
+                Vary: 'Cookie',
+            }}));
+        }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
         const readSite = (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
