@@ -2,6 +2,8 @@
 
 建议在一套经批准的非生产 Hosted 目标上优先验证 **Direct PostgreSQL 专用登录角色、SCRAM 和完整 TLS 服务端校验**。原证书方案保持原合同，待工单 SU-586468 的技术答复。已连接邮箱截至 2026-12-08 只有收件回执，正式目标继续 BLOCKED。Cloudflare Worker 到资格服务仍使用独立 mTLS。PostgREST 仍在受保护的 Unix Socket 后面，转交原始用户 JWT。
 
+Hosted 验证首选复用原 S3 独立项目 `vellypyadcxkvqftsbrg`。OVH Dev 已取得 Direct TLS 证书链及主机名核验结果。管理面访问恢复、历史保护基线、现有角色及 ACL 核验和写入审批仍待完成。下文的 Free 清点记录适用于目前可见的另一个组织。 [原 S3 Hosted 复用预检](S3-HOSTED-REUSE.zh.md)
+
 | 路径 | 可保留的合同与差异 | 决策 |
 | --- | --- | --- |
 | 原 Direct 客户端证书 | 由数据库验证客户端身份及 CA，并将证书主体映射为专用登记角色。私钥、源网络、轮换和存量连接退场均需独立核对。 | 保留合同。目标 Free 项目的服务端证书映射配置待供应商确认。 |

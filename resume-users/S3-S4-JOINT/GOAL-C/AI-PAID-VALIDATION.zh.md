@@ -1,6 +1,6 @@
 # AI Dev 四笔收费验证审批包
 
-状态 **待批准 / NOT_RUN**。使用独立 `Example-CV-AI-Dev` 项目、合成夹具及既有 J7 受控执行器。申请范围为一个项目专用服务账号、一把可轮换的受限密钥、一个短窗口。先冻结实际组织和项目标识、运行人、时区、账单归属、可用限额和执行器摘要。密钥只注入服务端保管，将权限限定为指定模型读取、输入计数和 Responses 生成。能力允许时配置项目与密钥级硬限。账单查看使用独立权限。任何收费资源创建、密钥签发或付费请求均待批准。 [项目、服务账号、密钥和费用设置](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+状态 **四笔验证已批准 / BLOCKED / NOT_RUN**。范围限独立 `Example-CV-AI-Dev` 项目、合成夹具、既有 J7 受控执行器和 US$0.30 应用硬上限。实际项目、受限服务账号和凭据在 OVH Dev 尚未核验。冻结实际组织和项目标识、运行人、时区、账单归属、可用限额和执行器摘要后才可派发。密钥只注入服务端保管，将权限限定为指定模型读取、输入计数和 Responses 生成。能力允许时配置项目与密钥级硬限。账单查看使用独立权限。额外套餐、充值和扩大调用范围不在此次批准内。 [项目、服务账号、密钥和费用设置](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
 
 ## 模型与四笔额度
 
@@ -25,7 +25,7 @@
 
 公开模型目录和 Standard 价格已经核对，四笔预留预算继续为 US$0.26308975，审批硬上限继续为 US$0.30。`Example-CV-AI-Dev` 的实际项目 ID、组织访问层级、模型权限、密钥权限和项目/密钥硬限状态当前 **未能核验**。OVH Dev 未配置 OpenAI 项目管理连接或相应用途凭据。先在批准的实际项目中完成以下核对。 [模型目录](https://developers.openai.com/api/docs/models/gpt-6.2-sol) · [模型读取接口](https://developers.openai.com/api/reference/resources/models/methods/retrieve)
 
-1. 由组织 Owner 在 API Platform 的 Projects 页面读取或按审批创建专用项目。记录组织 ID、项目 ID、归属、区域与计费系数以及模型使用设置，确认 `gpt-6.2-sol` 在所选层级和地域可用。未批准区域溢价时使用获批的 Standard 短上下文费率。
-2. 由项目 Owner 在项目 Service Accounts 下创建专用身份，再到 API Keys 将该身份的 key 改为 Restricted。仅为 `GET /v1/models/{model}`、`POST /v1/responses/input_tokens` 和 `POST /v1/responses` 开放所需能力。若界面把两项 POST 合并到 Responses 权限，记录平台实际粒度，并由服务端出站白名单固定路径、模型及请求摘要。密钥直接交给私有执行器的受管 Secret，禁止经 PR 或聊天传输。
+1. 由组织 Owner 在 API Platform 的 Projects 页面查找 `Example-CV-AI-Dev`。记录组织 ID、项目 ID、归属、区域与计费系数以及模型使用设置，确认 `gpt-6.2-sol` 在所选层级和地域可用。未批准区域溢价时使用获批的 Standard 短上下文费率。如果项目缺失，由 Owner 明确是否可在现有组织创建该专用项目。 [OpenAI Projects](https://platform.openai.com/settings/organization/projects)
+2. 由项目 Owner 在项目 **Members → + Service account** 选取既有专用身份或创建一个。创建身份会同时生成密钥，先在 **API Keys** 编辑为 Restricted，再放入私有执行器的受管 Secret。仅为 `GET /v1/models/{model}`、`POST /v1/responses/input_tokens` 和 `POST /v1/responses` 开放所需能力。若界面把两项 POST 合并到 Responses 权限，记录平台实际粒度，并由服务端出站白名单固定路径、模型及请求摘要。禁止经 PR 或聊天传输密钥。
 3. 在项目 Limits 确认当前生效的预算、告警及可选硬限。若支持 key 硬限，记录最小可配置额与确认生效时点，轮换 key 后重新绑定。应用执行器仍按原键预先占用预算，并验证四次生成上限、零自动重派和并发 1。平台的扣费传播延迟需在对账阶段覆盖。
-4. 执行前用批准的专用 key 做一次同项目 GET 模型可用性校验，检查 `id` 和停用日期。实际四笔生成仅在最终付费批准、硬上限与独立停发检查都通过后发起。退场撤销 key，并保留原键、用量、费用及 `UNKNOWN` 对账。 [OpenAI 项目、密钥及费用上限](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+4. 执行前用批准的专用 key 做一次同项目 GET 模型可用性校验，检查 `id` 以及供应商公布的停用信息。绑定实际 Project ID 的摘要、Worker 工件、限定 OpenAI API 的 HTTPS 传输和一次性运行窗口，核对硬上限与独立停发，才按本次批准派发。按原键关联供应商请求 ID、实际用量和项目账单，遇到费用、用量或权限异常立即停发。退场撤销 key，并保留原键、费用及 `UNKNOWN` 对账。实际模型查询、计数和生成各为 0，本轮费用为 US$0。 [OpenAI 项目、密钥及费用上限](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform) · [缓存计费](https://developers.openai.com/api/docs/guides/prompt-caching)
