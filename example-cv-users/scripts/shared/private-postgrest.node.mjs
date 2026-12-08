@@ -40,10 +40,11 @@ function inspect(binary, env) {
     fail('CONFIG');
   }
   for (const [key, value] of Object.entries({
-    'db-config': 'false', 'db-channel-enabled': 'false', 'db-anon-role': '""',
+    'db-config': 'false', 'db-channel-enabled': 'false', 'db-anon-role': JSON.stringify(env.PGRST_DB_ANON_ROLE ?? ''),
     'db-schemas': JSON.stringify(env.PGRST_DB_SCHEMAS),
     'db-tx-end': JSON.stringify(env.PGRST_DB_TX_END),
-    'jwt-aud': JSON.stringify(env.PGRST_JWT_AUD), 'jwt-role-claim-key': '"$$.role"',
+    'jwt-aud': JSON.stringify(env.PGRST_JWT_AUD),
+    'jwt-role-claim-key': JSON.stringify(env.PGRST_JWT_ROLE_CLAIM_KEY ? '."' + env.PGRST_JWT_ROLE_CLAIM_KEY.slice(1) + '"' : '$$.role'),
     'openapi-mode': '"disabled"',
     'server-unix-socket': JSON.stringify(env.PGRST_SERVER_UNIX_SOCKET), 'server-unix-socket-mode': '"600"',
   })) if (values.get(key) !== value) fail('CONFIG');
@@ -83,16 +84,20 @@ function observeIdentity(path, rpc, token, signal) {
 }
 
 // The caller supplies the approved database URI, JWT configuration and a
-// read-only SECURITY INVOKER identity RPC in the selected schema.
+// read-only identity RPC in the selected schema.
+// A mapped claim uses only the supplied narrow execution role as fallback.
+// Every RPC in that schema must deny the fallback context if it has no JWT.
 export async function startPrivatePostgrest({
   binary, databaseUri, jwtSecret, audience, schema, socketPath, transactionEnd = 'rollback',
   identityRpc, identityToken, connectionRole, executionRole, targetFingerprint, signal, startupMs = 5000,
+  jwtRoleClaimKey,
 } = {}) {
   if (!isAbsolute(binary ?? '') || !isAbsolute(socketPath ?? '') ||
       !/^postgres(?:ql)?:\/\//.test(databaseUri ?? '') || typeof jwtSecret !== 'string' || !jwtSecret.length ||
       ![audience, schema, identityRpc, connectionRole, executionRole].every(identifier) ||
       !jwt(identityToken) || !/^[a-f0-9]{64}$/.test(targetFingerprint ?? '') || !['rollback', 'commit'].includes(transactionEnd) ||
-      !Number.isInteger(startupMs) || startupMs < 1 || startupMs > 15000) fail('OPTIONS');
+      !Number.isInteger(startupMs) || startupMs < 1 || startupMs > 15000 ||
+      (jwtRoleClaimKey !== undefined && !/^\.__[a-z_][a-z0-9_]*$/.test(jwtRoleClaimKey))) fail('OPTIONS');
   signal?.throwIfAborted();
   const directory = dirname(socketPath);
   ownedDirectory(dirname(directory));
@@ -110,6 +115,10 @@ export async function startPrivatePostgrest({
     PGRST_JWT_SECRET: jwtSecret, PGRST_JWT_AUD: audience,
     PGRST_OPENAPI_MODE: 'disabled', PGRST_SERVER_UNIX_SOCKET: socketPath, PGRST_SERVER_UNIX_SOCKET_MODE: '600',
   };
+  if (jwtRoleClaimKey !== undefined) {
+    env.PGRST_JWT_ROLE_CLAIM_KEY = jwtRoleClaimKey;
+    env.PGRST_DB_ANON_ROLE = executionRole;
+  }
   inspect(binary, env);
   const supervisor = spawn(process.execPath, [modulePath, binary], { env, stdio: ['pipe', 'ignore', 'ignore'] });
   supervisor.stdin.on('error', () => {});
