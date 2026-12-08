@@ -22,11 +22,18 @@
 }
 .history-pagination { align-items: center; }
 .history-pagination > [role=status] { min-inline-size: 4.5rem; text-align: center; }
+.history-workspace nav.history-pagination {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+}
+nav.history-pagination > button { max-inline-size: 100%; justify-self: start; }
+nav.history-pagination > button:nth-of-type(2) { justify-self: end; }
+nav.history-pagination > button:nth-of-type(3) { grid-column: 1; }
 .history-filters { row-gap: 12px; padding-block: 4px 12px; border-block-end: 1px solid var(--dashboard-line); }
 .history-filters :is(label,.history-filter-menu), .history-version-actions label, .history-create label {
   display: grid; min-width: 0; gap: 4px; margin: 0; font-size: .82rem;
 }
-.history-search { flex: 1 1 178px; max-width: 280px; }
+.history-search { flex: 1 1 178px; }
 .history-search > span { position: relative; display: flex; align-items: center; }
 .history-search svg { position: absolute; inset-inline-start: 10px; pointer-events: none; color: var(--history-muted); }
 .history-workspace .history-filters input:is([type=search],[type=date]),
@@ -61,7 +68,7 @@
   content: ""; flex: 0 0 5px; width: 5px; height: 5px; margin: -3px 2px 0 0;
   border: solid var(--history-muted); border-width: 0 1px 1px 0; transform: rotate(45deg);
 }
-.history-workspace .history-filter-actions { display: flex; gap: 6px; }
+.history-workspace .history-filter-actions { display: flex; gap: 6px; margin-inline-start: auto; }
 .history-workspace .history-filter-actions .dashboard-action { --action-height: var(--history-control); white-space: nowrap; }
 .history-workspace .media-action-panel {
   position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; min-width: 132px; max-width: calc(100vw - 16px);
@@ -171,7 +178,7 @@
 .history-create textarea { min-height: 72px; }
 @media(max-width: 600px) {
   .history-workspace { --history-control: 44px; }
-  .history-search { flex-basis: 100%; max-width: none; }
+  .history-search { flex-basis: 100%; }
   .history-row { grid-template-columns: auto minmax(0,1fr) auto; }
   .history-row time, .history-row-cta { grid-column: 3; text-align: end; }
   .history-row-icon { grid-row: span 2; }

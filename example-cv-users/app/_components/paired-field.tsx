@@ -11,11 +11,11 @@ import {translationField,type TranslationSection} from '../../lib/ai/translation
 
 const localeNames = {zh: '中文', en: 'English'} as const;
 const controlLanguage = {zh: 'zh-CN', en: 'en'} as const;
-const MatrixContext = createContext(false);
+const MatrixContext = createContext<'aligned' | 'adaptive' | undefined>(undefined);
 
-export function FieldMatrix({children}: {children: ReactNode}) {
-  return <MatrixContext.Provider value={true}>
-    <div className="editor-field-matrix">{children}</div>
+export function FieldMatrix({children, aligned = false}: {children: ReactNode; aligned?: boolean}) {
+  return <MatrixContext.Provider value={aligned ? 'aligned' : 'adaptive'}>
+    <div className="editor-field-matrix" data-aligned={aligned || undefined}>{children}</div>
   </MatrixContext.Provider>;
 }
 
@@ -78,8 +78,9 @@ export function PairedField({label, identity, value, onChange, multiline = false
   const inline=useInlineTranslation(eligible?section:undefined,identity.item,field,{zh:value('zh'),en:value('en')},Boolean(disabled));
   const location=eligible&&section?{section,item:identity.item,field}:undefined;
   const menu=location?<EditorAiActions location={location} label={label}/>:null;
-  const matrix = useContext(MatrixContext) && !multiline && type !== 'url';
-  const {stacked, ...adaptive} = useAdaptivePair(!multiline && type !== 'url');
+  const matrixMode = useContext(MatrixContext);
+  const matrix = !!matrixMode && !multiline && type !== 'url';
+  const {stacked, ...adaptive} = useAdaptivePair(matrixMode !== 'aligned' && !multiline && type !== 'url');
   const layout = stacked || multiline || type === 'url' ? 'stacked' : matrix ? 'matrix' : 'paired';
   const controls = <div className="editor-pair-values" data-pair-layout={layout} {...adaptive}>
     {editorLocales.map(language => {
