@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
@@ -41,7 +42,7 @@ test('isolated PostgREST proves the actual roles and disconnects after close or 
   ].join(' ');
   const targetFingerprint = sql('SELECT ' + fingerprint);
   sql([
-    'CREATE ROLE shared_login LOGIN NOINHERIT;',
+    'CREATE ROLE shared_login LOGIN NOINHERIT CONNECTION LIMIT 2;',
     'CREATE ROLE shared_actor NOLOGIN;',
     'GRANT shared_actor TO shared_login;',
     'CREATE SCHEMA shared_probe;',
@@ -50,7 +51,7 @@ test('isolated PostgREST proves the actual roles and disconnects after close or 
     'GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO shared_actor;',
     "CREATE FUNCTION shared_probe.observe_identity() RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER",
     "AS $$ SELECT jsonb_build_object('connection_role', session_user, 'execution_role', current_user, " +
-      "'target_fingerprint', " + fingerprint + ") $$;",
+    "'target_fingerprint', " + fingerprint + ") FROM pg_sleep(0.05) $$;",
     'REVOKE ALL ON FUNCTION shared_probe.observe_identity() FROM PUBLIC;',
     'GRANT EXECUTE ON FUNCTION shared_probe.observe_identity() TO shared_actor;',
   ].join('\n'));
@@ -63,15 +64,28 @@ test('isolated PostgREST proves the actual roles and disconnects after close or 
     binary, databaseUri: 'postgresql://shared_login@localhost/postgres?host=' + encodeURIComponent(directory) + '&port=' + port,
     jwtSecret: secret, audience: 'fixture_audience', schema: 'shared_probe', socketPath: join(socketDir, 'proof.sock'),
     identityRpc: 'observe_identity', identityToken: authenticated, targetFingerprint,
-    connectionRole: 'shared_login', executionRole: 'shared_actor',
+    connectionRole: 'shared_login', executionRole: 'shared_actor', poolSize: 2,
   };
   const count = () => Number(sql("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE usename = 'shared_login';"));
   assert.equal(count(), 0);
+  await assert.rejects(startPrivatePostgrest({ ...options, poolSize: 0 }), /PRIVATE_POSTGREST_OPTIONS/);
   const runtime = await startPrivatePostgrest(options);
   t.after(() => runtime.close());
   assert.equal(runtime.connectionRole, 'shared_login');
   assert.equal(runtime.executionRole, 'shared_actor');
   assert.ok(count() > 0);
+  const observeStatus = () => new Promise((resolve, reject) => {
+    const call = request({ socketPath: runtime.socketPath, path: '/rpc/observe_identity',
+      headers: { authorization: 'Bearer ' + authenticated }, signal: AbortSignal.timeout(3000) }, response => {
+      response.on('error', reject);
+      response.on('end', () => resolve(response.statusCode));
+      response.resume();
+    });
+    call.on('error', reject);
+    call.end();
+  });
+  assert.deepEqual(await Promise.all([observeStatus(), observeStatus(), observeStatus()]), [200, 200, 200]);
+  assert.ok(count() <= 2);
   await assert.rejects(startPrivatePostgrest(options), /PRIVATE_POSTGREST_SOCKET_DIRECTORY_EXISTS/);
   assert.equal((await runtime.close()).code, 0);
   assert.equal(count(), 0);

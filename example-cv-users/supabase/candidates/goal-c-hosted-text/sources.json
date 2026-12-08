@@ -1,0 +1,100 @@
+{
+  "testedProject": "kkrunaccewquetvuhzxe",
+  "serverVersionNum": 170012,
+  "postgrestRoleConnectionLimit": 2,
+  "stages": [
+    {
+      "stage": 1,
+      "source": "01/20261107180504_s3_security_foundation.sql",
+      "sha256": "da5815f259e5fd9d23f811f12eb6d313e7b9011a0f6afb5b51b25436b9888366",
+      "hostedSha256": "da5815f259e5fd9d23f811f12eb6d313e7b9011a0f6afb5b51b25436b9888366"
+    },
+    {
+      "stage": 2,
+      "source": "02/20261107180505_s3_site_foundation.sql",
+      "sha256": "0a2e571d435f8301297296e7c07d7db65aef450382e0a2a56e755bf8c0e32ca7",
+      "hostedSha256": "0a2e571d435f8301297296e7c07d7db65aef450382e0a2a56e755bf8c0e32ca7"
+    },
+    {
+      "stage": 3,
+      "source": "03/20261109104800_s3_business_grants.sql",
+      "sha256": "4d08e2b14173de0aa46c8c3b85f21727b3c00c3431977780030a286e78593ea6",
+      "hostedSha256": "7c0350a056470bb87feb6a72c82df21682696db1d895c55978c839383f29b587"
+    },
+    {
+      "stage": 4,
+      "source": "04/20261109104802_s3_create_site_commands.sql",
+      "sha256": "c213d91f6ae52030f456af5f54ec22a633c8d7bf7b0f73e8b9af27e36ddaaf44",
+      "hostedSha256": "c213d91f6ae52030f456af5f54ec22a633c8d7bf7b0f73e8b9af27e36ddaaf44"
+    },
+    {
+      "stage": 5,
+      "source": "05/20261110183047_s3_registered_business_proofs.sql",
+      "sha256": "e8cbdb824bbd16494c1d480ea269c9cac3b8acddc9df6bcabe6fe1b6bae7b564",
+      "hostedSha256": "97b440922e539fd453e4957249a65951935d426b7b44da6382c000677ce5713e"
+    },
+    {
+      "stage": 6,
+      "source": "06/20261111045534_s3_closed_service_roles.sql",
+      "sha256": "fad23f2d8f287eb255df3b63156f10e9f31b7e3a38b697d1a19fcf7af05e7553",
+      "hostedSha256": "87a04e6ba4f7070e9c6728dd3777f78d4c082ca2fc1d7159a3184bb4034007b3"
+    },
+    {
+      "stage": 7,
+      "source": "07/20261111045535_s3_private_service_identity.sql",
+      "sha256": "6c232952a370ef2835f657a08bac9df0522eeab64dbb988adefe89d28fa371fb",
+      "hostedSha256": "4b3700414b90099c199d53d60db4b447953f1516c95d0b16b61afb79767d10d2"
+    },
+    {
+      "stage": 8,
+      "source": "08/08-01-text-publication.sql",
+      "sha256": "61b23e603a4dd3068168095bef04d13cf983571303126db9072421bfe265f811",
+      "hostedSha256": "b909ef97b8268faefb0214cf4167c48c9f0153c8adab52a0b9e44575152106d5"
+    },
+    {
+      "stage": 10,
+      "source": "10/10-01-resume-text.sql",
+      "sha256": "a9327f119a99836498910bd7f1cb1b6b78b527a95ff9b30507fec3b441001330",
+      "hostedSha256": "0277db2bda6d430daf38fa7d0203780aa7d62185bfd8ceed91a8fe475d017fa0"
+    },
+    {
+      "stage": 11,
+      "source": "11/11-02-repeatable-text.sql",
+      "sha256": "e0454022fc836820ac6f27b8a53526cd07d0cb8b7d4538323d53acfac9d2a425",
+      "hostedSha256": "ee0233aa391e34336d76e253926e52fb63949de3d54e47cae01372c621bc49f3"
+    },
+    {
+      "stage": 12,
+      "source": "12/12-03-introduction-receipt.sql",
+      "sha256": "bcc9c1a249edd3a95bbc52e5026dedc65392897bffe247b761112a253443db88",
+      "hostedSha256": "e6a9e199e47cc67dda136483053052b882505b1017acff6ee6942a5f0aa31cfb"
+    }
+  ],
+  "identityOverlays": [
+    {
+      "path": "overlay-01.sql",
+      "sourceSha256": "44699e559784b9dd8c177fca834a50dba0a1beb2c949bbfc122c648c94ad4184",
+      "hostedSha256": "1d581e41626974be7b89a5e308b03fa16f207a7f7758f9efac04293367cbb01a"
+    },
+    {
+      "path": "overlay-02.sql",
+      "sourceSha256": "b72073eb6593def93855194d2bd631bf2593edfc4d3bc17eb26405f56c36c47f",
+      "hostedSha256": "e7af0b0b8bb27badbbaa5653e23b99614ba75176a267d0a1a1362f03154e172d"
+    },
+    {
+      "path": "overlay-03.sql",
+      "sourceSha256": "bc56d2a5e5c66605df448e880854e256b3b72cc47e3c42b7727830b7ce5c9ee0",
+      "hostedSha256": "9ad0594a0434772c336af54822c3fe3192504880b80696690a7ad607ac6a94ba"
+    },
+    {
+      "path": "overlay-04.sql",
+      "sourceSha256": "07e7443d645eef4eeea70c37df00e6a5a09a510c7cb21b1166acb7b248173e60",
+      "hostedSha256": "f22b2f9f3537e80b9cb16878bfcc054434d0d87606e94548314aab984afc1a04"
+    }
+  ],
+  "hostedTemplates": {
+    "session-policy-closed.sql": "d047b92ea0856a95f2d3ba7f4de363f3e636b8da6f27695a725733303cd9bdbc",
+    "text-rpcs.sql": "7d80b8b1b21d7ef57b845c9687f86dce63a3219c23d7ce1e64fe81fed70a9fd7",
+    "workspace-read.sql": "9a82b6026031c486f7392921a65a70b1481bae0ebc7c5a6685dd33ad023f2a82"
+  }
+}

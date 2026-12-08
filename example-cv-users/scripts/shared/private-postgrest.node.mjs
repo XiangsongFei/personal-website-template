@@ -41,6 +41,7 @@ function inspect(binary, env) {
   }
   for (const [key, value] of Object.entries({
     'db-config': 'false', 'db-channel-enabled': 'false', 'db-anon-role': JSON.stringify(env.PGRST_DB_ANON_ROLE ?? ''),
+    ...(env.PGRST_DB_POOL === undefined ? {} : { 'db-pool': env.PGRST_DB_POOL }),
     'db-schemas': JSON.stringify(env.PGRST_DB_SCHEMAS),
     'db-tx-end': JSON.stringify(env.PGRST_DB_TX_END),
     'jwt-aud': JSON.stringify(env.PGRST_JWT_AUD),
@@ -90,13 +91,14 @@ function observeIdentity(path, rpc, token, signal) {
 export async function startPrivatePostgrest({
   binary, databaseUri, jwtSecret, audience, schema, socketPath, transactionEnd = 'rollback',
   identityRpc, identityToken, connectionRole, executionRole, targetFingerprint, signal, startupMs = 5000,
-  jwtRoleClaimKey,
+  jwtRoleClaimKey, poolSize,
 } = {}) {
   if (!isAbsolute(binary ?? '') || !isAbsolute(socketPath ?? '') ||
       !/^postgres(?:ql)?:\/\//.test(databaseUri ?? '') || typeof jwtSecret !== 'string' || !jwtSecret.length ||
       ![audience, schema, identityRpc, connectionRole, executionRole].every(identifier) ||
       !jwt(identityToken) || !/^[a-f0-9]{64}$/.test(targetFingerprint ?? '') || !['rollback', 'commit'].includes(transactionEnd) ||
       !Number.isInteger(startupMs) || startupMs < 1 || startupMs > 15000 ||
+      (poolSize !== undefined && (!Number.isInteger(poolSize) || poolSize < 1 || poolSize > 2147483647)) ||
       (jwtRoleClaimKey !== undefined && !/^\.__[a-z_][a-z0-9_]*$/.test(jwtRoleClaimKey))) fail('OPTIONS');
   signal?.throwIfAborted();
   const directory = dirname(socketPath);
@@ -115,6 +117,7 @@ export async function startPrivatePostgrest({
     PGRST_JWT_SECRET: jwtSecret, PGRST_JWT_AUD: audience,
     PGRST_OPENAPI_MODE: 'disabled', PGRST_SERVER_UNIX_SOCKET: socketPath, PGRST_SERVER_UNIX_SOCKET_MODE: '600',
   };
+  if (poolSize !== undefined) env.PGRST_DB_POOL = String(poolSize);
   if (jwtRoleClaimKey !== undefined) {
     env.PGRST_JWT_ROLE_CLAIM_KEY = jwtRoleClaimKey;
     env.PGRST_DB_ANON_ROLE = executionRole;
