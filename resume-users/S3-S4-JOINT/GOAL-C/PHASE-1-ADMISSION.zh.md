@@ -27,6 +27,20 @@ Goal C 保持 Active。S5 暂缓，J8 尚未正式准入，J9 正式容量为 0/
 
 文件能力另需 Hosted 专用 Storage 身份及原生 RLS/审计，需验证上传许可、独立字节校验、Seal、业务引用切换、历史版本和恢复后重新准入。恢复前后核对固定版本、字节、SHA-256 和 MIME，若平台变更版本标识，先审查引用映射和权限。 [J4 原生候选](../J4/NATIVE-CANDIDATE.zh.md)
 
+## 阶段 1 提交审批的执行顺序
+
+| 时点 | 操作与进入条件 |
+| --- | --- |
+| 可提前冻结 | 提请批准用 **原 DigitalOcean SGP1** 承载正式资格接收器和私有 RPC，仍需实际宿主、固定来源 IP、容量余量和运维负责人签认。OVH Dev 只提供合成证据。冻结最终 main、Worker 及接收器工件、证书公钥指纹、环境绑定和退回 V40 的已验证版本。 |
+| 可提前审依赖 | 文本依赖审查起点为段 01–07、10–12、16–17、25、30–34、39–40。逐段读取 DDL 前置对象和目标目录，特别处理 33 的 Auth 水位触发器与 34/39/40 的地址、私人工作区和主动激活。若共享设施要求额外闭态依赖，冻结其范围、摘要和验证项再申请。 40 段封存记录保留，SQL 实际安装范围须单独审批。 |
+| R3 通过后才能执行 | 冻结 Approved Hosted 项目及 Auth/PG 身份，先核对恢复切点及停机处置，再按经批准的 SQL 顺序闭态安装。配置 R3 资格接收器、独立私有 PostgREST Socket、`owner-setup` 和草稿文本接收器。Worker 阶段绑定 `USERS_OWNER_QUALIFICATION_HANDOFF`、`USERS_OWNER_SITE_SETUP_RPC` 与 `USERS_OWNER_DRAFT_TEXT_RPC`，模式分别使用 `owner-r3-v1`、`owner-workspace-v1`、`owner-v1` 文本。仅在核准范围开放读写与首登。会话续期独立验证后才启用其活动边。 |
+| 功能及负测 | 核准两位进入灰度的普通账户及一个未准入对照。完成真实 Hosted 注册邮件、身份校验、两个私人工作区、共享环境隔离和一轮双语草稿写入／读回。覆盖旧会话、未准入、匿名、跨租户、并发 revision 与原键故障对账。只使用获批准的最小试件。 |
+| 正式容量 | 用批准的服务组合在拟正式宿主运行 15 分钟空载与 30 分钟混合峰值。执行前冻结并发、读写占比、连接预算、请求延时和成功率目标，以及 CPU/内存、错误和停机阈值。保留服务和数据库原生归因、响应分布和失败明细。数值阈值待实际宿主与业务负责人批准。 |
+| 恢复与停发 | 同一备份切点恢复到独立目标并核对身份、草稿、闭态权限、原键及审计。现场演练先停资格签发，再停写入，再独立观察最后提交回执和残留连接。保留已写数据及未决键，核对 Worker 能回退至最后核准构件；RPO/RTO 按审批明确并保留实测。 |
+| 灰度入场 | 首批仅 A/B 两个获批账户，白名单和时间窗必须先冻结，未准入账户继续作为对照。零流量上传、实际环境功能检查及有限 Promote 分开批准。由指定责任人核对开关、暂停信号、现行版本和回退演练。 |
+
+正式 SGP1 尚未获批或检查。付费 Storage、AI、公开发布、访客、分享和 Outbox 各自留在闭态。 [SGP1 服务装配](../../../example-cv-users/ops/sgp1/README.md) · [R3 架构与 Dev 实证](R3-AUTHENTICATION-DECISION.zh.md) · [AI 审批包](AI-PAID-VALIDATION.zh.md)
+
 ## AI 专用项目与收费灰度审批草案
 
 使用独立项目 `Example-CV-AI-Dev` 和受限服务账号。先冻结项目、模型/级别、当前费率、合成夹具摘要、请求次数、参与账号、时段和审批人。凭据仅交给服务端受管 Secret，限定模型与出站接口，明确轮换、撤销及费用查询职责。供应商项目预算用于告警，另外验证 API Key 的硬限额可用性及生效方式。应用使用 PostgreSQL 原键预留、并发锁及结算账本执行硬限额，覆盖预算日/月、用户额度、每用户最小间隔及全局急停。 [OpenAI 项目管理](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
@@ -40,3 +54,18 @@ Goal C 保持 Active。S5 暂缓，J8 尚未正式准入，J9 正式容量为 0/
 - AI。V40 编辑器与 AI 工作台通过 Worker 和原生 PostgreSQL 准入账本，完成润色、基于合成事实生成、双向翻译、确认后采用并保存、撤销未保存建议。已覆盖跨租户绑定、同键重放、并发拒绝、预算拒绝、急停及一次受控供应商失败。该次失败按原键保持 UNKNOWN。真实供应商调用和费用均为零。
 
 Linux 上已有私有字节备份用例默认运行。复跑 Stock Storage FileBackend 用例需要本机 Rootless Docker 和测试所固定摘要的镜像，入口为 `J4_TEST_ROOTLESS_STORAGE=1 node --test tests/j4-file-backup.test.mjs`，在 `example-cv-users` 目录运行。采集原生恢复身份及生产准入证据继续使用各自原有入口。
+
+## Linux J4 恢复补测
+
+已使用 PostgreSQL 17.12、GoTrue 2.198.0、PostgREST 16.6、Stock Storage 1.98.0 在 OVH Dev 复跑先前两条平台跳过用例，分别验证不同集群的目录恢复，以及真实登录及恢复数据库授权。独立恢复靶的 Worker 同时从 Stock Storage 读取并核对了四个固定对象版本（头像、项目图、双语 PDF）。恢复后的新 Session 登记、匿名拒绝、注销后的拒绝、撤 Grant 后仍在线会话的拒绝，以及退场后的零会话、零刷新令牌和零数据库/Storage 客户端均通过。原 Darwin 及其工具链入口保留。Linux 这轮未运行恢复靶的 Safari 浏览器附件用例。
+
+源基线由既有 J4 夹具生成了受保护的对象字节和目录、回执及引用历史。真实 Owner 的上传许可、独立原生写入见证及 Seal、业务引用变更和写入丢回执对账，仍待一个同链的源端用例。这一步需要把现有合约的 `lease` 和 `observe` 接到经过核验的本地独立 Storage 角色与日志，并在数据库可见的原键和真实引用修订上对账。已有上传服务测试使用受控见证，验证了重复请求、回执丢失和无独立提交时拒绝 Seal。Hosted 的部署包需要独立提供批准的 Storage provider，Hosted 准入另行申请。 [Owner 上传服务合同](../../../example-cv-users/ops/sgp1/README.md)
+
+从 `example-cv-users` 目录使用 Rootless Docker。先把 `tests/fixtures/stage-j4-linux-tools.sh` 中锁定的四个镜像摘要拉到本机。脚本仅从镜像提取二进制及依赖到私有 `.runtime`，运行原有 J4 测试。
+
+```bash
+fixture=$(bash tests/fixtures/stage-j4-linux-tools.sh)
+J4_LINUX_TOOLS="$fixture/tools.json" J4_LINUX_STORAGE_SOURCE="$fixture/stock" \
+  J4_TEST_RESTORE_STORAGE=1 J3_REHEARSAL_DIST=dist \
+  node --test tests/j4-catalog-recovery.test.mjs tests/j4-restore-identity.test.mjs
+```

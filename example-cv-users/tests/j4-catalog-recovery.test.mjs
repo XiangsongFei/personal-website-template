@@ -8,6 +8,8 @@ import {prepareJ4RestoreRead} from '../scripts/j4/restore-read.mjs';
 import {issuer,literal,project} from '../scripts/j1-a/sql.mjs';
 import {sha256} from '../scripts/j1-a/inputs.mjs';
 import {assetKinds} from '../lib/assets/contract.ts';
+import {nativeFileBackendRoot} from '../scripts/j4/file-backup.mjs';
+import {j4LinuxTools,j4LinuxToolsConfigured} from './fixtures/j4-linux-tools.mjs';
 
 const run='j4-'+'a'.repeat(16);
 const sites=[randomUUID(),randomUUID()];
@@ -95,17 +97,21 @@ test('J4 restore authority binds compared catalog, bytes, fresh grant generation
 
 const nativeConfig=process.env.J3_TEST_PG_TOOLS;
 test('J4 PostgreSQL catalog rehearsal validates a committed source and an independent restored catalog',
-  {skip:process.platform!=='darwin'||!nativeConfig,timeout:60_000},async()=>{
+  {skip:!j4LinuxToolsConfigured&&(process.platform!=='darwin'||!nativeConfig),timeout:60_000},async()=>{
     const {execFileSync}=await import('node:child_process');
     const {randomBytes}=await import('node:crypto');
     const {existsSync,lstatSync,mkdirSync,rmSync,writeFileSync}=await import('node:fs');
     const {join}=await import('node:path');
     const {nativeBinaries,safeEnv}=await import('../scripts/j1-a/inputs.mjs');
     const {dbTarget}=await import('../scripts/j1-a/target.mjs');
-    const native=nativeBinaries(JSON.parse(readFileSync(nativeConfig)).tools);
-    const tools={...native,...recoveryTools(native.psql)};
+    function darwinTools(){
+      const native=nativeBinaries(JSON.parse(readFileSync(nativeConfig)).tools);
+      return {...native,...recoveryTools(native.psql)};
+    }
+    const tools=j4LinuxToolsConfigured?j4LinuxTools():darwinTools();
     const localRun='j4-'+randomBytes(8).toString('hex');
-    const archiveRoot='/private/tmp/ecv-'+localRun+'-backup';
+    const folder=nativeFileBackendRoot(localRun);
+    const archiveRoot=folder+'-backup';
     mkdirSync(archiveRoot,{mode:0o700});
     const archive=join(archiveRoot,'foundation.dump');
     let archiveReceipt;
@@ -115,7 +121,7 @@ test('J4 PostgreSQL catalog rehearsal validates a committed source and an indepe
       const marker=localRun+(label==='source'?'':'-restore');
       const targetDb=dbTarget(marker,tools,{sql(){}});
       const {root,data:pg,socket}=targetDb;
-      assert.equal(root,'/private/tmp/ecv-'+marker);
+      assert.equal(root,label==='source'?folder:folder+'-restore');
       assert.equal(targetDb.port,55474);
       assert.throws(()=>dbTarget(marker,tools,{sql(){}}),{code:'EEXIST'});
       const sql=(input,db='ecv_s49_r02')=>targetDb.queryDatabase(db,input);

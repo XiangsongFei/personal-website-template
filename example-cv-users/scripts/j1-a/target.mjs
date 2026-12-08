@@ -10,6 +10,7 @@ import {j6NativeRun,j6NativeTarget} from '../j6/native-target.mjs';
 import { safeEnv } from './inputs.mjs';
 import { literal } from './sql.mjs';
 import {j5NativeTarget,nativeWorkspaceRun} from '../j5/native-target.mjs';
+import {nativeFileBackendRoot} from '../j4/file-backup.mjs';
 
 export async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
@@ -40,7 +41,8 @@ export function dbTarget(run, tools, meter, { businessRestore = false } = {}) {
   const dedicated = businessRestore || textAcceptance || fileAcceptance || historyAcceptance || releaseAcceptance;
   const jointMigration = /^j2-[ab]-/.test(run) || fileAcceptance || historyAcceptance || releaseAcceptance;
   const prefix = '/private/tmp/ecv-' + run.slice(0, 4).replace('-', '') + '-';
-  const root = dedicated ? '/private/tmp/ecv-' + run : mkdtempSync(prefix);
+  const fileRoot = fileAcceptance ? nativeFileBackendRoot(run.replace(/-restore$/,'')) + (run.endsWith('-restore') ? '-restore' : '') : null;
+  const root = fileRoot ?? (dedicated ? '/private/tmp/ecv-' + run : mkdtempSync(prefix));
   const socket = dedicated ? join(root, 'pgsock') : root;
   if (dedicated) {
     mkdirSync(root, { mode: 0o700 });
@@ -157,7 +159,7 @@ export function assertListenerOwner(proc, port) {
   assert.ok(proc && proc.exitCode === null && proc.signalCode === null, 'J1_A_AUTH_EXITED');
   let owners;
   try {
-    owners = execFileSync('/usr/sbin/lsof', [
+    owners = execFileSync(process.platform==='linux'?'/usr/bin/lsof':'/usr/sbin/lsof', [
       '-nP', '-t', '-a', '-p', String(proc.pid), '-iTCP@127.0.0.1:' + port, '-sTCP:LISTEN',
     ], { env: safeEnv, encoding: 'utf8', timeout: 2000 }).trim().split(/\s+/);
   } catch { throw Error('J1_A_AUTH_LISTENER_OWNER'); }

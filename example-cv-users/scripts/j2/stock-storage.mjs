@@ -6,6 +6,8 @@ import { checkedFile, safeEnv, sha256, stageWorkerArtifact } from '../j1-a/input
 
 const entry = 'dist/start/server.js';
 const stockNode = 'toolchain/node-v26.13.1-darwin-arm64/bin/node';
+const linuxNode = 'toolchain/node-v26.13.0-linux-x64/bin/node';
+const j4LinuxArchiveSha = '097630db0e249682f1605881f72a71a985f4c45f60a5de5f45d7c2608c7e0790';
 const sourceSha = '91528077a3a4fe68462b3f8b6de0fe14617f70a59c4326d63b7273ba5d31b93d';
 const pinned = {
   [entry]: '50f00041d851716d3af038a919def2b46561a0ee8e4c9e0e3d40d9530f2ff671',
@@ -41,8 +43,31 @@ export function stockStorageInputs(source) {
 }
 
 export function stageStockStorage(inputs, destination) {
+  const node=storageNode(inputs);
   stageWorkerArtifact(inputs.source, destination, inputs.files, inputs.executables);
-  return { node: join(destination, stockNode), entry: join(destination, entry), cwd: destination };
+  return { node: join(destination, node), entry: join(destination, entry), cwd: destination };
+}
+
+function storageNode(inputs){
+  if(inputs.node===undefined)return stockNode;
+  assert.ok(process.platform==='linux'&&process.arch==='x64'&&inputs.node===linuxNode,'J4_LINUX_STORAGE_ENTRY');
+  return linuxNode;
+}
+
+export function j4LinuxStockStorageInputs(source) {
+  assert.ok(process.platform==='linux'&&process.arch==='x64'&&realpathSync(source)===source,'J4_LINUX_STORAGE_SOURCE');
+  const info=lstatSync(source);
+  assert.ok(info.isDirectory()&&info.uid===process.getuid()&&!(info.mode&0o077),'J4_LINUX_STORAGE_PRIVATE');
+  const records=['dist','migrations','node_modules','package.json','package-lock.json','toolchain'].flatMap(path=>tree(source,path));
+  const archiveSha=sha256(JSON.stringify(records));
+  assert.equal(archiveSha,j4LinuxArchiveSha,'J4_LINUX_STORAGE_ARCHIVE');
+  const files=Object.fromEntries(records.map(([path,digest])=>[path,digest]));
+  const executables=records.filter(([, , executable])=>executable).map(([path])=>path);
+  assert.equal(files[entry],pinned[entry],'J4_LINUX_STORAGE_ENTRY');
+  assert.equal(files['package-lock.json'],pinned['package-lock.json'],'J4_LINUX_STORAGE_LOCK');
+  assert.ok(executables.includes(linuxNode),'J4_LINUX_STORAGE_NODE');
+  assert.equal(execFileSync(join(source,linuxNode),['--version'],{env:safeEnv,encoding:'utf8',timeout:5000}).trim(),'v26.13.0');
+  return {source,files,executables,node:linuxNode};
 }
 
 // Verify the installer-owned copy again before a second, read-only launch.
@@ -58,5 +83,5 @@ export function verifyStagedStockStorage(inputs,destination){
   assert.deepEqual(Object.fromEntries(records.map(([path,digest])=>[path,digest])),inputs.files,'J2_STORAGE_STAGE_DRIFT');
   assert.deepEqual(records.filter(([, ,executable])=>executable).map(([path])=>path).sort(),
     [...inputs.executables].sort(),'J2_STORAGE_STAGE_EXECUTABLES');
-  return {node:join(destination,stockNode),entry:join(destination,entry),cwd:destination};
+  return {node:join(destination,storageNode(inputs)),entry:join(destination,entry),cwd:destination};
 }

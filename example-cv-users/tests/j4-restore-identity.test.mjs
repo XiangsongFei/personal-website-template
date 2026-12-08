@@ -8,11 +8,11 @@ import {apiLogin,authLogin,bootstrap,issuer,literal} from '../scripts/j1-a/sql.m
 import {dbTarget,portClosed,unixRpc} from '../scripts/j1-a/target.mjs';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 import {readJ4RecoveryCatalog,verifyJ4CatalogRecovery} from '../scripts/j4/catalog-recovery.mjs';
-import {copyStoppedFileBackend,observeRestoredFileBackend} from '../scripts/j4/file-backup.mjs';
+import {copyStoppedFileBackend,nativeFileBackendRoot,observeRestoredFileBackend} from '../scripts/j4/file-backup.mjs';
 import {prepareJ4RestoreRead} from '../scripts/j4/restore-read.mjs';
 import {createJ4RestoreStorage,j4RestoreStorageSql,restoreBucketRole} from '../scripts/j4/restore-storage.mjs';
 import {createJ4RestoreAssetService} from '../scripts/j4/restore-asset-service.mjs';
-import {stockStorageInputs} from '../scripts/j2/stock-storage.mjs';
+import {j4LinuxStockStorageInputs,stockStorageInputs} from '../scripts/j2/stock-storage.mjs';
 import {nativeFixtureRoles,qualifyJ4FixtureOwners,seedJ4NativeFiles} from './fixtures/j4-native-storage.mjs';
 import {runtime} from './runtime.mjs';
 import {openS49UsersWorker} from '../scripts/s49/users-worker.mjs';
@@ -21,10 +21,12 @@ import {verifyJ4BrowserFiles} from './fixtures/j4-browser-files.mjs';
 import {authMigrationEnv,storageLogin,storageRole} from '../scripts/j2/native.mjs';
 import {backupShape,recoveryTools,stageVerifiedBackup} from '../scripts/j2/native-recovery.mjs';
 import {createJ4RestoreIdentity,j4RestoreIdentitySql} from '../scripts/j4/restore-identity.mjs';
+import {j4LinuxTools,j4LinuxToolsConfigured} from './fixtures/j4-linux-tools.mjs';
 
 const database='ecv_s49_r02';
 const config=process.env.J3_TEST_PG_TOOLS;
 const nativeStorage=process.env.J4_TEST_RESTORE_STORAGE==='1';
+const linuxStorage=j4LinuxToolsConfigured&&!!process.env.J4_LINUX_STORAGE_SOURCE;
 const artifact=process.env.J3_REHEARSAL_DIST;
 const browserEvidence=process.env.J4_TEST_RESTORE_BROWSER_EVIDENCE;
 const playwright=process.env.J4_TEST_RESTORE_PLAYWRIGHT;
@@ -59,17 +61,21 @@ test('J4 restore Storage uses temporary bucket-only authorization after the sour
 
 test(nativeStorage?'J4 restored Worker reads pinned Stock Storage bytes with real GoTrue and PostgREST':
   'J4 restore uses native GoTrue and PostgREST over the pinned independent database',
-  {skip:process.platform!=='darwin'||!config,timeout:180000},async t=>{
-    const input=JSON.parse(readFileSync(config));
-    const native=nativeBinaries(input.tools);
-    const stock=nativeStorage?stockStorageInputs(input.storageSource):null;
+  {skip:!(j4LinuxToolsConfigured&&(!nativeStorage||linuxStorage&&!browserEvidence))&&(process.platform!=='darwin'||!config),timeout:180000},async t=>{
+    const input=j4LinuxToolsConfigured?null:JSON.parse(readFileSync(config));
+    function darwinTools(){
+      const native=nativeBinaries(input.tools);
+      return {...native,...recoveryTools(native.psql)};
+    }
+    const stock=nativeStorage?(linuxStorage?j4LinuxStockStorageInputs(process.env.J4_LINUX_STORAGE_SOURCE):
+      stockStorageInputs(input.storageSource)):null;
     if(stock)assert.ok(artifact,'J4_NATIVE_TEST_NEEDS_BOUND_WORKER');
     if(browserEvidence)assert.ok(stock&&playwright,'J4_NATIVE_BROWSER_TEST_BINDING');
-    const tools={...native,...recoveryTools(native.psql)};
+    const tools=j4LinuxToolsConfigured?j4LinuxTools({identity:true}):darwinTools();
     const run='j4-'+randomBytes(8).toString('hex');
     const owners=['alice','bob'].map(name=>({email:run+'-'+name+'@example.invalid',uid:randomUUID(),
       password:randomBytes(28).toString('base64url'),siteId:randomUUID()}));
-    const archiveRoot='/private/tmp/ecv-'+run+'-backup';
+    const archiveRoot=nativeFileBackendRoot(run)+'-backup';
     mkdirSync(archiveRoot,{mode:0o700});
     const archive=join(archiveRoot,'foundation.dump');
     const targets=[];

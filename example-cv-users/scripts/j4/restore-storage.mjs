@@ -10,6 +10,7 @@ import {stockMigrationEnv,storageLogin,storageRole} from '../j2/native.mjs';
 import {stageStockStorage,verifyStagedStockStorage} from '../j2/stock-storage.mjs';
 import {startS49Child} from '../s49/native-services.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
+import {nativeFileBackendRoot} from './file-backup.mjs';
 
 const database='ecv_s49_r02';
 const port=19443;
@@ -118,7 +119,7 @@ function snapshot(value,loginOpen){
 }
 
 export function createJ4RestoreStorage({run,identity,target,stock,jwks,take,signal,preparedStage}){
-  const root='/private/tmp/ecv-'+run+'-restore';
+  const root=nativeFileBackendRoot(run)+'-restore';
   const storageLog=join(root,'storage.log');
   const backend=join(root,'objects');
   assert.equal(target.root,root,'J4_RESTORE_STORAGE_ROOT');
