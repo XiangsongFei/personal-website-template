@@ -10,6 +10,24 @@ const hexDigest = /^[a-f0-9]{64}$/;
 const publicCoordinate = /^[A-Za-z0-9_-]{43}$/;
 const sha = value => createHash('sha256').update(value).digest('hex');
 
+function protectedOwner(stat) {
+  return (stat.uid === 0 || stat.uid === process.getuid()) && (stat.mode & 0o022) === 0;
+}
+
+function pinCaFile(path, expectedSha256) {
+  if (realpathSync(path) !== path) throw new Error('GOAL_C_HOSTED_CA_PATH');
+  // libpq reopens the file by path. Every directory in that path must prevent
+  // unrelated local users from replacing the pinned trust bundle.
+  for (let directory = dirname(path); ; directory = dirname(directory)) {
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || !protectedOwner(stat)) throw new Error('GOAL_C_HOSTED_CA_PATH');
+    if (dirname(directory) === directory) break;
+  }
+  const stat = lstatSync(path);
+  if (!stat.isFile() || !protectedOwner(stat) || stat.size > 65536 || sha(readFileSync(path)) !== expectedSha256)
+    throw new Error('GOAL_C_HOSTED_CA_FINGERPRINT');
+}
+
 // Match the approved key set before starting an authenticated database transport.
 // Operators approve each signing-key change and restart within the connection budget.
 async function readApprovedJwks(issuer, expectedSha256, signal) {
@@ -55,11 +73,7 @@ export async function startGoalCHostedTextPostgrest({
       typeof password !== 'string' || !password || !isAbsolute(caFile ?? '') || !hexDigest.test(caSha256 ?? ''))
     throw new Error('GOAL_C_HOSTED_TEXT_BINDING');
 
-  if (realpathSync(caFile) !== caFile) throw new Error('GOAL_C_HOSTED_CA_PATH');
-  const caStat = lstatSync(caFile);
-  if (!caStat.isFile() || caStat.size > 65536 || (caStat.mode & 0o022) !== 0 ||
-      ![0, process.getuid()].includes(caStat.uid) || (lstatSync(dirname(caFile)).mode & 0o022) !== 0 ||
-      sha(readFileSync(caFile)) !== caSha256) throw new Error('GOAL_C_HOSTED_CA_FINGERPRINT');
+  pinCaFile(caFile, caSha256);
 
   const uri = new URL('postgresql://db.' + projectRef + '.supabase.co:5432/postgres');
   uri.username = connectionRole;

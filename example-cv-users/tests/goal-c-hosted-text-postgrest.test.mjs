@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -31,6 +31,12 @@ test('Hosted text binds JWKS to the exact project and refuses a changed key set'
     /GOAL_C_HOSTED_TEXT_BINDING/);
   await assert.rejects(startGoalCHostedTextPostgrest({...settings,caSha256:'a'.repeat(64)}),
     /GOAL_C_HOSTED_CA_FINGERPRINT/);
+  chmodSync(fixture,0o770);
+  try {
+    await assert.rejects(startGoalCHostedTextPostgrest(settings), /GOAL_C_HOSTED_CA_PATH/);
+  } finally {
+    chmodSync(fixture,0o700);
+  }
   assert.equal(read.mock.callCount(), 0);
   await assert.rejects(startGoalCHostedTextPostgrest(settings), /GOAL_C_HOSTED_JWKS_FINGERPRINT/);
   const jwksSha256 = createHash('sha256').update(JSON.stringify(jwks)).digest('hex');
