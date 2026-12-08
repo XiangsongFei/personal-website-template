@@ -8,7 +8,7 @@ import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer, isIP } from "node:net";
-import { accessSync, chmodSync, constants as fsConstants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants as osConstants, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -1287,16 +1287,30 @@ async function stopDockerContainerEventObserver(observer) {
 }
 
 function verifyDockerEventsSocket() {
-  if (process.env.DOCKER_HOST) throw new Error("Docker container event observer requires the verified local Unix socket");
   try {
-    if (run("docker", ["context", "show"]).trim() !== "default"
-      || run("docker", ["context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}"]).trim() !== "unix:///var/run/docker.sock") {
+    let socketPath = "/var/run/docker.sock";
+    if (process.env.DOCKER_HOST) {
+      const uid = process.getuid();
+      const runtimeDirectory = `/run/user/${uid}`;
+      socketPath = join(runtimeDirectory, "docker.sock");
+      if (uid === 0 || process.env.DOCKER_CONTEXT || process.env.DOCKER_HOST !== `unix://${socketPath}`) {
+        throw new Error("Unexpected rootless Docker endpoint");
+      }
+      const directory = lstatSync(runtimeDirectory);
+      const socket = lstatSync(socketPath);
+      const security = JSON.parse(run("docker", ["info", "--format", "{{json .SecurityOptions}}"]));
+      if (!directory.isDirectory() || directory.uid !== uid || (directory.mode & 0o077) !== 0
+        || !socket.isSocket() || socket.uid !== uid || !security.includes("name=rootless")) {
+        throw new Error("Unexpected rootless Docker socket");
+      }
+    } else if (run("docker", ["context", "show"]).trim() !== "default"
+      || run("docker", ["context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}"]).trim() !== `unix://${socketPath}`) {
       throw new Error("Docker context mismatch");
     }
     const apiVersion = run("docker", ["version", "--format", "{{.Server.APIVersion}}"])
       .trim();
     if (!/^\d+\.\d+$/.test(apiVersion)) throw new Error("Docker API version unavailable");
-    return apiVersion;
+    return { apiVersion, socketPath };
   } catch {
     throw new Error("Docker container event observer could not verify the isolated Docker socket");
   }
@@ -2210,6 +2224,7 @@ function verifyLocalStatus(context) {
 
 export async function withStagedLocalSupabase(callback, profile = "current") {
   if (!["current", "candidate-pre-pr28"].includes(profile)) throw new Error("Unknown staging profile");
+  const dockerEventsSocket = verifyDockerEventsSocket();
   const dockerOperatingSystem = run("docker", ["info", "--format", "{{.OperatingSystem}}"])
     .trim();
   verifyDockerHostBindingPlatform(dockerOperatingSystem);
@@ -2246,8 +2261,7 @@ export async function withStagedLocalSupabase(callback, profile = "current") {
     writeFileSync(ownershipPath, JSON.stringify({ projectId, stageRoot, ports, preexisting: beforeManifest, created: resources }, null, 2));
     if (profile === "candidate-pre-pr28") process.send?.({ kind: "compat-manifest", path: ownershipPath });
     containerEventObserverAttempted = true;
-    const dockerApiVersion = verifyDockerEventsSocket();
-    containerEventObserver = await startDockerContainerEventObserver(projectId, { apiVersion: dockerApiVersion });
+    containerEventObserver = await startDockerContainerEventObserver(projectId, dockerEventsSocket);
     try { context.startupPullObserver = installDockerPullObserver(context); }
     catch (error) { context.startupObserverError = error; } // Preserve runSupabase's existing failure handling.
     if (!context.startupObserverError) {
