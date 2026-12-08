@@ -17,6 +17,22 @@ Goal C 保持 Active。S5 暂缓，J8 尚未正式准入，J9 正式容量为 0/
 
 [Database Token Access 官方合同](https://supabase.com/docs/guides/platform/database-token-access) · [PostgreSQL 自定义角色](https://supabase.com/docs/guides/database/postgres/roles)
 
+## Direct SCRAM 闭态发布候选
+
+短期 S3 Pro 项目已验收 Direct SCRAM、真邮件注册、R3、私人工作区和十个双语文本区。正式 Free 项目仍须按实际目录、连接策略与 Auth 合同单独验收。浏览器验收使用隔离接线。正式接收器仍需适配专用 schema 和资格意图 RPC，接通独立 verifier，并核验原 Stage 33 改密水位或经批准的等效合同。
+
+`render-goal-c-text-candidate.mjs` 从交接目录 `sql/stages` 按封存摘要离线渲染 **01–08、10–12**。执行时仅生成带目标 Ref、PG 17.12、顺序和派生摘要的工件。Stage 01–08 提供角色、RLS、Proof 及文本运行基线，Stage 10–12 提供十区保存和回执。隔离身份、日期已过期的闭态会话策略、私人工作区、文本和只读 Worker RPC 作为单独覆盖层。Stage 39 的工作区函数从固定摘要提取，完整 Stage 39/40 及其发布和激活依赖另行核验。此前 29 段链路的剩余 18 段证据保留；共享表、续期、主动激活、公开发布、文件、恢复和 AI 的适用依赖随正式接线和范围补审。 [离线生成入口](../../../example-cv-users/scripts/s36-hosted/render-goal-c-text-candidate.mjs)
+
+默认保留平台函数 ACL。若正式目录确有 Hosted 已验证的 `ensure_rls` 基线，另批后可把 `--include-platform-acl` 的补丁与身份覆盖层同事务审核。补丁仅撤销指定事件触发器函数的公共执行权限，并回滚用于验证自动 RLS 的临时表。执行前通过 `db.<ref>.supabase.co` Direct 和 `verify-full` 核对目标、版本、当前目录及恢复切点，包含无目标行可检验的 Stage 01 和 02。每段记录 SQLSTATE 和提交状态。退场必须停签、闭合业务和写入、核对原键、按原生身份终止存量连接并撤销凭据；`overlay-04.sql` 只负责试验角色和 Proof 退场。若曾采用平台 ACL 补丁，按批准的原 ACL 和自动 RLS 行为独立复核恢复。
+
+专用 PostgREST 启动器只请求核准项目 Auth 的固定 JWKS 路径，拒绝重定向并核对批准的公钥集摘要。数据库连接使用完整 TLS 校验，Unix Socket 和数据库角色分别核证。单实例连接池与 API 角色上限均为 2，重启交叠和多实例须在同一总额内计量。Worker 原有签名验证与 `/user` 回查继续适用。正式接收器需审核请求 profile、业务 RPC 白名单、当前 Session 核验、钥匙轮换和独立紧急停止。 [专用 PostgREST 启动器](../../../example-cv-users/scripts/s36-hosted/goal-c-text-postgrest.mjs)
+
+## 正式 Free 网络及恢复验收
+
+1. 在 Mac 用管理面只读导出当前 IPv4/IPv6、SSL Enforcement、Auth 会话与 SMTP 配置摘要。冻结固定管理来源和候选宿主双栈出口，验证存量服务及连接池依赖和回退权限。验证正式 Auth 配置时采用脱敏摘要和受控账号，凭据留在原安全边界。
+2. 在获批隔离目标，从批准来源用专用登录和 `verify-full` 成功认证。用受控白名单外出口发起到同一 Direct/池端点的连接，只验证拒绝和平台观察，无需从白名单外发送生产密码。分别留证实际适用的地址族和 SSL 关闭时的拒绝。
+3. 在隔离目标模拟错误来源配置。由独立 Mac HTTPS 管理面恢复完整清单和 SSL 状态，回读配置并再次验证批准连接与白名单外拒绝。正式应用前单独批准网络改动，在停机窗口保留同一回退路径。
+
 ## 文本上线前的门禁
 
 1. **冻结目标与工件。** 绑定批准的 Hosted 项目、Auth issuer/JWKS、PostgreSQL 小版本、实际服务宿主、登记角色、Unix Socket、最终 main 和构建摘要。核查 40 段封存 SQL 的依赖图并单独审批文本所需安装批次、职责和顺序。保留闭态安装及精确回退方案。原 DigitalOcean SGP1、从封存恢复的宿主或独立替代宿主均可进入审批。
