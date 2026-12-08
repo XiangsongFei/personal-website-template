@@ -8,13 +8,17 @@ import {validateResumePdf} from '../lib/assets/pdf.node.mjs';
 import {validateBoundedPNG} from '../lib/business/storage-png-validator.node.mjs';
 import {fixturePdf,fixturePng,fixtureReplacementPng} from './fixtures/private-assets.mjs';
 import {sha256} from '../scripts/j1-a/inputs.mjs';
-import {byteInventory,copyStoppedFileBackend,observeRestoredFileBackend} from '../scripts/j4/file-backup.mjs';
+import {byteInventory,copyStoppedFileBackend,nativeFileBackendRoot,observeRestoredFileBackend} from '../scripts/j4/file-backup.mjs';
 
 const example={siteId:'11111111-1111-4111-8111-111111111111',assetId:'22222222-2222-4222-8222-222222222222',
   objectVersion:'33333333-3333-4333-8333-333333333333',nativeVersion:'44444444-4444-4444-8444-444444444444',kind:'avatar'};
-test('J4 synthetic macOS byte backup preserves exact native version and MIME metadata', {skip:process.platform!=='darwin'}, t=>{
+const linux=process.platform==='linux';
+const stockImage='ghcr.io/supabase/storage-api@sha256:2034544efee8df8b60d76c720538e4bd9796978b9d983e22470b282b42097698';
+const runStock=linux?process.env.J4_TEST_ROOTLESS_STORAGE==='1':process.platform==='darwin'&&!!process.env.J4_TEST_STORAGE_SOURCE;
+
+test('J4 synthetic byte backup preserves exact native version and MIME metadata', {skip:!linux&&process.platform!=='darwin'}, t=>{
   const run='j4-'+randomBytes(8).toString('hex');
-  const dir=suffix=>'/private/tmp/ecv-'+run+suffix;
+  const dir=suffix=>nativeFileBackendRoot(run)+suffix;
   const labels=['','-backup','-restore'];
   for(const suffix of labels)mkdirSync(dir(suffix),{mode:0o700});
   t.after(()=>{for(const suffix of labels)rmSync(dir(suffix),{recursive:true});});
@@ -27,7 +31,9 @@ test('J4 synthetic macOS byte backup preserves exact native version and MIME met
   const file=join(src,spec.relative);
   mkdirSync(dirname(file),{mode:0o700,recursive:true});
   writeFileSync(file,bytes,{mode:0o600});
-  const xattr=(key,value)=>execFileSync('/usr/bin/xattr',['-w','com.apple.metadata.supabase.'+key,value,file]);
+  const xattr=(key,value,path=file)=>linux?execFileSync('/usr/bin/python3',['-I','-c',
+    'import os, sys; os.setxattr(sys.argv[1], sys.argv[2], sys.argv[3].encode())',path,'user.supabase.'+key,value]):
+    execFileSync('/usr/bin/xattr',['-w','com.apple.metadata.supabase.'+key,value,path]);
   xattr('content-type','image/png');
   xattr('cache-control','no-store');
   symlinkSync(file,join(src,'out-of-scope'));
@@ -35,6 +41,10 @@ test('J4 synthetic macOS byte backup preserves exact native version and MIME met
   rmSync(join(src,'out-of-scope'));
   const image=copyStoppedFileBackend(run,{source:src,destination:temp,committed});
   assert.throws(()=>copyStoppedFileBackend(run,{source:temp,destination:dst,committed,expected:[]}),/J4_FILE_BACKUP_CHANGED/);
+  const stagedFile=join(temp,spec.relative);
+  xattr('cache-control','private',stagedFile);
+  assert.throws(()=>copyStoppedFileBackend(run,{source:temp,destination:dst,committed,expected:image.manifest}),/J4_FILE_BACKUP_CHANGED/);
+  xattr('cache-control','no-store',stagedFile);
   assert.deepEqual(copyStoppedFileBackend(run,{source:temp,destination:dst,committed,expected:image.manifest}),image);
   assert.throws(()=>copyStoppedFileBackend(run,{source:temp,destination:dst,committed,expected:image.manifest}),/EEXIST/);
   assert.throws(()=>byteInventory(run,[...committed,...committed]),/J4_FILE_DUPLICATE/);
@@ -42,10 +52,14 @@ test('J4 synthetic macOS byte backup preserves exact native version and MIME met
 });
 
 test('J4 Stock Storage FileBackend reads restored PNG and bilingual PDF at their fixed native versions',
-  {skip:process.platform!=='darwin'||!process.env.J4_TEST_STORAGE_SOURCE}, async t=>{
-    const source=process.env.J4_TEST_STORAGE_SOURCE;
+  {skip:!runStock}, async t=>{
+    const source=linux?'/app':process.env.J4_TEST_STORAGE_SOURCE;
+    if(linux){
+      const security=execFileSync('docker',['info','--format','{{json .SecurityOptions}}'],{encoding:'utf8',timeout:5000});
+      assert.ok(JSON.parse(security).includes('name=rootless'),'J4_ROOTLESS_STORAGE_REQUIRED');
+    }
     const run='j4-'+randomBytes(8).toString('hex');
-    const root='/private/tmp/ecv-'+run;
+    const root=nativeFileBackendRoot(run);
     const labels=['','-backup','-restore'];
     for(const label of labels)mkdirSync(root+label,{mode:0o700});
     t.after(()=>{for(const label of labels)rmSync(root+label,{recursive:true});});
@@ -84,17 +98,20 @@ test('J4 Stock Storage FileBackend reads restored PNG and bilingual PDF at their
       await assert.rejects(backend.getObject(locator.getRootLocation(),location,'ffffffff-ffff-4fff-8fff-ffffffffffff',{}));
       process.stdout.write(bytes);
     `;
-    const nativeNode=join(source,'toolchain/node-v26.13.1-darwin-arm64/bin/node');
     const inventory=byteInventory(run,committed);
     function observe(directory,mode,profile){
       const entry=inventory.find(row=>row.assetId===profile.assetId);
       const objectKey=entry.relative.split('/').slice(3,-1).join('/');
-      return execFileSync(nativeNode,['--input-type=module','-e',script,source,run,objectKey,entry.nativeVersion,
-        entry.mime,Buffer.from(profile.bytes).toString('base64'),mode],{
-        cwd:directory,timeout:10000,env:{PATH:'/usr/bin:/bin',STORAGE_BACKEND:'file',TENANT_ID:run,GLOBAL_S3_BUCKET:run,
-          STORAGE_FILE_BACKEND_PATH:directory,TUS_USE_FILE_VERSION_SEPARATOR:'false',
-          AUTH_JWT_SECRET:randomBytes(32).toString('hex'),DATABASE_URL:'postgres://unused:unused@127.0.0.1:1/never'},
-      });
+      const args=['--input-type=module','-e',script,source,run,objectKey,entry.nativeVersion,
+        entry.mime,Buffer.from(profile.bytes).toString('base64'),mode];
+      const env={STORAGE_BACKEND:'file',TENANT_ID:run,GLOBAL_S3_BUCKET:run,
+        STORAGE_FILE_BACKEND_PATH:linux?'/objects':directory,TUS_USE_FILE_VERSION_SEPARATOR:'false',
+        AUTH_JWT_SECRET:randomBytes(32).toString('hex'),DATABASE_URL:'postgres://unused:unused@127.0.0.1:1/never'};
+      if(linux)return execFileSync('docker',['run','--rm','--pull=never','--network=none','--user','0:0',
+        '--mount','type=bind,src='+directory+',dst=/objects'+(mode==='read'?',readonly':''),
+        ...Object.entries(env).flatMap(([name,value])=>['--env',name+'='+value]),'--entrypoint','node',stockImage,...args],{timeout:15000});
+      const nativeNode=join(source,'toolchain/node-v26.13.1-darwin-arm64/bin/node');
+      return execFileSync(nativeNode,args,{cwd:directory,timeout:10000,env:{PATH:'/usr/bin:/bin',...env}});
     }
     for(const item of profiles)observe(sourceObjects,'write',item);
     const snapshot=copyStoppedFileBackend(run,{source:sourceObjects,destination:backup,committed});

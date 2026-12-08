@@ -11,9 +11,30 @@ import {uuid} from '../../lib/business/protocol.mjs';
 export const fileBackupLimit = 32 * 1024 * 1024;
 const bucket = 'users-site-assets-private';
 const scope = /^j4-[a-f0-9]{16}$/;
-const attrs = ['cache-control','content-encoding','content-type','etag'].map(key=>'com.apple.metadata.supabase.'+key);
+const attrPrefix = process.platform==='linux'?'user.supabase.':'com.apple.metadata.supabase.';
+const attrs = ['cache-control','content-encoding','content-type','etag'].map(key=>attrPrefix+key);
 const readAttr = (file,key) => execFileSync('/usr/bin/xattr',['-p','-x',key,file],
   {encoding:'utf8',env:safeEnv,timeout:2000}).replace(/\s/g,'').toLowerCase();
+const linuxAttrs = `import json, os, sys
+path, prefix = sys.argv[1:]
+print(json.dumps({name: os.getxattr(path, name).hex()
+                  for name in sorted(os.listxattr(path))
+                  if name.startswith(prefix)}))`;
+
+function readBackendAttributes(path){
+  if(process.platform==='linux')return JSON.parse(execFileSync('/usr/bin/python3',['-I','-c',linuxAttrs,path,attrPrefix],
+    {encoding:'utf8',env:safeEnv,timeout:2000}));
+  const names=execFileSync('/usr/bin/xattr',[path],{encoding:'utf8',env:safeEnv,timeout:2000})
+    .trim().split('\n').filter(name=>name.startsWith(attrPrefix)).sort();
+  return Object.fromEntries(names.map(name=>[name,readAttr(path,name)]));
+}
+
+export function nativeFileBackendRoot(run){
+  assert.ok(['darwin','linux'].includes(process.platform),'J4_FILE_NATIVE_PLATFORM');
+  assert.match(run,scope,'J4_FILE_SCOPE');
+  return (process.platform==='darwin'?'/private/tmp':'/tmp')+'/ecv-'+run;
+}
+
 const isPrivateDirectory = dir => {
   const info=lstatSync(dir);
   return info.isDirectory() && info.uid===process.getuid() && !(info.mode&0o077) && realpathSync(dir)===dir;
@@ -48,18 +69,15 @@ function observe(root,entries){
     assert.ok(info.isFile()&&info.uid===process.getuid()&&info.size===row.size&&realpathSync(path)===path,'J4_FILE_MODE_OR_SIZE');
     const hash=sha256(readFileSync(path));
     assert.equal(hash,row.sha256,'J4_FILE_CONTENT_DIGEST');
-    const names=execFileSync('/usr/bin/xattr',[path],{encoding:'utf8',env:safeEnv,timeout:2000}).trim().split('\n').filter(name=>name.startsWith('com.apple.metadata.supabase.')).sort();
-    assert.ok(names.every(name=>attrs.includes(name)),'J4_FILE_UNEXPECTED_XATTR');
-    const values=Object.fromEntries(names.map(name=>[name,readAttr(path,name)]));
-    assert.equal(values['com.apple.metadata.supabase.content-type'],Buffer.from(row.mime).toString('hex'),'J4_FILE_CONTENT_TYPE');
+    const values=readBackendAttributes(path);
+    assert.ok(Object.keys(values).every(name=>attrs.includes(name)),'J4_FILE_UNEXPECTED_XATTR');
+    assert.equal(values[attrPrefix+'content-type'],Buffer.from(row.mime).toString('hex'),'J4_FILE_CONTENT_TYPE');
     return {...row,mtimeMs:info.mtimeMs,attributes:values};
   });
 }
 
 export function copyStoppedFileBackend(run,{source,destination,committed,expected}) {
-  assert.equal(process.platform,'darwin','J4_FILE_NATIVE_PLATFORM');
-  assert.match(run,scope,'J4_FILE_SCOPE');
-  const root='/private/tmp/ecv-'+run;
+  const root=nativeFileBackendRoot(run);
   const copy=source===root+'/objects'&&destination===root+'-backup/objects'&&expected===undefined;
   const restore=source===root+'-backup/objects'&&destination===root+'-restore/objects'&&Array.isArray(expected);
   assert.ok(copy||restore,'J4_FILE_COPY_SCOPE');
@@ -71,8 +89,9 @@ export function copyStoppedFileBackend(run,{source,destination,committed,expecte
   for(const {relative} of entries){
     const target=join(destination,relative);
     mkdirSync(dirname(target),{mode:0o700,recursive:true});
-    // macOS cp -p preserves the time and backend metadata xattrs.
-    execFileSync('/bin/cp',['-p',join(source,relative),target],{env:safeEnv,timeout:5000});
+    // BSD cp -p includes extended attributes. GNU cp needs them explicitly.
+    const flags=process.platform==='darwin'?['-p']:['-p','--preserve=xattr'];
+    execFileSync('/bin/cp',[...flags,join(source,relative),target],{env:safeEnv,timeout:5000});
   }
   assert.deepEqual(observe(destination,entries),observed,'J4_FILE_BACKUP_STAGING');
   return {manifest:observed,sha256:sha256(JSON.stringify(observed))};
@@ -82,6 +101,6 @@ export function copyStoppedFileBackend(run,{source,destination,committed,expecte
 // uses a closed local file backend and the independently matched inventory.
 export function observeRestoredFileBackend(run,committed){
   const entries=byteInventory(run,committed);
-  const manifest=observe('/private/tmp/ecv-'+run+'-restore/objects',entries);
+  const manifest=observe(nativeFileBackendRoot(run)+'-restore/objects',entries);
   return {manifest,sha256:sha256(JSON.stringify(manifest))};
 }
