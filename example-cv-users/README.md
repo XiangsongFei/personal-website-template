@@ -21,6 +21,40 @@ npm run dev
 
 仅使用 `example.invalid` 合成邮箱，在本机页面设置演示密码。合成验证码和预置账号用法见 `tests/auth-fixture.mjs`；它们不是任何真实用户的凭据。勿向本地演示页输入真实密码或验证码。Safari 会话检查应使用另行批准的可信 HTTPS，不能将 HTTP 回环行为当作生产 TLS 验证。
 
+### OVH Dev 私网 HTTPS 预览
+
+在 OVH Dev 仓库根目录，用已锁定的 Node 构建并启动。首次运行生成一个 30 天有效、约束在回环地址的专用 CA 和服务器证书。轮换时先停掉两个预览服务，再移走 `.runtime/dev-preview` 内的 `ca.pem`、`server.pem` 和 `server.key`，重新生成并核对新指纹。
+
+```sh
+bash example-cv-users/scripts/dev-preview-tls.sh
+npm --prefix example-cv-users run build
+systemd-run --user --unit=ecv-dev-users-https --property=SuccessExitStatus=143 \
+  --working-directory="$PWD/example-cv-users" \
+  "$(command -v node)" scripts/dev-preview.mjs
+```
+
+CMS 使用独立合成数据库。需要时从仓库根目录启动，它会检查 Rootless Docker 的本地 Unix Socket、创建临时 Supabase 项目，并将浏览器请求转发到该项目。启动日志给出只读权限为 `0600` 的合成登录文件路径。CMS 预览用于登录、导航与数据读取，依赖 CMS Worker 的写入接口另走原集成测试。
+
+```sh
+systemd-run --user --unit=ecv-dev-cms-https --working-directory="$PWD" \
+  --setenv=DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock" --setenv=PATH="$PATH" \
+  --property=TimeoutStopSec=180s "$(command -v node)" resume-admin/tests/rls-runtime/dev-preview.mjs
+```
+
+在浏览器所在的电脑运行以下 SSH 转发，并通过同一个 SSH 入口复制公开的 `ca.pem`。用 `openssl x509 -in ca.pem -noout -fingerprint -sha256` 对照服务端生成时的指纹后，在该电脑的浏览器信任库信任这张预览 CA。每次轮换时移除旧 CA。服务器私钥留在 OVH Dev。
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:8787:127.0.0.1:8787 -L 127.0.0.1:4174:127.0.0.1:4174 ecv-dev-ovh-sgp-01
+```
+
+- 普通用户入口 `https://127.0.0.1:8787/login`，使用 `tests/auth-fixture.mjs` 的合成账号。该预览中的认证数据随进程重启清空，文本保存验证使用下方独立夹具。
+- CMS 入口 `https://localhost:4174/`，使用启动日志所指的合成账号文件。
+- `journalctl --user -u ecv-dev-users-https -u ecv-dev-cms-https -n 30` 查看启动状态。
+- `systemctl --user stop ecv-dev-users-https ecv-dev-cms-https` 停止。CMS 停止时按现有所有权清单清理临时 Supabase 项目。普通用户预览从构建目录读取静态文件，重建前先停止服务，构建完成后再启动。
+
+预览边界可在本包用 `node --test tests/local-https.test.mjs` 验证。V40 双语表单可用 `node tests/browser/rehearse-s47-delegated.mjs` 验证，需设置 `S47_PLAYWRIGHT_MODULE` 为已安装的 Playwright 模块路径。可用 `S47_CHROMIUM_PATH` 指定 Chromium，并用 `S47_VERIFY_FIREFOX=1` 加做另一浏览器读回。此流程使用内存 RPC 夹具。
+
 退出演示会话后，在原终端输入 `stop`，等待 `Local runtime stopped`；分别确认进程退出与对应端口释放。不按进程名批量停止其他服务。
 
 ```sh

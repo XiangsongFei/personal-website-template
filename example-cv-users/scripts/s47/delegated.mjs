@@ -37,9 +37,9 @@ async function fillPair(root,key,[zh,en]){
   await field(root,key,'en').fill(en);
 }
 
-export async function openDelegatedBrowser({origin,stageDir,take,witness,checkBudget}){
+export async function openDelegatedBrowser({origin,stageDir,take,witness,checkBudget,chromiumPath}){
   const {chromium}=await import(pathToFileURL(process.env.S47_PLAYWRIGHT_MODULE).href);
-  const browser=await chromium.launch({channel:'chrome',headless:true});
+  const browser=await chromium.launch({...(chromiumPath?{executablePath:chromiumPath}:{channel:'chrome'}),headless:true});
   const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1480,height:940},locale:'zh-CN',serviceWorkers:'block'});
   const page=await context.newPage();
   page.setDefaultTimeout(8500);
@@ -372,29 +372,35 @@ export async function runDelegated({browser:session,a,b,origin,phase,mark,adoptB
   await sub(page,'links');
   await value(page,'email','shared','');
   const github='https://github.com/synthetic-example-cv';
-  const linkedIn=['https://www.linkedin.com/in/synthetic-alice-zh','https://www.linkedin.com/in/synthetic-alice-en'];
+  const linkedIn='https://www.linkedin.com/in/synthetic-alice';
   await field(page,'email','shared').fill(contactEmail);
   await field(page,'github','shared').fill(github);
-  await fillPair(page,'linkedInHref',linkedIn);
+  await field(page,'linkedInHref','shared').fill(linkedIn);
   assert.equal(await page.locator('.editor-preview [data-preview-public-link="email"] a').getAttribute('href'),'mailto:'+contactEmail);
   assert.equal(await page.locator('.editor-preview [data-preview-public-link="github"] a').getAttribute('href'),github);
   const previewLanguage=page.locator('.editor-preview .public-nav-language');
   const linkedInAction=page.locator('.editor-preview [data-preview-public-link="linkedin-action"] a');
-  assert.equal(await linkedInAction.getAttribute('href'),linkedIn[0]);
+  assert.equal(await linkedInAction.getAttribute('href'),linkedIn);
   await previewLanguage.click();
-  assert.equal(await linkedInAction.getAttribute('href'),linkedIn[1]);
+  assert.equal(await linkedInAction.getAttribute('href'),linkedIn);
   await previewLanguage.click();
   await save('links');
   await page.reload();
   await sub(page,'links');
   await value(page,'email','shared',contactEmail);
   await value(page,'github','shared',github);
-  await value(page,'linkedInHref','zh',linkedIn[0]);
-  await value(page,'linkedInHref','en',linkedIn[1]);
+  await value(page,'linkedInHref','shared',linkedIn);
   await shot('links','公开邮箱和合法链接，未沿用登录邮箱');
+  for(const [section,key] of Object.entries(sectionTitleFields)){
+    await edit(page,section);
+    await fillPair(page,key,headings[section]);
+    const {content}=await save('site-text');
+    assert.equal(content.translations.zh[key],headings[section][0]);
+    assert.equal(content.translations.en[key],headings[section][1]);
+  }
+  await edit(page,'contact');
   await sub(page,'site-text');
   await fillPair(page,'portfolioLabel',['查看虚构简历','View synthetic résumé']);
-  for(const [section,key] of Object.entries(sectionTitleFields))await fillPair(page,key,headings[section]);
   const siteText=await save('site-text');
   for(const [section,key] of Object.entries(sectionTitleFields)){
     assert.equal(siteText.content.translations.zh[key],headings[section][0]);
