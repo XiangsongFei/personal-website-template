@@ -129,6 +129,30 @@ test('private workspace preparation follows successful fresh password qualificat
   assert.deepEqual(rejected.reads.map(r=>r.connection.path),['/rpc/prepare_owner_qualification']);
 });
 
+test('Phase 1 uses the confined schema, denies renewal and resolves a lost reply by the same Proof',async()=>{
+  const f=fixture();
+  const key={id:f.intent.keyId,project:TARGET,revoked:false,notBefore:passwordAt-1,
+    signUntil:passwordAt+100,verifyUntil:passwordAt+120,macKey:await crypto.subtle.generateKey(
+      {name:'HMAC',hash:'SHA-256',length:256},false,['sign'])};
+  const registered=[];
+  const handle=createOwnerQualificationIngress({...f.options,phaseOne:true,preparePrivateWorkspace:true,
+    initial:{enabled:true,lookupSigningKey:()=>key,lookupKey:()=>key,async phaseOneRegistration(envelope){
+      registered.push(envelope.proof.proof_id);
+    }},
+  });
+  assert.deepEqual(await handle(inbound('refresh'),peer,signal()),{status:403});
+  assert.equal(f.reads.length,0);
+  f.simulation.loseApply=true;
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  assert.deepEqual(registered,[f.intent.proofId]);
+  assert.deepEqual(f.reads.map(r=>r.connection.path),[
+    '/rpc/prepare_owner_qualification','/rpc/reserve_owner_qualification_intent','/rpc/apply_business_grant',
+    '/rpc/read_owner_qualification_receipt','/rpc/prepare_owner_workspace',
+  ]);
+  assert.ok(f.reads.every(r=>r.connection.headers['Content-Profile']==='goal_c_r3_api'));
+  assert.deepEqual(JSON.parse(f.reads[3].body),{original_proof_id:f.intent.proofId});
+});
+
 test('refresh dispatch is scoped to the existing Grant and its original expiry',async()=>{
   const f=fixture();
   const handle=createOwnerQualificationIngress(f.options);

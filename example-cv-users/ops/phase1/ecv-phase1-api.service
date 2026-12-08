@@ -1,0 +1,31 @@
+[Unit]
+Description=Example CV Phase 1 private PostgREST
+After=network-online.target
+Wants=network-online.target
+StartLimitBurst=2
+StartLimitIntervalSec=120
+
+[Service]
+Type=exec
+User=ecv-phase1-api
+Group=ecv-phase1-api
+WorkingDirectory=/opt/ecv/current
+RuntimeDirectory=ecv-phase1-api
+RuntimeDirectoryMode=0750
+UMask=0077
+LoadCredential=db-ca:/run/ecv-credentials/phase1/db-ca
+LoadCredential=ca-sha256:/run/ecv-credentials/phase1/ca-sha256
+LoadCredential=jwks-sha256:/run/ecv-credentials/phase1/jwks-sha256
+LoadCredential=api-password:/run/ecv-credentials/phase1-api/api-password
+LoadCredential=startup-token:/run/ecv-credentials/phase1-api/startup-token
+ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/ops/phase1/postgrest.mjs
+Restart=no
+MemoryMax=384M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0

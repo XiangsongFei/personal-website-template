@@ -15,9 +15,10 @@ export async function ownerRpcPreflight(options = {}, inspect = lstat) {
   }
   const { enabled, binding, peerPolicy, listenHost, listenPort, trustedFingerprint, tls } = options;
   const { uid, gid, access } = peerPolicy;
+  const groupReadOnly = access === 'phase1-group-readonly';
   const scope = businessBinding(binding);
-  if (enabled !== true || access !== 'owner-only' || !scope ||
-      !Number.isSafeInteger(uid) || uid < 0 || uid !== process.geteuid?.() ||
+  if (enabled !== true || (access !== 'owner-only' && !groupReadOnly) || !scope ||
+      !Number.isSafeInteger(uid) || uid < 0 || (groupReadOnly ? !process.getgroups?.().includes(gid) : uid !== process.geteuid?.()) ||
       !Number.isSafeInteger(gid) || gid < 0 || typeof listenHost !== 'string' ||
       !Number.isSafeInteger(listenPort) || listenPort < 1024 || listenPort > 65535) {
     return deny('NOT_CONFIGURED', 503);
@@ -39,8 +40,8 @@ export async function ownerRpcPreflight(options = {}, inspect = lstat) {
   } catch {
     return deny('PRIVATE_SOCKET_UNSAFE', 503);
   }
-  if (![parent, finalParent].every(stat => stat.isDirectory() && owned(stat, 0o700)) ||
-      ![socket, finalSocket].every(stat => stat.isSocket() && owned(stat, 0o600)) ||
+  if (![parent, finalParent].every(stat => stat.isDirectory() && owned(stat, groupReadOnly ? 0o750 : 0o700)) ||
+      ![socket, finalSocket].every(stat => stat.isSocket() && owned(stat, groupReadOnly ? 0o660 : 0o600)) ||
       parent.dev !== finalParent.dev || parent.ino !== finalParent.ino ||
       socket.dev !== finalSocket.dev || socket.ino !== finalSocket.ino) {
     return deny('PRIVATE_SOCKET_UNSAFE', 503);

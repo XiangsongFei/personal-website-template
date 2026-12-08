@@ -13,7 +13,7 @@ function configuredRegistrar(value) {
     value !== host && !isIP(value) && value.split('.').every(label => dnsLabel.test(label));
 }
 
-async function signingKeys(directory) {
+export async function signingKeys(directory) {
   const slots = JSON.parse(await readCredential(directory, 'signing-keys'));
   if (!Array.isArray(slots) || slots.length === 0) throw new Error('QUALIFICATION_SIGNING_KEYS');
 

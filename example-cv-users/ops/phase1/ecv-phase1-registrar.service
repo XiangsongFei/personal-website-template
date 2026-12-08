@@ -1,0 +1,26 @@
+[Unit]
+Description=Example CV Phase 1 native SCRAM registrar
+Requires=ecv-phase1-registrar.socket
+After=ecv-phase1-registrar.socket
+BindsTo=ecv-phase1-registrar.socket
+
+[Service]
+Type=exec
+User=ecv-phase1-registrar
+Group=ecv-phase1-registrar
+WorkingDirectory=/opt/ecv/current
+UMask=0077
+LoadCredential=db-ca:/run/ecv-credentials/phase1/db-ca
+LoadCredential=ca-sha256:/run/ecv-credentials/phase1/ca-sha256
+LoadCredential=registrar-password:/run/ecv-credentials/phase1-registrar/registrar-password
+ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/ops/phase1/registrar.mjs
+Restart=no
+MemoryMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0

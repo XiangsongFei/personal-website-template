@@ -32,11 +32,12 @@ async function readJson(message,limit,invalid){
   }
 }
 
-export function callPostgrest(route,socketPath,authorization,body,signal,open,responseLimit){
+export function callPostgrest(route,socketPath,authorization,body,signal,open,responseLimit,profile='site_api'){
+  if(profile!=='site_api'&&profile!=='goal_c_r3_api')return deny('NOT_CONFIGURED',503);
   return new Promise((resolve,reject)=>{
     const request=open({socketPath,path:route,method:'POST',agent:false,signal,
-      headers:{authorization,'Content-Type':'application/json','Content-Profile':'site_api',
-        'Accept-Profile':'site_api','Content-Length':Buffer.byteLength(body)}},async response=>{
+      headers:{authorization,'Content-Type':'application/json','Content-Profile':profile,
+        'Accept-Profile':profile,'Content-Length':Buffer.byteLength(body)}},async response=>{
       try{
         if(response.headers['content-type']?.split(';')[0]!=='application/json')throw Error('CONTENT_TYPE');
         const {json}=await readJson(response,responseLimit,false);
@@ -48,7 +49,7 @@ export function callPostgrest(route,socketPath,authorization,body,signal,open,re
   });
 }
 
-export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2048,responseLimit=1024,routines}){
+export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2048,responseLimit=1024,routines,profile='site_api'}){
   const allowed=new Map((routines??[{routine,readCall,readReply,requestLimit,responseLimit}]).map(config=>['/rpc/'+config.routine,config]));
   const validScope=scope=>scope?.project===TARGET&&scope.authIssuer===projectIssuer&&scope.privateOrigin===origin&&!scope.testOnly;
 
@@ -81,9 +82,10 @@ export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2
       boundAccountContext(handle,identity,scope.authIssuer);
       signal.throwIfAborted();
       issued=true;
-      const result=await callPostgrest(route,scope.socketPath,authorization,raw,signal,openUnixRequest,policy.responseLimit??1024);
+      const result=await callPostgrest(route,scope.socketPath,authorization,raw,signal,openUnixRequest,policy.responseLimit??1024,profile);
       signal.throwIfAborted();
       if(result.status===200)return {status:200,json:policy.readReply(result.json,call)};
+      if(profile==='goal_c_r3_api'&&result.status===401&&result.json?.code==='42501')return {status:403,json:{code:'42501'}};
       if(result.json&&refusals.get(result.json.code)===result.status)return {status:result.status,json:{code:result.json.code}};
     }catch(error){
       if(!issued&&error instanceof BusinessError){

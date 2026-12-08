@@ -51,8 +51,8 @@ function eventTimestamp(kind,claims,clock){
   if(now-login<=freshnessSeconds&&!amr.some(entry=>entry?.method==='token_refresh'))return login;
 }
 
-async function readQualificationResponse(response){
-  if(response.statusCode===403)deny();
+async function readQualificationResponse(response,profile){
+  if(response.statusCode===403||(profile==='goal_c_r3_api'&&response.statusCode===401))deny();
   if(response.statusCode!==200||response.headers['content-type']?.split(';')[0]!=='application/json'){
     throw Error('QUALIFICATION_RPC_UNKNOWN');
   }
@@ -68,12 +68,12 @@ async function readQualificationResponse(response){
   return JSON.parse(text);
 }
 
-function readQualificationRpc(scope,path,body,token,signal,openUnixRequest){
+function readQualificationRpc(scope,path,body,token,signal,openUnixRequest,profile){
   return new Promise((resolve,reject)=>{
     const req=openUnixRequest({socketPath:scope.socketPath,path,
       method:'POST',agent:false,signal,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
-        'Content-Length':String(Buffer.byteLength(body)),'Content-Profile':'site_api','Accept-Profile':'site_api'}},async response=>{
-      try{resolve(await readQualificationResponse(response));}
+        'Content-Length':String(Buffer.byteLength(body)),'Content-Profile':profile,'Accept-Profile':profile}},async response=>{
+      try{resolve(await readQualificationResponse(response,profile));}
       catch(error){response.destroy();reject(error);}
     });
     req.once('error',reject);
@@ -113,12 +113,14 @@ function qualificationContext(kind,row,who,clock){
 // The original JWT is accessible only through the established opaque identity handle.
 export function createOwnerQualificationIngress({
   enabled=false,binding,auth,trustedFingerprint,dispatch,initial:initialOptions,renewal:renewalOptions,
-  preparePrivateWorkspace=false,clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
+  preparePrivateWorkspace=false,phaseOne=false,clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
 }={}){
   const scope=businessBinding(binding);
-  if(enabled!==true||typeof preparePrivateWorkspace!=='boolean'||!validScope(scope)||!certificate.test(trustedFingerprint)||
+  if(enabled!==true||typeof phaseOne!=='boolean'||typeof preparePrivateWorkspace!=='boolean'||!validScope(scope)||!certificate.test(trustedFingerprint)||
     typeof auth?.getClaims!=='function'||typeof auth?.getUser!=='function'||
-    (typeof dispatch!=='function'&&(initialOptions===undefined||renewalOptions===undefined))||typeof clock!=='function'||typeof openUnixRequest!=='function')deny('NOT_CONFIGURED',503);
+    (phaseOne && (!preparePrivateWorkspace||typeof initialOptions?.phaseOneRegistration!=='function'||renewalOptions!==undefined))||
+    (!phaseOne&&typeof dispatch!=='function'&&(initialOptions===undefined||renewalOptions===undefined))||
+    typeof clock!=='function'||typeof openUnixRequest!=='function')deny('NOT_CONFIGURED',503);
   const getClaims=auth.getClaims.bind(auth);
   const getUser=auth.getUser.bind(auth);
   const loginAttestations=new WeakSet();
@@ -132,6 +134,7 @@ export function createOwnerQualificationIngress({
     const kind=events.get(req.url);
     if(peerFingerprint!==trustedFingerprint)return denied;
     if(req.method!=='POST'||!kind)return {status:404};
+    if(phaseOne&&kind!=='login')return denied;
     try{
       const token=readHeader(req,scope.privateAuthority);
       if(!token)return denied;
@@ -152,7 +155,7 @@ export function createOwnerQualificationIngress({
       signal.throwIfAborted();
 
       const query=(path,body,querySignal=signal)=>withCredential(handle,(bearer)=>
-        readQualificationRpc(scope,path,body,bearer,querySignal,openUnixRequest));
+        readQualificationRpc(scope,path,body,bearer,querySignal,openUnixRequest,phaseOne?'goal_c_r3_api':'site_api'));
       const path=kind==='login'?'/rpc/prepare_owner_qualification':'/rpc/read_owner_renewal_context';
       const row=await query(path,'{}');
       signal.throwIfAborted();

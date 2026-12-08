@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,19 +10,19 @@ const identifier = value => typeof value === 'string' && /^[a-z_][a-z0-9_]*$/.te
 const jwt = value => typeof value === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value);
 const fail = code => { throw new Error('PRIVATE_POSTGREST_' + code); };
 
-function ownedDirectory(path) {
+function ownedDirectory(path, mode = 0o700) {
   const info = lstatSync(path);
   if (realpathSync(path) !== path || !info.isDirectory() || info.uid !== process.getuid() ||
-      (info.mode & 0o7777) !== 0o700) fail('DIRECTORY');
+      (info.mode & 0o7777) !== mode) fail('DIRECTORY');
   return info;
 }
 
-function socketIdentity(path, directoryIdentity) {
-  const parent = ownedDirectory(dirname(path));
+function socketIdentity(path, directoryIdentity, groupAccess) {
+  const parent = ownedDirectory(dirname(path), groupAccess ? 0o750 : 0o700);
   if (parent.dev !== directoryIdentity.dev || parent.ino !== directoryIdentity.ino) fail('DIRECTORY_CHANGED');
   const socket = lstatSync(path, { throwIfNoEntry: false });
   if (!socket?.isSocket() || socket.uid !== parent.uid || socket.gid !== parent.gid ||
-      (socket.mode & 0o7777) !== 0o600) fail('SOCKET');
+      (socket.mode & 0o7777) !== (groupAccess ? 0o660 : 0o600)) fail('SOCKET');
   return [parent.dev, parent.ino, socket.dev, socket.ino].join('/');
 }
 
@@ -47,7 +47,8 @@ function inspect(binary, env) {
     'jwt-aud': JSON.stringify(env.PGRST_JWT_AUD),
     'jwt-role-claim-key': JSON.stringify(env.PGRST_JWT_ROLE_CLAIM_KEY ? '."' + env.PGRST_JWT_ROLE_CLAIM_KEY.slice(1) + '"' : '$$.role'),
     'openapi-mode': '"disabled"',
-    'server-unix-socket': JSON.stringify(env.PGRST_SERVER_UNIX_SOCKET), 'server-unix-socket-mode': '"600"',
+    'server-unix-socket': JSON.stringify(env.PGRST_SERVER_UNIX_SOCKET),
+    'server-unix-socket-mode': JSON.stringify(env.PGRST_SERVER_UNIX_SOCKET_MODE),
   })) if (values.get(key) !== value) fail('CONFIG');
 }
 
@@ -91,31 +92,33 @@ function observeIdentity(path, rpc, token, signal) {
 export async function startPrivatePostgrest({
   binary, databaseUri, jwtSecret, audience, schema, socketPath, transactionEnd = 'rollback',
   identityRpc, identityToken, connectionRole, executionRole, targetFingerprint, signal, startupMs = 5000,
-  jwtRoleClaimKey, poolSize,
+  jwtRoleClaimKey, poolSize, groupAccess = false,
 } = {}) {
   if (!isAbsolute(binary ?? '') || !isAbsolute(socketPath ?? '') ||
       !/^postgres(?:ql)?:\/\//.test(databaseUri ?? '') || typeof jwtSecret !== 'string' || !jwtSecret.length ||
       ![audience, schema, identityRpc, connectionRole, executionRole].every(identifier) ||
       !jwt(identityToken) || !/^[a-f0-9]{64}$/.test(targetFingerprint ?? '') || !['rollback', 'commit'].includes(transactionEnd) ||
       !Number.isInteger(startupMs) || startupMs < 1 || startupMs > 15000 ||
+      typeof groupAccess !== 'boolean' ||
       (poolSize !== undefined && (!Number.isInteger(poolSize) || poolSize < 1 || poolSize > 2147483647)) ||
       (jwtRoleClaimKey !== undefined && !/^\.__[a-z_][a-z0-9_]*$/.test(jwtRoleClaimKey))) fail('OPTIONS');
   signal?.throwIfAborted();
   const directory = dirname(socketPath);
-  ownedDirectory(dirname(directory));
+  ownedDirectory(dirname(directory), groupAccess ? 0o750 : 0o700);
   // The caller's enclosing directory is private. An exclusive per-launch
   // directory prevents two launchers from accepting each other's socket.
   try { mkdirSync(directory, { mode: 0o700 }); } catch (error) {
     if (error.code === 'EEXIST') fail('SOCKET_DIRECTORY_EXISTS');
     throw error;
   }
-  const directoryIdentity = ownedDirectory(directory);
+  if (groupAccess) chmodSync(directory,0o750);
+  const directoryIdentity = ownedDirectory(directory,groupAccess ? 0o750 : 0o700);
   // Do not inherit PGRST_*, PG*, or other configuration from the launcher.
   const env = {
     PGRST_DB_URI: databaseUri, PGRST_DB_CONFIG: 'false', PGRST_DB_CHANNEL_ENABLED: 'false',
     PGRST_DB_SCHEMAS: schema, PGRST_DB_TX_END: transactionEnd,
     PGRST_JWT_SECRET: jwtSecret, PGRST_JWT_AUD: audience,
-    PGRST_OPENAPI_MODE: 'disabled', PGRST_SERVER_UNIX_SOCKET: socketPath, PGRST_SERVER_UNIX_SOCKET_MODE: '600',
+    PGRST_OPENAPI_MODE: 'disabled', PGRST_SERVER_UNIX_SOCKET: socketPath, PGRST_SERVER_UNIX_SOCKET_MODE: groupAccess ? '660' : '600',
   };
   if (poolSize !== undefined) env.PGRST_DB_POOL = String(poolSize);
   if (jwtRoleClaimKey !== undefined) {
@@ -142,10 +145,10 @@ export async function startPrivatePostgrest({
         await delay(25);
         continue;
       }
-      const before = socketIdentity(socketPath, directoryIdentity);
+      const before = socketIdentity(socketPath, directoryIdentity, groupAccess);
       const who = await observeIdentity(socketPath, identityRpc, identityToken,
         AbortSignal.any([startupSignal, AbortSignal.timeout(400)]));
-      if (before !== socketIdentity(socketPath, directoryIdentity)) fail('SOCKET_CHANGED');
+      if (before !== socketIdentity(socketPath, directoryIdentity, groupAccess)) fail('SOCKET_CHANGED');
       if (who) {
         if (who.connection_role !== connectionRole || who.execution_role !== executionRole ||
             who.target_fingerprint !== targetFingerprint) fail('IDENTITY');
@@ -168,7 +171,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.argv.length !== 3 || !isAbsolute(binary)) process.exit(1);
   // The socket must be private from bind(), before PostgREST applies its chmod.
   // This dedicated supervisor does not change the caller's process mask.
-  process.umask(0o177);
+  process.umask(process.env.PGRST_SERVER_UNIX_SOCKET_MODE==='660'?0o117:0o177);
   const child = spawn(binary, [], { env: process.env, stdio: 'ignore' });
   let force;
   function stop() {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,6 +17,8 @@ assert.match(execFileSync(binary, ['--version'], { encoding: 'utf8' }), /16\.6\b
 
 test('isolated PostgREST proves the actual roles and disconnects after close or role mismatch', { timeout: 30000 }, async t => {
   const directory = mkdtempSync(join(realpathSync('/tmp'), 'ecv-shared-pg-'));
+  const groupAccess=process.env.SHARED_TEST_GROUP_SOCKET==='1';
+  if(groupAccess)chmodSync(directory,0o750);
   const data = join(directory, 'database');
   const socketDir = join(directory, 'api');
   const port = '54831';
@@ -64,7 +66,7 @@ test('isolated PostgREST proves the actual roles and disconnects after close or 
     binary, databaseUri: 'postgresql://shared_login@localhost/postgres?host=' + encodeURIComponent(directory) + '&port=' + port,
     jwtSecret: secret, audience: 'fixture_audience', schema: 'shared_probe', socketPath: join(socketDir, 'proof.sock'),
     identityRpc: 'observe_identity', identityToken: authenticated, targetFingerprint,
-    connectionRole: 'shared_login', executionRole: 'shared_actor', poolSize: 2,
+    connectionRole: 'shared_login', executionRole: 'shared_actor', poolSize: 2, groupAccess,
   };
   const count = () => Number(sql("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE usename = 'shared_login';"));
   assert.equal(count(), 0);
@@ -73,6 +75,8 @@ test('isolated PostgREST proves the actual roles and disconnects after close or 
   t.after(() => runtime.close());
   assert.equal(runtime.connectionRole, 'shared_login');
   assert.equal(runtime.executionRole, 'shared_actor');
+  assert.equal(lstatSync(socketDir).mode&0o777,groupAccess?0o750:0o700);
+  assert.equal(lstatSync(runtime.socketPath).mode&0o777,groupAccess?0o660:0o600);
   assert.ok(count() > 0);
   const observeStatus = () => new Promise((resolve, reject) => {
     const call = request({ socketPath: runtime.socketPath, path: '/rpc/observe_identity',
