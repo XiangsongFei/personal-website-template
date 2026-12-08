@@ -10,6 +10,7 @@ import {assertListenerOwner,assertSocketIdentity,child,portClosed,stopChild,wait
 import {verifyGoTrueClaims} from '../s49/native-qualification.mjs';
 import {localSocketClosed} from '../s49/native-services.mjs';
 import {j4RecoveryFence} from './catalog-recovery.mjs';
+import {nativeFileBackendRoot} from './file-backup.mjs';
 
 const database='ecv_s49_r02';
 const catalog='site_api.j4_restored_catalog()';
@@ -89,7 +90,7 @@ export function j4RestoreIdentitySql({run,identity,owners}){
 // installs and closes the independent read window and manages Stock Storage.
 export function createJ4RestoreIdentity({run,identity,target,tools,owners,take,signal}){
   assert.match(run,/^j4-[0-9a-f]{16}$/,'J4_RESTORE_IDENTITY_RUN');
-  const root='/private/tmp/ecv-'+run+'-restore';
+  const root=nativeFileBackendRoot(run)+'-restore';
   assert.equal(target.root,root,'J4_RESTORE_IDENTITY_ROOT');
   assert.equal(target.socket,join(root,'pgsock'),'J4_RESTORE_IDENTITY_SOCKET');
   assert.equal(target.restSocket,join(root,'rest.sock'),'J4_RESTORE_IDENTITY_REST');

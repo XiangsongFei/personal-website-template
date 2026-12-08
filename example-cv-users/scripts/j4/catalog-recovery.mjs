@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {literal} from '../j1-a/sql.mjs';
-import {byteInventory} from './file-backup.mjs';
+import {byteInventory,nativeFileBackendRoot} from './file-backup.mjs';
 
 function tupleId(id) {
   assert.ok(uuid(id),'J4_CATALOG_UUID');
@@ -13,7 +13,7 @@ export function j4RecoveryFence({run,label,identity}){
   assert.ok(['source','restore'].includes(label),'J4_CATALOG_TARGET');
   assert.match(identity,/^[a-f0-9]{64}$/,'J4_CATALOG_CLUSTER');
   const marker=run+(label==='restore'?'-restore':'');
-  const root='/private/tmp/ecv-'+marker;
+  const root=nativeFileBackendRoot(run)+(label==='restore'?'-restore':'');
   return `SET LOCAL search_path=pg_catalog;
 DO $target$ BEGIN
   IF current_database()<>'ecv_s49_r02' OR session_user<>'supabase_admin' OR current_user<>session_user
