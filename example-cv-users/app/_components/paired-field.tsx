@@ -11,11 +11,11 @@ import {translationField,type TranslationSection} from '../../lib/ai/translation
 
 const localeNames = {zh: '中文', en: 'English'} as const;
 const controlLanguage = {zh: 'zh-CN', en: 'en'} as const;
-const MatrixContext = createContext<'aligned' | 'adaptive' | undefined>(undefined);
+const MatrixContext = createContext<boolean | readonly string[] | undefined>(undefined);
 
-export function FieldMatrix({children, aligned = false}: {children: ReactNode; aligned?: boolean}) {
-  return <MatrixContext.Provider value={aligned ? 'aligned' : 'adaptive'}>
-    <div className="editor-field-matrix" data-aligned={aligned || undefined}>{children}</div>
+export function FieldMatrix({children, aligned = false}: {children: ReactNode; aligned?: boolean | readonly string[]}) {
+  return <MatrixContext.Provider value={aligned}>
+    <div className="editor-field-matrix" data-aligned={aligned === true || undefined}>{children}</div>
   </MatrixContext.Provider>;
 }
 
@@ -79,8 +79,9 @@ export function PairedField({label, identity, value, onChange, multiline = false
   const location=eligible&&section?{section,item:identity.item,field}:undefined;
   const menu=location?<EditorAiActions location={location} label={label}/>:null;
   const matrixMode = useContext(MatrixContext);
-  const matrix = !!matrixMode && !multiline && type !== 'url';
-  const {stacked, ...adaptive} = useAdaptivePair(matrixMode !== 'aligned' && !multiline && type !== 'url');
+  const matrix = matrixMode !== undefined && !multiline && type !== 'url';
+  const aligned = matrixMode === true || (typeof matrixMode === 'object' && matrixMode.includes(identity.field));
+  const {stacked, ...adaptive} = useAdaptivePair(!aligned && !multiline && type !== 'url');
   const layout = stacked || multiline || type === 'url' ? 'stacked' : matrix ? 'matrix' : 'paired';
   const controls = <div className="editor-pair-values" data-pair-layout={layout} {...adaptive}>
     {editorLocales.map(language => {
@@ -99,7 +100,8 @@ export function PairedField({label, identity, value, onChange, multiline = false
   </div>;
 
   if (matrix) {
-    return <div className="editor-pair editor-matrix-row" data-field={identity.field} data-matrix-paired={!stacked || undefined}>
+    return <div className="editor-pair editor-matrix-row" data-field={identity.field} data-matrix-paired={!stacked || undefined}
+      data-aligned-row={aligned && matrixMode !== true || undefined}>
       {!stacked && <div className="editor-matrix-headings" aria-hidden="true">
         <span lang="zh-CN">中文</span><span lang="en">English</span>
       </div>}

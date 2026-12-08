@@ -145,8 +145,6 @@
 }
 .profile-timestamp-note { grid-column: 2 / -1; }
 .editor-section-title { margin-block-end: 10px; }
-.editor-project-display { margin-block: 18px 0; row-gap: 7px; }
-.editor-project-display > .editor-note { grid-column: 1 / -1; margin: 0; }
 .editor-field { display: grid; align-content: start; gap: 2px; min-width: 0; }
 .editor-field-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; line-height: 1.4; }
 .editor-field-label > label { margin: 0; font-size: var(--dashboard-font-field); font-weight: 500; }
@@ -473,12 +471,12 @@
   .profile-timestamp-note { grid-column: 1 / -1; }
 }
 @container editor-form (max-width: 290px) {
-  .editor-field-matrix[data-aligned] .editor-pair-values[data-pair-layout=matrix] {
+  :is(.editor-field-matrix[data-aligned], .editor-matrix-row[data-aligned-row]) .editor-pair-values[data-pair-layout=matrix] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .editor-field-matrix[data-aligned] .editor-matrix-headings { display: grid; }
+  :is(.editor-field-matrix[data-aligned], .editor-matrix-row[data-aligned-row]) .editor-matrix-headings { display: grid; }
   .editor-field-matrix[data-aligned] [data-matrix-paired] + [data-matrix-paired] > .editor-matrix-headings { display: none; }
-  .editor-field-matrix[data-aligned] .editor-matrix-row .editor-field-label {
+  :is(.editor-field-matrix[data-aligned] .editor-matrix-row, .editor-matrix-row[data-aligned-row]) .editor-field-label {
     position: absolute;
     width: 1px;
     height: 1px;

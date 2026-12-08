@@ -22,7 +22,7 @@ export function SharedUrlField({identity,label,zh,en,onChange,matrix=false}: {
   return <div className={matrix?'editor-shared-url editor-matrix-row editor-shared-url-matrix':'editor-shared-url'}>
     {matrix&&<span className="editor-matrix-label" aria-hidden="true">{label}</span>}
     <div className="editor-shared-url-control" ref={control}>
-      <RecordField identity={identity} label={label} sharedTranslations type="url" maxLength={2048}
+      <RecordField identity={identity} label={label} hideLabel={matrix} sharedTranslations type="url" maxLength={2048}
         value={state.value} describedBy={state.differs?hint:undefined} onChange={onChange}
         error={state.value.trim()&&!safeHttpUrl(state.value)?
           text('请输入不含账号或密码的完整 HTTP 或 HTTPS 链接。','Enter a full HTTP or HTTPS URL without credentials.'):undefined}/>

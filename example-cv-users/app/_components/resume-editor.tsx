@@ -375,6 +375,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             module === 'projects' ? <>
               <ProjectsEditor assets={assets} rows={draft.projects} contentLocale={locale}
                 pairs={methodPairs.pairs} addPair={methodPairs.add} removePair={pairSave?methodPairs.remove:undefined}
+                sharedLinkCopy={<FieldFeedbackContext.Provider value={siteTextFields}>
+                  <fieldset className="editor-owned-controls" data-edit-owner="site-text" disabled={!siteTextReady}>
+                    <SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="kaggleLabel"
+                      label={text('链接文字（全站共用）','Link label (site-wide)')}/>
+                  </fieldset>
+                </FieldFeedbackContext.Provider>}
                 onChange={projects => setDraft(current => ({...current, projects}))}/>
               {pairSave&&<div className="editor-note">
                 <p role="status">{pairSave.phase==='unknown'?text('配对保存结果待核对。','The pair save result is unconfirmed.'):
@@ -410,14 +416,6 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
                     'The introduction contains invalid characters or exceeds the length limit.')}/>
               </div>}
             </TextEditGate>}
-            {module==='projects'&&<FieldFeedbackContext.Provider value={siteTextFields}>
-              <fieldset className="editor-fields editor-project-display" data-edit-owner="site-text" disabled={!siteTextReady}>
-                <legend>{text('项目展示设置','Project display settings')}</legend>
-                <p className="editor-note">{text('此文字用于网站上的全站项目链接。','This label applies to the site-wide projects link.')}</p>
-                <FieldMatrix aligned><SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="kaggleLabel"
-                  label={text('全站项目链接文字','Site-wide project link label')}/></FieldMatrix>
-              </fieldset>
-            </FieldFeedbackContext.Provider>}
           </EditorPanel>
         </FieldFeedbackContext.Provider>
         </AiEditorContext.Provider>

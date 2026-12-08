@@ -14,7 +14,8 @@ import {emptyLinks} from '../../lib/editor/site-links.ts';
 const kind=process.argv[2],evidence=resolve(process.argv[3]),stage=process.argv[4]??'baseline';
 const artifact=process.argv[5]&&resolve(process.argv[5]);
 assert.ok(['chrome','safari'].includes(kind));
-assert.ok(['baseline','overview','editor','tools','preview','regression','visual-parity','hotfix-editor','hotfix-tools','hotfix-pdf','hotfix02-editor','hotfix02-tools','hotfix02-history'].includes(stage));
+assert.ok(['baseline','overview','editor','tools','preview','regression','visual-parity','hotfix-editor','hotfix-tools','hotfix-pdf','hotfix02-editor','hotfix02-tools','hotfix02-history',
+  'hotfix-final-project-links'].includes(stage));
 mkdirSync(evidence,{recursive:true,mode:0o700});
 const root=mkdtempSync(join(tmpdir(),'s4-ui-final-browser-'));
 const referenceOrigin='https://admin.example-cv.com';
@@ -1235,6 +1236,93 @@ async function checkFinalWorkspace(){
   assert.equal(authority.events.length,0);
   writeFileSync(join(evidence,kind+'-routes.json'),JSON.stringify(measured,null,2)+'\n',{mode:0o600});
 }
+async function finalProjectLinks(){
+  const rows='.editor-pane .record-list > li';
+  const first=rows+':first-child';
+  const second=rows+':nth-child(2)';
+  const field=(key,lang)=>'[data-edit-field="'+key+'"][data-edit-locale="'+lang+'"]';
+  const linkText=lang=>'.editor-pane '+field('kaggleLabel',lang);
+  const url=field('shared:href','shared');
+  const absent=()=>browser.exec('return document.querySelectorAll(arguments[0]).length===0;',linkText('zh'));
+  const value=(selector,expected)=>browser.ready('return document.querySelector(arguments[0])?.value===arguments[1];',selector,expected);
+  const zh='完整项目资料',en='Project details';
+  const write=async(selector,content)=>{
+    await visibleClick(selector);
+    await browser.native.typeKeys(content);
+    await value(selector,content);
+  };
+  const liveLinks=async(language,label,count)=>{
+    await visibleClick(linkText(language));
+    await browser.ready(`
+      const preview=document.querySelector('.editor-preview .public-preview');
+      const links=[...preview.querySelectorAll('[data-preview-project-url] [data-preview-value=kaggleLabel]')];
+      return preview.lang===arguments[0]&&links.length===arguments[2]&&links.every(link=>link.textContent===arguments[1]);`,
+      language==='zh'?'zh-CN':'en',label,count);
+  };
+  const layout=async()=>{
+    const geometry=await browser.exec(`
+      const a=document.querySelector(arguments[0]);
+      const get=(key,lang)=>a.querySelector('[data-edit-field="'+key+'"][data-edit-locale="'+lang+'"]');
+      const rect=e=>{const {x,y,width}=e.getBoundingClientRect();return {x,y,width};};
+      const link=get('shared:href','shared'), zh=get('kaggleLabel','zh'), en=get('kaggleLabel','en');
+      return {label:link.labels[0]?.textContent, hiddenLabel:link.labels[0]?.closest('.dashboard-visually-hidden')!==null,
+        visibleLabels:link.closest('.editor-shared-url-matrix').querySelectorAll('.editor-matrix-label').length,
+        zh:rect(zh),en:rect(en),pZh:rect(get('period','zh')),pEn:rect(get('period','en')),
+        ordered: Boolean(link.compareDocumentPosition(zh)&Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(zh.compareDocumentPosition(get('description','zh'))&Node.DOCUMENT_POSITION_FOLLOWING),
+        overflow:document.documentElement.scrollWidth>innerWidth};`,first);
+    assert.ok(geometry.label&&geometry.hiddenLabel&&geometry.visibleLabels===1&&geometry.ordered&&!geometry.overflow,JSON.stringify(geometry));
+    assert.ok(geometry.zh.x<geometry.en.x&&Math.abs(geometry.zh.y-geometry.en.y)<1.1,JSON.stringify(geometry));
+    for(const [pair,period] of [[geometry.zh,geometry.pZh],[geometry.en,geometry.pEn]]){
+      assert.ok(Math.abs(pair.x-period.x)<1.1&&Math.abs(pair.width-period.width)<1.1&&pair.y>period.y,JSON.stringify(geometry));
+    }
+  };
+  await uiLanguage('zh');
+  await editorSection('projects','.editor-records>.record-add');
+  assert.equal(await absent(),true);
+  await add();
+  await write(first+' '+url,firstUrl);
+  await write(linkText('zh'),zh);
+  await write(linkText('en'),en);
+  await liveLinks('zh',zh,1);
+  await liveLinks('en',en,1);
+  await layout();
+  await shot('project-links-zh-desktop');
+  await uiLanguage('en');
+  await browser.native.viewport({width:390,height:844});
+  await layout();
+  await visibleClick(linkText('en'));
+  await shot('project-links-en-mobile');
+  await browser.native.viewport({width:1440,height:900});
+  await add();
+  await write(second+' '+url,secondUrl);
+  assert.equal(await absent(),true);
+  const moved=await browser.exec('return document.querySelector(arguments[0]).dataset.entryId;',second);
+  await visibleClick(second+' .record-actions button:first-child');
+  assert.equal(await browser.exec('return document.querySelector(arguments[0]).dataset.entryId;',first),moved);
+  await value(linkText('zh'),zh);
+  await value(linkText('en'),en);
+  await value(first+' '+url,secondUrl);
+  await liveLinks('zh',zh,2);
+  await liveLinks('en',en,2);
+  for(let remaining=1;remaining>=0;remaining--){
+    await visibleClick(first+' .record-delete');
+    await visibleClick('dialog.editor-record-delete-dialog[open] .media-delete-confirm');
+    await browser.ready('return document.querySelectorAll(arguments[0]).length===arguments[1];',rows,remaining);
+  }
+  assert.equal(await absent(),true);
+  await add();
+  await value(linkText('zh'),zh);
+  await value(linkText('en'),en);
+  await buttonText('.editor-actions button','Undo changes');
+  assert.equal(await absent(),true);
+  await add();
+  await value(linkText('zh'),'');
+  await value(linkText('en'),'');
+  assert.equal(await browser.exec('return document.querySelector(".editor-save").disabled;'),true);
+  assert.equal(authority.editor.writes,0);
+  assert.equal(authority.events.length,0);
+}
 try {
   if(kind==='safari'){
     driverPort=await freeLocalPort();
@@ -1264,6 +1352,8 @@ try {
   await login();
   if(stage==='hotfix02-history'){
     await hotfix02History();
+  }else if(stage==='hotfix-final-project-links'){
+    await finalProjectLinks();
   }else if(stage==='hotfix02-editor'){
     await hotfix02Editor();
   }else if(stage==='hotfix02-tools'){
