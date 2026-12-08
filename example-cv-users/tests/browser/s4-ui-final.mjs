@@ -1307,7 +1307,9 @@ async function finalProjectLinks(){
   await liveLinks('en',en,2);
   for(let remaining=1;remaining>=0;remaining--){
     await visibleClick(first+' .record-delete');
-    await visibleClick('dialog.editor-record-delete-dialog[open] .media-delete-confirm');
+    const confirm='dialog.editor-record-delete-dialog[open] .media-delete-confirm';
+    await browser.ready('return !!document.querySelector(arguments[0]);',confirm);
+    await browser.native.pointerClick(confirm);
     await browser.ready('return document.querySelectorAll(arguments[0]).length===arguments[1];',rows,remaining);
   }
   assert.equal(await absent(),true);
