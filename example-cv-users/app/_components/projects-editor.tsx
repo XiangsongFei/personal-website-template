@@ -1,7 +1,7 @@
 'use client';
 
 import {AssetSlot,type AssetWorkspace} from './private-assets';
-import {useId,useRef,useState} from 'react';
+import {useId,useRef,useState,type ReactNode} from 'react';
 import type {ContentLocale} from '../../lib/editor/draft';
 import {
   editBothTranslations, editTranslation, newProject, removeRecord,
@@ -158,9 +158,12 @@ function ProjectMethods({row, pairs, addPair, removePair, onChange}: {
   </section>;
 }
 
-export function ProjectsEditor({rows, contentLocale, onChange,assets,pairs,addPair,removePair}: {
+const alignedLinkFields = ['period', 'kaggleLabel'] as const;
+
+export function ProjectsEditor({rows, contentLocale, onChange,assets,pairs,addPair,removePair,sharedLinkCopy}: {
   pairs: ReadonlyMap<string,readonly ProjectMethodPair[]>; addPair: (project:string,pair:ProjectMethodPair)=>void;
   removePair?: (id:string)=>void;
+  sharedLinkCopy: ReactNode;
   assets?:AssetWorkspace;rows: readonly ProjectDraft[]; contentLocale: ContentLocale; onChange: (rows: readonly ProjectDraft[]) => void;
 }) {
   const {locale} = useUiLocale();
@@ -178,13 +181,14 @@ export function ProjectsEditor({rows, contentLocale, onChange,assets,pairs,addPa
         onChange={(language, value) => change(language, key, value)}/>;
       return <>
         <div className="editor-fields record-field-grid">
-          <FieldMatrix>
+          <FieldMatrix aligned={alignedLinkFields}>
             {field('title', text('项目名称', 'Project name'))}
             {field('subtitle', text('副标题', 'Subtitle'))}
             {field('period', text('时间范围', 'Period'))}
             <SharedUrlField identity={{item:row.clientId,field:'href'}} label={text('项目链接','Project URL')}
               zh={row.translations.zh?.href} en={row.translations.en?.href} matrix
               onChange={href=>update({...row,translations:editBothTranslations(row.translations,{href})})}/>
+            {row.clientId===rows[0]?.clientId&&sharedLinkCopy}
           </FieldMatrix>
         </div>
         {field('description', text('项目描述', 'Project description'), true)}

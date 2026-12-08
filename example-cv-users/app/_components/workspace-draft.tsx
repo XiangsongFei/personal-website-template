@@ -13,6 +13,7 @@ import {watchOwnerQualificationActivity} from '../../lib/site/owner-qualificatio
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
 import {bilingualFieldKey, collectEditorFields, modifiedEditorFields, reviewChanges, type FieldKey, type Reviews} from '../../lib/editor/bilingual-review';
 import {cancelModule, editorModules, emptyDraft, moduleIsDirty, type EditorModule, type LocalDraft} from '../../lib/editor/draft';
+import {copyPageDraft, pageDraftOwners} from '../../lib/editor/page-draft';
 import {guideFieldCleared, updateGuideOverrides, type GuideOverrides} from '../../lib/editor/preview-model';
 import {guidePlaceholder} from '../../lib/editor/filling-guide';
 import {defaultPreviewAppearance,type PreviewAppearance} from '../../lib/editor/preview-appearance';
@@ -528,7 +529,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
   const readInitial=useEffectEvent(()=>{if(section&&!read())void refresh();});
   useEffect(()=>{readInitial();},[scope,section,restored]);
 
-  async function save() {
+  async function save(page?:EditorModule) {
     const previous=read();
     if(!section||!scope||scope!==currentScope||!previous?.snapshot||previous.phase==='saving'||previous.phase==='conflict')return;
     const generation=operationSequence;
@@ -538,7 +539,9 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
     let submitted=previous.submitted;
     let payload: unknown=pending;
     if(!pending){
-      const draft=entry?.scope===scope?entry.draft:withSavedText(initial,textDrafts);
+      const baseline=withSavedText(initial,textDrafts);
+      const current=entry?.scope===scope?entry.draft:baseline;
+      const draft=page?copyPageDraft(baseline,current,page,section):current;
       let command;
       try {
         command=textCommand({siteId:snapshot.siteId,section,requestId:crypto.randomUUID(),
@@ -726,14 +729,14 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
   const current = useMemo(() => collectEditorFields(draft, module), [draft, module]);
   const siteBaseline = useMemo(() => collectEditorFields(initial, 'site-text'), [initial]);
   const siteCurrent = useMemo(() => collectEditorFields(draft, 'site-text'), [draft]);
-  const update = (change: (previous: LocalDraft) => LocalDraft|undefined, undo = false, owner = module) => {
+  const update = (change: (previous: LocalDraft) => LocalDraft|undefined, undo = false, owner = module, wholeOwner = true) => {
     if (!scope || scope !== currentScope) return;
     const previous = read();
     const before = previous?.draft ?? initial;
     const next = change(before);
     if(!next)return;
     draftEditSequence++;
-    const nextDirty = draftDirtyModules(next,initial,undo?owner:undefined);
+    const nextDirty = draftDirtyModules(next,initial,undo&&wholeOwner?owner:undefined);
     const guideOverrides = updateGuideOverrides(previous?.guideOverrides ?? noGuideOverrides, before, next, owner, undo);
     if (!nextDirty.length && !Object.keys(guideOverrides).length) {
       entry = undefined;
@@ -757,8 +760,13 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
       guideFieldCleared(guideOverrides, owner, field.field, language, field.item) ? undefined
         : guidePlaceholder(owner, field.field, language, field.item, draft),
   });
-  const undo = (owner = module) => update(current => cancelModule(current, owner, initial), true, owner);
-  const ownerDirty = (owner:EditorModule) => dirtyModules.includes(owner);
+  const pageOwners = pageDraftOwners(module);
+  const pageDirty = (owner: EditorModule) => moduleIsDirty(copyPageDraft(initial,draft,module,owner),owner,initial);
+  const undo = () => {
+    for(const owner of pageOwners) {
+      update(current => copyPageDraft(current,initial,module,owner),true,owner,owner!=='profile'&&owner!=='site-text');
+    }
+  };
   const aiSnapshot=()=>draftEditSequence;
   const aiBaseline=(section:EditorModule=module)=>{
     if(section==='introduction'){
@@ -776,7 +784,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
     },false,section);
     return accepted;
   }
-  return {scope, draft, persistence, textPersistence, siteTextPersistence, profileCopyPersistence, update, undo, ownerDirty,
+  return {scope, draft, persistence, textPersistence, siteTextPersistence, profileCopyPersistence, update, undo, pageDirty, pageOwners,
     aiSnapshot, aiBaseline, applyAi, guideOverrides, dirtyModules, modified, fields: feedback(module, baseline, current),
     siteTextFields: feedback('site-text', siteBaseline, siteCurrent),siteTextReady,
     profileCopyFields: feedback('profile',collectEditorFields(initial,'profile'),collectEditorFields(draft,'profile'))};

@@ -115,8 +115,36 @@
   min-inline-size: 0;
 }
 .editor-fields > legend { margin: 0 0 8px; padding: 0; font-size: var(--dashboard-font-group); font-weight: 500; }
-.profile-group + .profile-group { margin-top: var(--editor-group-gap); }
-.profile-group > legend { color: var(--dashboard-brand-dark); }
+.profile-form {
+  --editor-matrix-columns: minmax(152px, .82fr) repeat(2, minmax(0, 1fr));
+  display: grid;
+  gap: 20px;
+}
+.profile-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.profile-group > :is(legend, h3) {
+  margin: 0;
+  padding: 0;
+  color: var(--dashboard-brand-dark);
+  font-size: var(--dashboard-font-group);
+  font-weight: 500;
+}
+.profile-group > legend { margin-block-end: 8px; }
+.profile-group .editor-field-matrix { row-gap: 8px; }
+.profile-footer-copy {
+  display: grid;
+  grid-template-columns: var(--editor-matrix-columns);
+  column-gap: var(--editor-column-gap);
+}
+.profile-timestamp-note { grid-column: 2 / -1; }
+.editor-section-title { margin-block-end: 10px; }
 .editor-field { display: grid; align-content: start; gap: 2px; min-width: 0; }
 .editor-field-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; line-height: 1.4; }
 .editor-field-label > label { margin: 0; font-size: var(--dashboard-font-field); font-weight: 500; }
@@ -224,13 +252,7 @@
 .editor-record-choice .media-menu-trigger { min-block-size: var(--editor-control-height); background: #fff; text-align: start; }
 .editor-record-choice[data-field-modified] .media-menu-trigger { border-block-end-color: var(--dashboard-brand); }
 .editor-record-choice svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.5; flex: none; }
-.editor-copy-actions { display: grid; gap: 5px; min-width: 0; }
 .editor-owned-controls { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
-.profile-group .editor-owned-controls { display: grid; gap: var(--editor-field-gap); }
-.profile-group > h3 { font-size: var(--dashboard-font-group); }
-.profile-group > .editor-field[data-shared-row] + .editor-field[data-shared-row] {
-  margin-block-start: calc(7px - var(--editor-field-gap));
-}
 .editor-actions {
   position: relative;
   display: flex;
@@ -443,6 +465,24 @@
   .editor-shared-url-matrix .editor-shared-url-control { grid-column: 1 / -1; }
   .editor-matrix-label { padding-block-start: 3px; }
   .editor-field[data-shared-row] { grid-template-columns: minmax(86px, .75fr) minmax(0, 1fr); }
+  .profile-group .editor-field[data-shared-row] { grid-template-columns: minmax(0, 1fr); }
+  .profile-footer-copy { grid-template-columns: minmax(0, 1fr); }
+  .profile-group .editor-field[data-shared-row] > :not(.editor-field-label),
+  .profile-timestamp-note { grid-column: 1 / -1; }
+}
+@container editor-form (max-width: 290px) {
+  :is(.editor-field-matrix[data-aligned], .editor-matrix-row[data-aligned-row]) .editor-pair-values[data-pair-layout=matrix] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :is(.editor-field-matrix[data-aligned], .editor-matrix-row[data-aligned-row]) .editor-matrix-headings { display: grid; }
+  .editor-field-matrix[data-aligned] [data-matrix-paired] + [data-matrix-paired] > .editor-matrix-headings { display: none; }
+  :is(.editor-field-matrix[data-aligned] .editor-matrix-row, .editor-matrix-row[data-aligned-row]) .editor-field-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 @container editor-form (max-width: 290px) {
   .editor-matrix-headings { display: none; }
@@ -494,6 +534,10 @@
   color:#5d7467; border:1px solid transparent; border-radius:4px;
 }
 .editor-ai-menu > summary::-webkit-details-marker { display:none; }
+.editor-field-matrix[data-aligned] .editor-ai-menu > summary { padding: 0; }
+@media (pointer: fine) {
+  .editor-field-matrix[data-aligned] .editor-ai-menu > summary { min-block-size: 26px; }
+}
 .editor-pair .editor-ai-menu > summary { opacity:0; pointer-events:none; }
 .editor-pair:focus-within .editor-ai-menu > summary,
 .editor-pair .editor-ai-menu > summary:focus-visible,

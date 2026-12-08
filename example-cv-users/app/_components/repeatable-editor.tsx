@@ -15,12 +15,12 @@ function singleLine(value: string) {
 }
 
 export function RecordField({label, accessibleLabel, value, onChange, multiline = false, long = false, maxLength,
-  type = 'text', error, hint, count, describedBy, lang, identity, language = 'shared', matrix = false, compact = false, sharedRow = false, reviewBelow = false, sharedTranslations = false, inlineTranslation, labelAction}: {
+  type = 'text', error, hint, count, describedBy, lang, identity, language = 'shared', matrix = false, compact = false, sharedRow = false, reviewBelow = false, sharedTranslations = false, inlineTranslation, labelAction, hideLabel = false}: {
   label: string; accessibleLabel?: string; value: string; onChange: (value: string) => void;
   multiline?: boolean; long?: boolean; maxLength?: number; type?: 'text' | 'url' | 'email';
   error?: string; hint?: string; count?: string; describedBy?: string; lang?: string; identity?: FieldKey; language?: ContentLocale | 'shared';
   matrix?: boolean; compact?: boolean; sharedRow?: boolean; reviewBelow?: boolean; sharedTranslations?:boolean;
-  labelAction?:ReactNode;
+  labelAction?:ReactNode; hideLabel?:boolean;
   inlineTranslation?:{ghost?:string;keyDown:(event:KeyboardEvent<HTMLInputElement|HTMLTextAreaElement>)=>void;
     start:()=>void;end:(value:string)=>void;actions?:ReactNode};
 }) {
@@ -88,7 +88,7 @@ export function RecordField({label, accessibleLabel, value, onChange, multiline 
   return <div className={multiline ? 'editor-field record-description' : 'editor-field'} data-text-kind={kind}
     data-shared-row={sharedRow || undefined} data-matrix-control={matrix || undefined}
     data-address={addressMode} data-field={identity?.field} data-field-modified={feedback.modified || undefined}>
-    <div className="editor-field-label"><label htmlFor={id}>{label}</label>{labelAction}
+    <div className={hideLabel?'editor-field-label dashboard-visually-hidden':'editor-field-label'}><label htmlFor={id}>{label}</label>{labelAction}
       {!reviewAfterControl && review}
     </div>
     <InputWrap {...(inlineTranslation?{className:'editor-input-wrap', 'data-suggestion':Boolean(inlineTranslation.actions)||undefined}:{})}>

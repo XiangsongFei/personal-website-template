@@ -9,9 +9,9 @@ import {PreviewIcon} from './preview-icons';
 import {FieldMatrix, PairedField} from './paired-field';
 import {useUiLocale} from './ui-locale';
 
-export function ContactEditor({draft, contentLocale, onChange, disabled, focusHeading, statusHeading, profileActions}: {
+export function ContactEditor({draft, contentLocale, onChange, disabled, focusHeading, statusHeading}: {
   draft: ContactDraft; contentLocale: ContentLocale; onChange: (next: ContactDraft) => void;
-  disabled?:boolean; focusHeading:ReactNode; statusHeading:ReactNode; profileActions:ReactNode;
+  disabled?:boolean; focusHeading:ReactNode; statusHeading:ReactNode;
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -32,7 +32,7 @@ export function ContactEditor({draft, contentLocale, onChange, disabled, focusHe
     <section aria-labelledby="editor-contact-text">
       <h3 id="editor-contact-text">{text('联系栏目', 'Contact text')}</h3>
       <fieldset className="editor-owned-controls contact-field-stack" disabled={disabled}>
-        <FieldMatrix><PairedField identity={{field: 'contactLabel'}} label={text('联系栏目标题', 'Contact section title')} value={language => draft.translations[language]?.contactLabel ?? ''}
+        <FieldMatrix aligned><PairedField identity={{field: 'contactLabel'}} label={text('联系栏目标题', 'Contact section title')} value={language => draft.translations[language]?.contactLabel ?? ''}
           onChange={(language, contactLabel) => onChange({...draft, translations: editTranslation(draft.translations, language, {contactLabel})})}/></FieldMatrix>
         <PairedField identity={{field: 'availability'}} label={text('可联系状态', 'Availability')} value={language => draft.translations[language]?.availability ?? ''} multiline
           onChange={(language, availability) => onChange({...draft, translations: editTranslation(draft.translations, language, {availability})})}/>
@@ -67,6 +67,5 @@ export function ContactEditor({draft, contentLocale, onChange, disabled, focusHe
         }}/>
       </fieldset>
     </section>
-    {profileActions}
   </div>;
 }

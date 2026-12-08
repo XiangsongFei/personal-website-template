@@ -16,6 +16,7 @@
 .s412-ai-extra:not([open]) > .s412-ai-extra-fields{display:none}
 .s412-ai-choices,.s412-ai-controls,.s412-ai-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .s412-ai-choices{gap:20px;border-bottom:1px solid #dae5de}
+.s412-ai .s412-ai-task:not([data-editor-task]) :is(.s412-ai-mode,.s412-ai-choices){border:0}
 .s412-ai-choices button{
   border:0;border-bottom:2px solid transparent;border-radius:0;background:#fff;color:#516057;padding:7px 1px;
   min-height:36px;font:inherit;cursor:pointer;line-height:1.3;
