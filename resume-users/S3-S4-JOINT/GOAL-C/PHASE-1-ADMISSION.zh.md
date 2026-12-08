@@ -25,7 +25,7 @@ Goal C 保持 Active。S5 暂缓，J8 尚未正式准入，J9 正式容量为 0/
 
 默认保留平台函数 ACL。若正式目录确有 Hosted 已验证的 `ensure_rls` 基线，另批后可把 `--include-platform-acl` 的补丁与身份覆盖层同事务审核。补丁仅撤销指定事件触发器函数的公共执行权限，并回滚用于验证自动 RLS 的临时表。执行前通过 `db.<ref>.supabase.co` Direct 和 `verify-full` 核对目标、版本、当前目录及恢复切点，包含无目标行可检验的 Stage 01 和 02。每段记录 SQLSTATE 和提交状态。退场必须停签、闭合业务和写入、核对原键、按原生身份终止存量连接并撤销凭据；`overlay-04.sql` 只负责试验角色和 Proof 退场。若曾采用平台 ACL 补丁，按批准的原 ACL 和自动 RLS 行为独立复核恢复。
 
-专用 PostgREST 启动器只请求核准项目 Auth 的固定 JWKS 路径，拒绝重定向并核对批准的公钥集摘要。数据库连接使用完整 TLS 校验，Unix Socket 和数据库角色分别核证。单实例连接池与 API 角色上限均为 2，重启交叠和多实例须在同一总额内计量。Worker 原有签名验证与 `/user` 回查继续适用。正式接收器需审核请求 profile、业务 RPC 白名单、当前 Session 核验、钥匙轮换和独立紧急停止。 [专用 PostgREST 启动器](../../../example-cv-users/scripts/s36-hosted/goal-c-text-postgrest.mjs)
+专用 PostgREST 启动器只请求核准项目 Auth 的固定 JWKS 路径，拒绝重定向并核对批准的公钥集摘要 `SHA-256(JSON.stringify({keys: response.keys}))`。数据库连接使用 `verify-full` 及已锁定路径、权限和文件摘要的 CA，Unix Socket 和数据库角色分别核证。单实例连接池与 API 角色上限均为 2，重启交叠和多实例须在同一总额内计量。Worker 原有签名验证与 `/user` 回查继续适用。正式接收器需审核请求 profile、业务 RPC 白名单、当前 Session 核验、钥匙轮换和独立紧急停止。 [专用 PostgREST 启动器](../../../example-cv-users/scripts/s36-hosted/goal-c-text-postgrest.mjs)
 
 ## 正式 Free 网络及恢复验收
 

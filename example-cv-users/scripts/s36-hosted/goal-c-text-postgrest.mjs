@@ -1,5 +1,6 @@
 import { createHash, createPublicKey } from 'node:crypto';
-import { isAbsolute } from 'node:path';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute } from 'node:path';
 import { startPrivatePostgrest } from '../shared/private-postgrest.node.mjs';
 
 const schema = 'goal_c_r3_api';
@@ -47,16 +48,22 @@ async function readApprovedJwks(issuer, expectedSha256, signal) {
 
 export async function startGoalCHostedTextPostgrest({
   projectRef, authIssuer, serverVersionNum, jwksSha256, binary, password,
-  caFile, socketPath, identityToken, signal,
+  caFile, caSha256, socketPath, identityToken, signal,
 } = {}) {
   if (!/^[a-z]{20}$/.test(projectRef ?? '') || authIssuer !== 'https://' + projectRef + '.supabase.co/auth/v1' ||
       serverVersionNum !== 170012 || !hexDigest.test(jwksSha256 ?? '') ||
-      typeof password !== 'string' || !password || !isAbsolute(caFile ?? ''))
+      typeof password !== 'string' || !password || !isAbsolute(caFile ?? '') || !hexDigest.test(caSha256 ?? ''))
     throw new Error('GOAL_C_HOSTED_TEXT_BINDING');
+
+  if (realpathSync(caFile) !== caFile) throw new Error('GOAL_C_HOSTED_CA_PATH');
+  const caStat = lstatSync(caFile);
+  if (!caStat.isFile() || caStat.size > 65536 || (caStat.mode & 0o022) !== 0 ||
+      ![0, process.getuid()].includes(caStat.uid) || (lstatSync(dirname(caFile)).mode & 0o022) !== 0 ||
+      sha(readFileSync(caFile)) !== caSha256) throw new Error('GOAL_C_HOSTED_CA_FINGERPRINT');
 
   const uri = new URL('postgresql://db.' + projectRef + '.supabase.co:5432/postgres');
   uri.username = connectionRole;
-  uri.password = password;
+  uri.password = encodeURIComponent(password);
   uri.searchParams.set('sslmode', 'verify-full');
   uri.searchParams.set('sslrootcert', caFile);
   uri.searchParams.set('connect_timeout', '5');
