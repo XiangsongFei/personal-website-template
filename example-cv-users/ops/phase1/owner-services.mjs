@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { isAbsolute } from 'node:path';
@@ -13,6 +13,7 @@ import { createPhaseOneRegistration } from '../../lib/business/phase1-registrati
 import { ownerQualificationOrigin } from '../../lib/business/owner-qualification-contract.mjs';
 import { ownerSetupOrigin, ownerWorkspaceSetupRoutine, readOwnerSetupCall, readOwnerSetupReply } from '../../lib/site/owner-setup-contract.ts';
 import { ownerDraftTextOrigin, ownerTextPolicies } from '../../lib/site/owner-text-contract.ts';
+import { supportsPhaseOnePostgres } from '../../scripts/s36-hosted/goal-c-text-postgrest.mjs';
 import { registrarSocket } from './registrar.mjs';
 import { clientFingerprint, readCredential, readReceiverCredentials } from '../sgp1/receiver-credentials.mjs';
 import { signingKeys } from '../sgp1/owner-qualification.mjs';
@@ -45,7 +46,9 @@ export async function openPhaseOneServices(directory, signal) {
   if (!isAbsolute(directory ?? '')) throw new Error('PHASE1_NOT_CONFIGURED');
   const settings = exact(JSON.parse(await readCredential(directory,'settings')),
     ['enabled','projectRef','serverVersionNum','caSha256','postgrestUid','postgrestGid','qualificationPeer','setupPeer','textPeer']);
-  if (settings.enabled !== true || settings.projectRef !== TARGET || settings.serverVersionNum !== 170012 ||
+  const dbVersion=(await readCredential(directory,'db-version')).trim();
+  if (settings.enabled !== true || settings.projectRef !== TARGET || !supportsPhaseOnePostgres(settings.serverVersionNum) ||
+      dbVersion!==String(settings.serverVersionNum) ||
       ![settings.qualificationPeer,settings.setupPeer,settings.textPeer].every(clientFingerprint))
     throw new Error('PHASE1_NOT_CONFIGURED');
 
@@ -61,11 +64,13 @@ export async function openPhaseOneServices(directory, signal) {
   if(!registrarStat.isSocket()||registrarStat.uid!==process.geteuid()||(registrarStat.mode&0o7777)!==0o600)
     throw new Error('PHASE1_REGISTRAR_SOCKET');
   const socketPath='/run/ecv-phase1-api/rpc/postgrest.sock';
+  const readinessPath='/run/ecv-phase1-api/ready';
   for(let attempt=0;attempt<150;attempt++){
     signal.throwIfAborted();
     try {
-      const ready=await lstat('/run/ecv-phase1-api/ready');
-      if(!ready.isFile()||ready.uid!==settings.postgrestUid||ready.gid!==settings.postgrestGid||(ready.mode&0o7777)!==0o640)
+      const ready=await lstat(readinessPath);
+      if(!ready.isFile()||ready.uid!==settings.postgrestUid||ready.gid!==settings.postgrestGid||(ready.mode&0o7777)!==0o640||
+          await readFile(readinessPath,'utf8')!==dbVersion+'\n')
         throw new Error('PHASE1_POSTGREST_NOT_READY');
       break;
     }catch(error){

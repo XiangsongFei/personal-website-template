@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { renderCandidate } from './render-goal-c-text-candidate.mjs';
+import { supportsPhaseOnePostgres } from './goal-c-text-postgrest.mjs';
 
 const target = 'makwjnbubmrmopjhzror';
 const stage33Path = '33/33-closed-owner-credential-watermark.sql';
@@ -69,7 +70,8 @@ $scope$;`;
 }
 
 export function renderPhaseOne(options) {
-  const {projectRef, stagesDirectory} = options;
+  const {projectRef, stagesDirectory, serverVersionNum = 170012} = options;
+  if (!supportsPhaseOnePostgres(serverVersionNum)) throw new Error('Unsupported Phase 1 PostgreSQL version');
   const {files,manifest} = renderCandidate(options);
   const stage33 = readFileSync(join(stagesDirectory,stage33Path),'utf8');
   const activation = readFileSync(secretsActivation,'utf8');
@@ -103,7 +105,18 @@ REVOKE ecv_s3_owner FROM postgres GRANTED BY postgres RESTRICT;`);
   files.set('phase1-stop.sql',template('phase1-stop.sql'));
   files.set('phase1-closed-readback.sql',template('phase1-closed-readback.sql'));
   files.set('phase1-reconcile.sql',template('phase1-reconcile.sql'));
+  // First build and validate the 17.12 sources, then retarget only the known
+  // server-version predicates and the readiness fingerprint literal.
+  if (serverVersionNum === 170011) {
+    for (const [name, sql] of files) {
+      const retargeted = sql.replaceAll(/(current_setting\('server_version_num'\)\s*<>\s*)'170012'/g, "$1'170011'");
+      files.set(name, name === 'phase1-admission.sql'
+        ? replaceOne(retargeted, projectRef + "/postgres/170012'", projectRef + "/postgres/170011'")
+        : retargeted);
+    }
+  }
   return {files,manifest:{...manifest,
+    serverVersionNum,
     frozenSources:[...manifest.frozenSources,{source:stage33Path,sha256:stage33Hash}],
     installOrder:manifest.installOrder.flatMap(name=>name==='session-policy-closed.sql'?['stage-33-closed.sql',name]:[name]).concat('phase1-admission.sql'),
     separateApprovals:{credentialWatermark:'phase1-watermark-activation.sql',textOpening:'phase1-open.sql',emergencyStop:'phase1-stop.sql'},
@@ -113,10 +126,14 @@ REVOKE ecv_s3_owner FROM postgres GRANTED BY postgres RESTRICT;`);
 }
 
 if (process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [stagesDirectory,projectRef,outputDirectory,acl,...extra] = process.argv.slice(2);
-  if (!stagesDirectory||!projectRef||!outputDirectory||(acl&&acl!=='--include-platform-acl')||extra.length)
-    throw new Error('Usage: render-goal-c-phase1.mjs <sealed-stages-directory> <project-ref> <new-output-directory> [--include-platform-acl]');
-  const {files,manifest}=renderPhaseOne({stagesDirectory,projectRef,includePlatformAcl:acl==='--include-platform-acl'});
+  const [stagesDirectory,projectRef,outputDirectory,...flags] = process.argv.slice(2);
+  const versionFlag=flags.find(flag=>flag.startsWith('--pg-version='));
+  if (!stagesDirectory||!projectRef||!outputDirectory||new Set(flags).size!==flags.length||
+      flags.filter(flag=>flag.startsWith('--pg-version=')).length>1||
+      flags.some(flag=>flag!=='--include-platform-acl'&&!/^--pg-version=17001[12]$/.test(flag)))
+    throw new Error('Usage: render-goal-c-phase1.mjs <sealed-stages-directory> <project-ref> <new-output-directory> [--pg-version=170011|170012] [--include-platform-acl]');
+  const {files,manifest}=renderPhaseOne({stagesDirectory,projectRef,
+    serverVersionNum:versionFlag?Number(versionFlag.split('=')[1]):170012,includePlatformAcl:flags.includes('--include-platform-acl')});
   mkdirSync(outputDirectory,{mode:0o700});
   for(const [name,sql] of files)writeFileSync(join(outputDirectory,name),sql,{mode:0o600,flag:'wx'});
   writeFileSync(join(outputDirectory,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{mode:0o600,flag:'wx'});

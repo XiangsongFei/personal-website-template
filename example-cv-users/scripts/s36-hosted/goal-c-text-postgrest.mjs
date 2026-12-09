@@ -9,6 +9,7 @@ const executionRole = 'goal_c_r3_probe_request';
 const hexDigest = /^[a-f0-9]{64}$/;
 const publicCoordinate = /^[A-Za-z0-9_-]{43}$/;
 const sha = value => createHash('sha256').update(value).digest('hex');
+export const supportsPhaseOnePostgres = version => version === 170011 || version === 170012;
 
 function protectedOwner(stat) {
   return (stat.uid === 0 || stat.uid === process.getuid()) && (stat.mode & 0o022) === 0;
@@ -69,7 +70,7 @@ export async function startGoalCHostedTextPostgrest({
   caFile, caSha256, socketPath, identityToken, signal, groupAccess = false,
 } = {}) {
   if (!/^[a-z]{20}$/.test(projectRef ?? '') || authIssuer !== 'https://' + projectRef + '.supabase.co/auth/v1' ||
-      serverVersionNum !== 170012 || !hexDigest.test(jwksSha256 ?? '') ||
+      !supportsPhaseOnePostgres(serverVersionNum) || !hexDigest.test(jwksSha256 ?? '') ||
       typeof password !== 'string' || !password || !isAbsolute(caFile ?? '') || !hexDigest.test(caSha256 ?? ''))
     throw new Error('GOAL_C_HOSTED_TEXT_BINDING');
 
