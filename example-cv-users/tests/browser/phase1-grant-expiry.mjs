@@ -12,10 +12,18 @@ import {runtime} from '../runtime.mjs';
 const {chromium}=await import(pathToFileURL(process.env.S47_PLAYWRIGHT_MODULE).href);
 const root=mkdtempSync(join(tmpdir(),'phase1-grant-expiry-'));
 let server,browser,fixture;
+let advanceProfile=false;
 try {
   server=await openS49UsersWorker({root,auth:{publishableKey:TEST_KEY},budget:{http(){}},
     recordHttp(){},recordDispatched(){},completeResponses:true,makeRuntime({bindings}){
       const ready=introductionRuntime({origin:bindings.USERS_APP_ORIGIN,receiptRecovery:true,combinedText:true,
+        async filterRpcResponse(operation,args,response){
+          if(!advanceProfile||operation!=='read_resume_text'||args.section_key!=='profile'||!response.ok)return response;
+          const latest=await response.json();
+          latest.revision++;
+          latest.content.translations.zh.name='Newer saved version';
+          return Response.json(latest);
+        },
         makeRuntime:options=>runtime({...options,https:false,
           bindings:{...options.bindings,USERS_TEXT_RECOVERY_KEY:'a'.repeat(64)}})});
       return {ready:ready.then(value=>{fixture=value;return value.mf.ready;}),
@@ -102,6 +110,22 @@ try {
   await select('introduction');
   await page.waitForFunction(()=>document.querySelector('[data-edit-field="introduction"][data-edit-locale="en"]')?.value==='Unsaved after qualification expiry');
   assert.equal(await intro.inputValue(),'阶段一未保存介绍');
+  let releaseKey,requestedKey;
+  const keyRequested=new Promise(resolve=>{requestedKey=resolve;});
+  const gate=new Promise(resolve=>{releaseKey=resolve;});
+  const keyPath='**/api/sites/draft-recovery/key';
+  const holdKey=async route=>{requestedKey();await gate;await route.continue();};
+  await page.route(keyPath,holdKey);
+  await page.goto(origin+'/dashboard/editor#profile');
+  await page.reload();
+  await keyRequested;
+  await profile.waitFor();
+  assert.equal(await profile.isDisabled(),true);
+  releaseKey();
+  await page.unroute(keyPath,holdKey);
+  await page.waitForFunction(()=>document.querySelector('[data-edit-field="name"][data-edit-locale="zh"]')?.value==='阶段一未保存资料');
+  await select('introduction');
+  console.log('PASS profile stays read-only while its encrypted draft is being opened');
   await page.reload();
   await page.waitForFunction(()=>document.querySelector('[data-edit-field="introduction"][data-edit-locale="en"]')?.value==='Unsaved after qualification expiry');
   await act();
@@ -142,6 +166,24 @@ try {
   await page.waitForFunction(key=>!sessionStorage.getItem(key),marker);
   assert.notEqual(await profile.inputValue(),'Expired local draft');
   console.log('PASS encrypted draft expires after one hour and is removed before restoration');
+
+  await page.clock.setFixedTime(new Date());
+  await profile.fill('Preserve this conflicting edit');
+  await awaitCheckpoint();
+  fixture.textFixture.controls.lost=true;
+  await act();
+  await page.getByRole('status').filter({hasText:'保存结果待核对'}).waitFor();
+  advanceProfile=true;
+  const checkpointRead=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/draft-recovery/key')&&r.ok());
+  const sectionPath='**/api/sites/resume-text/profile';
+  const holdRead=async route=>{await checkpointRead;await route.continue();};
+  await page.route(sectionPath,holdRead);
+  await page.reload();
+  await page.getByRole('status').filter({hasText:'草稿版本或原回执需要核对'}).waitFor();
+  assert.equal(await profile.inputValue(),'Preserve this conflicting edit');
+  assert.equal(await page.getByRole('button',{name:'保存草稿',exact:true}).isEnabled(),false);
+  assert.equal(fixture.textFixture.writes,2);
+  console.log('PASS a newer server revision keeps its conflict even when the old pending marker is present');
 } finally {
   await browser?.close();
   if(server)await server.close();

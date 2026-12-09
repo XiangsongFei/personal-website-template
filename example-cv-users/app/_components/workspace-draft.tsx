@@ -93,6 +93,7 @@ function checkpointDraft() {
   if(!active?.loaded||currentScope!==active.scope)return;
   const changes={...active.remaining};
   if(entry?.scope===active.scope)for(const section of entry.dirtyModules){
+    if(active.remaining[section])continue;
     const state=getSectionBaseline(section);
     const conflict=active.conflicts[section];
     if(conflict)changes[section]={...conflict,draft:entry.draft[section]};
@@ -126,9 +127,9 @@ function restoreCheckpoint(active:Recovery) {
     const saved=active.remaining[section];
     if(!saved)continue;
     const baseline=getSectionBaseline(section);
-    if(!baseline)continue;
+    if(!baseline||entry?.dirtyModules.includes(section))continue;
     delete active.remaining[section];
-    if(baseline.siteId!==saved.siteId||entry?.dirtyModules.includes(section))continue;
+    if(baseline.siteId!==saved.siteId)continue;
     const draft={...(entry?.draft??emptyDraft),[section]:saved.draft} as LocalDraft;
     if(!moduleIsDirty(draft,section,{...draft,[section]:baseline.draft}))continue;
     const current=entry?.draft??withSavedText({...emptyDraft,
@@ -153,8 +154,13 @@ function stopDraftRecovery() {
 
 export async function flushDraftRecovery() {
   checkpointDraft();
-  await recovery?.pending;
-  return !entry?.dirtyModules.length||recoveryState==='ready';
+  const active=recovery;
+  while(active&&active===recovery){
+    const pending=active.pending;
+    await pending;
+    if(pending===active.pending)break;
+  }
+  return !entry?.dirtyModules.length||(active===recovery&&recoveryState==='ready');
 }
 
 function notify() {
@@ -366,7 +372,7 @@ function updateDraftGuards() {
 }
 
 function setIntroduction(value: IntroductionState) {
-  introduction = value;
+  introduction = value.state==='ready'&&recovery?.conflicts.introduction?{...value,outcome:'conflict'}:value;
   updateDraftGuards();
   notify();
 }
@@ -548,7 +554,7 @@ function clearLateIntroductionOriginal(scope:string,settled:PendingKey<'introduc
 }
 
 function setTextState(section: TextSection, value: TextPersistence) {
-  textDrafts=new Map(textDrafts).set(section,value);
+  textDrafts=new Map(textDrafts).set(section,recovery?.conflicts[section]?{...value,phase:'conflict'}:value);
   updateDraftGuards();
   notify();
 }
@@ -853,7 +859,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
   const siteBaseline = useMemo(() => collectEditorFields(initial, 'site-text'), [initial]);
   const siteCurrent = useMemo(() => collectEditorFields(draft, 'site-text'), [draft]);
   const update = (change: (previous: LocalDraft) => LocalDraft|undefined, undo = false, owner = module, wholeOwner = true) => {
-    if (!scope || scope !== currentScope) return;
+    if (!scope || scope !== currentScope || (recoveryEnabled&&recoveryState==='waiting')) return;
     const previous = read();
     const before = previous?.draft ?? initial;
     const next = change(before);

@@ -153,6 +153,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const {scope, draft, recoveryEnabled, checkpoint, update: setDraft, undo, pageDirty, pageOwners, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady,
     profileCopyFields, profileCopyPersistence, siteTextPersistence, persistence, textPersistence, aiSnapshot, aiBaseline, applyAi} =
     useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
+  const recovering=recoveryEnabled&&checkpoint==='waiting';
   const methodPairs=useProjectMethodPairs(scope,module==='projects',draft.projects,textPersistence.state?.snapshot);
   const pairSave=methodPairs.persistence;
   const publicationOpen=previewPanel==='publication';
@@ -278,7 +279,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const updateSiteText = (siteText: SiteTextDraft) => setDraft(current => ({...current, 'site-text': siteText}),false,'site-text');
   const contactCopy=(field:'contactFocusHeading'|'contactStatusHeading')=>
     <FieldFeedbackContext.Provider value={profileCopyFields}>
-      <fieldset className="editor-owned-controls" data-edit-owner="profile" disabled={(recoveryEnabled&&checkpoint==='waiting')||(resumeTextEnabled&&!profileCopyPersistence.state?.snapshot)}>
+      <fieldset className="editor-owned-controls" data-edit-owner="profile" disabled={recovering||(resumeTextEnabled&&!profileCopyPersistence.state?.snapshot)}>
         <FieldMatrix>
           <ProfileCopyField field={field} profile={draft.profile} onChange={(language,value)=>setDraft(current=>({...current,
             profile:{...current.profile,translations:{...current.profile.translations,
@@ -288,7 +289,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       </fieldset>
     </FieldFeedbackContext.Provider>;
   const footerCopy=module==='profile'&&<FieldFeedbackContext.Provider value={siteTextFields}>
-    <fieldset className="editor-owned-controls profile-footer-copy" data-edit-owner="site-text" disabled={!siteTextReady||(recoveryEnabled&&checkpoint==='waiting')}>
+    <fieldset className="editor-owned-controls profile-footer-copy" data-edit-owner="site-text" disabled={!siteTextReady||recovering}>
       <FieldMatrix aligned><SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="updatedAtLabel" label={text('更新时间标签','Updated-at label')}/></FieldMatrix>
       <p className="editor-note profile-timestamp-note">{text('实际更新时间由发布服务确认。','The publication service sets the update timestamp.')}</p>
     </fieldset>
@@ -364,7 +365,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               ]} selected={module} dirty={dirtyModules} select={selectEditorSection} label={text('联系与链接区域', 'Contact and links areas')}/>
             </div>}>
             {heading && <FieldFeedbackContext.Provider value={siteTextFields}>
-              <fieldset className="editor-fields editor-section-title" data-edit-owner="site-text" disabled={!siteTextReady||(recoveryEnabled&&checkpoint==='waiting')}>
+              <fieldset className="editor-fields editor-section-title" data-edit-owner="site-text" disabled={!siteTextReady||recovering}>
                 <legend>{text('栏目标题', 'Section title')}</legend>
                 <FieldMatrix aligned>
                   <SiteTextField draft={draft['site-text']} onChange={updateSiteText} field={heading} label={text('栏目标题', 'Section title')}/>
@@ -379,12 +380,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
             {assets&&module==='site-text'&&<div className="media-resumes-editor">
               <AssetSlot workspace={assets} slot="pdf-zh"/><AssetSlot workspace={assets} slot="pdf-en"/>
             </div>}
-            {module === 'profile' ? <ProfileFields profile={draft.profile} disabled={usesText&&!textReady} footerCopy={footerCopy}
+            {module === 'profile' ? <ProfileFields profile={draft.profile} disabled={recovering||(usesText&&!textReady)} footerCopy={footerCopy}
               onChange={profile => setDraft(current => ({...current, profile}))}/> : module==='contact' ?
-              <ContactEditor draft={draft.contact} contentLocale={locale} disabled={usesText&&!textReady}
+              <ContactEditor draft={draft.contact} contentLocale={locale} disabled={recovering||(usesText&&!textReady)}
                 focusHeading={contactCopy('contactFocusHeading')} statusHeading={contactCopy('contactStatusHeading')}
                 onChange={contact => setDraft(current => ({...current, contact}))}/> :
-              <TextEditGate disabled={(recoveryEnabled&&checkpoint==='waiting')||(usesText&&!textReady)}>{module === 'education' ?
+              <TextEditGate disabled={recovering||(usesText&&!textReady)}>{module === 'education' ?
               <EducationEditor rows={draft.education} contentLocale={locale}
                 onChange={education => setDraft(current => ({...current, education}))}/> :
             module === 'experience' ?
@@ -394,7 +395,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               <ProjectsEditor assets={assets} rows={draft.projects} contentLocale={locale}
                 pairs={methodPairs.pairs} addPair={methodPairs.add} removePair={pairSave?methodPairs.remove:undefined}
                 sharedLinkCopy={<FieldFeedbackContext.Provider value={siteTextFields}>
-                  <fieldset className="editor-owned-controls" data-edit-owner="site-text" disabled={!siteTextReady||(recoveryEnabled&&checkpoint==='waiting')}>
+                  <fieldset className="editor-owned-controls" data-edit-owner="site-text" disabled={!siteTextReady||recovering}>
                     <SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="kaggleLabel"
                       label={text('链接文字（全站共用）','Link label (site-wide)')}/>
                   </fieldset>
@@ -427,7 +428,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               <SiteTextEditor draft={draft['site-text']} onChange={updateSiteText} fileControlsAvailable={!!assets}/> :
               <div className="editor-introduction">
                 <PairedField identity={{field: 'introduction'}} label={text('个人介绍', 'Introduction')} value={language => draft.introduction[language]} multiline long hideLegend
-                  maxLength={INTRODUCTION_LIMIT} disabled={introductionEnabled && readiness !== 'ready'}
+                  maxLength={INTRODUCTION_LIMIT} disabled={recovering||(introductionEnabled && readiness !== 'ready')}
                   onChange={(language, value) => setDraft(current => ({...current, introduction: {...current.introduction, [language]: value}}))}
                   count={value => value.length + ' / 20,000'}
                   error={value => validIntroduction(value) ? undefined : text('内容含无效字符或超过长度上限。',
