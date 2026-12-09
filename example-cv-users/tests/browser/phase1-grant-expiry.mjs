@@ -122,7 +122,6 @@ try {
   await profile.waitFor();
   assert.equal(await profile.isDisabled(),true);
   releaseKey();
-  await page.unroute(keyPath,holdKey);
   await page.waitForFunction(()=>document.querySelector('[data-edit-field="name"][data-edit-locale="zh"]')?.value==='阶段一未保存资料');
   await select('introduction');
   console.log('PASS profile stays read-only while its encrypted draft is being opened');
