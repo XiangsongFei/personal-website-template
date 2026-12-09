@@ -16,6 +16,7 @@ UMask=0077
 LoadCredential=db-ca:/run/ecv-credentials/phase1/db-ca
 LoadCredential=ca-sha256:/run/ecv-credentials/phase1/ca-sha256
 LoadCredential=jwks-sha256:/run/ecv-credentials/phase1/jwks-sha256
+LoadCredential=db-version:/run/ecv-credentials/phase1/db-version
 LoadCredential=api-password:/run/ecv-credentials/phase1-api/api-password
 LoadCredential=startup-token:/run/ecv-credentials/phase1-api/startup-token
 ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/ops/phase1/postgrest.mjs

@@ -29,6 +29,8 @@ test('Hosted text binds JWKS to the exact project and refuses a changed key set'
   });
   await assert.rejects(startGoalCHostedTextPostgrest({...settings,authIssuer:'https://wrong.invalid/auth/v1'}),
     /GOAL_C_HOSTED_TEXT_BINDING/);
+  await assert.rejects(startGoalCHostedTextPostgrest({...settings,serverVersionNum:170010}),
+    /GOAL_C_HOSTED_TEXT_BINDING/);
   await assert.rejects(startGoalCHostedTextPostgrest({...settings,caSha256:'a'.repeat(64)}),
     /GOAL_C_HOSTED_CA_FINGERPRINT/);
   chmodSync(fixture,0o770);
@@ -42,5 +44,7 @@ test('Hosted text binds JWKS to the exact project and refuses a changed key set'
   const jwksSha256 = createHash('sha256').update(JSON.stringify(jwks)).digest('hex');
   // An approved key set reaches the supervisor. Intentionally omit the binary and socket.
   await assert.rejects(startGoalCHostedTextPostgrest({...settings,jwksSha256}), /PRIVATE_POSTGREST_OPTIONS/);
-  assert.equal(read.mock.callCount(), 2);
+  await assert.rejects(startGoalCHostedTextPostgrest({...settings,jwksSha256,serverVersionNum:170011}),
+    /PRIVATE_POSTGREST_OPTIONS/);
+  assert.equal(read.mock.callCount(), 3);
 });

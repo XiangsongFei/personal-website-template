@@ -17,6 +17,7 @@ WorkingDirectory=/opt/ecv/current
 UMask=0077
 Environment=NODE_ENV=production
 LoadCredential=settings:/run/ecv-credentials/phase1/settings
+LoadCredential=db-version:/run/ecv-credentials/phase1/db-version
 LoadCredential=db-ca:/run/ecv-credentials/phase1/db-ca
 LoadCredential=verifier-password:/run/ecv-credentials/phase1/verifier-password
 LoadCredential=signing-keys:/run/ecv-credentials/phase1/signing-keys
