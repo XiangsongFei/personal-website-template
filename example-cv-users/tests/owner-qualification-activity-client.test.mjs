@@ -20,6 +20,12 @@ test('only visible workspace activity triggers a throttled same-origin check, an
     Object.defineProperty(globalThis,name,{configurable:true,value});
   }
   const scope='a'.repeat(64);
+  const activity=(trusted=true,inEditor=true)=>{
+    const event=new Event('input');
+    Object.defineProperties(event,{isTrusted:{value:trusted},
+      target:{value:{closest:()=>inEditor?{}:null}}});
+    events.dispatchEvent(event);
+  };
   const stop=watchOwnerQualificationActivity(scope);
   t.after(()=>{
     stop();
@@ -29,25 +35,28 @@ test('only visible workspace activity triggers a throttled same-origin check, an
     }
   });
   assert.equal(calls.length,0);
-  events.dispatchEvent(new Event('keydown'));
+  activity();
   assert.equal(calls.length,0);
   visibility.visibilityState='visible';
-  events.dispatchEvent(new Event('input'));
-  events.dispatchEvent(new Event('pointerdown'));
+  activity(false);
+  activity(true,false);
+  assert.equal(calls.length,0);
+  activity();
+  activity();
   assert.equal(calls.length,1);
   assert.equal(calls[0].url,ownerQualificationActivityPath);
   assert.equal(calls[0].init.method,'POST');
   assert.equal(calls[0].init.credentials,'same-origin');
   assert.equal(calls[0].init.headers[workspaceScopeHeader],scope);
   now+=ownerQualificationActivityInterval-1;
-  events.dispatchEvent(new Event('keydown'));
+  activity();
   assert.equal(calls.length,1);
   ++now;
-  events.dispatchEvent(new Event('scroll'));
+  activity();
   assert.equal(calls.length,2);
   announceAccountSessionChange();
   assert.equal(calls[1].init.signal.aborted,true);
   now+=ownerQualificationActivityInterval;
-  events.dispatchEvent(new Event('input'));
+  activity();
   assert.equal(calls.length,2);
 });

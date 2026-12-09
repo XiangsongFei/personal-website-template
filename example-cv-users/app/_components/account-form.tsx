@@ -7,6 +7,7 @@ import { sendAccountAction, type AccountResult } from '../../lib/account/client'
 import { messages, hint } from '../../lib/account/messages';
 import { EMAIL_MAX_LENGTH, EXISTING_PASSWORD_MAX_LENGTH, NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_MAX_LENGTH,
   normalizeEmail, isRealEmail, isOtp, passwordIssue } from '../../lib/account/policy';
+import {expireDraftRecovery} from '../../lib/editor/draft-recovery-client';
 import {safeReturn} from '../../lib/config';
 
 export function ContinueVerification({needed, email}: {needed: boolean; email: string}) {
@@ -16,6 +17,7 @@ export function ContinueVerification({needed, email}: {needed: boolean; email: s
 }
 type FormMode = 'signup' | 'verify' | 'login';
 export function AccountForm({mode}: {mode: FormMode}) {
+  useEffect(()=>{try{expireDraftRecovery(window.sessionStorage);}catch{/* Storage may be blocked. */}},[]);
   const {t} = useUiLocale();
   const form = useRef<HTMLFormElement>(null);
   const locked = useRef(false);
@@ -56,7 +58,8 @@ export function AccountForm({mode}: {mode: FormMode}) {
         const returnTo = requested && safeReturn(requested) ? requested : undefined;
         response = await sendAccountAction('login', {email, password, ...(returnTo ? {returnTo} : {})});
         if (response.ok && response.next === '/account') {
-          window.location.assign(returnTo ?? '/dashboard');
+          const recoverEditor = new URLSearchParams(location.search).get('recoverEditor') === '1';
+          window.location.assign(returnTo ?? (recoverEditor?'/dashboard/editor':'/dashboard'));
           return;
         }
       }

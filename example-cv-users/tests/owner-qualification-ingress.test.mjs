@@ -59,6 +59,7 @@ function fixture(overrides={}){
         '/rpc/prepare_owner_qualification':bootstrap,
         '/rpc/prepare_owner_workspace':workspace,
         '/rpc/read_owner_renewal_context':renewal,
+        '/rpc/record_owner_activity':{state:'active'},
         '/rpc/read_owner_qualification_receipt':receipt,
         '/rpc/reserve_owner_qualification_intent':intent,
         '/rpc/apply_business_grant':applyResult,
@@ -467,3 +468,17 @@ test('the mTLS listener accepts the pinned Worker only and returns no identity i
     assert.deepEqual(await send(clientTls),{status:204,body:''});
     assert.equal(f.written.length,1);
   });
+
+test('Phase 1 activity is opt-in and only touches the existing qualified Session',async()=>{
+  const f=fixture();
+  const options={...f.options,phaseOne:true,preparePrivateWorkspace:true,
+    initial:{enabled:true,lookupSigningKey:()=>{throw Error('unexpected signing')},
+      lookupKey:()=>{throw Error('unexpected verification')},phaseOneRegistration:()=>{throw Error('unexpected registration')}}};
+  assert.equal((await createOwnerQualificationIngress(options)(inbound('activity'),peer,signal())).status,403);
+  const handle=createOwnerQualificationIngress({...options,phaseOneActivity:true});
+  assert.equal((await handle(inbound('activity'),peer,signal())).status,204);
+  assert.deepEqual(f.reads.map(({connection})=>[connection.path,connection.headers['Content-Profile']]),
+    [['/rpc/record_owner_activity','goal_c_r3_api']]);
+  assert.equal((await handle(inbound('refresh'),peer,signal())).status,403);
+  assert.equal((await handle(inbound('activity'),'wrong',signal())).status,403);
+});

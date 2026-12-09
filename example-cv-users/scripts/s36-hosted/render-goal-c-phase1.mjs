@@ -49,6 +49,12 @@ function assembleSession(overlay) {
   IF NOT goal_c_r3_private.live_credential(claim_uid,session_start) THEN RAISE insufficient_privilege; END IF;
   SELECT w.seconds, w.verified_until INTO STRICT policy`);
   actor = replaceOne(actor,'      JOIN goal_c_r3_private.scope b','      LEFT JOIN goal_c_r3_private.scope b');
+  actor = replaceOne(actor,'s.created_at + make_interval(secs => policy.seconds) > now_at',
+    `s.created_at + make_interval(secs => policy.seconds) > now_at OR
+        (require_scope AND s.created_at + interval '30 minutes' > now_at
+          AND EXISTS(SELECT FROM goal_c_r3_private.pilot p WHERE (p.uid,p.last_sid)=(a.id,s.id)
+            AND p.activity_enabled AND p.approved_until>now_at AND p.last_activity<=now_at
+            AND p.last_activity>now_at - interval '5 minutes'))`);
   actor = replaceOne(actor,'        AND b.approved_until > now_at)', '        AND (NOT require_scope OR b.approved_until > now_at))');
   actor = replaceOne(actor,'  RETURN QUERY SELECT claim_uid, claim_sid;', '  RETURN QUERY SELECT claim_uid, claim_sid, session_start, login_at;');
   const wrapper = `CREATE OR REPLACE FUNCTION goal_c_r3_private.session_identity() RETURNS TABLE(uid uuid,sid uuid)

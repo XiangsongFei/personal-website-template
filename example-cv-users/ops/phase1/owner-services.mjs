@@ -44,10 +44,11 @@ function submitRegistration(proof,signal){
 
 export async function openPhaseOneServices(directory, signal) {
   if (!isAbsolute(directory ?? '')) throw new Error('PHASE1_NOT_CONFIGURED');
-  const settings = exact(JSON.parse(await readCredential(directory,'settings')),
+  const {activityEnabled=false,...settingsFields}=JSON.parse(await readCredential(directory,'settings'));
+  const settings = exact(settingsFields,
     ['enabled','projectRef','serverVersionNum','caSha256','postgrestUid','postgrestGid','qualificationPeer','setupPeer','textPeer']);
   const dbVersion=(await readCredential(directory,'db-version')).trim();
-  if (settings.enabled !== true || settings.projectRef !== TARGET || !supportsPhaseOnePostgres(settings.serverVersionNum) ||
+  if (typeof activityEnabled!=='boolean' || settings.enabled !== true || settings.projectRef !== TARGET || !supportsPhaseOnePostgres(settings.serverVersionNum) ||
       dbVersion!==String(settings.serverVersionNum) ||
       ![settings.qualificationPeer,settings.setupPeer,settings.textPeer].every(clientFingerprint))
     throw new Error('PHASE1_NOT_CONFIGURED');
@@ -83,7 +84,7 @@ export async function openPhaseOneServices(directory, signal) {
   const qualificationBinding = binding(ownerQualificationOrigin);
   const phaseOneRegistration = createPhaseOneRegistration({binding:qualificationBinding,Client:require('pg').Client,
     ca,verifierPassword:verifierPassword.trimEnd(),lookupKey,register:submitRegistration});
-  const qualificationOptions = {enabled:true,phaseOne:true,preparePrivateWorkspace:true,binding:qualificationBinding,
+  const qualificationOptions = {enabled:true,phaseOne:true,phaseOneActivity:activityEnabled,preparePrivateWorkspace:true,binding:qualificationBinding,
     initial:{enabled:true,phaseOneRegistration,lookupSigningKey:lookupKey,lookupKey}};
   const ownerSetup = createOwnerRpc({origin:ownerSetupOrigin,profile:'goal_c_r3_api',routine:ownerWorkspaceSetupRoutine,
     readCall:workspaceStatus,readReply:(reply,call)=>readOwnerSetupReply(reply,call,true)});

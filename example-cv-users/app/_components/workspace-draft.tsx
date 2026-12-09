@@ -8,6 +8,7 @@ import {forgetTranslation} from '../../lib/ai/translation-preference';
 import type {AiAccessMode} from '../../lib/ai/contract';
 import {forgetAiRequests} from '../../lib/ai/pending';
 import {forgetSetupReceipts} from '../../lib/site/owner-setup-client';
+import {expireDraftRecovery,openDraftRecovery,type RecoveredDraft} from '../../lib/editor/draft-recovery-client';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {watchOwnerQualificationActivity} from '../../lib/site/owner-qualification-activity-client';
 import {rejectWorkspaceHistory, resetWorkspaceHistory, setWorkspaceHistoryView, verifyUpcomingWorkspaceTraversal, verifyWorkspaceTraversal} from './workspace-history';
@@ -41,6 +42,7 @@ type DraftEntry = {
 };
 const noReviews: Reviews = new Map();
 const noGuideOverrides: GuideOverrides = {};
+const DraftRecoveryEnabled = createContext(false);
 const DraftScope = createContext<string | undefined>(undefined);
 type PreviewCapabilities={introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
@@ -74,7 +76,92 @@ let restoreSequence=0;
 const editsAwaitingRestoredBaseline=new Set<EditorModule>();
 let appearanceEditedLocally=false;
 
+type Recovery = {
+  scope:string;
+  loaded?:Awaited<ReturnType<typeof openDraftRecovery>>;
+  remaining:RecoveredDraft;
+  conflicts:RecoveredDraft;
+  saved?:string;
+  generation:number;
+  pending?:Promise<void>;
+};
+let recovery:Recovery|undefined;
+let recoveryState:'waiting'|'ready'|'unavailable'='waiting';
+
+function checkpointDraft() {
+  const active=recovery;
+  if(!active?.loaded||currentScope!==active.scope)return;
+  const changes={...active.remaining};
+  if(entry?.scope===active.scope)for(const section of entry.dirtyModules){
+    const state=getSectionBaseline(section);
+    const conflict=active.conflicts[section];
+    if(conflict)changes[section]={...conflict,draft:entry.draft[section]};
+    else if(state)changes[section]={siteId:state.siteId,revision:state.revision,draft:entry.draft[section],
+      unconfirmedScope:state.pending?active.scope:undefined};
+  }
+  const serialized=JSON.stringify(changes);
+  if(serialized===active.saved)return;
+  for(const section of modules)if(!changes[section])delete active.conflicts[section];
+  active.saved=serialized;
+  const generation=++active.generation;
+  const current=()=>active===recovery&&generation===active.generation&&currentScope===active.scope;
+  active.pending=active.loaded.save(changes,current).then(()=>{
+    if(current()){recoveryState='ready';for(const listener of listeners)listener();}
+  },()=>{
+    if(current()){active.saved=undefined;recoveryState='unavailable';for(const listener of listeners)listener();}
+  });
+}
+
+function getSectionBaseline(section:EditorModule) {
+  if(section==='introduction'&&introduction?.state==='ready')
+    return {...introduction.baseline,draft:introductionText(introduction.baseline),pending:!!introduction.pending};
+  if(isTextSection(section)){
+    const state=textDrafts.get(section);
+    if(state?.snapshot)return {...state.snapshot,draft:applyTextContent(emptyDraft,section,state.snapshot.content)[section],pending:!!state.pending};
+  }
+}
+
+function restoreCheckpoint(active:Recovery) {
+  for(const section of modules){
+    const saved=active.remaining[section];
+    if(!saved)continue;
+    const baseline=getSectionBaseline(section);
+    if(!baseline)continue;
+    delete active.remaining[section];
+    if(baseline.siteId!==saved.siteId||entry?.dirtyModules.includes(section))continue;
+    const draft={...(entry?.draft??emptyDraft),[section]:saved.draft} as LocalDraft;
+    if(!moduleIsDirty(draft,section,{...draft,[section]:baseline.draft}))continue;
+    const current=entry?.draft??withSavedText({...emptyDraft,
+      introduction:introduction?.state==='ready'?introductionText(introduction.baseline):emptyDraft.introduction},textDrafts);
+    entry={scope:active.scope,draft:{...current,[section]:saved.draft},reviews:entry?.reviews??{},
+      dirtyModules:[...(entry?.dirtyModules??[]),section],guideOverrides:entry?.guideOverrides??{}};
+    // A newly authenticated Session must never replay an old pending write, or
+    // silently overwrite a revision that advanced while this tab was away.
+    if(saved.revision!==baseline.revision||(saved.unconfirmedScope&&saved.unconfirmedScope!==active.scope)){
+      active.conflicts[section]=saved;
+      if(section==='introduction'&&introduction?.state==='ready')introduction={...introduction,outcome:'conflict'};
+      if(isTextSection(section))textDrafts=new Map(textDrafts).set(section,{...textDrafts.get(section),phase:'conflict'});
+    }
+  }
+  updateDraftGuards();
+}
+
+function stopDraftRecovery() {
+  recovery=undefined;
+  recoveryState='waiting';
+}
+
+export async function flushDraftRecovery() {
+  checkpointDraft();
+  await recovery?.pending;
+  return !entry?.dirtyModules.length||recoveryState==='ready';
+}
+
 function notify() {
+  if(recovery?.loaded&&recovery.scope===currentScope){
+    if(Object.keys(recovery.remaining).length)restoreCheckpoint(recovery);
+    checkpointDraft();
+  }
   for (const listener of listeners) listener();
 }
 function subscribe(listener: () => void) {
@@ -89,6 +176,7 @@ function warnBeforeLeaving(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 export function clearWorkspaceDraft() {
+  stopDraftRecovery();
   if (!entry && !introduction && !textDrafts.size && !appearancePersistence && !appearanceEditedLocally && previewAppearance===defaultPreviewAppearance) return;
   draftEditSequence++;
   entry = undefined;
@@ -181,8 +269,8 @@ export function reloadInvalidWorkspace() {
   location.reload();
 }
 
-export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, ownerQualificationActivity, aiMode='closed', shareNavigation=false, previewCapabilities={}, children}: {
-  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; ownerQualificationActivity?: boolean; shareNavigation?:boolean; aiMode?:AiAccessMode; previewCapabilities?:PreviewCapabilities; children: ReactNode;
+export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession, ownerQualificationActivity, textRecovery, aiMode='closed', shareNavigation=false, previewCapabilities={}, children}: {
+  scope?: string; path?: string; unavailable?: boolean; verifyFileSession?: boolean; ownerQualificationActivity?: boolean; textRecovery?:boolean; shareNavigation?:boolean; aiMode?:AiAccessMode; previewCapabilities?:PreviewCapabilities; children: ReactNode;
 }) {
   useLayoutEffect(() => {
     retainFileExperience(unavailable?undefined:scope);
@@ -196,6 +284,39 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>{forgetAiRequests();forgetSetupReceipts();forgetTranslation();},true);
   }, [scope, verifyFileSession]);
+
+  useEffect(() => {
+    if(!scope||!textRecovery||unavailable||path!=='/dashboard/editor')return;
+    const controller=new AbortController();
+    const state:Recovery={scope,remaining:{},conflicts:{},generation:0};
+    recovery=state;
+    const resume=(event:PageTransitionEvent)=>{if(event.persisted)location.reload();};
+    window.addEventListener('pageshow',resume);
+    const stop=watchAccountSession(()=>{
+      controller.abort();
+      if(recovery===state)clearWorkspaceDraft();
+    },true);
+    try{expireDraftRecovery(window.sessionStorage);}catch{/* The key request can still report whether recovery is available. */}
+    void openDraftRecovery(scope,controller.signal).then(async vault=>{
+      const remaining=await vault.read();
+      if(controller.signal.aborted||recovery!==state||currentScope!==scope)return;
+      state.remaining=remaining;
+      state.loaded=vault;
+      recoveryState='ready';
+      notify();
+    }).catch(()=>{
+      if(!controller.signal.aborted&&recovery===state){
+        recoveryState='unavailable';
+        notify();
+      }
+    });
+    return ()=>{
+      controller.abort();
+      stop();
+      window.removeEventListener('pageshow',resume);
+      if(recovery===state)stopDraftRecovery();
+    };
+  },[scope,path,textRecovery,unavailable]);
 
   useEffect(() => {
     if(scope&&ownerQualificationActivity&&!unavailable)return watchOwnerQualificationActivity(scope);
@@ -224,7 +345,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
     };
   }, []);
 
-  return <DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}><ShareNavigationContext.Provider value={shareNavigation}><AiModeContext.Provider value={aiMode}>{children}</AiModeContext.Provider></ShareNavigationContext.Provider></PreviewCapabilitiesContext.Provider></DraftScope.Provider>;
+  return <DraftRecoveryEnabled.Provider value={!!textRecovery}><DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}><ShareNavigationContext.Provider value={shareNavigation}><AiModeContext.Provider value={aiMode}>{children}</AiModeContext.Provider></ShareNavigationContext.Provider></PreviewCapabilitiesContext.Provider></DraftScope.Provider></DraftRecoveryEnabled.Provider>;
 }
 
 const modules = Object.keys(editorModules) as EditorModule[];
@@ -402,7 +523,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       code === 'SESSION_REFRESH_REQUIRED' ? 'session-expiring' :
       code === 'INVALID_INPUT' && !lookup ? 'invalid' :
       code === 'BUSINESS_DENIED' ? 'denied' : 'unknown';
-    const unresolved = outcome === 'unknown' || outcome === 'denied' || outcome === 'session-expiring';
+    const unresolved = outcome === 'unknown' || (outcome === 'denied' && lookup) || outcome === 'session-expiring';
     const retryUnsent=outcome==='session-expiring'&&!lookup&&beforeDispatch===true;
     if(pending&&(!unresolved||retryUnsent))clearMarker(scope,pending);
     setIntroduction({...previous,outcome,attempt:unresolved?attempt:undefined,
@@ -569,10 +690,10 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
       // A recovered historical receipt must never replace newer content fetched after reload.
       return apply(section,next.revision<snapshot.revision?snapshot:next,pending,submitted);
     }
-    if(!lookup&&(['REQUEST_CONFLICT','INVALID_INPUT'].includes(code??'')||
+    if(!lookup&&(['REQUEST_CONFLICT','INVALID_INPUT','BUSINESS_DENIED'].includes(code??'')||
         (code==='SESSION_REFRESH_REQUIRED'&&beforeDispatch))){
       clearMarker(scope,pending);
-      return setTextState(section,{phase:code==='REQUEST_CONFLICT'?'conflict':code==='SESSION_REFRESH_REQUIRED'?'renewal':'invalid',snapshot});
+      return setTextState(section,{phase:code==='REQUEST_CONFLICT'?'conflict':code==='SESSION_REFRESH_REQUIRED'?'renewal':code==='BUSINESS_DENIED'?'denied':'invalid',snapshot});
     }
     setTextState(section,{phase:code==='BUSINESS_DENIED'?'denied':code==='SESSION_REFRESH_REQUIRED'?'renewal':'unknown',snapshot,pending,submitted});
   }
@@ -709,6 +830,8 @@ function acknowledgeWorkspaceReview(scope: string | undefined, owner: EditorModu
 
 export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule, introductionEnabled = false, resumeTextEnabled = false) {
   const scope = useContext(DraftScope);
+  const recoveryEnabled=useContext(DraftRecoveryEnabled);
+  const checkpoint=useSyncExternalStore(subscribe,()=>recoveryState,()=> 'waiting');
   const persistence = useIntroduction(scope, introductionEnabled, initialDraft, resumeTextEnabled);
   const saved = persistence.state?.state === 'ready' ? persistence.state.baseline : undefined;
   const introductionBaseline = useMemo(() => saved ? {...initialDraft, introduction: introductionText(saved)} : initialDraft, [initialDraft, saved]);
@@ -764,7 +887,15 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
   const pageDirty = (owner: EditorModule) => moduleIsDirty(copyPageDraft(initial,draft,module,owner),owner,initial);
   const undo = () => {
     for(const owner of pageOwners) {
+      const recoveredConflict=!!recovery?.conflicts[owner];
       update(current => copyPageDraft(current,initial,module,owner),true,owner,owner!=='profile'&&owner!=='site-text');
+      if(recoveredConflict&&!entry?.dirtyModules.includes(owner)){
+        if(owner==='introduction'&&introduction?.state==='ready')setIntroduction({...introduction,outcome:undefined});
+        if(isTextSection(owner)){
+          const state=textDrafts.get(owner);
+          if(state?.phase==='conflict')setTextState(owner,{...state,phase:'ready'});
+        }
+      }
     }
   };
   const aiSnapshot=()=>draftEditSequence;
@@ -784,7 +915,7 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
     },false,section);
     return accepted;
   }
-  return {scope, draft, persistence, textPersistence, siteTextPersistence, profileCopyPersistence, update, undo, pageDirty, pageOwners,
+  return {scope, draft, recoveryEnabled, checkpoint, persistence, textPersistence, siteTextPersistence, profileCopyPersistence, update, undo, pageDirty, pageOwners,
     aiSnapshot, aiBaseline, applyAi, guideOverrides, dirtyModules, modified, fields: feedback(module, baseline, current),
     siteTextFields: feedback('site-text', siteBaseline, siteCurrent),siteTextReady,
     profileCopyFields: feedback('profile',collectEditorFields(initial,'profile'),collectEditorFields(draft,'profile'))};

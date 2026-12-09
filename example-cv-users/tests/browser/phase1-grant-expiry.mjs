@@ -1,4 +1,4 @@
-// Targeted closed-fixture regression for a business grant expiring during V40 editing.
+// Targeted browser acceptance with an isolated Auth/RPC fixture and a synthetic recovery key.
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -16,7 +16,8 @@ try {
   server=await openS49UsersWorker({root,auth:{publishableKey:TEST_KEY},budget:{http(){}},
     recordHttp(){},recordDispatched(){},completeResponses:true,makeRuntime({bindings}){
       const ready=introductionRuntime({origin:bindings.USERS_APP_ORIGIN,receiptRecovery:true,combinedText:true,
-        makeRuntime:options=>runtime({...options,https:false})});
+        makeRuntime:options=>runtime({...options,https:false,
+          bindings:{...options.bindings,USERS_TEXT_RECOVERY_KEY:'a'.repeat(64)}})});
       return {ready:ready.then(value=>{fixture=value;return value.mf.ready;}),
         dispose:async()=>{await (await ready).mf.dispose();},
         async dispatchFetch(target,init){return (await ready).mf.dispatchFetch(target,init);}};
@@ -28,18 +29,33 @@ try {
   const origin=server.origin;
   const select=section=>page.locator('.dashboard-sidebar a[href="#'+section+'"]').click();
   const field=(key,locale)=>page.locator('[data-edit-field="'+key+'"][data-edit-locale="'+locale+'"]');
-  const denied=()=>page.getByRole('status').filter({hasText:'当前权限无法访问此草稿'}).first().waitFor();
+  const denied=()=>page.getByRole('status').filter({hasText:'当前权限不可用。尚未确认保存，可重新登录后检查。'}).first().waitFor();
   const navigation=()=>page.evaluate(()=>location.pathname);
   const saves=[];
+  const recoveryStatuses=[];
+  page.on('response',r=>{if(new URL(r.url()).pathname==='/api/sites/draft-recovery/key')recoveryStatuses.push(r.status());});
   page.on('request',q=>{
     const path=new URL(q.url()).pathname;
     if(q.method()==='POST'&&['/api/sites/resume-text/save','/api/sites/introduction'].includes(path))saves.push(path);
   });
+  async function login(user='a', destination='/dashboard') {
+    await page.locator('[name=email]').fill('user-'+user+'@example.invalid');
+    await page.locator('[name=password]').fill(TEST_PASSWORD);
+    await page.locator('form.account-form button[type=submit]').click();
+    await page.waitForURL(origin+destination);
+  }
+  const marker='ecv:editor-recovery:v1';
+  const stored=()=>page.evaluate(key=>sessionStorage.getItem(key),marker);
+  const awaitCheckpoint=async()=>{
+    try{await page.waitForFunction(key=>!!sessionStorage.getItem(key),marker);}
+    catch(error){console.log({recoveryStatuses});throw error;}
+  };
+  const allow=()=>{
+    fixture.controls.denied.delete(fixture.auth.ids.A);
+    fixture.textFixture.controls.denied.delete(fixture.auth.ids.A);
+  };
   await page.goto(origin+'/login');
-  await page.locator('[name=email]').fill('user-a@example.invalid');
-  await page.locator('[name=password]').fill(TEST_PASSWORD);
-  await page.locator('form.account-form button[type=submit]').click();
-  await page.waitForURL(origin+'/dashboard');
+  await login();
   await page.goto(origin+'/dashboard/editor#profile');
 
   const profile=field('name','zh');
@@ -70,22 +86,62 @@ try {
   const account=await context.request.get(origin+'/account',{maxRedirects:0});
   assert.equal(account.status(),200);
   assert.deepEqual(saves,['/api/sites/resume-text/save','/api/sites/introduction']);
-  console.log('PASS grant expiry retains bilingual fields in the open tab, keeps account login and shows no saved receipt');
+  await awaitCheckpoint();
+  const backup=await stored();
+  assert.ok(backup.includes('ciphertext')&&!backup.includes('阶段一未保存')&&!backup.includes('Unsaved after qualification expiry'));
+  console.log('PASS grant expiry retains text and shows no saved receipt');
 
-  // A user-confirmed document reload clears editor memory by design.
-  let warned=false;
-  page.on('dialog',dialog=>{warned ||= dialog.type()==='beforeunload'; return dialog.accept();});
+  page.on('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'重新登录',exact:true}).click();
+  await page.waitForURL(origin+'/login?recoverEditor=1');
+  assert.ok(await stored());
+  allow();
+  await login('a','/dashboard/editor');
+  await profile.waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-edit-field="name"][data-edit-locale="zh"]')?.value==='阶段一未保存资料');
+  await select('introduction');
+  await page.waitForFunction(()=>document.querySelector('[data-edit-field="introduction"][data-edit-locale="en"]')?.value==='Unsaved after qualification expiry');
+  assert.equal(await intro.inputValue(),'阶段一未保存介绍');
   await page.reload();
-  await denied();
-  const durable=await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}));
-  assert.ok(!durable.includes('阶段一未保存')&&!durable.includes('Unsaved after qualification expiry'));
-  fixture.controls.denied.delete(fixture.auth.ids.A);
-  fixture.textFixture.controls.denied.delete(fixture.auth.ids.A);
+  await page.waitForFunction(()=>document.querySelector('[data-edit-field="introduction"][data-edit-locale="en"]')?.value==='Unsaved after qualification expiry');
+  await act();
+  await page.getByRole('status').filter({hasText:'已保存个人介绍。'}).waitFor();
+  await select('profile');
+  await act();
+  await page.getByRole('status').filter({hasText:'已保存草稿。'}).first().waitFor();
+  await page.waitForFunction(key=>!sessionStorage.getItem(key),marker);
+  assert.equal(fixture.textFixture.writes,1);
+  console.log('PASS same-account reauthentication, reload and verified save recover and then clear encrypted drafts');
+
+  await profile.fill('Alice draft only');
+  await awaitCheckpoint();
+  await page.goto(origin+'/account');
+  await page.getByRole('button',{name:'退出登录',exact:true}).click();
+  await page.waitForURL(origin+'/login');
+  assert.ok(await stored());
+  await login('a');
+  await page.goto(origin+'/dashboard/editor#profile');
+  await page.waitForFunction(()=>document.querySelector('[data-edit-field="name"][data-edit-locale="zh"]')?.value==='Alice draft only');
+  await page.goto(origin+'/account');
+  await page.getByRole('button',{name:'退出登录',exact:true}).click();
+  await page.waitForURL(origin+'/login');
+  await login('b');
+  const oldKey=await stored();
+  assert.ok(oldKey);
+  await page.goto(origin+'/dashboard/editor#profile');
+  await profile.waitFor();
+  await page.waitForFunction(key=>!sessionStorage.getItem(key),marker);
+  assert.notEqual(await profile.inputValue(),'Alice draft only');
+  console.log('PASS same-account sign-out/sign-in restores; switching to Bob clears ciphertext without displaying Alice text');
+
+  await profile.fill('Expired local draft');
+  await awaitCheckpoint();
+  await page.clock.setFixedTime(new Date(Date.now()+61*60_000));
   await page.reload();
-  const restored=field('introduction','zh');
-  await restored.waitFor();
-  assert.notEqual(await restored.inputValue(),'阶段一未保存介绍');
-  console.log(JSON.stringify({confirmedReloadKeepsUnsavedText:false,beforeUnloadWarningObserved:warned}));
+  await profile.waitFor();
+  await page.waitForFunction(key=>!sessionStorage.getItem(key),marker);
+  assert.notEqual(await profile.inputValue(),'Expired local draft');
+  console.log('PASS encrypted draft expires after one hour and is removed before restoration');
 } finally {
   await browser?.close();
   if(server)await server.close();

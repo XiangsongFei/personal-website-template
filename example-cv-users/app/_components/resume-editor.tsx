@@ -27,7 +27,7 @@ import {FullSitePreview} from './full-site-preview';
 import {useUiLocale} from './ui-locale';
 import {FieldFeedbackContext} from './field-feedback';
 import {isTextSection} from '../../lib/editor/resume-text';
-import {reloadInvalidWorkspace,useWorkspaceAppearance,useWorkspaceDraft} from './workspace-draft';
+import {flushDraftRecovery,reloadInvalidWorkspace,useWorkspaceAppearance,useWorkspaceDraft} from './workspace-draft';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {SitePreviewDialog,type PreviewSource} from './site-preview-dialog';
 import type {PreviewPanel} from '../../lib/context';
@@ -50,10 +50,10 @@ function EditorModeSwitcher<Choice extends string>({options, selected, select, l
   </div>;
 }
 
-function EditorPanel({children, subNavigation, mode, module, dirtyModules, titles, hasCustomNames, canUndo, cancel, setFocused, saveAction, saveMessages}: {
+function EditorPanel({children, subNavigation, mode, module, dirtyModules, titles, hasCustomNames, canUndo, cancel, setFocused, saveAction, saveMessages, reauthenticate}: {
   children: ReactNode; subNavigation?: ReactNode; mode: WorkspaceMode; module: EditorModule; dirtyModules: readonly EditorModule[];
   titles: Record<EditorModule, string>; hasCustomNames: boolean;
-  saveAction?: {label: string; run: () => void; enabled: boolean}; saveMessages: readonly string[];
+  saveAction?: {label: string; run: () => void; enabled: boolean}; saveMessages: readonly string[]; reauthenticate?:()=>void;
   canUndo: boolean; cancel: () => void; setFocused: (field?: EditFeedback) => void;
 }) {
   const {locale} = useUiLocale();
@@ -92,6 +92,8 @@ function EditorPanel({children, subNavigation, mode, module, dirtyModules, title
         <p role="status" data-dirty={!!names.length} className={hasCustomNames ? 'dashboard-custom-label' : undefined}
           title={hasCustomNames ? names.join(separator) : undefined}>{summary}</p>
         {saveMessages.map(message => <p key={message} role="status">{message}</p>)}
+        {reauthenticate && <button type="button" className="dashboard-action dashboard-action-text"
+          onClick={reauthenticate}>{text('重新登录','Sign in again')}</button>}
         {remaining && <details className="editor-change-details" key={module}>
           <summary>{text('查看全部', 'Show all')}</summary>
           <ul>{dirtyModules.map(key => <li key={key}>{titles[key]}</li>)}</ul>
@@ -148,7 +150,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   }
   const focused=focus?.page===module?focus.field:undefined;
   const mode = wide ? 'split' : choice;
-  const {scope, draft, update: setDraft, undo, pageDirty, pageOwners, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady,
+  const {scope, draft, recoveryEnabled, checkpoint, update: setDraft, undo, pageDirty, pageOwners, guideOverrides, dirtyModules, modified, fields, siteTextFields, siteTextReady,
     profileCopyFields, profileCopyPersistence, siteTextPersistence, persistence, textPersistence, aiSnapshot, aiBaseline, applyAi} =
     useWorkspaceDraft(initialDraft, module, introductionEnabled, resumeTextEnabled);
   const methodPairs=useProjectMethodPairs(scope,module==='projects',draft.projects,textPersistence.state?.snapshot);
@@ -186,17 +188,30 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       'Open the dashboard in another tab to renew your session, then return here to retry.'),
     'read-error': text('暂时无法读取个人介绍。', 'Your introduction could not be read.'),
     unavailable: text('个人介绍服务尚未开放。', 'Introduction service is unavailable.'),
-    denied: text('当前权限无法访问此草稿。', 'Your current permissions do not allow access to this draft.'),
+    denied: recoveryEnabled ? text('当前权限不可用。尚未确认保存，可重新登录后检查。','Access is unavailable. Saving is unconfirmed. Sign in again to check.') :
+      text('当前权限无法访问此草稿。', 'Your current permissions do not allow access to this draft.'),
     unsupported: text('此介绍含多条记录，当前编辑器无法加载。', 'This introduction contains multiple records that this editor cannot load.'),
     saving: text('正在核对保存回执。', 'Confirming the save receipt.'),
     unknown: text('保存结果待核对，修改仍保留。', 'The save is unconfirmed. Your edits are still here.'),
-    conflict: text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。', 'Another session updated the draft. Keep a copy of your edits before reloading.'),
+    conflict: recoveryEnabled ? text('草稿版本或原回执需要核对。请先保留当前修改，再撤销并与已存版本比较。','Review the saved version or original receipt. Copy your edits before undoing them to compare with the saved draft.') :
+      text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。', 'Another session updated the draft. Keep a copy of your edits before reloading.'),
     advanced: text('原保存有回执，另一个会话已提交更新版本。请保留当前修改，再读取最新版本。',
       'The save has a receipt and a newer version exists. Keep a copy of your edits before reloading.'),
     invalid: text('提交内容无效或超过双语总长度限制。', 'The submission is invalid or exceeds the combined text size limit.'),
     saved: text('已保存个人介绍。', 'Introduction saved.'),
     ready: undefined,
   }[outcome ?? readiness ?? 'loading']) : undefined;
+  const [checkpointFailed,setCheckpointFailed]=useState(false);
+  const needsLogin = recoveryEnabled && (readiness==='denied'||outcome==='denied'||
+    readiness==='session-expiring'||outcome==='session-expiring'||textPersistence.state?.phase==='denied'||
+    textPersistence.state?.phase==='renewal');
+  async function reauthenticate() {
+    if (!await flushDraftRecovery()) {setCheckpointFailed(true);return;}
+    window.location.assign('/login?recoverEditor=1');
+  }
+  const recoveryMessage=recoveryEnabled&&dirtyModules.length&&(checkpoint==='unavailable'||checkpointFailed)
+    ?text('此标签页无法保管未提交的修改。离开前请保留一份副本。','This tab could not preserve your unsaved edits. Keep a copy before leaving.')
+    :undefined;
   const usesText = resumeTextEnabled && isTextSection(module);
   const textReady = !!textPersistence.state?.snapshot;
   const [runningPageSave,setRunningPageSave]=useState(false);
@@ -234,10 +249,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       failure:text('暂时无法读取草稿。','Your draft could not be read.'),
       'no-site':text('此账户没有可编辑的网站。','This account has no editable website.'),
       renewal:text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then retry.'),
-      denied:text('当前权限无法访问此草稿。','Your current permissions do not allow access to this draft.'),
+      denied:recoveryEnabled?text('当前权限不可用。尚未确认保存，可重新登录后检查。','Access is unavailable. Saving is unconfirmed. Sign in again to check.'):
+        text('当前权限无法访问此草稿。','Your current permissions do not allow access to this draft.'),
       saving:text('正在核对保存回执。','Confirming the save receipt.'),
       unknown:text('保存结果待核对。','The save is unconfirmed.'),
-      conflict:text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。','Another session updated the draft. Keep a copy of your edits before reloading.'),
+      conflict:recoveryEnabled?text('草稿版本或原回执需要核对。请先保留当前修改，再撤销并与已存版本比较。','Review the saved version or original receipt. Copy your edits before undoing them to compare with the saved draft.'):
+        text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。','Another session updated the draft. Keep a copy of your edits before reloading.'),
       invalid:text('提交内容无效或超过限制。','The submission is invalid or exceeds its limits.'),
       saved:attempted?(pageAttempt.checking?text('原保存回执已确认。','The original save receipt is confirmed.'):
         text('已保存草稿。','Draft saved.')):undefined,
@@ -261,7 +278,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const updateSiteText = (siteText: SiteTextDraft) => setDraft(current => ({...current, 'site-text': siteText}),false,'site-text');
   const contactCopy=(field:'contactFocusHeading'|'contactStatusHeading')=>
     <FieldFeedbackContext.Provider value={profileCopyFields}>
-      <fieldset className="editor-owned-controls" data-edit-owner="profile" disabled={resumeTextEnabled&&!profileCopyPersistence.state?.snapshot}>
+      <fieldset className="editor-owned-controls" data-edit-owner="profile" disabled={(recoveryEnabled&&checkpoint==='waiting')||(resumeTextEnabled&&!profileCopyPersistence.state?.snapshot)}>
         <FieldMatrix>
           <ProfileCopyField field={field} profile={draft.profile} onChange={(language,value)=>setDraft(current=>({...current,
             profile:{...current.profile,translations:{...current.profile.translations,
@@ -271,7 +288,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       </fieldset>
     </FieldFeedbackContext.Provider>;
   const footerCopy=module==='profile'&&<FieldFeedbackContext.Provider value={siteTextFields}>
-    <fieldset className="editor-owned-controls profile-footer-copy" data-edit-owner="site-text" disabled={!siteTextReady}>
+    <fieldset className="editor-owned-controls profile-footer-copy" data-edit-owner="site-text" disabled={!siteTextReady||(recoveryEnabled&&checkpoint==='waiting')}>
       <FieldMatrix aligned><SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="updatedAtLabel" label={text('更新时间标签','Updated-at label')}/></FieldMatrix>
       <p className="editor-note profile-timestamp-note">{text('实际更新时间由发布服务确认。','The publication service sets the update timestamp.')}</p>
     </fieldset>
@@ -337,7 +354,8 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
         <AiEditorContext.Provider value={{draft,module,baseline:aiBaseline,editSequence:aiSnapshot,adopt:applyAi}}>
         <FieldFeedbackContext.Provider value={fields}>
           <EditorPanel mode={mode} module={module} dirtyModules={dirtyModules} titles={titles} setFocused={setFocused}
-            saveAction={textAction??saveAction} saveMessages={usesText?textMessages:saveMessage?[saveMessage]:[]}
+            saveAction={textAction??saveAction} reauthenticate={needsLogin?()=>void reauthenticate():undefined}
+            saveMessages={[...(usesText?textMessages:saveMessage?[saveMessage]:[]),...(recoveryMessage?[recoveryMessage]:[])]}
             hasCustomNames={dirtyModules.some(key => customSectionTitle(draft, key, locale))}
             canUndo={!busy&&(pageOwners.some(pageDirty) || !!guideOverrides[module])} cancel={undo}
             subNavigation={contactArea && <div className="editor-contact-areas">
@@ -346,7 +364,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               ]} selected={module} dirty={dirtyModules} select={selectEditorSection} label={text('联系与链接区域', 'Contact and links areas')}/>
             </div>}>
             {heading && <FieldFeedbackContext.Provider value={siteTextFields}>
-              <fieldset className="editor-fields editor-section-title" data-edit-owner="site-text" disabled={!siteTextReady}>
+              <fieldset className="editor-fields editor-section-title" data-edit-owner="site-text" disabled={!siteTextReady||(recoveryEnabled&&checkpoint==='waiting')}>
                 <legend>{text('栏目标题', 'Section title')}</legend>
                 <FieldMatrix aligned>
                   <SiteTextField draft={draft['site-text']} onChange={updateSiteText} field={heading} label={text('栏目标题', 'Section title')}/>
@@ -366,7 +384,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               <ContactEditor draft={draft.contact} contentLocale={locale} disabled={usesText&&!textReady}
                 focusHeading={contactCopy('contactFocusHeading')} statusHeading={contactCopy('contactStatusHeading')}
                 onChange={contact => setDraft(current => ({...current, contact}))}/> :
-              <TextEditGate disabled={usesText&&!textReady}>{module === 'education' ?
+              <TextEditGate disabled={(recoveryEnabled&&checkpoint==='waiting')||(usesText&&!textReady)}>{module === 'education' ?
               <EducationEditor rows={draft.education} contentLocale={locale}
                 onChange={education => setDraft(current => ({...current, education}))}/> :
             module === 'experience' ?
@@ -376,7 +394,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
               <ProjectsEditor assets={assets} rows={draft.projects} contentLocale={locale}
                 pairs={methodPairs.pairs} addPair={methodPairs.add} removePair={pairSave?methodPairs.remove:undefined}
                 sharedLinkCopy={<FieldFeedbackContext.Provider value={siteTextFields}>
-                  <fieldset className="editor-owned-controls" data-edit-owner="site-text" disabled={!siteTextReady}>
+                  <fieldset className="editor-owned-controls" data-edit-owner="site-text" disabled={!siteTextReady||(recoveryEnabled&&checkpoint==='waiting')}>
                     <SiteTextField draft={draft['site-text']} onChange={updateSiteText} field="kaggleLabel"
                       label={text('链接文字（全站共用）','Link label (site-wide)')}/>
                   </fieldset>

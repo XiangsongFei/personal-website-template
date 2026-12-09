@@ -23,6 +23,7 @@ export const requestContext = new AsyncLocalStorage<{
     readSite?: () => Promise<SiteViewModel>;
     workspaceDraftScope?: string;
     ownerQualificationActivity?: boolean;
+    textRecovery?: boolean;
     workspacePath?: string;
     accountWorkspace?: boolean;
     failure?: 'network' | 'limited' | 'unavailable';

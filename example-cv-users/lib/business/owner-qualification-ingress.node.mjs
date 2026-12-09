@@ -113,7 +113,7 @@ function qualificationContext(kind,row,who,clock){
 // The original JWT is accessible only through the established opaque identity handle.
 export function createOwnerQualificationIngress({
   enabled=false,binding,auth,trustedFingerprint,dispatch,initial:initialOptions,renewal:renewalOptions,
-  preparePrivateWorkspace=false,phaseOne=false,clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
+  preparePrivateWorkspace=false,phaseOne=false,phaseOneActivity=false,clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
 }={}){
   const scope=businessBinding(binding);
   if(enabled!==true||typeof phaseOne!=='boolean'||typeof preparePrivateWorkspace!=='boolean'||!validScope(scope)||!certificate.test(trustedFingerprint)||
@@ -134,7 +134,7 @@ export function createOwnerQualificationIngress({
     const kind=events.get(req.url);
     if(peerFingerprint!==trustedFingerprint)return denied;
     if(req.method!=='POST'||!kind)return {status:404};
-    if(phaseOne&&kind!=='login')return denied;
+    if(phaseOne&&kind!=='login'&&!(phaseOneActivity&&kind==='activity'))return denied;
     try{
       const token=readHeader(req,scope.privateAuthority);
       if(!token)return denied;
@@ -156,6 +156,12 @@ export function createOwnerQualificationIngress({
 
       const query=(path,body,querySignal=signal)=>withCredential(handle,(bearer)=>
         readQualificationRpc(scope,path,body,bearer,querySignal,openUnixRequest,phaseOne?'goal_c_r3_api':'site_api'));
+      if(phaseOne&&kind==='activity'){
+        const row=exact(await query('/rpc/record_owner_activity','{}'),['state']);
+        signal.throwIfAborted();
+        if(row.state!=='active')throw Error('QUALIFICATION_ACTIVITY_UNKNOWN');
+        return accepted;
+      }
       const path=kind==='login'?'/rpc/prepare_owner_qualification':'/rpc/read_owner_renewal_context';
       const row=await query(path,'{}');
       signal.throwIfAborted();

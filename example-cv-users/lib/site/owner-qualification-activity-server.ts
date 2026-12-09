@@ -9,7 +9,7 @@ import {authorizeDraft} from './introduction-server';
 
 const response=(status:number)=>new Response(null,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
 
-async function hasEmptyBody(request:Request){
+export async function hasEmptyBody(request:Request){
   if(!request.body)return true;
   const reader=request.body.getReader();
   try{return (await reader.read()).done;}

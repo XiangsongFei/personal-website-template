@@ -7,7 +7,7 @@
 - 三个普通 Linux 服务用户分别运行接收器及签发/验签、私有 PostgREST 和 SCRAM 登记。接收器只有 HMAC 及 verifier 凭据，PostgREST 只有 API 登录，registrar 只有登记登录。登记输入是已验证的原始 Proof 字段，registrar 不接触 HMAC、JWT、verifier 或业务登录凭据。核对不同服务的 systemd 凭据视图、账号、进程权限和文件属主。原始凭据目录必须由 root 管理，服务用户只可读 systemd 注入到自己单元的副本。
 - API runtime 目录和 socket 父目录均为 0750，socket 为 0660。接收器仅加 API 组，挂载只读。PostgREST 以活体 JWT 核对原生连接角色、请求角色、目标与实时版本，完成后才交付只读就绪标志。管理员须按实际权限记录 API UID/GID。Registrar socket 由 systemd 创建且仅接收器 UID 可连接，固定描述符交给独立 registrar。
 - API 与两个原生身份使用 Direct SCRAM、固定项目 DNS、CA 摘要及完整主机名校验。PostgREST 连接池和角色限制均为 2。配置一台 API 实例，重启前确认旧连接已退出。新启动令牌使用该窗口内的批准账号从密码登录取得，保留在服务凭据目录，重启前更新；不得复用过期令牌或提交到构建。
-- HTTPS 接收器使用 127.0.0.1 的 9441、9442、9443 及各自 Worker 客户端证书指纹。Worker 绑定依次为 USERS_OWNER_QUALIFICATION_HANDOFF、USERS_OWNER_SITE_SETUP_RPC 和 USERS_OWNER_DRAFT_TEXT_RPC。保留 V40；工作区 API 只查状态。资格只接受新密码登录，第 1 阶段关闭活动续期，5 分钟会话窗到期后需要重新完成密码登录。发布、分享、文件及 AI 各自保持闭态。旧接收器与新接收器的同端口切换按顺序执行。
+- HTTPS 接收器使用 127.0.0.1 的 9441、9442、9443 及各自 Worker 客户端证书指纹。Worker 绑定依次为 USERS_OWNER_QUALIFICATION_HANDOFF、USERS_OWNER_SITE_SETUP_RPC 和 USERS_OWNER_DRAFT_TEXT_RPC。保留 V40；工作区 API 只查状态。新资格只接受新密码登录。候选默认关闭活动续期，五分钟资格窗到期后需要重新完成密码登录。若另经审批，接收器的 activityEnabled、Worker 的 owner-r3-v1 活动模式及 pilot 行的 activity_enabled 均须显式开启。已准入的同一 Session 只能通过可见编辑区域的输入续期，空闲期限仍为五分钟，最长从密码 Session 创建起 30 分钟。发布、分享、文件及 AI 各自保持闭态。旧接收器与新接收器的同端口切换按顺序执行。
 - 接收器 settings 包括 enabled、projectRef、serverVersionNum、caSha256、postgrestUid、postgrestGid、qualificationPeer、setupPeer、textPeer。三个 enabled 服务需要按已审核 unit 交付各自凭据。禁止将三个 DB 密码互用。证书、来源白名单、角色、PostgREST 公钥集摘要和站点绑定按审批锁定。
 
 ## 数据库安装与切换
@@ -21,7 +21,7 @@
 ## 监测、停发与恢复
 
 - 只在选定正式宿主运行 15 分钟空载与 30 分钟混合峰值。冻结两个合成账号的读写比例、并发、丢回执、重新登录、改密和停发场景，记录池等待、P95/P99、资源峰值、数据库连接、原键准确率和原生归因。阈值与 RPO/RTO 由批准的业务负载及宿主预算确定。越权、假成功和丢回执且无法对账立即停发。
-- 业务资格到期不会结束 Auth Session。浏览器仍保留当前标签页的未提交修改，并提示保存被拒。用户确认刷新、关闭标签页或退出后，该草稿可能丢失。受控灰度先核对原键和保留草稿，再换新 Session，读回最后已提交版本后继续编辑。普通用户开放前须验证受限活动续期、会话撤销及可恢复草稿，覆盖长时间编辑和重登。
+- 业务资格到期不会结束 Auth Session。若另经审批配置独立 Worker Secret USERS_TEXT_RECOVERY_KEY（32 字节随机值，以 64 位小写十六进制表示），浏览器可以在原标签页 AMR 为密码登录且数据库重新核准站点后解封临时草稿。每账户和站点派生独立 AES-GCM 密钥，只返回到匹配的 Session，不在浏览器持久化。密文最长存活一小时，确认保存、撤销编辑、换账号后恢复入口发现不匹配、以及过期后读回时清除。用户可选择在同一标签页重新登录，恢复从未提交的草稿。旧会话未确认的原键或版本冲突不自动重派。关闭标签页、存储被禁用、轮换 Secret 或加密未完成时，应先保留副本。
 - 正常退场先从 Worker 停手并保留短的原键只读对账窗口，再关闭接收器和 registrar socket。紧急退场先执行 phase1-stop.sql，同一事务关闭签发及写入、撤试点和角色登录，提交后按独立复读的原生元组精确撤销存量连接。任何连接残留均报告失败。业务数据、水位与原键保留。BindsTo/Conflicts 和接收器具体顺序仍须在正式宿主验证。
 - 独立恢复目标记录实际主机和集群身份、项目、PG 版本、恢复切点及原目标的脱敏原键索引。保持网络隔离，在目标上核对闭态读回、撤去旧凭据，检查 Owner 数据与水位。已提交 XID 依赖原集群；目标上的事务证明需重新采集。用 phase1-reconcile.sql 逐请求核对准确的 actor、SID、站点及原键，摘要不匹配或无法授权读取保持 UNKNOWN。恢复后批准新的 Session、签名代次和独立凭据。Worker 可以回退至批准的 V40 绑定，数据库恢复留在独立审批路径。
 - Stock Storage 可评估与后端同宿主。使用另一 UID、凭据目录、数据库身份、网络白名单、对象存储路径、systemd 资源预算和恢复切点。先验证混合负载及独立恢复，之后再决定是否需要新机器。AI 和额外文件能力没有阶段 1 依赖。

@@ -24,6 +24,8 @@ CREATE TABLE goal_c_r3_private.pilot (
   approved_until timestamptz NOT NULL CHECK(isfinite(approved_until)),
   last_sid uuid,
   last_session_started timestamptz,
+  last_activity timestamptz,
+  activity_enabled boolean NOT NULL DEFAULT false,
   CHECK((last_sid IS NULL)=(last_session_started IS NULL))
 );
 CREATE TABLE goal_c_r3_private.credential_fence (
@@ -52,7 +54,7 @@ REVOKE ALL ON FUNCTION goal_c_r3_private.live_credential(uuid,timestamptz)
 -- The renderer derives these guarded bodies from the reviewed Hosted SQL.
 __GOAL_C_SESSION_AND_PROOF_BODIES__
 
-GRANT SELECT, UPDATE(last_sid,last_session_started) ON goal_c_r3_private.pilot TO ecv_s3_grant_writer;
+GRANT SELECT, UPDATE(last_sid,last_session_started,last_activity) ON goal_c_r3_private.pilot TO ecv_s3_grant_writer;
 GRANT INSERT, UPDATE(sid, key_id, approved_until) ON goal_c_r3_private.scope TO ecv_s3_grant_writer;
 GRANT EXECUTE ON FUNCTION goal_c_r3_private.session_actor(boolean) TO ecv_s3_grant_writer;
 GRANT EXECUTE ON FUNCTION goal_c_r3_private.live_credential(uuid,timestamptz) TO ecv_s3_grant_writer;
@@ -76,7 +78,8 @@ BEGIN
  ON CONFLICT(slot) DO UPDATE SET sid=excluded.sid, key_id=excluded.key_id, approved_until=excluded.approved_until
  WHERE scope.uid=excluded.uid;
  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
- UPDATE goal_c_r3_private.pilot SET last_sid=who.sid,last_session_started=who.started WHERE uid=who.uid;
+ UPDATE goal_c_r3_private.pilot SET last_sid=who.sid,last_session_started=who.started,
+   last_activity=CASE WHEN last_sid=who.sid THEN last_activity END WHERE uid=who.uid;
  PERFORM goal_c_r3_private.prepare_initial_security_state();
  SELECT u.security_epoch INTO STRICT actor_epoch FROM site_private.user_security_state u
  WHERE u.auth_user_id=who.uid AND u.business_enabled AND NOT u.security_hold AND u.hold_reason='none';
@@ -104,6 +107,35 @@ BEGIN
 EXCEPTION WHEN no_data_found OR too_many_rows THEN RAISE insufficient_privilege;
 END
 $reserve$;
+-- Only renew activity of an existing qualified Session. No Proof or grant is issued.
+CREATE FUNCTION goal_c_r3_api.record_owner_activity() RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $activity$
+DECLARE
+ who record;
+ checked_at timestamptz;
+ prior timestamptz;
+BEGIN
+ PERFORM site_private.lock_proof_configuration();
+ SELECT * INTO STRICT who FROM goal_c_r3_private.session_actor(true);
+ SELECT greatest(p.last_session_started,p.last_activity) INTO STRICT prior
+   FROM goal_c_r3_private.pilot p WHERE (p.uid,p.last_sid)=(who.uid,who.sid) AND p.activity_enabled FOR UPDATE;
+ PERFORM site_private.lock_business_qualification();
+ checked_at:=pg_catalog.clock_timestamp();
+ IF prior<=checked_at-interval '5 minutes' OR NOT site_private.business_qualified()
+ THEN RAISE insufficient_privilege; END IF;
+ IF prior<=checked_at-interval '1 minute' THEN
+   UPDATE goal_c_r3_private.pilot SET last_activity=checked_at
+   WHERE (uid,last_sid)=(who.uid,who.sid) AND approved_until>checked_at
+     AND last_session_started>checked_at-interval '30 minutes';
+   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+ END IF;
+ RETURN jsonb_build_object('state','active');
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RAISE insufficient_privilege;
+END
+$activity$;
+REVOKE ALL ON FUNCTION goal_c_r3_api.record_owner_activity() FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT EXECUTE ON FUNCTION goal_c_r3_api.record_owner_activity() TO goal_c_r3_probe_request;
+
 REVOKE EXECUTE ON FUNCTION goal_c_r3_api.reserve_owner_qualification_intent() FROM goal_c_r3_probe_request;
 REVOKE ALL ON FUNCTION goal_c_r3_api.prepare_owner_qualification(),goal_c_r3_api.reserve_owner_qualification_intent(text,text)
  FROM PUBLIC,anon,authenticated,authenticator,service_role;
