@@ -111,6 +111,23 @@ test('lost, missing, malformed and rolled-back replies need a same-key read-only
   assert.equal(c.sites.get(c.auth.ids.A).operations.length,2);
 });
 
+test('an access denial on the read after commit keeps the original result unconfirmed',async t=>{
+  let committed=false,denyReadback=true;
+  const c=await fixture(t,{filterRpcResponse(name,args,response){
+    if(name==='save_text_draft'&&response.ok)committed=true;
+    if(name==='read_introduction'&&committed&&denyReadback)return Response.json({code:'42501'},{status:403});
+    return response;
+  }});
+  await login(c);
+  const attempt=prepare(await draft(c));
+  assert.deepEqual(await api(c,{body:attempt.body}),{status:503,value:{code:'COMMIT_UNKNOWN'}});
+  assert.equal(c.sites.get(c.auth.ids.A).draft_revision,1);
+  denyReadback=false;
+  const receipt=await api(c,{body:attempt.body,reconcile:true});
+  assert.equal(receipt.value.requestId,attempt.body.command.request_id);
+  assert.equal(writeCount(c),1);
+});
+
 test('ownership, Session, Grant and request scope checks deny stale or foreign operations', async t => {
   const a = await fixture(t);
   const b = {...a,jar:new Map()};

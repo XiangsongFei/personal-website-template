@@ -1,6 +1,6 @@
 // Use the S3.6 wire contract without exposing any create, grant, or publication action.
 import { accountContext } from './identity.mjs';
-import { BusinessError, deny, exact, sha256, uuid } from './protocol.mjs';
+import { deny, exact, sha256, uuid } from './protocol.mjs';
 import { textPayload } from './text-publication.mjs';
 import { textDraftArgs } from './introduction-repository.mjs';
 
@@ -80,10 +80,9 @@ export function createIntroductionService(repository) {
 
     let saved;
     try { saved = await introduction(handle, siteId); }
-    catch (error) {
-      if (error instanceof BusinessError && error.status === 403) throw error;
-      unknown();
-    }
+    // Once a result may have committed, a denied readback cannot certify
+    // failure. Keep the original key available for a later receipt lookup.
+    catch { unknown(); }
     if (saved.revision > result.draft_revision) deny('DRAFT_ADVANCED', 409);
     if (saved.revision !== result.draft_revision || saved.record?.id !== entry.id ||
         saved.record.position !== entry.position) unknown();
