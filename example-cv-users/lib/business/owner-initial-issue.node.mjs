@@ -61,17 +61,18 @@ function validKey(key,plan,now){
 
 // The service ingress supplies the one-time attestation only after verifying
 // its pinned Worker peer and that request's live password session.
-export function createOwnerInitialIssueDispatcher({enabled=false,binding,registrar,lookupSigningKey,lookupKey,
+export function createOwnerInitialIssueDispatcher({enabled=false,binding,registrar,phaseOneRegistration,lookupSigningKey,lookupKey,
   takeLoginAttestation,clock=()=>Math.floor(Date.now()/1000)}={}){
   const scope=businessBinding(binding);
   const timeoutMs=registrar?.timeoutMs??3000;
   if(enabled!==true||scope?.testOnly!==false||scope.project!==TARGET||
     scope.privateOrigin!==ownerQualificationOrigin||scope.authIssuer!=='https://'+TARGET+'.supabase.co/auth/v1'||
-    typeof registrar?.Client!=='function'||typeof registrar.credentials!=='function'||
+    (phaseOneRegistration===undefined ? typeof registrar?.Client!=='function'||typeof registrar.credentials!=='function' :
+      typeof phaseOneRegistration!=='function'||registrar!==undefined)||
     !Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>5000||
     typeof lookupSigningKey!=='function'||typeof lookupKey!=='function'||
     typeof takeLoginAttestation!=='function'||typeof clock!=='function')deny('NOT_CONFIGURED',503);
-  const registration=Object.freeze({Client:registrar.Client,credentials:registrar.credentials.bind(registrar),timeoutMs});
+  const registration=registrar&&Object.freeze({Client:registrar.Client,credentials:registrar.credentials.bind(registrar),timeoutMs});
 
   return async function dispatchIssue(event,signal){
     if(event?.kind!=='login'||!takeLoginAttestation(event)||typeof event.reserveIntent!=='function'||
@@ -119,7 +120,8 @@ export function createOwnerInitialIssueDispatcher({enabled=false,binding,registr
       if(clock()>=verified.expires_at)deny();
     };
     try{
-      await registerOnce(verified,scope,registration,assertProofLive,signal);
+      if(phaseOneRegistration)await phaseOneRegistration({proof:verified,signature},{identity,handle,assertProofLive},signal);
+      else await registerOnce(verified,scope,registration,assertProofLive,signal);
       assertProofLive();
       const result=exact(await event.applyInitialProof(verified),['grant_id','status','expires_at']);
       if(!uuid(result.grant_id)||result.status!=='active'||typeof result.expires_at!=='string'||

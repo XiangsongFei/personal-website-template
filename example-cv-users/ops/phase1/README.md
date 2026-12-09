@@ -1,0 +1,25 @@
+# Goal C 文本阶段 1 正式闭态装配
+
+使用合并后批准的源码、依赖锁和 Node 24.22.1，冻结 PostgREST 16.6 的供应链摘要。服务目录假设为 /opt/ecv/current。生产上线需单独批准，闭态清单不授权连接、安装、改密触发器激活、资源采购或流量切换。
+
+## 宿主和边界
+
+- 三个普通 Linux 服务用户分别运行接收器及签发/验签、私有 PostgREST 和 SCRAM 登记。接收器只有 HMAC 及 verifier 凭据，PostgREST 只有 API 登录，registrar 只有登记登录。登记输入是已验证的原始 Proof 字段，registrar 不接触 HMAC、JWT、verifier 或业务登录凭据。核对不同服务的 systemd 凭据视图、账号、进程权限和文件属主。原始凭据目录必须由 root 管理，服务用户只可读 systemd 注入到自己单元的副本。
+- API runtime 目录和 socket 父目录均为 0750，socket 为 0660。接收器仅加 API 组，挂载只读。PostgREST 以活体 JWT 核对原生连接角色、请求角色、目标与实时版本，完成后才交付只读就绪标志。管理员须按实际权限记录 API UID/GID。Registrar socket 由 systemd 创建且仅接收器 UID 可连接，固定描述符交给独立 registrar。
+- API 与两个原生身份使用 Direct SCRAM、固定项目 DNS、CA 摘要及完整主机名校验。PostgREST 连接池和角色限制均为 2。配置一台 API 实例，重启前确认旧连接已退出。新启动令牌使用该窗口内的批准账号从密码登录取得，保留在服务凭据目录，重启前更新；不得复用过期令牌或提交到构建。
+- HTTPS 接收器使用 127.0.0.1 的 9441、9442、9443 及各自 Worker 客户端证书指纹。Worker 绑定依次为 USERS_OWNER_QUALIFICATION_HANDOFF、USERS_OWNER_SITE_SETUP_RPC 和 USERS_OWNER_DRAFT_TEXT_RPC。保留 V40；工作区 API 只查状态。资格只接受新密码登录，第 1 阶段关闭活动续期，5 分钟会话窗到期后需要重新完成密码登录。发布、分享、文件及 AI 各自保持闭态。旧接收器与新接收器的同端口切换按顺序执行。
+- 接收器 settings 包括 enabled、projectRef、serverVersionNum、caSha256、postgrestUid、postgrestGid、qualificationPeer、setupPeer、textPeer。三个 enabled 服务需要按已审核 unit 交付各自凭据。禁止将三个 DB 密码互用。证书、来源白名单、角色、PostgREST 公钥集摘要和站点绑定按审批锁定。
+
+## 数据库安装与切换
+
+1. 用 render-goal-c-phase1.mjs 按封存目录和明确 Ref 离线生成。阶段 01–08、10–12 复用 Hosted 已验收基线，Stage 33 作为必需的共享凭据依赖。Stage 39 只取经摘要锁定的私人工作区函数。其余原 29 段范围分别供元数据、续期、激活、发布、文件和恢复，当本轮适用范围扩展时才复核。原 40 段与摘要保留原字节。
+2. 批准前各服务关闭。由独立管理面读回生产小版本、Ref、Direct 来源、SSL、Auth/SMTP、角色和目录，核对备份切点、排除来源和回退。使用 Direct verify-full 检查目标，按 manifest 的 installOrder 逐段用 ON_ERROR_STOP 执行、核对提交与摘要。闭态候选不会安装 Auth 触发器或允许角色登录。平台默认公共 EXECUTE 差异只在审批明确时使用可选 ACL 补丁。
+3. 核准后可执行单独的 watermark activation。Stage 33 的触发器取 Auth 密码变更提交的水位。其全局事务锁也影响非试点密码变更与恢复，须先量化并审批该影响。只允许水位激活后的 Session。验收 Session 未物理删除时，验证登记、Proof 及读写均拒绝；核对独立回执。未开启或停用了触发器的候选保持拒绝。
+4. 由批准的操作者记录最多两个已确认账户 UID、专用签名代次和窗口。留存生成签名记录的来源、轮换方式、每个独立 SCRAM 登录有限期凭据和确切 ACL。只在准入账号和时间窗下执行 phase1-open.sql。API 后启动接收器，向 Worker 零流量上传，按获批账号取证。切换和扩大流量须另批。原活动会话、未准入账户及过期时间窗皆拒绝，原键不重派。
+
+## 监测、停发与恢复
+
+- 只在选定正式宿主运行 15 分钟空载与 30 分钟混合峰值。冻结两个合成账号的读写比例、并发、丢回执、重新登录、改密和停发场景，记录池等待、P95/P99、资源峰值、数据库连接、原键准确率和原生归因。阈值与 RPO/RTO 由批准的业务负载及宿主预算确定。越权、假成功和丢回执且无法对账立即停发。
+- 正常退场先从 Worker 停手并保留短的原键只读对账窗口，再关闭接收器和 registrar socket。紧急退场先执行 phase1-stop.sql，同一事务关闭签发及写入、撤试点和角色登录，提交后按独立复读的原生元组精确撤销存量连接。任何连接残留均报告失败。业务数据、水位与原键保留。BindsTo/Conflicts 和接收器具体顺序仍须在正式宿主验证。
+- 独立恢复目标记录实际主机和集群身份、项目、PG 版本、恢复切点及原目标的脱敏原键索引。保持网络隔离，在目标上核对闭态读回、撤去旧凭据，检查 Owner 数据与水位。已提交 XID 依赖原集群；目标上的事务证明需重新采集。用 phase1-reconcile.sql 逐请求核对准确的 actor、SID、站点及原键，摘要不匹配或无法授权读取保持 UNKNOWN。恢复后批准新的 Session、签名代次和独立凭据。Worker 可以回退至批准的 V40 绑定，数据库恢复留在独立审批路径。
+- Stock Storage 可评估与后端同宿主。使用另一 UID、凭据目录、数据库身份、网络白名单、对象存储路径、systemd 资源预算和恢复切点。先验证混合负载及独立恢复，之后再决定是否需要新机器。AI 和额外文件能力没有阶段 1 依赖。

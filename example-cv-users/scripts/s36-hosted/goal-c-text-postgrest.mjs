@@ -66,7 +66,7 @@ async function readApprovedJwks(issuer, expectedSha256, signal) {
 
 export async function startGoalCHostedTextPostgrest({
   projectRef, authIssuer, serverVersionNum, jwksSha256, binary, password,
-  caFile, caSha256, socketPath, identityToken, signal,
+  caFile, caSha256, socketPath, identityToken, signal, groupAccess = false,
 } = {}) {
   if (!/^[a-z]{20}$/.test(projectRef ?? '') || authIssuer !== 'https://' + projectRef + '.supabase.co/auth/v1' ||
       serverVersionNum !== 170012 || !hexDigest.test(jwksSha256 ?? '') ||
@@ -84,7 +84,7 @@ export async function startGoalCHostedTextPostgrest({
   uri.searchParams.set('application_name', 'goal-c-hosted-text');
 
   return startPrivatePostgrest({
-    binary, socketPath, identityToken, signal,
+    binary, socketPath, identityToken, signal, groupAccess,
     databaseUri: uri.href,
     jwtSecret: await readApprovedJwks(authIssuer, jwksSha256, signal),
     audience: 'authenticated',

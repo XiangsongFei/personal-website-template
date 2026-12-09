@@ -1,0 +1,10 @@
+[Unit]
+Description=Example CV Phase 1 registrar Unix socket
+
+[Socket]
+ListenStream=/run/ecv-phase1-registrar.sock
+FileDescriptorName=phase1-registrar
+SocketUser=ecv-phase1
+SocketGroup=ecv-phase1
+SocketMode=0600
+RemoveOnStop=yes

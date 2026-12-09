@@ -1,0 +1,51 @@
+[Unit]
+Description=Example CV text Phase 1 private services
+After=network-online.target ecv-phase1-api.service ecv-phase1-registrar.socket ecv-owner-qualification.service ecv-owner-rpc@owner-setup.service ecv-owner-rpc@owner-draft-text.service
+BindsTo=ecv-phase1-api.service ecv-phase1-registrar.socket
+Wants=network-online.target
+Conflicts=ecv-owner-qualification.service ecv-owner-rpc@owner-setup.service ecv-owner-rpc@owner-draft-text.service
+StartLimitIntervalSec=120
+StartLimitBurst=2
+
+[Service]
+Type=exec
+User=ecv-phase1
+Group=ecv-phase1
+SupplementaryGroups=ecv-phase1-api
+ReadOnlyPaths=/run/ecv-phase1-api
+WorkingDirectory=/opt/ecv/current
+UMask=0077
+Environment=NODE_ENV=production
+LoadCredential=settings:/run/ecv-credentials/phase1/settings
+LoadCredential=db-ca:/run/ecv-credentials/phase1/db-ca
+LoadCredential=verifier-password:/run/ecv-credentials/phase1/verifier-password
+LoadCredential=signing-keys:/run/ecv-credentials/phase1/signing-keys
+LoadCredential=qualification-tls-ca:/run/ecv-credentials/phase1/qualification/tls-ca
+LoadCredential=qualification-tls-cert:/run/ecv-credentials/phase1/qualification/tls-cert
+LoadCredential=qualification-tls-key:/run/ecv-credentials/phase1/qualification/tls-key
+LoadCredential=qualification-publishable-key:/run/ecv-credentials/phase1/qualification/publishable-key
+LoadCredential=setup-tls-ca:/run/ecv-credentials/phase1/setup/tls-ca
+LoadCredential=setup-tls-cert:/run/ecv-credentials/phase1/setup/tls-cert
+LoadCredential=setup-tls-key:/run/ecv-credentials/phase1/setup/tls-key
+LoadCredential=setup-publishable-key:/run/ecv-credentials/phase1/setup/publishable-key
+LoadCredential=text-tls-ca:/run/ecv-credentials/phase1/text/tls-ca
+LoadCredential=text-tls-cert:/run/ecv-credentials/phase1/text/tls-cert
+LoadCredential=text-tls-key:/run/ecv-credentials/phase1/text/tls-key
+LoadCredential=text-publishable-key:/run/ecv-credentials/phase1/text/publishable-key
+ExecStart=/opt/ecv/current/bin/node /opt/ecv/current/ops/phase1/owner-services.mjs
+KillMode=mixed
+TimeoutStopSec=25
+Restart=no
+MemoryHigh=384M
+MemoryMax=512M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
