@@ -20,7 +20,7 @@ const issuer=authOrigin+'/auth/v1',route='/rpc/'+ownerSetupRoutine;
 const pin=Array(32).fill('ED').join(':');
 const host=new URL(ownerSetupOrigin).host;
 
-async function fixture(t,enabled=true){
+async function fixture(t,enabled=true,{filterReply=(result)=>result}={}){
   const privateWorkspace=enabled==='owner-workspace-v1';
   const expectedRoute=privateWorkspace?'/rpc/'+ownerWorkspaceSetupRoutine:route;
   const auth=await realAuthority({url:authOrigin});
@@ -48,7 +48,7 @@ async function fixture(t,enabled=true){
     if(!controls.allowCreation||(privateWorkspace&&!row))return {state:'closed'};
     if(privateWorkspace&&[...sites.values()].some(site=>site.slug===args.slug))return {state:'conflict'};
     const siteId=row?.siteId??randomUUID();
-    sites.set(uid,{siteId,...args,fingerprint});
+    sites.set(uid,{...row,siteId,...args,fingerprint});
     if(controls.replyLost)return null;
     return {state:'created',siteId,requestId:args.requestId};
   }
@@ -74,7 +74,7 @@ async function fixture(t,enabled=true){
         return wire;
       },
     });
-    return Response.json(result.json,{status:result.status});
+    return Response.json(filterReply(result.json),{status:result.status});
   };
   const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_SUPABASE_URL:authOrigin,USERS_APP_ORIGIN:appOrigin,
     USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',...(enabled?{USERS_OWNER_SITE_SETUP_MODE:privateWorkspace?enabled:'owner-v1'}:{})},
@@ -137,7 +137,7 @@ test('a private workspace can be edited first and can later activate the same si
   const f=await fixture(t,'owner-workspace-v1');
   const alice=await session(f,'a'),bob=await session(f,'b');
   const siteId=randomUUID();
-  const draft={siteId,privateContent:'existing draft'};
+  const draft={siteId,privateContent:{zh:'原有中文草稿',en:'Existing English draft'},publication:'unpublished'};
   f.sites.set(f.auth.ids.A,draft);
   const homepage=await f.mf.dispatchFetch(appOrigin+'/dashboard',{headers:{Cookie:alice.cookie}});
   const html=await homepage.text();
@@ -157,6 +157,8 @@ test('a private workspace can be edited first and can later activate the same si
   assert.deepEqual(await reply.json(),{state:'created',siteId,requestId:input.requestId});
   assert.match(await (await page(f,alice)).text(),/独立站点名称/);
   assert.equal(f.sites.get(f.auth.ids.A).siteId,siteId);
+  assert.deepEqual(f.sites.get(f.auth.ids.A).privateContent,draft.privateContent);
+  assert.equal(f.sites.get(f.auth.ids.A).publication,'unpublished');
   assert.equal((await post(f,bob,receipt,ownerSetupPath+'/receipt')).status,503);
 });
 
@@ -177,4 +179,27 @@ test('a lost response can be reconciled with the original fingerprint and withou
   assert.equal(readSetupReceipt(actor.scope),undefined);
   assert.deepEqual(f.events,['create','resolve']);
   assert.equal(f.sites.size,1);
+});
+
+test('an unexpected successful activation reply preserves the original request for reconciliation',async t=>{
+  let unexpected=true;
+  const f=await fixture(t,'owner-workspace-v1',{filterReply:result=>
+    unexpected&&result.state==='created'?{...result,unexpected:true}:result});
+  const actor=await session(f,'a');
+  const siteId=randomUUID();
+  f.sites.set(f.auth.ids.A,{siteId});
+  t.mock.method(globalThis,'fetch',(path,init)=>{
+    const headers=new Headers(init.headers);
+    headers.set('Cookie',actor.cookie);
+    if(init.method==='POST')headers.set('Origin',appOrigin);
+    return f.mf.dispatchFetch(appOrigin+path,{...init,headers});
+  });
+  const input=createInput(),signal=new AbortController().signal;
+  assert.equal(await submitOwnerSetup(actor.scope,signal,input),'unknown');
+  assert.deepEqual(readSetupReceipt(actor.scope),{requestId:input.requestId,fingerprint:await setupFingerprint(input)});
+  unexpected=false;
+  assert.equal(await submitOwnerSetup(actor.scope,signal),'created');
+  assert.equal(readSetupReceipt(actor.scope),undefined);
+  assert.deepEqual(f.events,['create','resolve']);
+  assert.equal(f.sites.get(f.auth.ids.A).siteId,siteId);
 });

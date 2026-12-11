@@ -18,7 +18,7 @@ function envelope(storage: Storage) {
     if (value.owner.length === 64 && hex.test(value.owner) && value.iv.length === 24 && hex.test(value.iv) &&
         value.ciphertext.length <= 2 * (maxBytes + 16) && value.ciphertext.length % 2 === 0 &&
         hex.test(value.ciphertext) && Number.isSafeInteger(value.expires) &&
-        value.expires > Date.now() && value.expires <= Date.now() + draftRecoveryLifetime) return value;
+        value.expires > Date.now() && value.expires <= Date.now() + draftRecoveryLifetime) return {raw,value};
   } catch { /* Remove unreadable records. */ }
   storage.removeItem(draftRecoveryRecord);
 }
@@ -54,21 +54,32 @@ export async function openDraftRecovery(scope: string, signal: AbortSignal) {
   const aad = (expires:number) => encoder.encode(draftRecoveryRecord+':'+owner+':'+expires);
   const read = async (): Promise<RecoveredDraft> => {
     signal.throwIfAborted();
-    const value = envelope(storage);
-    if (!value) return {};
+    const record = envelope(storage);
+    if (!record) return {};
+    const {raw,value} = record;
     if (value.owner !== owner) {
       storage.removeItem(draftRecoveryRecord);
       return {};
     }
-    const bytes = await crypto.subtle.decrypt({name:'AES-GCM',iv:recoveryBytes(value.iv),additionalData:aad(value.expires)},
-      key,recoveryBytes(value.ciphertext));
+    let draft:RecoveredDraft;
+    try {
+      const bytes = await crypto.subtle.decrypt({name:'AES-GCM',iv:recoveryBytes(value.iv),additionalData:aad(value.expires)},
+        key,recoveryBytes(value.ciphertext));
+      draft = verifiedDraft(JSON.parse(new TextDecoder().decode(bytes)));
+    } catch (error) {
+      signal.throwIfAborted();
+      // Preserve a newer checkpoint written while the old record was opening.
+      if (storage.getItem(draftRecoveryRecord) !== raw) throw error;
+      storage.removeItem(draftRecoveryRecord);
+      return {};
+    }
     signal.throwIfAborted();
-    return verifiedDraft(JSON.parse(new TextDecoder().decode(bytes)));
+    return draft;
   };
   const save = async (draft: RecoveredDraft, isCurrent: () => boolean) => {
     signal.throwIfAborted();
     if (!Object.keys(draft).length) {
-      if (isCurrent() && envelope(storage)?.owner === owner) storage.removeItem(draftRecoveryRecord);
+      if (isCurrent() && envelope(storage)?.value.owner === owner) storage.removeItem(draftRecoveryRecord);
       return;
     }
     const issued = encoder.encode(JSON.stringify(draft));

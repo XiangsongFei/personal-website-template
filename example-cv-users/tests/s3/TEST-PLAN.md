@@ -79,6 +79,33 @@ same-key replay and conflict, then forces deferred checks and verifies rollback.
 Use the final exit status and post-rollback result as the run outcome.
 Normal-service acceptance is recorded separately.
 
+## Ordinary workspace and editor regression
+
+From `example-cv-users` with locked dependencies installed, build the Worker
+and run the focused development tests:
+
+```sh
+npm run build
+node --test tests/owner-qualification-ingress.test.mjs tests/owner-site-setup.test.mjs \
+  tests/owner-draft-worker.test.mjs tests/resume-text-worker.test.mjs
+```
+
+The tests exercise the application and RPC protocols with local fixtures. A
+confirmed qualification can request private workspace preparation (Stage 39).
+With Stage 40's RPC protocol, intentional activation keeps the same site ID,
+private bilingual draft and unpublished state. An unconfirmed activation can
+be checked using its original request and fingerprint. These tests use
+synthetic Auth and database replies. Neither sealed stage is installed by this
+command. Record native PostgreSQL and formal Hosted results separately.
+
+For the editor browser regression, use a local Chromium installation with its
+required libraries (the existing Playwright image also supplies them). Point
+`S47_PLAYWRIGHT_MODULE` at the installed Playwright ESM entry and run
+`node tests/browser/phase1-grant-expiry.mjs` against the same built Worker. It
+starts its own local Auth/RPC fixture and covers bilingual unsaved text on
+qualification expiry, account and tab recovery, and reopening after a damaged
+local checkpoint.
+
 ## Multi-connection concurrency protocols (prepared, not executed)
 
 Use only the separately approved disposable target. Fixture setup/teardown that
