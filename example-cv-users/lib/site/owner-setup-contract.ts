@@ -44,28 +44,33 @@ export function readOwnerSetupCall(value:unknown):SetupCall{
   }
 }
 
+function replyFields(value:unknown,fields:string[]){
+  try{return exact(value,fields);}
+  catch{return deny('RESULT_UNKNOWN',503);}
+}
+
 export function readOwnerSetupReply(value:unknown,call:SetupCall,privateWorkspace=false):SetupReply{
   if(!value||typeof value!=='object'||!('state' in value))return deny('RESULT_UNKNOWN',503);
   if(call.action==='status'){
     if(value.state==='empty'){
-      const row=exact(value,['state','creationEnabled']);
+      const row=replyFields(value,['state','creationEnabled']);
       if(typeof row.creationEnabled==='boolean')return row;
     }
     if(privateWorkspace&&value.state==='private'){
-      const row=exact(value,['state','siteId','creationEnabled']);
+      const row=replyFields(value,['state','siteId','creationEnabled']);
       if(uuid(row.siteId)&&typeof row.creationEnabled==='boolean')return row;
     }
     if(value.state==='ready'){
-      const row=exact(value,['state','siteId','name','slug','contentLanguage']);
+      const row=replyFields(value,['state','siteId','name','slug','contentLanguage']);
       if(uuid(row.siteId)&&(row.name===null||validOwnerSiteName(row.name))&&typeof row.slug==='string'&&
         validSiteSlug(row.slug)&&language(row.contentLanguage))return row;
     }
   }else{
     if(value.state==='created'){
-      const row=exact(value,['state','siteId','requestId']);
+      const row=replyFields(value,['state','siteId','requestId']);
       if(uuid(row.siteId)&&row.requestId===call.args.requestId)return row;
     }
-    if(value.state==='unknown'||value.state==='conflict'||value.state==='closed')return exact(value,['state']);
+    if(value.state==='unknown'||value.state==='conflict'||value.state==='closed')return replyFields(value,['state']);
   }
   return deny('RESULT_UNKNOWN',503);
 }

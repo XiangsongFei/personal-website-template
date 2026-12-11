@@ -167,6 +167,23 @@ try {
   console.log('PASS encrypted draft expires after one hour and is removed before restoration');
 
   await page.clock.setFixedTime(new Date());
+  await profile.fill('Draft with unreadable backup');
+  await awaitCheckpoint();
+  await page.evaluate(key=>{
+    const record=JSON.parse(sessionStorage.getItem(key));
+    record.ciphertext=(record.ciphertext[0]==='0'?'1':'0')+record.ciphertext.slice(1);
+    sessionStorage.setItem(key,JSON.stringify(record));
+  },marker);
+  await page.reload();
+  await profile.waitFor();
+  await page.waitForFunction(key=>!sessionStorage.getItem(key),marker);
+  assert.notEqual(await profile.inputValue(),'Draft with unreadable backup');
+  await profile.fill('New draft after recovery');
+  await awaitCheckpoint();
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('[data-edit-field="name"][data-edit-locale="zh"]')?.value==='New draft after recovery');
+  console.log('PASS an unreadable encrypted record is cleared and later edits can be recovered');
+
   await profile.fill('Preserve this conflicting edit');
   await awaitCheckpoint();
   fixture.textFixture.controls.lost=true;

@@ -57,7 +57,7 @@ function fixture(overrides={}){
       }
       const response={
         '/rpc/prepare_owner_qualification':bootstrap,
-        '/rpc/prepare_owner_workspace':workspace,
+        '/rpc/prepare_owner_workspace':simulation.workspaceUnconfirmed?{siteId:null}:workspace,
         '/rpc/read_owner_renewal_context':renewal,
         '/rpc/record_owner_activity':{state:'active'},
         '/rpc/read_owner_qualification_receipt':receipt,
@@ -128,6 +128,21 @@ test('private workspace preparation follows successful fresh password qualificat
   });
   assert.deepEqual(await denied(inbound(),peer,signal()),{status:503});
   assert.deepEqual(rejected.reads.map(r=>r.connection.path),['/rpc/prepare_owner_qualification']);
+});
+
+test('unconfirmed workspace preparation fails and a retry uses the same qualification event',async()=>{
+  const f=fixture();
+  const handle=createOwnerQualificationIngress({...f.options,preparePrivateWorkspace:true});
+  f.simulation.workspaceUnconfirmed=true;
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:503});
+  f.simulation.workspaceUnconfirmed=false;
+  assert.deepEqual(await handle(inbound(),peer,signal()),{status:204});
+  assert.equal(f.written.length,2);
+  assert.equal(f.written[0].eventKey,f.written[1].eventKey);
+  assert.deepEqual(f.reads.map(r=>r.connection.path),[
+    '/rpc/prepare_owner_qualification','/rpc/prepare_owner_workspace',
+    '/rpc/prepare_owner_qualification','/rpc/prepare_owner_workspace',
+  ]);
 });
 
 test('Phase 1 uses the confined schema, denies renewal and resolves a lost reply by the same Proof',async()=>{
