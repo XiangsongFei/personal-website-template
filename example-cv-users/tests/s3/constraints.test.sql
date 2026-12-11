@@ -2,9 +2,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
 \ir fixtures.sql
-SELECT pg_temp.assert_true((SELECT count(*)=2 FROM site_data.sites),'positive fixtures');
-SELECT pg_temp.assert_true((SELECT count(*)=2 FROM site_data.site_members m JOIN site_data.sites s ON s.id=m.site_id AND s.owner_auth_user_id=m.auth_user_id),'owner mirrors');
-SELECT pg_temp.assert_true((SELECT count(*)=2 FROM site_data.site_publications WHERE state='unpublished' AND snapshot_id IS NULL AND publication_revision=0),'publication initial');
+\ir initialization.assertions.sql
 SELECT pg_temp.expect_error($q$INSERT INTO site_data.sites(owner_auth_user_id) VALUES('a3300000-0000-4000-8000-000000000001')$q$,'23505');
 SELECT pg_temp.expect_error($q$DO $b$ BEGIN
  INSERT INTO site_data.sites(owner_auth_user_id) VALUES('a3300000-0000-4000-8000-000000000003');
@@ -86,12 +84,6 @@ SELECT pg_temp.expect_error($q$UPDATE site_private.operation_requests SET payloa
 SELECT pg_temp.expect_error($q$INSERT INTO site_private.operation_requests(site_id,actor_auth_user_id,actor_session_id,operation,request_id,payload_digest,state,result_schema_version,result,expires_at)
  SELECT site_id,actor_auth_user_id,actor_session_id,operation,gen_random_uuid(),payload_digest,state,result_schema_version,'{"site_id":null}'::jsonb,expires_at FROM site_private.operation_requests LIMIT 1$q$,'23514');
 SELECT pg_temp.expect_error($q$DELETE FROM site_private.site_audit_events$q$,'23514');
-SELECT pg_temp.expect_error($q$DO $b$ BEGIN
- PERFORM pg_temp.make_site('a3300000-0000-4000-8000-000000000003','charlie');
- RAISE EXCEPTION 'injected failure' USING ERRCODE='P0001'; END; $b$$q$,'P0001');
-SELECT pg_temp.assert_true((SELECT count(*)=2 FROM site_data.sites),'failure leaves no site');
-SELECT pg_temp.assert_true((SELECT count(*)=2 FROM site_private.operation_requests),'failure leaves no receipt');
-SELECT pg_temp.assert_true((SELECT count(*)=2 FROM site_private.site_audit_events),'failure leaves no audit');
 INSERT INTO site_private.user_security_state(auth_user_id) VALUES('a3300000-0000-4000-8000-000000000001');
 SELECT pg_temp.assert_true((SELECT NOT business_enabled AND security_hold FROM site_private.user_security_state),'security closed defaults');
 UPDATE site_private.user_security_state SET security_epoch=2;

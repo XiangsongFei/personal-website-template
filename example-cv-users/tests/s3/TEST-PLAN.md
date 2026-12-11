@@ -27,9 +27,11 @@ separate runtime result recorded with the target and file digests.
   sessions with ON_ERROR_STOP. The permission suite needs no Auth fixtures or
   deployment grant. It checks the clean role graph and switches to authenticated
   and anon for SQL denial probes.
-- Only the constraint suite includes `fixtures.sql`. Resolve the include relative
-  to that suite. Use only fictional no-password Auth rows and synthetic site data.
-  After its BEGIN, use a separately approved transaction-local grant of
+- The constraint suite and the native initialization entry point both include
+  `fixtures.sql` and `initialization.assertions.sql` using paths relative to
+  their SQL files. Use only fictional no-password Auth rows and synthetic site
+  data. For the foundation constraint suite, after its BEGIN, use a separately
+  approved transaction-local grant of
   `ecv_s3_owner` to `postgres` with ADMIN=false, SET=false, INHERIT=true and
   grantor `postgres`. Revoke that grant by grantor before the suite's ROLLBACK.
   On error, stop and verify that session teardown rolled back the transaction.
@@ -37,8 +39,10 @@ separate runtime result recorded with the target and file digests.
   no effective SET/INHERIT was added and no fixture rows remain.
 - Inspect actual ACLs including PUBLIC and inherited privileges, default ACLs for
   actual creator roles, function owners/search_path, role memberships and RLS flags.
-- The helper's fixed `a`/`b` digests are deliberate synthetic placeholders. They
-  do not validate canonicalization or prove a signed request. No JWT is fabricated.
+- The foundation-only fixture mirrors the normal site's bilingual draft, canonical
+  request and revision digests, receipt and audit. Replaying the same request
+  returns the original site. These are synthetic SQL rows with no signed request
+  or JWT.
 - Direct duplicate receipts must report SQLSTATE 23505 from an approved
   idempotency index or constraint on `site_private.operation_requests`.
   The test prints the actual source. A primary-key conflict with a fresh
@@ -51,6 +55,29 @@ separate runtime result recorded with the target and file digests.
   masks collisions. Atomic rollback of failed migration leaves previous state intact.
 - Record all failures, SQLSTATE, final counts and rollback outcome. Stop on UNKNOWN;
   approve a forward candidate fix rather than automatically dropping roles/objects.
+
+## Native initialization regression
+
+Use a fresh, isolated PostgreSQL 17 database with the approved schema already
+installed and the fixture tables empty, including `auth.users` and the affected
+`site_data` and `site_private` tables. Verify the four Stage 08 text-integrity
+constraint triggers on sites, section state, publications and operation receipts
+are enabled and initially deferred. They all call
+`site_private.s36_assert_text_integrity()`. The M1/M2 foundation-only setup
+listed above does not include these triggers.
+
+From `example-cv-users`, use a fresh psql session configured for the verified
+isolated target and run:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f tests/s3/local-initialization-native.sql
+```
+
+This entry point loads the synthetic fixtures, checks bilingual draft
+initialization, canonical digests, receipts and audit, exercises sequential
+same-key replay and conflict, then forces deferred checks and verifies rollback.
+Use the final exit status and post-rollback result as the run outcome.
+Normal-service acceptance is recorded separately.
 
 ## Multi-connection concurrency protocols (prepared, not executed)
 
