@@ -10,7 +10,7 @@ import {resumeTextEnabled} from './resume-text-server';
 const hex = /^[a-f0-9]{64}$/;
 const headers = {'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store',
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'};
-export const draftRecoveryEnabled = (env: UsersEnv) => hex.test(env.USERS_TEXT_RECOVERY_KEY ?? '') &&
+export const draftRecoveryEnabled = (env: UsersEnv) => env.USERS_MODE!=='staging-candidate'&&hex.test(env.USERS_TEXT_RECOVERY_KEY ?? '') &&
   introductionEnabled(env) && resumeTextEnabled(env);
 
 export async function draftRecoveryKeyAPI(request: Request, env: UsersEnv) {

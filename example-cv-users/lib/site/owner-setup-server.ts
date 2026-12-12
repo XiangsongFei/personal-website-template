@@ -7,23 +7,25 @@ import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from './introduction-server';
 import {siteUnavailable,siteViewModel,type SiteViewModel} from './model';
 import {ownerSetupOrigin,ownerSetupPath,ownerSetupRoutine,ownerWorkspaceSetupRoutine,readOwnerSetupCall,readOwnerSetupReply,type SetupCall} from './owner-setup-contract';
+import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate';
 
 const ownerSetupBound=(env:UsersEnv)=>env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
   typeof env.USERS_OWNER_SITE_SETUP_RPC?.fetch==='function';
-export const ownerWorkspaceSetupEnabled=(env:UsersEnv)=>ownerSetupBound(env)&&
-  env.USERS_OWNER_SITE_SETUP_MODE==='owner-workspace-v1';
+export const ownerWorkspaceSetupEnabled=(env:UsersEnv)=>!!stagingCandidate(env)||(ownerSetupBound(env)&&
+  env.USERS_OWNER_SITE_SETUP_MODE==='owner-workspace-v1');
 export const ownerSetupEnabled=(env:UsersEnv)=>ownerWorkspaceSetupEnabled(env)||
   (ownerSetupBound(env)&&env.USERS_OWNER_SITE_SETUP_MODE==='owner-v1');
 
 function setupRpc(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>){
-  const endpoint=ownerSetupOrigin;
+  const candidate=stagingCandidate(env);
+  const endpoint=candidate?STAGING_CANDIDATE.setup:ownerSetupOrigin;
   const privateWorkspace=ownerWorkspaceSetupEnabled(env);
   const routine=privateWorkspace?ownerWorkspaceSetupRoutine:ownerSetupRoutine;
   const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:endpoint,
-    registrarHost:new URL(endpoint).hostname,testOnly:false};
+    registrarHost:new URL(endpoint).hostname,testOnly:!!candidate};
   const binding=createBusinessBinding(settings);
   const rpc=createS36RpcTransport({scope:businessBinding(binding),enabled:ownerSetupEnabled(env),
-    project:auth.project,endpoint,mtls:env.USERS_OWNER_SITE_SETUP_RPC,identity:auth.identity,timeoutMs:5000,
+    project:auth.project,endpoint,mtls:candidate?.setup??env.USERS_OWNER_SITE_SETUP_RPC,identity:auth.identity,timeoutMs:5000,
     rpcResponseLimit:()=>1024,checkRpc(name:string,input:unknown){
       if(name!==routine)throw Error('OWNER_SITE_SETUP_INVALID');
       readOwnerSetupCall(input);

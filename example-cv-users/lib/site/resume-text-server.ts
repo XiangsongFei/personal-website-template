@@ -10,6 +10,7 @@ import {authorizeDraft, introductionEnabled, introductionService, readDraftComma
 import {ownerDraftTextOrigin} from './owner-text-contract.ts';
 
 import {readBatchedSavedPreview,readSavedPreview} from './saved-preview-server.ts';
+import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate';
 
 export {resumeTextPath};
 const endpoint='https://users.resume.example.invalid';
@@ -18,7 +19,7 @@ function ownerResumeTextEnabled(env:UsersEnv){
     typeof env.USERS_OWNER_DRAFT_TEXT_RPC?.fetch==='function';
 }
 export function resumeTextEnabled(env: UsersEnv) {
-  return ownerResumeTextEnabled(env)||(env.USERS_MODE==='isolated' && env.USERS_RESUME_TEXT_MODE==='synthetic' &&
+  return !!stagingCandidate(env)||ownerResumeTextEnabled(env)||(env.USERS_MODE==='isolated' && env.USERS_RESUME_TEXT_MODE==='synthetic' &&
     typeof env.USERS_RESUME_TEXT_RPC?.fetch==='function');
 }
 export async function resumeTextAPI(request: Request, env: UsersEnv) {
@@ -43,9 +44,11 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
     headers.set(workspaceScopeHeader,auth.scope);
     if(request.method==='HEAD'&&!preview) return new Response(null,{headers});
     const owner=ownerResumeTextEnabled(env);
-    const repository=createResumeTextRepository({...auth,endpoint:owner?ownerDraftTextOrigin:endpoint,testOnly:!owner,
-      mtls:owner?env.USERS_OWNER_DRAFT_TEXT_RPC!:env.USERS_RESUME_TEXT_RPC!});
-    const batched=!owner&&env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private';
+    const candidate=stagingCandidate(env);
+    const destination=candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
+      owner?{endpoint:ownerDraftTextOrigin,mtls:env.USERS_OWNER_DRAFT_TEXT_RPC!}:{endpoint,mtls:env.USERS_RESUME_TEXT_RPC!};
+    const repository=createResumeTextRepository({...auth,...destination,testOnly:!owner});
+    const batched=!owner&&!candidate&&env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private';
     const service=createResumeTextService(repository,{currentOwnerRead:batched});
     if(preview) {
       const intro=introductionService(env,auth);

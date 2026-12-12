@@ -10,8 +10,9 @@ import {workerOriginHeaders} from './worker-origin-headers.node.mjs';
 import {createOwnerInitialIssueDispatcher} from './owner-initial-issue.node.mjs';
 import {createOwnerRenewalDispatcher} from './owner-renewal-dispatch.node.mjs';
 import {BusinessError,deny,exact,sha256,uuid,validateProof} from './protocol.mjs';
+import {STAGING_CANDIDATE,stagingCandidateScope} from '../staging-candidate.ts';
 
-const issuer='https://'+TARGET+'.supabase.co/auth/v1';
+const productionIssuer='https://'+TARGET+'.supabase.co/auth/v1';
 const events=new Map(Object.entries(ownerQualificationPaths).map(([kind,path])=>[path,kind]));
 const allowedHeaders=new Set(['host','authorization','cache-control','content-length','connection',
   'accept','accept-encoding','user-agent',...workerOriginHeaders]);
@@ -20,7 +21,7 @@ const freshnessSeconds=60;
 const denied=Object.freeze({status:403});
 const unavailable=Object.freeze({status:503});
 const accepted=Object.freeze({status:204});
-const validScope=scope=>scope?.project===TARGET&&scope.authIssuer===issuer&&
+const validScope=scope=>scope?.project===TARGET&&scope.authIssuer===productionIssuer&&
   scope.privateOrigin===ownerQualificationOrigin&&!scope.testOnly;
 
 function readHeader(req,authority){
@@ -114,18 +115,23 @@ function qualificationContext(kind,row,who,clock){
 export function createOwnerQualificationIngress({
   enabled=false,binding,auth,trustedFingerprint,dispatch,initial:initialOptions,renewal:renewalOptions,
   preparePrivateWorkspace=false,phaseOne=false,phaseOneActivity=false,clock=()=>Math.floor(Date.now()/1000),openUnixRequest=unixRequest,
+  stagingCandidate=false,
 }={}){
   const scope=businessBinding(binding);
-  if(enabled!==true||typeof phaseOne!=='boolean'||typeof preparePrivateWorkspace!=='boolean'||!validScope(scope)||!certificate.test(trustedFingerprint)||
+  const candidate=stagingCandidate===true;
+  const matchingScope=candidate?stagingCandidateScope(scope,'qualification'):validScope(scope);
+  if(enabled!==true||typeof phaseOne!=='boolean'||typeof preparePrivateWorkspace!=='boolean'||!matchingScope||!certificate.test(trustedFingerprint)||
     typeof auth?.getClaims!=='function'||typeof auth?.getUser!=='function'||
+    (candidate&&(!phaseOne||phaseOneActivity||dispatch!==undefined||openUnixRequest===unixRequest))||
     (phaseOne && (!preparePrivateWorkspace||typeof initialOptions?.phaseOneRegistration!=='function'||renewalOptions!==undefined))||
     (!phaseOne&&typeof dispatch!=='function'&&(initialOptions===undefined||renewalOptions===undefined))||
     typeof clock!=='function'||typeof openUnixRequest!=='function')deny('NOT_CONFIGURED',503);
+  const issuer=candidate?STAGING_CANDIDATE.issuer:productionIssuer;
   const getClaims=auth.getClaims.bind(auth);
   const getUser=auth.getUser.bind(auth);
   const loginAttestations=new WeakSet();
   const dispatchInitial=initialOptions===undefined?dispatch:createOwnerInitialIssueDispatcher({
-    ...initialOptions,binding,clock,takeLoginAttestation:event=>loginAttestations.delete(event),
+    ...initialOptions,binding,clock,stagingCandidate:candidate,takeLoginAttestation:event=>loginAttestations.delete(event),
   });
   const dispatchRenewal=renewalOptions===undefined?dispatch:
     createOwnerRenewalDispatcher({...renewalOptions,binding,clock});
@@ -251,6 +257,7 @@ export function createOwnerQualificationIngress({
 }
 
 export function createOwnerQualificationIngressServer(options={}){
+  if(options.stagingCandidate===true)deny('NOT_CONFIGURED',503);
   const {tls}=options;
   if(!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length))deny('NOT_CONFIGURED',503);
   const handle=createOwnerQualificationIngress(options);
@@ -270,6 +277,7 @@ export function createOwnerQualificationIngressServer(options={}){
 }
 
 export async function startOwnerQualificationIngressService(options={}){
+  if(options.stagingCandidate===true)deny('NOT_CONFIGURED',503);
   const config=await ownerRpcPreflight(options);
   const server=createOwnerQualificationIngressServer({...options,...config});
   await new Promise((resolve,reject)=>{

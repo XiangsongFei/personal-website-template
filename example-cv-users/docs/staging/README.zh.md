@@ -47,6 +47,10 @@ Mac 管理面保管独立批准的目标清单，记录版本和摘要。发布�
 
 定向检查可用 `node --test tests/staging-build.test.mjs`。现有 Users Required CI 自动包含该测试，可证明缺少 Staging 段时 Vite 未启动、错误产物不通过校验，以及正确构建的闭态隔离。
 
+### 合成应用接线
+
+从本包运行 `npm run build` 后，使用 `node --test tests/staging-candidate.test.mjs` 验证普通应用链。`staging-candidate` 只接受保留的 `.invalid` 目标、合成标识和四个专用夹具绑定。测试使用真实 SDK 调用与签名 JWT、应用私有接收器和 HMAC，邮件与数据库事务由内存夹具提供。候选私有接收器只支持进程内核验，实际监听、Hosted 目标和数据库角色另行审查。`npm run build:staging` 继续生成默认闭态工件。
+
 ## 后续部署资源
 
 | 资源 | 管理面交付及读回 |

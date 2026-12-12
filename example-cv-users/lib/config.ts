@@ -1,5 +1,6 @@
 import type { RecoveryState } from '../worker/recovery-state';
 import { normalizeEmail } from './account/policy.ts';
+import { stagingCandidate } from './staging-candidate.ts';
 export { normalizeEmail } from './account/policy.ts';
 export interface UsersEnv {
     USERS_MODE: string;
@@ -8,6 +9,11 @@ export interface UsersEnv {
     USERS_APP_ORIGIN: string;
     USERS_PUBLISHABLE_KEY?: string;
     USERS_CURRENT_PASSWORD_POLICY?: string;
+    // Dedicated in-process Staging bindings, with no fallback to global fetch.
+    USERS_STAGING_AUTH?: Fetcher;
+    USERS_STAGING_QUALIFICATION?: Fetcher;
+    USERS_STAGING_SITE_SETUP?: Fetcher;
+    USERS_STAGING_DRAFT_TEXT?: Fetcher;
     // Trusted startup bindings only; never populated from a request or browser cookie.
     USERS_CONTROLLED_EXECUTOR?: string;
     USERS_CONTROLLED_BATCH?: string;
@@ -94,6 +100,9 @@ export function configuration(env: UsersEnv) {
             || !Number.isSafeInteger(until) || until <= Date.now() || until > Date.now() + 40 * 60_000
             || typeof env.USERS_CONTROLLED_EGRESS?.fetch !== 'function')
             throw Error('configuration_denied');
+    }
+    else if (env.USERS_MODE === 'staging-candidate') {
+        if (!stagingCandidate(env)) throw Error('configuration_denied');
     }
     else
         throw Error('configuration_disabled');

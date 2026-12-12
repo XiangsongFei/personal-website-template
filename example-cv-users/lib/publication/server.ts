@@ -13,7 +13,8 @@ import {preparePublication} from './transaction';
 const endpoint='https://users.publication.example.invalid';
 const rpcName='s411_owner_publication';
 export function publicationEnabled(env:UsersEnv){
-  return introductionEnabled(env)&&env.USERS_PUBLICATION_MODE==='candidate'&&typeof env.USERS_PUBLICATION_RPC?.fetch==='function';
+  return env.USERS_MODE!=='staging-candidate'&&introductionEnabled(env)&&env.USERS_PUBLICATION_MODE==='candidate'&&
+    typeof env.USERS_PUBLICATION_RPC?.fetch==='function';
 }
 
 export async function ownerPublicationAPI(request:Request,env:UsersEnv){

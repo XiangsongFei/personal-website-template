@@ -71,6 +71,9 @@ const opaque = () => crypto.randomUUID() + crypto.randomUUID();
 export async function accountAPI(request: Request, env: UsersEnv) {
     const path = new URL(request.url).pathname, action = path.slice('/api/account/'.length), raw = request.headers.get('cookie') ?? '';
     const respond = (status: number, message: string, extra: Record<string, unknown> = {}) => reply(request, status, message, extra);
+    if (env.USERS_MODE === 'staging-candidate' &&
+        !['session', 'register', 'resend-confirmation', 'verify-email', 'login', 'logout', 'refresh'].includes(action))
+        return respond(404, messages.endpoint);
     if (!['session', 'recovery-session', 'recovery-progress', ...Object.keys(keys)].includes(action))
         return respond(404, messages.endpoint);
     const get = ['session', 'recovery-session', 'recovery-progress'].includes(action);

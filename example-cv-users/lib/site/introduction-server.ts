@@ -8,6 +8,7 @@ import {readWithSiteAdapter} from './server.ts';
 import {siteUnavailable, type SiteViewModel} from './model.ts';
 import {introductionPath, workspaceScopeHeader} from '../editor/introduction-dto.ts';
 import {ownerDraftTextOrigin} from './owner-text-contract.ts';
+import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate';
 
 const endpoint = 'https://users.draft.example.invalid';
 export {introductionPath};
@@ -19,7 +20,7 @@ function ownerIntroductionEnabled(env:UsersEnv){
 }
 
 export function introductionEnabled(env: UsersEnv) {
-  return ownerIntroductionEnabled(env)||(env.USERS_MODE === 'isolated' && env.USERS_INTRODUCTION_MODE === 'synthetic' &&
+  return !!stagingCandidate(env)||ownerIntroductionEnabled(env)||(env.USERS_MODE === 'isolated' && env.USERS_INTRODUCTION_MODE === 'synthetic' &&
     typeof env.USERS_INTRODUCTION_RPC?.fetch === 'function');
 }
 
@@ -44,8 +45,10 @@ export async function authorizeDraft(env: UsersEnv, session: Session) {
 
 export function introductionService(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>) {
   const owner=ownerIntroductionEnabled(env);
-  return createIntroductionService(createIntroductionRepository({...auth,endpoint:owner?ownerDraftTextOrigin:endpoint,
-    mtls:owner?env.USERS_OWNER_DRAFT_TEXT_RPC!:env.USERS_INTRODUCTION_RPC!}));
+  const candidate=stagingCandidate(env);
+  const destination=candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
+    owner?{endpoint:ownerDraftTextOrigin,mtls:env.USERS_OWNER_DRAFT_TEXT_RPC!}:{endpoint,mtls:env.USERS_INTRODUCTION_RPC!};
+  return createIntroductionService(createIntroductionRepository({...auth,...destination,testOnly:!!candidate}));
 }
 
 async function authorize(env: UsersEnv, session: Session) {

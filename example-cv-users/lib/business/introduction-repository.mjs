@@ -12,8 +12,8 @@ export function textDraftArgs(target, value) {
   return {target, input, canonical_request: JSON.stringify({operation: save, ...input})};
 }
 
-export function createIntroductionRepository({project, authIssuer, endpoint, mtls, identity}) {
-  const binding = createBusinessBinding({project, authIssuer, privateOrigin: endpoint, registrarHost: new URL(endpoint).hostname});
+export function createIntroductionRepository({project, authIssuer, endpoint, mtls, identity, testOnly=false}) {
+  const binding = createBusinessBinding({project, authIssuer, privateOrigin: endpoint, registrarHost: new URL(endpoint).hostname,testOnly});
   const rpc = createS36RpcTransport({scope:businessBinding(binding), enabled:true, project, endpoint, mtls, identity,
     rpcResponseLimit:name=>name === 'read_introduction' ? 131072 : 65536,
     checkRpc(name, args) {

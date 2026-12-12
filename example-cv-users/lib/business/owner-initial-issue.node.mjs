@@ -3,6 +3,7 @@ import {TARGET} from '../config.ts';
 import {businessBinding} from './binding.mjs';
 import {boundAccountContext} from './identity.mjs';
 import {ownerQualificationOrigin} from './owner-qualification-contract.mjs';
+import {stagingCandidateScope} from '../staging-candidate.ts';
 import {deny,exact,grantBytes,hex,proofBytes,sha256,uuid,validateProof} from './protocol.mjs';
 import {verifySecurityEnvelope} from './r3-verifier.mjs';
 
@@ -62,11 +63,13 @@ function validKey(key,plan,now){
 // The service ingress supplies the one-time attestation only after verifying
 // its pinned Worker peer and that request's live password session.
 export function createOwnerInitialIssueDispatcher({enabled=false,binding,registrar,phaseOneRegistration,lookupSigningKey,lookupKey,
-  takeLoginAttestation,clock=()=>Math.floor(Date.now()/1000)}={}){
+  takeLoginAttestation,clock=()=>Math.floor(Date.now()/1000),stagingCandidate=false}={}){
   const scope=businessBinding(binding);
   const timeoutMs=registrar?.timeoutMs??3000;
-  if(enabled!==true||scope?.testOnly!==false||scope.project!==TARGET||
-    scope.privateOrigin!==ownerQualificationOrigin||scope.authIssuer!=='https://'+TARGET+'.supabase.co/auth/v1'||
+  const validScope=stagingCandidate===true ? stagingCandidateScope(scope,'qualification')&&typeof phaseOneRegistration==='function' :
+    scope?.testOnly===false&&scope.project===TARGET&&scope.privateOrigin===ownerQualificationOrigin&&
+    scope.authIssuer==='https://'+TARGET+'.supabase.co/auth/v1';
+  if(enabled!==true||!validScope||
     (phaseOneRegistration===undefined ? typeof registrar?.Client!=='function'||typeof registrar.credentials!=='function' :
       typeof phaseOneRegistration!=='function'||registrar!==undefined)||
     !Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>5000||

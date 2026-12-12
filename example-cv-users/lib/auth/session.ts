@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr';
 import { COOKIE, POLICY, configuration, type UsersEnv, normalizeEmail } from '../config';
 import { authErrorCode } from './error-code';
 import { GRANT_SECONDS } from '../account/policy';
+import { stagingCandidate } from '../staging-candidate';
 function passwordSessionMethods(amr: unknown) {
     if (!Array.isArray(amr)) return false;
     return amr.some(entry => entry?.method === 'password') &&
@@ -66,9 +67,16 @@ export function createSession(env: UsersEnv, raw = '', scope: 'account' | 'recov
             const options = { signal: AbortSignal.any([controller.signal, request.signal]), redirect: 'manual' as const };
             // This local-only service binding owns pre-dispatch scope and budget checks.
             // Production and synthetic transports retain their existing fetch path.
-            const response = env.USERS_MODE === 'controlled-real'
-                ? await env.USERS_CONTROLLED_EGRESS!.fetch(request, options)
-                : await fetch(request, options);
+            let response: Response;
+            if (env.USERS_MODE === 'staging-candidate') {
+                const target = stagingCandidate(env);
+                if (!target) throw Error('auth_target_denied');
+                response = await target.auth.fetch(request, options);
+            } else {
+                response = env.USERS_MODE === 'controlled-real'
+                    ? await env.USERS_CONTROLLED_EGRESS!.fetch(request, options)
+                    : await fetch(request, options);
+            }
             status = response.status;
             if (route.endsWith('?grant_type=refresh_token') && (status === 429 || status >= 500 || status === 408)) refreshUnconfirmed = true;
             if (status === 429) transient = 'limited';

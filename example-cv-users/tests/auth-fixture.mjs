@@ -9,7 +9,7 @@ export const TEST_PASSWORD='SYNTHETIC_REAL_ADAPTER_PASSWORD';
 export const TEST_KEY='sb_publishable_SYNTHETIC_REAL_CONTRACT_ONLY';
 export const TEST_ORIGIN='http://localhost:8795';
 export const TEST_OTP='012345';
-export async function realAuthority({now=()=>Date.now(),sessionLifetime=Infinity,url=USERS_URL,issuer=url+'/auth/v1',padding=0,algorithm='ES256',otpExpired=false,signupSession=false,verifyUnconfirmed=false,requireCurrentPassword=true,recoveryEmailOtp=true,otpSessionMethod='otp',currentPasswordError='current_password_mismatch'}={}) {
+export async function realAuthority({now=()=>Date.now(),sessionLifetime=Infinity,url=USERS_URL,issuer=url+'/auth/v1',padding=0,algorithm='ES256',otpExpired=false,signupSession=false,verifyUnconfirmed=false,requireCurrentPassword=true,recoveryEmailOtp=true,otpSessionMethod='otp',currentPasswordError='current_password_mismatch',publishableKey=TEST_KEY}={}) {
   if(!['ES256','HS256'].includes(algorithm))throw Error('fixture_algorithm_invalid');
   const symmetric=algorithm==='HS256';
   const keys=await crypto.subtle.generateKey(symmetric?{name:'HMAC',hash:'SHA-256'}:{name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
@@ -36,7 +36,7 @@ export async function realAuthority({now=()=>Date.now(),sessionLifetime=Infinity
   const state=request=>{const token=(request.headers.get('authorization')??'').replace(/^Bearer /,'');const sid=tokens.get(token),s=sessions.get(sid);return isActive(s)?{...s,sid}:null;};
   const fetch=async(input,init)=>{
     const request=input&&typeof input==='object'&&'url'in input?new Request(input.url,{method:input.method,headers:[...input.headers],...(!['GET','HEAD'].includes(input.method)?{body:await input.arrayBuffer()}:{}),...init}):new Request(input,init),target=new URL(request.url);
-    if(target.origin!==url||request.headers.get('apikey')!==TEST_KEY)throw Error('fixture_target_mismatch');
+    if(target.origin!==url||request.headers.get('apikey')!==publishableKey)throw Error('fixture_target_mismatch');
     return handle(request,target);
   };
   const handle=async(request,url)=>{
