@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { writeHeifDecoderAsset } from './heif-decoder-asset.mjs';
+import { fingerprintStagingArtifact, sha256 } from './staging-artifact.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const topLevelName = 'example-cv-users-offline';
@@ -95,7 +95,6 @@ export function readStagingBuild(workspace) {
   readCheckedFile(workspace, 'dist/server/index.js');
   if (realpathSync(join(workspace, 'dist/client')) !== join(workspace, 'dist/client') ||
       !lstatSync(join(workspace, 'dist/client')).isDirectory()) throw Error('Staging client output is not a local directory');
-  return generated;
 }
 
 function readCheckedFile(workspace, relativePath) {
@@ -107,10 +106,6 @@ function readCheckedFile(workspace, relativePath) {
 function ensureDirectory(path) {
   if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700, recursive: true });
   if (!lstatSync(path).isDirectory()) throw Error('Staging output path must be a normal directory');
-}
-
-function digest(value) {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function buildStaging() {
@@ -161,18 +156,19 @@ function buildStaging() {
     if (result.error) throw result.error;
     if (result.status !== 0) throw Error('Staging Vite build did not complete successfully');
 
-    const generated = readStagingBuild(workspace);
+    readStagingBuild(workspace);
     writeHeifDecoderAsset(workspace, join(workspace, 'dist/client'));
     mkdirSync(artifact);
     // Keep Vite's verified config as evidence without its deployment filename or redirect.
     renameSync(join(workspace, generatedConfigPath), join(artifact, 'wrangler.readback.json'));
     renameSync(join(workspace, 'dist'), join(artifact, 'dist'));
     writeFileSync(join(artifact, 'manifest.json'), JSON.stringify({
+      version: 1,
       environment: 'staging',
       mode: 'disabled',
       workerName,
-      sourceConfigSha256: digest(source),
-      generatedConfigSha256: digest(generated),
+      sourceConfigSha256: sha256(source),
+      ...fingerprintStagingArtifact(artifact),
     }, null, 2) + '\n');
 
     const complete = join(output, basename(pending).replace('.pending-', 'build-'));
