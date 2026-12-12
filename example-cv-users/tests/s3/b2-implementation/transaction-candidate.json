@@ -1,0 +1,47 @@
+{
+  "status": "OFFLINE_REVIEW_ONLY",
+  "execution": null,
+  "base": "e55f733311d41ee6a88fda08730c43efb94e48ae",
+  "sources": {
+    "workspace-activation.sql.in": "1b176a117843d31bd5578027db4b70f0a3fdb808d3e249aa1a8c4f6cc9c1982f",
+    "workspace-access.sql.in": "591d363d05912eb8c158b894715732c3ac9a9d029874931f38f9c7604544db9f",
+    "workspace-stop.sql.in": "bd685dcfbae89b0a66ea2f5ea5caa4748bf01710356a530ef6253fef911450c4",
+    "workspace-readback.sql.in": "a020ba7d1082063889f58b839436b534427656eb5ff6dfde321387dbaa279962",
+    "workspace-reconcile.sql.in": "6ddfcd7d4c33006eac72c51edc7332dc411066f708991fc01b84a1db6621bef9"
+  },
+  "instances": ["sameKey","sameSlug"],
+  "perInstance": {
+    "db": "postgres",
+    "pgVersionAllowlist": [170011,170012],
+    "newEmptyCluster": true,
+    "import": false,
+    "setupSource": "goal_c_r3_api.prepare_owner_workspace()",
+    "businessWriters": 2,
+    "separateConnections": ["installer","observer","stopOperator","exitObserver"],
+    "disallowSharedWith": ["private-pilot","hosted","historical"]
+  },
+  "closedInstall": {
+    "atomic": true,
+    "preconditions": ["independent target identity and version","closed Phase 1 and empty scope","no pilot logins","verified RLS and ACL baseline","fresh Stage 39 only","observer visibility"],
+    "temporaryOwnerContexts": ["ecv_s3_owner","ecv_s3_authz_reader","ecv_s3_grant_writer","ecv_s3_command_writer"],
+    "schemaOwner": "ecv_s3_owner",
+    "tables": ["site_private.staging_setup_runtime","site_private.staging_setup_receipts"],
+    "forceRls": true,
+    "enabled": false,
+    "function": "goal_c_r3_api.staging_workspace_setup(text,jsonb)",
+    "executor": "ecv_staging_setup_writer",
+    "onlyRequestRole": "goal_c_r3_probe_request",
+    "onlyStopRole": "ecv_staging_setup_stop",
+    "commitRequires": ["no public or inherited execution","no temporary schema CREATE","no SET or inherited installer membership","no role can log in","disabled singleton","unchanged Phase 1 status-only path"],
+    "onError": "abort entire installation and verify original catalog from another connection"
+  },
+  "missingApprovedInputs": ["target-bound atomic installation","controlled opening","independent evidence access","transaction abort witness at receipt insert","scoped shutdown and final privilege release"],
+  "withdrawal": [
+    {"phase":"stopCreation","scope":"staging_setup_runtime.enabled","role":"ecv_staging_setup_stop","result":"disabled and temporary membership released before commit"},
+    {"phase":"verifyStopped","scope":"still-qualified owners","result":"fresh closed, original key resolves, no changed rows"},
+    {"phase":"stopBusiness","scope":"phase1-stop.sql","result":"no sign or write, scope empty, API role switch removed, logins disabled, scoped backends absent"},
+    {"phase":"verifyClosed","scope":"new observer","result":"phase1-closed-readback and workspace-readback and four workspace-reconcile reads, both site snapshots"},
+    {"phase":"release","scope":"this instance only","result":"request role RPC execute withdrawn, temporary read privileges and memberships returned to baseline, observer disconnected"},
+    {"phase":"retire","scope":"only the independently identified disposable instance","result":"evidence exported and checked before removal, no sessions or residual resources"}
+  ]
+}
