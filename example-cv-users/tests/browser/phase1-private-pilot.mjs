@@ -1,5 +1,6 @@
 // Run after npm run build. Point S47_PLAYWRIGHT_MODULE to Playwright's ESM entry.
 // node tests/browser/phase1-private-pilot.mjs <empty screenshot directory> [--sections] [--expiry]
+// Use --denial-only instead for focused permission feedback without the full pilot.
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -107,16 +108,16 @@ async function open(user){
       assert.equal(await el.inputValue(),values[i]);
     }
   }
-  async function save(section,expired=false){
+  async function save(section,denied=false){
     const path=section==='introduction'?introductionPath:resumeTextPath+'/save';
     const reply=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='POST');
     await button('保存草稿').click();
     const response=await reply;
-    assert.equal(response.status(),expired?403:200,section+' save');
-    if(expired)console.log('Expired save',section,response.status());
-    const text=expired?'当前权限无法访问此草稿。':section==='introduction'?'已保存个人介绍。':'已保存草稿。';
+    assert.equal(response.status(),denied?403:200,section+' save');
+    if(denied)console.log('Denied save',section,response.status());
+    const text=denied?'当前权限无法访问此草稿。保存未确认。请先复制修改，再重新登录核对。':section==='introduction'?'已保存个人介绍。':'已保存草稿。';
     await page.getByRole('status').filter({hasText:text}).first().waitFor();
-    if(expired)assert.equal(await page.getByRole('status').filter({hasText:/已保存草稿|已保存个人介绍/}).count(),0);
+    if(denied)assert.equal(await page.getByRole('status').filter({hasText:/已保存草稿|已保存个人介绍|已过期|已到期/}).count(),0);
     unchanged();
     return response;
   }
@@ -258,37 +259,80 @@ async function open(user){
     await shot('07-after-login');
     console.log('PASS business grant expired, Auth active, both saves denied, edits retained in page only, prior saves preserved');
   }
-  return {demonstrate,sections,expiry,unchanged,readBoth,go};
+  async function denialOnly(){
+    await login();
+    await go('/dashboard/editor#introduction');
+    await check('introduction',['','']);
+    const edits=['先保留未提交的修改','Keep a copy of these edits'];
+    await fill('introduction',edits);
+    await select('profile');
+    await fill('profile',edits);
+    // Deny just the text fixture while the grant is still current.
+    f.text.controls.denied.add(uid);
+    await save('profile',true);
+    assert.deepEqual(f.events.expired,[]);
+    await check('profile',edits);
+    await shot('profile-denied');
+    console.log('PASS non-expiry refusal with unsaved profile');
+    await select('introduction');
+    await check('introduction',edits);
+    await wait(301000);
+    await save('introduction',true);
+    assert.ok(f.events.expired.length>0);
+    await check('introduction',edits);
+    await shot('introduction-expired');
+    assert.equal(f.text.writes,0);
+    assert.equal(draft().draft_revision,0);
+    assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),draftRecoveryRecord),null);
+    console.log('PASS expired business grant with unsaved introduction');
+    page.on('dialog',dialog=>dialog.accept());
+    await logout();
+    await login();
+    await go('/dashboard/editor#profile');
+    const status=page.getByRole('status');
+    await status.filter({hasText:'当前权限无法访问此草稿。'}).first().waitFor();
+    assert.equal(await status.filter({hasText:/保存未确认|复制修改|已过期|已到期/}).count(),0);
+    await shot('read-denied');
+    console.log('PASS read denial without edits does not imply a save attempt');
+  }
+  return {demonstrate,sections,expiry,unchanged,readBoth,go,denialOnly};
 }
 try{
   browser=await chromium.launch({executablePath:process.env.S47_CHROMIUM_PATH,
     args:['--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server']});
-  const sessions=[];
-  for(const user of users){
-    const session=await open(user);
-    sessions.push(session);
-    await session.demonstrate();
+  const focused=process.argv.includes('--denial-only');
+  if(focused){
+    assert.deepEqual(process.argv.slice(3),['--denial-only']);
+    await (await open(users[0])).denialOnly();
+    assert.equal(f.events.workspaces,1);
+  }else{
+    const sessions=[];
+    for(const user of users){
+      const session=await open(user);
+      sessions.push(session);
+      await session.demonstrate();
+    }
+    assert.equal(new Set(f.sites.values()).size,2);
+    assert.equal(f.text.writes,2);
+    for(const account of sessions){
+      await account.go('/dashboard/editor#introduction');
+      await account.readBoth();
+    }
+    if(process.argv.includes('--sections')){
+      const other=f.text.previewSections(f.sites.get(f.auth.ids.B));
+      await sessions[0].sections();
+      assert.deepEqual(f.text.previewSections(f.sites.get(f.auth.ids.B)),other);
+    }
+    if(process.argv.includes('--expiry'))await sessions[0].expiry();
+    for(const account of sessions)account.unchanged();
+    assert.equal(f.events.workspaces,2);
   }
-  assert.equal(new Set(f.sites.values()).size,2);
-  assert.equal(f.text.writes,2);
-  for(const account of sessions){
-    await account.go('/dashboard/editor#introduction');
-    await account.readBoth();
-  }
-  if(process.argv.includes('--sections')){
-    const other=f.text.previewSections(f.sites.get(f.auth.ids.B));
-    await sessions[0].sections();
-    assert.deepEqual(f.text.previewSections(f.sites.get(f.auth.ids.B)),other);
-  }
-  if(process.argv.includes('--expiry'))await sessions[0].expiry();
-  for(const account of sessions)account.unchanged();
-  assert.equal(f.events.workspaces,2);
   assert.ok(f.events.setupActions.length>0&&f.events.setupActions.every(a=>a==='status'));
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(f.events.external,[]);
   assert.deepEqual(f.errors,[]);
   assert.deepEqual(failures,[]);
-  console.log('PASS independent workspaces, no creation/activation or renewal, unpublished',{
+  console.log('PASS no creation/activation or renewal, unpublished',{
     workspaces:f.events.workspaces,statusReads:f.events.setupActions.length,activations:f.events.activations,
     unexpectedRequests:unexpected.length,
   });

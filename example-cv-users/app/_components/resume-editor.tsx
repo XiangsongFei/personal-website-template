@@ -182,6 +182,13 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   } : readiness === 'read-error' || readiness === 'session-expiring' ? {
     label: text('重新读取', 'Retry read'), run: () => void persistence.refresh(), enabled: true,
   } : undefined;
+  // A denial can have multiple causes. The editor cannot infer grant expiry.
+  function deniedMessage(unsaved:boolean) {
+    if(recoveryEnabled)return text('当前权限不可用。尚未确认保存，可重新登录后检查。','Access is unavailable. Saving is unconfirmed. Sign in again to check.');
+    if(unsaved)return text('当前权限无法访问此草稿。保存未确认。请先复制修改，再重新登录核对。',
+      'You can’t access this draft. Saving is unconfirmed. Copy your edits before signing in again to check.');
+    return text('当前权限无法访问此草稿。', 'Your current permissions do not allow access to this draft.');
+  }
   const saveMessage = introductionEnabled && module === 'introduction' ? ({
     loading: text('正在读取个人介绍。', 'Reading your introduction.'),
     'no-site': text('此账户没有可编辑的网站。', 'This account has no editable website.'),
@@ -189,8 +196,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       'Open the dashboard in another tab to renew your session, then return here to retry.'),
     'read-error': text('暂时无法读取个人介绍。', 'Your introduction could not be read.'),
     unavailable: text('个人介绍服务尚未开放。', 'Introduction service is unavailable.'),
-    denied: recoveryEnabled ? text('当前权限不可用。尚未确认保存，可重新登录后检查。','Access is unavailable. Saving is unconfirmed. Sign in again to check.') :
-      text('当前权限无法访问此草稿。', 'Your current permissions do not allow access to this draft.'),
+    denied: deniedMessage(dirtyModules.includes('introduction')),
     unsupported: text('此介绍含多条记录，当前编辑器无法加载。', 'This introduction contains multiple records that this editor cannot load.'),
     saving: text('正在核对保存回执。', 'Confirming the save receipt.'),
     unknown: text('保存结果待核对，修改仍保留。', 'The save is unconfirmed. Your edits are still here.'),
@@ -250,8 +256,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       failure:text('暂时无法读取草稿。','Your draft could not be read.'),
       'no-site':text('此账户没有可编辑的网站。','This account has no editable website.'),
       renewal:text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then retry.'),
-      denied:recoveryEnabled?text('当前权限不可用。尚未确认保存，可重新登录后检查。','Access is unavailable. Saving is unconfirmed. Sign in again to check.'):
-        text('当前权限无法访问此草稿。','Your current permissions do not allow access to this draft.'),
+      denied: deniedMessage(pageDirty(owner)),
       saving:text('正在核对保存回执。','Confirming the save receipt.'),
       unknown:text('保存结果待核对。','The save is unconfirmed.'),
       conflict:recoveryEnabled?text('草稿版本或原回执需要核对。请先保留当前修改，再撤销并与已存版本比较。','Review the saved version or original receipt. Copy your edits before undoing them to compare with the saved draft.'):
