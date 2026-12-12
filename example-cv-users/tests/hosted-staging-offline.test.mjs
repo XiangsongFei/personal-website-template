@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {clientFingerprint} from '../ops/sgp1/receiver-credentials.mjs';
+import {ownerQualificationPaths} from '../lib/business/owner-qualification-contract.mjs';
 import {TARGET} from '../lib/config.ts';
 import {composeClosedStaging,hostedSetupPolicy} from '../lib/hosted-staging-offline.ts';
 import {setupFingerprint} from '../lib/site/owner-setup-contract.ts';
@@ -38,6 +40,26 @@ test('offline Hosted wiring remains inert even with matching independent observa
     'get_my_site','read_introduction','read_introduction_receipt','read_resume_text',
     'read_resume_text_operation','read_text_publication_operation','save_resume_text','save_text_draft',
   ]);
+});
+
+test('closed qualification only describes password login, never session refresh or activity',()=>{
+  const {pins,observed}=inputs();
+  const {qualification}=composeClosedStaging(pins,observed);
+  assert.deepEqual(qualification,{
+    login:ownerQualificationPaths.login,loginOnly:true,activityEnabled:false,preparePrivateWorkspace:true,
+  });
+});
+
+test('each receiver fingerprint preserves all 32 bytes of its independently matched pin',()=>{
+  const {pins,observed}=inputs();
+  const mixed='ab00c1ef'.repeat(8);
+  pins.peers.setup.certificateSha256=observed.peers.setup.certificateSha256=mixed;
+  const {channels}=composeClosedStaging(pins,observed);
+  for(const channel of channels){
+    assert.equal(clientFingerprint(channel.trustedFingerprint),true,channel.service);
+    assert.equal(channel.trustedFingerprint.replaceAll(':','').toLowerCase(),pins.peers[channel.service].certificateSha256);
+  }
+  assert.equal(channels[1].trustedFingerprint,Array(8).fill('AB:00:C1:EF').join(':'));
 });
 
 test('the production project is refused even when all dependent URLs agree',()=>{

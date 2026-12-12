@@ -89,13 +89,15 @@ export function composeClosedStaging(pins:Pins|null,observed:Readback){
       !hosts.has(host)&&!certificates.has(certificateSha256));
     hosts.add(host);
     certificates.add(certificateSha256);
-    return Object.freeze({service,binding:bindings[service],origin,certificateSha256});
+    // Node receivers compare X509Certificate.fingerprint256, not raw hex.
+    const trustedFingerprint=certificateSha256.toUpperCase().match(/../g)!.join(':');
+    return Object.freeze({service,binding:bindings[service],origin,certificateSha256,trustedFingerprint});
   });
   return Object.freeze({
     enabled:false,accountId,recoveryNamespace,worker,organizationId,project,appOrigin,authOrigin,issuer,jwks,
     channels:Object.freeze(channels),
     database:Object.freeze({databaseHost,serverVersionNum,sslmode:'verify-full',socketPath,profile}),
-    qualification:Object.freeze({login:ownerQualificationPaths.login,refresh:ownerQualificationPaths.refresh,
+    qualification:Object.freeze({login:ownerQualificationPaths.login,loginOnly:true,
       activityEnabled:false,preparePrivateWorkspace:true}),
     setup:hostedSetupPolicy,
     text:Object.freeze(ownerTextPolicies.map(policy=>Object.freeze({...policy}))),
