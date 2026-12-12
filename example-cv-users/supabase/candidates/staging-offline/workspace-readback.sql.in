@@ -1,0 +1,37 @@
+-- Independent connection after stop. Require a single TRUE result alongside all
+-- Phase 1 readbacks. Missing evidence or a query error cannot confirm shutdown.
+BEGIN READ ONLY;
+DO $offline$ BEGIN RAISE EXCEPTION 'OFFLINE_REVIEW_ONLY'; END $offline$;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='15s';
+WITH expected(name) AS (VALUES ('goal_c_r3_probe_api'),('goal_c_r3_probe_verifier'),('goal_c_r3_probe_registrar'),
+ ('goal_c_r3_probe_request'),('ecv_staging_setup_writer'),('ecv_staging_setup_stop'))
+SELECT session_user='postgres' AND current_user=session_user AND current_database()='postgres'
+ AND current_setting('server_version_num')='__STAGING_PG_VERSION__'
+ AND EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND project_ref='__STAGING_PROJECT_REF__'
+      AND auth_issuer='https://__STAGING_PROJECT_REF__.supabase.co/auth/v1' AND NOT enabled AND NOT proof_verifier_ready)
+ AND EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND NOT enabled)
+ AND NOT EXISTS(SELECT FROM goal_c_r3_private.scope)
+ AND NOT EXISTS(SELECT FROM expected e LEFT JOIN pg_roles r ON r.rolname=e.name
+      WHERE r.oid IS NULL OR r.rolcanlogin OR r.rolsuper OR r.rolbypassrls OR r.rolinherit
+       OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
+ AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+      AND usename IN (SELECT name FROM expected))
+ AND NOT pg_has_role('goal_c_r3_probe_api','goal_c_r3_probe_request','USAGE')
+ -- Check all table and column grants, including inherited grants. Only
+ -- the table owner and the two reviewed non-login roles may hold write rights.
+ AND NOT EXISTS(
+   WITH gate AS (SELECT oid,relacl FROM pg_class WHERE oid='site_private.staging_setup_runtime'::regclass),
+   grants AS (SELECT relacl AS acl FROM gate UNION ALL
+     SELECT attacl FROM pg_attribute JOIN gate ON attrelid=gate.oid WHERE attnum>0 AND NOT attisdropped)
+   SELECT FROM grants CROSS JOIN LATERAL aclexplode(acl) a
+    WHERE a.privilege_type<>'SELECT' AND (a.grantee NOT IN
+      ('ecv_s3_owner'::regrole,'ecv_staging_setup_writer'::regrole,'ecv_staging_setup_stop'::regrole)
+      OR CASE WHEN a.grantee=0 THEN true ELSE pg_has_role('postgres',a.grantee,'USAGE') END))
+ AND NOT pg_has_role('goal_c_r3_probe_api','goal_c_r3_probe_request','SET')
+ AND NOT has_schema_privilege('ecv_staging_setup_writer','goal_c_r3_api','CREATE')
+ AND NOT EXISTS(SELECT FROM unnest(ARRAY['ecv_staging_setup_writer','ecv_staging_setup_stop','ecv_s3_owner','ecv_s3_authz_reader',
+       'ecv_s3_grant_writer','ecv_s3_command_writer']) r(name)
+      WHERE pg_has_role('postgres',r.name,'USAGE') OR pg_has_role('postgres',r.name,'SET'))
+ AS staging_closed;
+ROLLBACK;

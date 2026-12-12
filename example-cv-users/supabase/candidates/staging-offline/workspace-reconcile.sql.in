@@ -1,0 +1,15 @@
+-- Read-only operator evidence. Match original values only. No name or token is returned.
+BEGIN READ ONLY;
+DO $offline$ BEGIN RAISE EXCEPTION 'OFFLINE_REVIEW_ONLY'; END $offline$;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='15s';
+SELECT CASE WHEN session_user='postgres' AND current_user=session_user AND current_database()='postgres'
+ AND current_setting('server_version_num')='__STAGING_PG_VERSION__'
+ AND EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND project_ref='__STAGING_PROJECT_REF__'
+   AND auth_issuer='https://__STAGING_PROJECT_REF__.supabase.co/auth/v1')
+ AND EXISTS(SELECT FROM site_private.staging_setup_receipts
+   WHERE owner_uid='__ORIGINAL_OWNER__'::uuid AND original_sid='__ORIGINAL_SESSION__'::uuid
+     AND site_id='__ORIGINAL_SITE__'::uuid AND request_id='__ORIGINAL_REQUEST__'::uuid
+     AND fingerprint='__ORIGINAL_FINGERPRINT__')
+ THEN 'receipt_matched' ELSE 'unknown' END AS staging_setup;
+ROLLBACK;
