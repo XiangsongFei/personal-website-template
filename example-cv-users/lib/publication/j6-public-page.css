@@ -1,11 +1,14 @@
 body { margin: 0; }
 .public-preview { min-height: 100vh; overflow-x: clip; }
 .public-preview :is(a, img) { box-sizing: border-box; }
-.public-preview .public-nav a { min-width: 0; padding-block: 5px; color: inherit; font-size: 15px; text-decoration: none; }
+.public-preview .public-nav a { min-width: 0; padding-block: 5px; color: inherit; font-size: .9375rem; text-decoration: none; }
 .public-preview .public-nav a:hover, .public-preview .public-contact a:hover { text-decoration: underline; }
 .public-preview .public-actions a { color: inherit; text-decoration: none; }
 .public-preview .public-nav a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.public-preview .public-project-image { display: block; max-width: 100%; height: auto; margin-block: 10px; }
+.public-preview .public-project-image {
+  display: block; max-width: 100%; max-height: 80vh; width: auto; height: auto;
+  justify-self: start; margin-block: 10px;
+}
 .public-preview .public-contact-extension { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
 .public-preview .public-status-list .public-status { display: block; }
 .public-preview .public-footer-meta { display: flex; flex-wrap: wrap; justify-content: space-between; }
@@ -43,7 +46,7 @@ body { margin: 0; }
 .public-preview .public-contact-links dt { overflow-wrap: anywhere; }
 .public-preview .public-section .public-project-link { max-width: 100%; }
 @media (max-width: 640px) {
-  .public-preview .public-nav a { font-size: 13px; }
+  .public-preview .public-nav a { font-size: .8125rem; }
   .public-preview[data-full-site][data-site-layout=mobile] .public-portrait { height: auto; width: min(48vw, 12rem); }
   .public-preview[data-site-layout=mobile] .public-action:only-child { grid-column: 1 / -1; }
   .public-preview[data-site-layout=mobile] .public-hero { padding-block: 32px 36px; }
@@ -52,7 +55,7 @@ body { margin: 0; }
   }
   .public-preview[data-site-layout=mobile] .public-education b { max-width: 31vw; }
   .public-preview[data-site-layout=mobile] .public-contact-extension { grid-template-columns: 1fr; }
-  .public-preview[data-site-layout=mobile] .public-contact-extension div span:not([data-preview-ink]) { font-size: 13px; }
+  .public-preview[data-site-layout=mobile] .public-contact-extension div span:not([data-preview-ink]) { font-size: .8125rem; }
 }
 
 .public-preview .public-nav a[aria-current] { text-decoration: underline; text-decoration-thickness: 2px; }
@@ -78,3 +81,27 @@ body { margin: 0; }
 }
 .public-preview:not([data-preview-palette=custom]) :is(.public-contact-links dt, .public-footer-meta),
 .public-preview:not([data-preview-palette=custom]) .public-contact-extension div span:not([data-preview-ink]) { color: #606060; }
+
+/* Keep the preview's proportions at a 16px default and respect larger reader preferences. */
+.public-preview, .public-preview :is(.public-intro, .public-section h3, .public-contact-label, .public-contact-links dd, .public-contact-extension p) {
+  font-size: 1rem;
+}
+.public-preview[data-site-layout=desktop] .public-hero h1 { font-size: clamp(2.875rem, 6cqi, 4.125rem); }
+.public-preview[data-site-layout=desktop][lang=en] .public-hero h1 { font-size: clamp(2.625rem, 5.2cqi, 3.575rem); }
+.public-preview :is(.public-section > h2, .public-section p, .public-skill-grid h3) { font-size: .875rem; }
+.public-preview .public-awards h3 { font-size: .9375rem; }
+.public-preview :is(.public-action, .public-project-link, .public-section .public-secondary, .public-graduation > span) { font-size: .8125rem; }
+.public-preview :is(.public-date b, .public-mobile-date) { font-size: calc(.8125rem * var(--preview-date-scale, 1)); }
+.public-preview :is(.public-date, .public-section .public-course-detail, .public-section .public-methods, .public-contact-extension h3) {
+  font-size: .75rem;
+}
+.public-preview .public-contact h2 { font-size: 2.125rem; }
+.public-preview :is(.public-contact-links dt, .public-footer-meta) { font-size: .6875rem; }
+.public-preview .public-contact-extension div span:not([data-preview-ink]) { font-size: .8125rem; }
+.public-preview[data-site-layout=mobile] .public-hero h1 { font-size: 2.875rem; }
+.public-preview[data-site-layout=mobile][lang=en] .public-hero h1 { font-size: 2.625rem; }
+.public-preview[data-site-layout=mobile] .public-section > h2 { font-size: .9375rem; }
+.public-preview[data-site-layout=mobile] .public-contact-label { font-size: 1.0625rem; }
+.public-preview[data-site-layout=mobile] .public-contact h2 { font-size: clamp(1.375rem, 6cqi, 1.75rem); }
+.public-preview[data-site-layout=mobile] .public-contact-extension p { font-size: .8125rem; }
+.public-preview[data-site-layout=mobile] .public-footer-meta { font-size: clamp(.53125rem, 2.5cqi, .6875rem); }
