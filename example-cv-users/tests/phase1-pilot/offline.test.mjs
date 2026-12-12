@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {emptyTextContent,textCommand,textCommandDigest,textSections} from '../../lib/editor/resume-text.ts';
 import {prepareIntroduction} from '../../lib/editor/introduction-dto.ts';
-import {receipt,preview} from './browser.mjs';
+import {receipt,preview,requireDenial,privatePilot,observeControl} from './browser.mjs';
 import {observePrivate} from './observer.mjs';
 
 const hash=t=>createHash('sha256').update(t).digest('hex');
@@ -58,4 +58,24 @@ test('observer fails closed on absent owner or unreadable tables and always roll
     assert.match(calls[0],/READ ONLY$/);
     assert.equal(calls.at(-1),'ROLLBACK');
   }
+});
+
+test('operator must preserve original keys and only continue after confirmed UI refusal',()=>{
+  assert.throws(()=>privatePilot({}),assert.AssertionError);
+  const observed={waitMs:301000,saveStatus:403,editsInPage:true,successNotice:false};
+  requireDenial(observed);
+  for(const altered of [{waitMs:300000},{saveStatus:200},{editsInPage:false},{successNotice:true}]){
+    assert.throws(()=>requireDenial({...observed,...altered}),assert.AssertionError);
+  }
+});
+
+test('control preserves a site request before failing and releases its listener',async()=>{
+  const {EventEmitter}=await import('node:events');
+  const page=Object.assign(new EventEmitter(),{goto:async url=>{page.url=()=>url;}});
+  const records=[];
+  await assert.rejects(observeControl({page,signIn:async p=>{
+    p.emit('request',{url:()=>new URL('/api/sites/setup',p.url()).href,method:()=>'POST'});
+  },record:(step,row)=>records.push([step,row])}),assert.AssertionError);
+  assert.deepEqual(records,[['control',{siteMethods:['POST'],dashboard:false}]]);
+  assert.equal(page.listenerCount('request'),0);
 });

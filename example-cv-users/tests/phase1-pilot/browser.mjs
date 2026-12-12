@@ -60,7 +60,8 @@ export function preview(body){
 
 // Attach to a fresh context before interactive password login. The operator
 // retains the browser; a failure must stop the run, never resubmit the write.
-export function privatePilot(page){
+export function privatePilot(page,keepKey){
+  assert.equal(typeof keepKey,'function');
   let activationPosts=0;
   const violations=[];
   page.on('request',r=>{
@@ -83,6 +84,23 @@ export function privatePilot(page){
   const button=name=>page.getByRole('button',{name,exact:true});
   const field=(key,lang)=>page.locator('[data-edit-field="'+fields[key]+'"][data-edit-locale="'+lang+'"]');
   const reply=(method,path)=>page.waitForResponse(r=>r.url()===origin+path&&r.request().method()===method);
+  async function submit(key,siteId){
+    const path=key==='introduction'?introductionPath:resumeTextPath+'/save';
+    const [request]=await Promise.all([
+      page.waitForRequest(r=>r.method()==='POST'&&r.url()===origin+path).then(async r=>{
+        const body=r.postDataJSON();
+        assert.equal(body.siteId,siteId);
+        const requestId=key==='introduction'?body.command.request_id:body.requestId;
+        assert.ok(requestId);
+        await keepKey({key,siteId,requestId});
+        return r;
+      }),
+      button('保存草稿').click(),
+    ]);
+    const response=await request.response();
+    assert.ok(response,'unknown write, reconcile original key only');
+    return response;
+  }
   async function screen(key){
     await visit('/dashboard');
     const response=reply('GET',key==='introduction'?introductionPath:resumeTextPath+'/'+key);
@@ -114,9 +132,7 @@ export function privatePilot(page){
       if(repeated.has(key))await page.locator('.editor-pane .editor-records > .record-add').first().click();
       for(const lang of locales)await field(key,lang).fill(markers[key][lang]);
       check();
-      const response=reply('POST',key==='introduction'?introductionPath:resumeTextPath+'/save');
-      await button('保存草稿').click();
-      const saved=await response;
+      const saved=await submit(key,row.siteId);
       assert.equal(saved.status(),200);
       const result=await receipt(key,await saved.json(),saved.request().postDataJSON());
       assert.equal(result.site,site);
@@ -174,9 +190,11 @@ export function privatePilot(page){
     check();
     return snapshot;
   }
-  async function expiry(note){
+  async function expiry(note,site){
     const prior=await screen('introduction');
+    assert.equal(hash(prior.siteId),site);
     assert.equal(prior.revision,1);
+    assert.ok(note?.trim()&&note!==prior.record.translations.zh);
     const input=field('introduction','zh');
     await input.waitFor();
     await page.waitForFunction(value=>document.querySelector('[data-edit-field="introduction"][data-edit-locale="zh"]')?.value===value,prior.record.translations.zh);
@@ -184,25 +202,30 @@ export function privatePilot(page){
     const start=performance.now();
     await wait(301000);
     check();
-    const response=reply('POST',introductionPath);
-    await button('保存草稿').click();
-    const denied=await response;
+    const denied=await submit('introduction',prior.siteId);
     const status=page.getByRole('status');
-    await status.filter({hasText:'保存未确认。请先复制修改'}).first().waitFor();
+    if(denied.status()===403)await status.filter({hasText:'保存未确认。请先复制修改'}).first().waitFor();
     check();
     return {waitMs:Math.floor(performance.now()-start),saveStatus:denied.status(),
-      editsInPage:(await input.inputValue())===note,successNotice:(await status.filter({hasText:'已保存个人介绍'}).count())>0};
+      editsInPage:(await input.inputValue())===note,successNotice:(await status.filter({hasText:/已保存个人介绍|已保存草稿/}).count())>0};
   }
   return {privateStatus,write,read,savedPreview,expiry};
 }
 
 // The human driver performs password and mail steps, using independent contexts.
 // The observer records the corresponding owner and session from the database.
-export async function exerciseAccount({page,signIn,markers,note,record}){
-  const pilot=privatePilot(page);
-  const observe=async (step,operation)=>record(step,await operation());
+export async function exerciseAccount({page,signIn,markers,note,record,keepKey}){
+  assert.equal(typeof record,'function');
+  const pilot=privatePilot(page,keepKey);
+  const baseline={values:{}};
+  const observe=async (step,operation)=>{
+    const view=await operation();
+    await record(step,view);
+    assert.deepEqual(view,baseline);
+  };
   const login=async()=>{
     await page.goto(origin+'/login');
+    assert.equal(new URL(page.url()).origin,origin);
     await signIn(page);
     await pilot.privateStatus();
   };
@@ -213,15 +236,51 @@ export async function exerciseAccount({page,signIn,markers,note,record}){
     await page.waitForURL(origin+'/login');
   };
   await login();
-  await pilot.write(markers,(key,row)=>record('save-'+key,row));
+  await pilot.write(markers,async(key,result)=>{
+    await record('save-'+key,result);
+    baseline.site??=result.site;
+    baseline.values[key]={zh:result.row.zh,en:result.row.en};
+  });
   await observe('reload',pilot.read);
   await logout();
   await login();
   await observe('relogin',pilot.read);
   await observe('savedPreview',pilot.savedPreview);
-  await observe('expiry',()=>pilot.expiry(note));
+  const expired=await pilot.expiry(note,baseline.site);
+  await record('expiry',expired);
+  requireDenial(expired);
   await logout();
   await login();
   await observe('afterExpiryLogin',pilot.read);
   await logout();
+}
+
+export function requireDenial(observed){
+  assert.ok(observed.waitMs>300000);
+  assert.equal(observed.saveStatus,403);
+  assert.equal(observed.editsInPage,true);
+  assert.equal(observed.successNotice,false);
+}
+
+// Passive control. The operator records the actual admission decision in the
+// service ledger. No client request alone can prove the server denied access.
+export async function observeControl({page,signIn,record}){
+  const requests=[];
+  const listen=request=>{
+    const {origin:source,pathname}=new URL(request.url());
+    if(source!==origin)requests.push('unexpected-origin');
+    else if(pathname.startsWith('/api/sites/'))requests.push(request.method());
+  };
+  page.on('request',listen);
+  try{
+    await page.goto(origin+'/login');
+    assert.equal(new URL(page.url()).origin,origin);
+    await signIn(page);
+    const destination=new URL(page.url());
+    assert.equal(destination.origin,origin);
+    await record('control',{siteMethods:[...requests],dashboard:destination.pathname.startsWith('/dashboard')});
+    assert.deepEqual(requests,[]);
+  }finally{
+    page.off('request',listen);
+  }
 }
