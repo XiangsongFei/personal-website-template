@@ -35,10 +35,12 @@ export function forgetSetupReceipts(keep?:string){
 }
 
 type Result='created'|'invalid'|'denied'|'conflict'|'closed'|'unknown'|'workspace-changed';
-export async function submitOwnerSetup(scope:string,signal:AbortSignal,input?:SetupCreate):Promise<Result>{
+export async function submitOwnerSetup(scope:string,lifetime:AbortSignal,input?:SetupCreate):Promise<Result>{
   if(active.has(scope))return 'unknown';
   active.add(scope);
   try{
+    const signal=AbortSignal.any([lifetime,AbortSignal.timeout(30_000)]);
+    signal.throwIfAborted();
     const prior=readSetupReceipt(scope);
     let call:SetupCall;
     if(prior)call={action:'resolve',args:prior};
