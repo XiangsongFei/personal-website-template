@@ -408,3 +408,101 @@ test('S5 multiple entries, localized contact, media replacement and unavailable 
   assert.deepEqual(errors,[]);
   await context.close();
 });
+
+test('S5 large text, narrow reflow, extreme PNGs and history after republication',async t=>{
+  const {alice,bob,a,context,requests,errors,visit,layout,shot,phase}=await openSites(t,'reflow-');
+  extendProfile(alice);
+  const [first,second]=alice.draft.material.sections.projects.entries;
+  const [wide,tall]=(await a.evaluate(()=>[false,true].map(vertical=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=vertical?80:768;
+    canvas.height=vertical?768:80;
+    const ctx=canvas.getContext('2d');
+    if(vertical){ctx.translate(80,0);ctx.rotate(Math.PI/2);}
+    ctx.fillStyle='#e1ede6';
+    ctx.fillRect(0,0,768,80);
+    ctx.fillStyle='#20634c';
+    ctx.fillRect(0,38,768,4);
+    for(let x=16;x<768;x+=49){
+      ctx.fillStyle=x%2?'#b45228':'#20634c';
+      ctx.fillRect(x-8,32,16,16);
+    }
+    return canvas.toDataURL().split(',')[1];
+  }))).map(data=>Buffer.from(data,'base64'));
+  alice.setImages({avatar:wide,['project:'+first.id]:wide,['project:'+second.id]:tall});
+  alice.publish();
+  bob.publish();
+  const url=alice.origin+'/en';
+  await visit(a,url);
+  for(const img of await a.locator('main img').all())await img.evaluate(async node=>{
+    node.loading='eager';
+    await node.decode();
+  });
+  // 1280 x 900 at 400% browser zoom leaves 320 x 225 CSS pixels for reflow.
+  await a.setViewportSize({width:320,height:225});
+  await a.locator('nav[data-tall]').waitFor({timeout:3000});
+  assert.equal(await a.evaluate(()=>document.documentElement.scrollWidth),320);
+  assert.equal(await a.locator('nav').evaluate(n=>getComputedStyle(n).position),'static');
+  const sizes=await a.locator('.public-project-image').evaluateAll(images=>images.map(i=>
+    [i.naturalWidth,i.naturalHeight,i.width,i.height]));
+  assert.deepEqual(sizes.map(row=>row.slice(0,2)),[[768,80],[80,768]]);
+  for(const [w,h,width,height] of sizes){
+    assert.ok(height>0&&width>0&&height<=225&&width<=320);
+    assert.ok(Math.abs(w*height-h*width)<=Math.max(w,h));
+  }
+  assert.equal(await a.locator('.public-portrait img').evaluate(i=>getComputedStyle(i).objectFit),'contain');
+  await shot(a,'zoom');
+  await a.evaluate(()=>{document.documentElement.style.fontSize='200%';});
+  for(const width of [320,390,641,768,1280])await layout(a,width);
+  for(const selector of ['.public-intro','.public-contact-links dd','#education h3']){
+    assert.equal(await a.locator(selector).first().evaluate(n=>getComputedStyle(n).fontSize),'32px');
+  }
+  assert.equal(await a.locator('#education .public-secondary').first().evaluate(n=>getComputedStyle(n).fontSize),'26px');
+  await layout(a,390);
+  await shot(a,'large');
+
+  // Traverse actual document history. Re-reading an earlier entry must use the current release.
+  const intro=alice.draft.material.introduction.entries[0].translations;
+  await visit(a,bob.origin+'/');
+  for(const revision of [2,3]){
+    intro.en='Field notes · edition '+revision;
+    alice.draft.basis.introduction++;
+    alice.publish();
+    phase('edition'+revision+'-');
+    await a.goBack();
+    await a.locator('.public-intro').filter({hasText:intro.en}).waitFor({timeout:4000});
+    assert.equal(a.url(),url);
+    const avatar=a.locator('.public-portrait img');
+    await avatar.evaluate(i=>i.decode());
+    assert.ok((await avatar.getAttribute('src')).includes('/'+revision+'/'));
+    await a.goForward();
+    assert.equal(await a.locator('h1').innerText(),'陈远舟');
+  }
+  alice.withdraw();
+  phase('history-');
+  await a.goBack();
+  assert.equal(a.url(),url);
+  assert.equal(await a.locator('strong').innerText({timeout:4000}),'404');
+  assert.equal(await a.locator('main img,.public-intro').count(),0);
+  await a.setViewportSize({width:320,height:225});
+  for(const status of [404,503]){
+    if(status===503){
+      alice.publish();
+      alice.current.snapshot=null;
+      phase('unavailable-');
+      await visit(a,url,503);
+    }
+    const width=await a.evaluate(()=>{
+      document.documentElement.style.fontSize='200%';
+      return document.documentElement.scrollWidth;
+    });
+    assert.equal(width,320,'large text on '+status);
+  }
+  for(const label of ['edition2-','edition3-','history-']){
+    const response=requests.findLast(row=>row.phase===label&&row.url===url);
+    assert.equal(response.status,label==='history-'?404:200);
+    for(const key of cacheHeaders)assert.equal(response.headers[key],'no-store');
+  }
+  assert.deepEqual(errors,[]);
+  await context.close();
+});
