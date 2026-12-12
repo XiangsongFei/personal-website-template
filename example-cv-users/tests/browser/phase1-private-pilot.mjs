@@ -1,0 +1,298 @@
+// Run after npm run build. Point S47_PLAYWRIGHT_MODULE to Playwright's ESM entry.
+// node tests/browser/phase1-private-pilot.mjs <empty screenshot directory> [--sections] [--expiry]
+import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {readdirSync} from 'node:fs';
+import {setTimeout as wait} from 'node:timers/promises';
+import {TEST_PASSWORD} from '../auth-fixture.mjs';
+import {stagingCandidateFixture} from '../fixtures/staging-candidate.mjs';
+import {STAGING_CANDIDATE as target} from '../../lib/staging-candidate.ts';
+import {ownerSetupPath} from '../../lib/site/owner-setup-contract.ts';
+import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
+import {introductionPath} from '../../lib/editor/introduction-dto.ts';
+import {draftRecoveryPath,draftRecoveryRecord} from '../../lib/editor/draft-recovery.ts';
+import {ownerQualificationActivityPath} from '../../lib/business/owner-qualification-contract.mjs';
+import {resumeTextPath} from '../../lib/editor/resume-text.ts';
+
+const {chromium}=await import(pathToFileURL(process.env.S47_PLAYWRIGHT_MODULE).href);
+const output=process.argv[2];
+assert.deepEqual(readdirSync(output),[]);
+const f=await stagingCandidateFixture({creationEnabled:false});
+const failures=[],unexpected=[],previewReads=[];
+const users=[
+  {id:'A',profile:['林知夏','Alice Lin'],introduction:['我喜欢把复杂的资料整理成清晰易读的页面。','I turn complex information into clear, readable pages.']},
+  {id:'B',profile:['周远航','Bob Zhou'],introduction:['我用插画和文字记录城市里的日常生活。','I document daily city life through illustration and writing.']},
+];
+let browser;
+async function open(user){
+  const context=await browser.newContext({serviceWorkers:'block',locale:'zh-CN',viewport:{width:1440,height:960}});
+  await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url()),method=request.method();
+    if(url.origin!==target.origin){
+      unexpected.push([method,url.origin]);
+      return route.abort();
+    }
+    if((url.pathname.startsWith(ownerSetupPath)&&method==='POST')||
+       [ownerQualificationActivityPath,draftRecoveryPath].includes(url.pathname))unexpected.push([method,url.pathname]);
+    try{
+      const body=request.postDataBuffer();
+      const response=await f.mf.dispatchFetch(request.url(),{
+        method,headers:await request.allHeaders(),redirect:'manual',...(body?{body}:{}),
+      });
+      const headers=Object.fromEntries(response.headers);
+      if(response.headers.has('set-cookie'))headers['set-cookie']=response.headers.getSetCookie().join('\n');
+      if(url.pathname===savedPreviewPath)previewReads.push([method,response.status]);
+      await route.fulfill({status:response.status,headers,body:Buffer.from(await response.arrayBuffer())});
+    }catch(error){
+      failures.push(error.message);
+      await route.abort();
+    }
+  });
+  const page=await context.newPage();
+  page.on('pageerror',error=>failures.push(error.message));
+  page.setDefaultTimeout(12000);
+  const go=path=>page.goto(target.origin+path);
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const selector=(key,locale)=>'[data-edit-field="'+key+'"][data-edit-locale="'+locale+'"]';
+  const field=(key,locale)=>page.locator(selector(key,locale));
+  const shot=async name=>{
+    await page.evaluate(()=>document.fonts.ready);
+    await page.screenshot({path:join(output,user.id+'-'+name+'.png'),animations:'disabled'});
+  };
+  const uid=f.auth.ids[user.id];
+  const draft=()=>f.drafts.get(uid);
+  let site;
+  function unchanged(){
+    assert.ok(site);
+    assert.equal(f.sites.get(uid),site);
+    assert.equal(draft().site_id,site);
+    assert.equal(draft().publication.state,'unpublished');
+    assert.equal(draft().publication.snapshot_id,null);
+    assert.equal(f.setups.size,0);
+    assert.equal(f.events.activations,0);
+  }
+  async function login(){
+    const issued=f.events.applied;
+    await go('/login');
+    await page.locator('input[name=email]').fill('user-'+user.id.toLowerCase()+'@example.invalid');
+    await page.locator('input[name=password]').fill(TEST_PASSWORD);
+    await button('登录').click();
+    await page.waitForURL(target.origin+'/dashboard');
+    assert.equal(f.events.applied,issued+1);
+    site??=f.sites.get(uid);
+    unchanged();
+    await go('/dashboard/website');
+    await page.getByText('网站激活暂未开放。你仍可编辑和预览简历。',{exact:true}).waitFor();
+    assert.equal(await button('激活网站').count(),0);
+  }
+  async function logout(){
+    await go('/account');
+    await button('退出登录').click();
+    await page.waitForURL(target.origin+'/login');
+  }
+  async function select(section){
+    await page.locator('.dashboard-sidebar a[href="#'+section+'"]').click();
+    await field(section==='profile'?'name':section,'zh').waitFor();
+  }
+  async function fill(section,values){
+    for(const [i,locale] of ['zh','en'].entries())await field(section==='profile'?'name':section,locale).fill(values[i]);
+  }
+  async function check(section,values=user[section]){
+    for(const [i,locale] of ['zh','en'].entries()){
+      const key=section==='profile'?'name':section;
+      const el=field(key,locale);
+      await page.waitForFunction(([selector,expected])=>document.querySelector(selector)?.value===expected,
+        [selector(key,locale),values[i]]);
+      assert.equal(await el.inputValue(),values[i]);
+    }
+  }
+  async function save(section,expired=false){
+    const path=section==='introduction'?introductionPath:resumeTextPath+'/save';
+    const reply=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='POST');
+    await button('保存草稿').click();
+    const response=await reply;
+    assert.equal(response.status(),expired?403:200,section+' save');
+    if(expired)console.log('Expired save',section,response.status());
+    const text=expired?'当前权限无法访问此草稿。':section==='introduction'?'已保存个人介绍。':'已保存草稿。';
+    await page.getByRole('status').filter({hasText:text}).first().waitFor();
+    if(expired)assert.equal(await page.getByRole('status').filter({hasText:/已保存草稿|已保存个人介绍/}).count(),0);
+    unchanged();
+    return response;
+  }
+  async function readBoth(){
+    await check('introduction');
+    await select('profile');
+    await check('profile');
+    unchanged();
+  }
+  async function demonstrate(){
+    await login();
+    await shot('01-private');
+    await go('/dashboard/editor#profile');
+    for(const section of ['profile','introduction']){
+      if(section==='introduction')await select(section);
+      await check(section,['','']);
+      await fill(section,user[section]);
+      await save(section);
+      await shot(section==='profile'?'02-profile':'03-introduction');
+    }
+    await page.reload();
+    await readBoth();
+    await logout();
+    await login();
+    await go('/dashboard/editor#introduction');
+    await readBoth();
+    const before=previewReads.length;
+    await go('/dashboard/editor?preview=1');
+    const dialog=page.getByRole('dialog');
+    await dialog.getByRole('combobox',{name:'来源'}).selectOption('saved');
+    await dialog.getByText('已确认保存的私人草稿',{exact:true}).waitFor();
+    const other=users.find(u=>u!==user);
+    for(const [i,locale] of ['zh','en'].entries()){
+      await dialog.getByRole('combobox',{name:'内容语言'}).selectOption(locale);
+      for(const key of ['profile','introduction']){
+        await dialog.getByText(user[key][i],{exact:true}).first().waitFor();
+        assert.equal(await dialog.getByText(other[key][i],{exact:true}).count(),0);
+      }
+      await shot('04-saved-'+locale);
+    }
+    assert.deepEqual(previewReads.slice(before),[['GET',200],['HEAD',200]]);
+    unchanged();
+    console.log('PASS',user.id,'private, bilingual saves, reload, password re-login and saved preview');
+  }
+  // The historical CRUD suite exercises the modules separately. Here all
+  // sections share a private site that has never had a public slug.
+  async function sections(){
+    const samples=[
+      ['education','title','视觉设计','Visual design'],
+      ['experience','title','编辑助理','Editorial assistant'],
+      ['projects','title','社区导览','Community guide'],
+      ['skills','items','信息排版','Typography'],
+      ['awards','name','设计奖','Design award'],
+      ['contact','availability','欢迎合作','Open to collaboration'],
+      ['links','linkedInLabel','职业档案','Professional profile'],
+      ['site-text','nav:experience','工作足迹','Work history'],
+    ];
+    const snapshots=new Map();
+    for(const [section,key,zh,en] of samples){
+      await go('/dashboard');
+      await go('/dashboard/editor#'+section);
+      const editor=page.locator('.editor-pane');
+      const repeatable=!['contact','links','site-text'].includes(section);
+      if(repeatable){
+        await editor.locator('.editor-records > .record-add').first().click();
+      }
+      await fill(key,[zh,en]);
+      const response=await save(section);
+      const {state,snapshot}=await response.json();
+      assert.equal(state,'saved');
+      assert.equal(snapshot.siteId,site);
+      assert.equal(snapshot.section,section);
+      assert.equal(snapshot.revision,1);
+      snapshots.set(section,snapshot);
+      await page.reload();
+      if(repeatable){
+        const toggle=editor.locator('.record-title').first();
+        await toggle.waitFor();
+        if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+      }
+      await check(key,[zh,en]);
+      console.log('PASS private save and reload',section);
+    }
+    await logout();
+    await login();
+    await go('/dashboard/editor?preview=1');
+    const dialog=page.getByRole('dialog');
+    const reply=page.waitForResponse(r=>new URL(r.url()).pathname===savedPreviewPath&&r.request().method()==='GET');
+    await dialog.getByRole('combobox',{name:'来源'}).selectOption('saved');
+    const {state,snapshot}=await (await reply).json();
+    assert.equal(state,'ready');
+    assert.equal(snapshot.siteId,site);
+    assert.deepEqual(snapshot.sections.map(s=>s.section).sort(),['profile',...snapshots.keys()].sort());
+    for(const item of snapshot.sections){
+      if(item.section!=='profile')assert.deepEqual(item,snapshots.get(item.section));
+    }
+    await dialog.getByText('已确认保存的私人草稿',{exact:true}).waitFor();
+    for(const [i,locale] of ['zh','en'].entries()){
+      await dialog.getByRole('combobox',{name:'内容语言'}).selectOption(locale);
+      for(const key of ['profile','introduction']){
+        await dialog.getByText(user[key][i],{exact:true}).first().waitFor();
+      }
+      await shot('05-all-sections-'+locale);
+    }
+    unchanged();
+    console.log('PASS private sections after password re-login and saved preview read');
+  }
+  async function expiry(){
+    await go('/dashboard/editor#introduction');
+    await check('introduction');
+    const edits=['未提交的私人笔记','Unsaved private note'];
+    const saved=structuredClone(draft()),writes=f.text.writes;
+    const start=performance.now();
+    await fill('introduction',edits);
+    await select('profile');
+    await fill('profile',edits);
+    console.log('Waiting for five-minute fixture grant expiry with both editors dirty');
+    await wait(301000);
+    const elapsed=performance.now()-start;
+    assert.ok(elapsed>300000);
+    console.log('Observed editor elapsed ms',Math.floor(elapsed));
+    for(const section of ['profile','introduction']){
+      if(section==='introduction')await select(section);
+      await save(section,true);
+      await check(section,edits);
+      await shot('06-expired-'+section);
+    }
+    assert.ok(f.events.expired.length>=2);
+    console.log('Fixture grant denied',f.events.expired);
+    assert.equal(f.text.writes,writes);
+    assert.deepEqual(draft(),saved);
+    assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),draftRecoveryRecord),null);
+    assert.equal(await page.evaluate(async()=> (await fetch('/account',{redirect:'manual'})).status),200);
+    page.on('dialog',dialog=>dialog.accept());
+    await logout();
+    await login();
+    await go('/dashboard/editor#introduction');
+    await readBoth();
+    await shot('07-after-login');
+    console.log('PASS business grant expired, Auth active, both saves denied, edits retained in page only, prior saves preserved');
+  }
+  return {demonstrate,sections,expiry,unchanged,readBoth,go};
+}
+try{
+  browser=await chromium.launch({executablePath:process.env.S47_CHROMIUM_PATH,
+    args:['--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server']});
+  const sessions=[];
+  for(const user of users){
+    const session=await open(user);
+    sessions.push(session);
+    await session.demonstrate();
+  }
+  assert.equal(new Set(f.sites.values()).size,2);
+  assert.equal(f.text.writes,2);
+  for(const account of sessions){
+    await account.go('/dashboard/editor#introduction');
+    await account.readBoth();
+  }
+  if(process.argv.includes('--sections')){
+    const other=f.text.previewSections(f.sites.get(f.auth.ids.B));
+    await sessions[0].sections();
+    assert.deepEqual(f.text.previewSections(f.sites.get(f.auth.ids.B)),other);
+  }
+  if(process.argv.includes('--expiry'))await sessions[0].expiry();
+  for(const account of sessions)account.unchanged();
+  assert.equal(f.events.workspaces,2);
+  assert.ok(f.events.setupActions.length>0&&f.events.setupActions.every(a=>a==='status'));
+  assert.deepEqual(unexpected,[]);
+  assert.deepEqual(f.events.external,[]);
+  assert.deepEqual(f.errors,[]);
+  assert.deepEqual(failures,[]);
+  console.log('PASS independent workspaces, no creation/activation or renewal, unpublished',{
+    workspaces:f.events.workspaces,statusReads:f.events.setupActions.length,activations:f.events.activations,
+    unexpectedRequests:unexpected.length,
+  });
+}finally{
+  await browser?.close();
+  await f.mf.dispose();
+}

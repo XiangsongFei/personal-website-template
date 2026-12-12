@@ -30,20 +30,22 @@ const conflict=()=>Response.json({code:'PT409'},{status:409});
 
 // Only the database side and network are simulated. The built Worker, signed
 // Auth wire messages and the in-process private receiver checks are exercised.
-export async function stagingCandidateFixture({bindings={},serviceBindings={}}={}){
+export async function stagingCandidateFixture({bindings={},serviceBindings={},creationEnabled=true}={}){
   const auth=await realAuthority({url:target.authOrigin,publishableKey:target.publishableKey});
   const client=createClient(target.authOrigin,target.publishableKey,{global:{fetch:auth.fetch},
     auth:{persistSession:false,autoRefreshToken:false}});
   const identity=createIdentityAdapter({auth:client.auth,issuer:target.issuer});
   const clock=()=>Math.floor(Date.now()/1000);
   const key={id:'staging-fixture',project:target.project,revoked:false,notBefore:clock()-1,
-    signUntil:clock()+120,verifyUntil:clock()+180,
+    // The fixture signer must still be available for a fresh password login
+    // after the first five-minute business grant expires.
+    signUntil:clock()+600,verifyUntil:clock()+660,
     macKey:await crypto.subtle.generateKey({name:'HMAC',hash:'SHA-256',length:256},false,['sign'])};
   const binding = origin=>createBusinessBinding({project:target.project,authIssuer:target.issuer,
     privateOrigin:origin,registrarHost:target.registrarHost,socketPath:target.socketPath,testOnly:true});
 
-  const events={external:[],private:[],registered:0,applied:0,workspaces:0,activations:0};
-  const errors=[], sites=new Map(), setups=new Map(), drafts=new Map(), intents=new Map(), grants=new Set();
+  const events={external:[],private:[],setupActions:[],expired:[],registered:0,applied:0,workspaces:0,activations:0};
+  const errors=[], sites=new Map(), setups=new Map(), drafts=new Map(), intents=new Map(), grants=new Map();
   const text=createResumeTextRpc(auth,sites);
   const qualificationBinding=binding(target.qualification);
 
@@ -68,15 +70,21 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={}}={
       if(current?.state!=='registered'||proof.proof_id!==current.proofId||
          proof.uid!==actor.id||proof.session_id!==actor.sid)return denied();
       current.state='applied';
-      grants.add(actor.sid);
+      const expires=Date.now()+300_000;
+      grants.set(actor.sid,expires);
       events.applied++;
-      return Response.json({grant_id:randomUUID(),status:'active',expires_at:new Date(Date.now()+300_000).toISOString()});
+      return Response.json({grant_id:randomUUID(),status:'active',expires_at:new Date(expires).toISOString()});
     }
     if(path==='/rpc/read_owner_qualification_receipt'){
       const state=current?.proofId===args.original_proof_id&&current.state!=='claimed'?current.state:'unknown';
       return Response.json({state});
     }
-    if(!grants.has(actor.sid))return denied();
+    const expires=grants.get(actor.sid);
+    if(expires===undefined)return denied();
+    if(Date.now()>=expires){
+      events.expired.push(path);
+      return denied();
+    }
     if(path==='/rpc/prepare_owner_workspace'){
       if(!sites.has(actor.id)){
         const siteId=randomUUID();
@@ -94,13 +102,15 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={}}={
     const draft=drafts.get(actor.id);
     if(path==='/rpc/owner_workspace_setup'){
       const {action,args:input}=args;
+      events.setupActions.push(action);
       if(action==='status'){
         const setup=setups.get(actor.id);
         if(!siteId)return Response.json({state:'empty',creationEnabled:false});
-        if(!setup)return Response.json({state:'private',siteId,creationEnabled:true});
+        if(!setup)return Response.json({state:'private',siteId,creationEnabled});
         const {name,slug,contentLanguage}=setup;
         return Response.json({state:'ready',siteId,name,slug,contentLanguage});
       }
+      if(!creationEnabled)return Response.json({state:action==='resolve'?'unknown':'closed'});
       const fingerprint=action==='resolve'?input.fingerprint:await setupFingerprint(input);
       const setup=setups.get(actor.id);
       if(setup?.requestId===input.requestId){
