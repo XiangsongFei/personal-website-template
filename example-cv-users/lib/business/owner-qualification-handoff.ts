@@ -1,22 +1,26 @@
 import {TARGET,type UsersEnv} from '../config.ts';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
+import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate.ts';
 
 function qualificationBinding(env:UsersEnv){
+  const candidate=stagingCandidate(env);
+  if(candidate)return {binding:candidate.qualification,origin:STAGING_CANDIDATE.qualification,loginOnly:true};
   const binding=env.USERS_OWNER_QUALIFICATION_HANDOFF;
   if(env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
     env.USERS_SUPABASE_URL==='https://'+TARGET+'.supabase.co'&&
-    env.USERS_OWNER_QUALIFICATION_HANDOFF_MODE==='owner-r3-v1'&&typeof binding?.fetch==='function')return binding;
+    env.USERS_OWNER_QUALIFICATION_HANDOFF_MODE==='owner-r3-v1'&&typeof binding?.fetch==='function')
+    return {binding,origin:ownerQualificationOrigin,loginOnly:false};
 }
 
 export const ownerQualificationHandoffEnabled=(env:UsersEnv)=>!!qualificationBinding(env);
 
 export const ownerQualificationActivityEnabled=(env:UsersEnv)=>
-  env.USERS_OWNER_QUALIFICATION_ACTIVITY_MODE==='owner-r3-v1'&&ownerQualificationHandoffEnabled(env);
+  env.USERS_MODE==='production'&&env.USERS_OWNER_QUALIFICATION_ACTIVITY_MODE==='owner-r3-v1'&&ownerQualificationHandoffEnabled(env);
 
 export async function handoffOwnerQualification(env:UsersEnv,event:keyof typeof ownerQualificationPaths,
   accessToken:unknown,requestSignal?:AbortSignal){
-  const binding=qualificationBinding(env);
-  if(!binding||(event==='activity'&&!ownerQualificationActivityEnabled(env))||requestSignal?.aborted||
+  const target=qualificationBinding(env);
+  if(!target||(target.loginOnly&&event!=='login')||(event==='activity'&&!ownerQualificationActivityEnabled(env))||requestSignal?.aborted||
     typeof accessToken!=='string'||accessToken.length>16384||!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(accessToken))return false;
 
   const controller=new AbortController();
@@ -28,7 +32,7 @@ export async function handoffOwnerQualification(env:UsersEnv,event:keyof typeof 
   });
   const timer=setTimeout(()=>controller.abort(),4500);
   try{
-    const pending=binding.fetch(ownerQualificationOrigin+ownerQualificationPaths[event],{method:'POST',redirect:'manual',signal,
+    const pending=target.binding.fetch(target.origin+ownerQualificationPaths[event],{method:'POST',redirect:'manual',signal,
       headers:{Authorization:'Bearer '+accessToken,'Cache-Control':'no-store'}})
       .then(async response=>{
         await response.body?.cancel();

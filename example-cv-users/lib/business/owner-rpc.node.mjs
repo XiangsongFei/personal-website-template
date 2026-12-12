@@ -7,6 +7,7 @@ import {ownerRpcPreflight} from './owner-ingress.node.mjs';
 import {workerOriginHeaders} from './worker-origin-headers.node.mjs';
 import {BusinessError,deny} from './protocol.mjs';
 import {TARGET} from '../config.ts';
+import {STAGING_CANDIDATE,stagingCandidateScope} from '../staging-candidate.ts';
 const projectIssuer='https://'+TARGET+'.supabase.co/auth/v1';
 const certificate=/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/;
 const refusals=new Map([['42501',403],['22023',400],['PT404',404],['PT409',409],['PT429',429],['PT503',503]]);
@@ -49,9 +50,13 @@ export function callPostgrest(route,socketPath,authorization,body,signal,open,re
   });
 }
 
-export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2048,responseLimit=1024,routines,profile='site_api'}){
+export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2048,responseLimit=1024,routines,profile='site_api',
+  stagingCandidate=false}){
   const allowed=new Map((routines??[{routine,readCall,readReply,requestLimit,responseLimit}]).map(config=>['/rpc/'+config.routine,config]));
-  const validScope=scope=>scope?.project===TARGET&&scope.authIssuer===projectIssuer&&scope.privateOrigin===origin&&!scope.testOnly;
+  const validScope=scope=>stagingCandidate===true ?
+    profile==='goal_c_r3_api'&&((origin===STAGING_CANDIDATE.setup&&stagingCandidateScope(scope,'setup'))||
+      (origin===STAGING_CANDIDATE.text&&stagingCandidateScope(scope,'text'))) :
+    scope?.project===TARGET&&scope.authIssuer===projectIssuer&&scope.privateOrigin===origin&&!scope.testOnly;
 
   // Only the dedicated mTLS listener supplies the peer pin. PostgREST verifies
   // the original account JWT and the SQL routine checks business qualification.
@@ -59,7 +64,7 @@ export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2
     let issued=false;
     try{
       const scope=businessBinding(binding);
-      if(!validScope(scope))return deny('NOT_CONFIGURED',503);
+      if(!validScope(scope)||(stagingCandidate===true&&openUnixRequest===unixRequest))return deny('NOT_CONFIGURED',503);
       if(!certificate.test(trustedFingerprint)||peerFingerprint!==trustedFingerprint)return deny();
       const route=req.url;
       const policy=allowed.get(route);
@@ -97,7 +102,8 @@ export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2
   }
 
   async function start(options){
-  const config=await ownerRpcPreflight(options);
+    if(stagingCandidate===true)return deny('NOT_CONFIGURED',503);
+    const config=await ownerRpcPreflight(options);
     const {tls,identity,trustedFingerprint}=config;
     if(!validScope(businessBinding(config.binding))||!tls||![tls.ca,tls.cert,tls.key].every(value=>typeof value==='string'&&value.length)||
       typeof identity?.verifyAccount!=='function'||!certificate.test(trustedFingerprint))return deny('NOT_CONFIGURED',503);
