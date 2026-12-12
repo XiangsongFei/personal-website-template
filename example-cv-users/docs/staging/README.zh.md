@@ -10,25 +10,29 @@
 | Staging | Mac 管理面登记独立资源，应用开发使用专用目标执行标准浏览器测试与发布前普通回归 | 独立 Worker、HTTPS 应用来源、Supabase Hosted 项目、Auth 和数据库、私有服务、运行身份、日志及恢复点。数据由合成账号生成。 |
 | Production | 正式发布与运行维护，独立审批 | 沿用经批准的正式应用来源、固定 Auth 项目、私有服务和生产权限合同。发布在其正式审批边界内完成。 |
 
-建议长期维护同一套 Staging 配置和资源清单，资源运行窗口随实际测试安排。Supabase 采用单独 Hosted 项目，与正式项目独立。Cloudflare 采用独立 Worker 和命名环境 `staging`，应用入口使用专用 HTTPS 域，首轮只对受控测试人员开放。账号拓扑取决于获批资源，发布身份须具备可核验的独立范围。若同账号权限不能限定目标，使用独立账号边界，或由管理面手工发布。 [Supabase 环境管理](https://supabase.com/docs/guides/deployment/managing-environments) · [Wrangler 环境](https://developers.cloudflare.com/workers/wrangler/environments/)
+建议长期维护同一套 Staging 配置和资源清单，资源运行窗口随实际测试安排。Supabase 使用单独的 Hosted 项目；Cloudflare 使用独立 Worker 和命名环境 `staging`。首轮用专用 HTTPS 域和测试人员准入规则。测试人员入口限制与应用内 Supabase 登录、Session 和 Owner 权限分别验证。 [Supabase 环境管理](https://supabase.com/docs/guides/deployment/managing-environments) · [Wrangler 环境](https://developers.cloudflare.com/workers/wrangler/environments/)
+
+自动发布身份须能证明无生产写权限。Cloudflare 的 Workers Scripts Write 属于账号权限，Worker 名和命名环境只能选目标；若无法证明权限足够窄，自动发布须使用独立非生产账号。同账号的例外是由 Mac 管理面执行经单独批准的人工发布，复核账号、Worker、域名和回退目标，凭据留在管理面。 [Cloudflare API 权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/#account-permissions)
 
 ## 配置清单及维护
 
 [配置模板](environment.example.json) 是版本化资源清单。部署时另行审查原生 Wrangler/Vite 配置与私有宿主启动配置。模板中的 `null`、空列表和 `.invalid` 地址表示待核验资源；清单默认 `USERS_MODE=disabled`，预览地址和路线均关闭。每次变更记录目标、变更人、源码 Commit、工件 SHA-256、平台生效摘要和退场条件。配置审批核对实际读回与清单，凭据只记录保管位置、归属和轮换批次。
 
+Mac 管理面保管独立批准的目标清单，记录版本和摘要。发布前从该清单取得预期值，分别对照构建输出和平台读回。同一份构建输入及其输出不能互为批准依据。清单默认记录密钥归属、版本及保管位置，Secret 值留在原保管渠道。JWKS 轮换须审批并冻结过渡公钥集和切换窗口，确认旧钥失效后收回过渡配置。资源暂停、复用或重建后先核对 Ref、角色、绑定和恢复点再回到冒烟入口。
+
 | 配置组 | Staging 规范 |
 | --- | --- |
 | Worker 与 HTTPS 入口 | 显式选择 `staging`，核对 Cloudflare 账号、Worker 名、路由与应用 Origin。环境独立声明变量、Secret、mTLS 绑定和 Durable Object。保留 host-only、Secure、HttpOnly 和现有 SameSite Cookie 策略，使用同一受控应用 Origin 发起正常业务请求。 |
 | Supabase Auth | 目标 Project Ref、精确 HTTPS Auth Origin、JWT issuer、JWKS 和 publishable key 对应同一个独立项目。由可信部署配置提供，服务端保留已签名 JWT 和当前 Session 核验。Site URL、适用重定向与邮件模板均按本环境核对。若用数字 OTP，使用应用现有验码流程。 [Auth 重定向配置](https://supabase.com/docs/guides/auth/redirect-urls) |
-| 私有入口 | 显式绑定 `USERS_OWNER_QUALIFICATION_HANDOFF`、`USERS_OWNER_SITE_SETUP_RPC` 和 `USERS_OWNER_DRAFT_TEXT_RPC`。应用只向各自获批的精确地址和路由发送请求。使用专用 mTLS 材料，证书端点须满足 Cloudflare 出站 mTLS 的 DNS 要求。 [Workers 出站 mTLS](https://developers.cloudflare.com/workers/runtime-apis/bindings/mtls/) |
-| 私有宿主与数据库 | 私有 PostgREST 继续使用受保护 Unix Socket、明确的 schema/profile 和 RPC 白名单。登记与业务凭据独立。连接用 `verify-full`，核对获批 CA、主机、数据库、角色、连接上限和固定来源。来源规则、外部 TLS 及供应商配置按实际项目套餐核证。 |
+| 私有入口 | 显式绑定 `USERS_OWNER_QUALIFICATION_HANDOFF`、`USERS_OWNER_SITE_SETUP_RPC` 和 `USERS_OWNER_DRAFT_TEXT_RPC`。Worker 只向获批地址与路由发送请求，私有服务验证专用客户端证书。浏览器入口与服务接收域分离；出站 mTLS 接收域使用 DNS-only 或其他可直达 TLS 的地址。Cloudflare 代理接收域会导致 Worker 出站 mTLS 失败。 [Workers 出站 mTLS](https://developers.cloudflare.com/workers/runtime-apis/bindings/mtls/) |
+| 私有宿主与数据库 | 私有 PostgREST 继续使用受保护 Unix Socket、明确的 schema/profile 和 RPC 白名单。登记与业务凭据独立。数据库连接使用 `verify-full`，核对获批 CA、主机、角色、连接上限及固定来源。Supabase 网络限制管控 Postgres/Pooler；HTTPS Auth 与 Data API 各自核验访问和最小 ACL，包括公网 Data API 是否暴露额外 schema 或业务 RPC。 [Supabase 网络限制](https://supabase.com/docs/guides/platform/network-restrictions#limitations) |
 | 本地状态和凭据 | `USERS_RECOVERY_STATE` 复用类和迁移合同，Staging 使用自己的命名空间。publishable key 在项目对账后从非版本库配置提供。HMAC、DB、SMTP 和 mTLS 私钥按使用位置进入受控保管渠道。草稿恢复若另获批准，使用独立 `USERS_TEXT_RECOVERY_KEY` 并核对清除边界。 [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) |
 | 业务范围和运维 | 首轮只开放获批的登录、私人工作区、建站、双语保存与读回。保持活动续期、公开发布、调度任务、Storage 与 AI 等其他开关关闭，后续逐项审查。Staging 预留独立日志、限额、回滚版本和合成数据恢复点。 |
 
 ### 构建、发布和回退
 
-1. 从获批 Commit 按锁定工具链构建。当前 Wrangler 版本固定在 `package.json`，Vite 插件指定本包配置。供应商要求在 Vite 构建时选择 `CLOUDFLARE_ENV`，构建输出已展开成目标配置。现有 `scripts/run.mjs` 的子进程环境未传该值，Staging 构建入口须单独审查和实现。包内本地构建保持原有用途。 [Cloudflare Vite 环境选择](https://developers.cloudflare.com/workers/vite-plugin/reference/cloudflare-environments/)
-2. 在发布前对比构建产物与平台读回中的 Worker 名、路由、Secret 名称、证书绑定、DO、私有服务、SQL 工件与 Supabase 目标。仅对指定 Staging 目标上传已核验产物，再由获批人员切换它的应用入口。GitHub PR 验证仍走现有流程。
+1. 从获批 Commit 按锁定工具链构建。拟新增专用离线构建入口，给 Vite 子进程传入固定的 `CLOUDFLARE_ENV=staging`。生成闭态产物时使用独立工作目录及输出，检查生成的 Wrangler 配置，以及插件生成的 `.wrangler/deploy/config.json` 最终指向同一次构建。缺少 Staging 段、生成配置不符或指向旧产物时停止。当前 `scripts/run.mjs` 的子进程环境未传该值。 [Cloudflare Vite 环境选择](https://developers.cloudflare.com/workers/vite-plugin/reference/cloudflare-environments/) · [Wrangler 生成配置](https://developers.cloudflare.com/workers/wrangler/configuration/#generated-wrangler-configuration)
+2. 在获批发布前，从展开后的配置核对账号与 Worker、路由、Secret 名称、证书绑定、DO、私有服务及 Supabase 目标，并独立比对平台读回和 SQL 工件摘要。验证上一步使用的输出目录与配置路径，部署选择与构建保持一致。资源 ID 或命名空间未明确时停在闭态，需先批准并核实预期的资源创建或绑定。仅上传指定 Staging 工件后才由获批人员切换该环境入口。
 3. 发现配置漂移时先关闭 Staging 路由和写入，保全脱敏日志及请求原键，再回滚 Staging Worker 版本。数据库内容、证书、队列及其他绑定资源分别处置，恢复使用独立合成数据恢复点，并核对残余连接和凭据。 [Workers 回滚限制](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
 
 ## 后续部署资源
@@ -49,6 +53,14 @@
 | 权限与生命周期 | 业务身份和登记身份分别读回有效角色及最小权限；登记继续绑定原始 JWT、当前 Auth Session、独立 HMAC、原键回执和原子消费；租户隔离、过期、退出和撤权继续按原合同工作。轮换后核对 Staging 存量连接能精确收回。 |
 | 普通应用链 | 至少完成一条合成浏览器链，包括注册或已批准的测试登录、首次工作区、正常建站、双语写入、刷新与重登读回。使用同一 Staging 项目的真实 PostgreSQL 结果佐证，核对第二账号隔离和未发布状态。 |
 | 回退与记录 | 隔离执行关闭入口与写入、应用版本回退并恢复合成数据；核对现有账户、连接及原键结果。证据分别标注配置、应用、数据库与正式验收类别。 |
+
+## 下一阶段实施顺序
+
+| 顺序 | 实施范围 | 交付与授权 |
+| --- | --- | --- |
+| 1. 闭态配置构建 | 加入固定目标的离线构建和配置对账。可用占位清单、独立输出及纯本地测试验证配置展开、错环境、缺字段及残留配置指向。Worker 保持 `disabled` 和空路由，CI 只构建检查。 | 普通配置工作可自主实现，按现有 PR 门禁交付。 |
+| 2. Staging 应用身份 | 提交具体目标描述符及 Worker/Auth/Owner 接线。保持生产常量与匹配条件；Staging 仅由可信启动配置加载，Worker 与私有宿主对同一项目和独立端点做精确校验。 | 先独立审查及批准身份、权限、资格和运行守卫的变更，再实施接线。 |
+| 3. 独立资源与普通冒烟 | 由 Mac 管理面核对目标与权限，冻结版本和回退点，按审批绑定 Worker、Auth、私有服务、数据库和 SMTP，最后用两名合成账号验证普通编辑链。 | 实际资源及部署另外批准；首次 Hosted 结果独立记账。 |
 
 ## 实际源码范围与设计审批
 
