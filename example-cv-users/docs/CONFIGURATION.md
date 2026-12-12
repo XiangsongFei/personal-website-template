@@ -6,6 +6,8 @@
 
 配置只由可信服务端绑定提供。URL 参数、客户端字段或 Cookie 不能开启受控模式、选择项目或替换上游。所有表格均不包含实际凭据。
 
+独立 Hosted 普通应用的环境边界、资源清单和验收标准见 [Staging 架构提案](staging/README.zh.md)。提案附有非敏感配置清单模板，供独立设计审查和部署前对账使用。
+
 |名称|用途/要求|
 |---|---|
 |USERS_MODE|默认 disabled；生产 production；合成 isolated；受控本机 controlled-real，三种工作模式的来源/项目约束独立|
