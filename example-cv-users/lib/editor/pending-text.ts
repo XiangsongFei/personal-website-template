@@ -31,10 +31,11 @@ export function readPendingText<S extends PendingSection>(storage:Storage,scope:
     const stem=sectionPrefix(scope,section);
     for(let i=0;i<storage.length;i++){
       const key=storage.key(i);
-      if(key?.startsWith(stem)){
+      if(!key?.startsWith(stem))continue;
+      try{
         const value=fromStorage(storage,key,section);
         if(value&&key===stem+value.requestId)return value;
-      }
+      } catch { /* A damaged entry must not hide another tab's valid receipt. */ }
     }
   } catch {return undefined;}
 }

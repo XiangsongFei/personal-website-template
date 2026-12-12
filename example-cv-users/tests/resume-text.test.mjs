@@ -154,6 +154,22 @@ test('clearing one receipt never removes another tab’s pending request',()=>{
   assert.deepEqual(readPendingText(local,scope,'links'),b);
 });
 
+test('a damaged local save marker does not hide another original request',()=>{
+  const local=storage();
+  const stem='ecv:pending-text:v1:'+scope+':links:';
+  const pending={siteId:uuid(),section:'links',expectedRevision:8,requestId:uuid(),digest:'a'.repeat(64)};
+  const damagedKey=stem+uuid();
+  local.setItem(damagedKey,'{');
+  local.setItem(stem+uuid(),JSON.stringify({...pending,digest:'invalid'}));
+  local.setItem(stem+uuid(),JSON.stringify(pending));
+  local.setItem(stem+pending.requestId,JSON.stringify(pending));
+
+  assert.deepEqual(readPendingText(local,scope,'links'),pending);
+  assert.equal(recordPendingText(local,scope,{...pending,requestId:uuid()}),false);
+  assert.equal(readPendingText(local,scope,'profile'),undefined);
+  assert.equal(local.getItem(damagedKey),'{');
+});
+
 test('a confirmed restore retires only same-site save keys at its exact prior section revision',()=>{
   const local=storage(),siteId=uuid(),otherScope='f'.repeat(64);
   const atRestore={siteId,section:'links',expectedRevision:20,requestId:uuid(),digest:'a'.repeat(64)};

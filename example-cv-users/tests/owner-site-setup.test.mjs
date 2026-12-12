@@ -203,3 +203,37 @@ test('an unexpected successful activation reply preserves the original request f
   assert.deepEqual(f.events,['create','resolve']);
   assert.equal(f.sites.get(f.auth.ids.A).siteId,siteId);
 });
+
+for(const phase of ['submission','status read']){
+  test(`a delayed site setup ${phase} leaves the original receipt available for retry`,async t=>{
+    const input=createInput(),siteId=randomUUID(),scope='c'.repeat(64);
+    const lifetime=new AbortController();
+    let deadline=new AbortController(), expired=false;
+    const observed=[];
+    t.after(()=>forgetSetupReceipts());
+    t.mock.method(AbortSignal,'timeout',milliseconds=>{
+      assert.equal(milliseconds,30_000);
+      return deadline.signal;
+    });
+    t.mock.method(globalThis,'fetch',async (path,init)=>{
+      observed.push([path,init.body&&JSON.parse(init.body)]);
+      if(!expired&&path===(phase==='submission'?ownerSetupPath:'/dashboard/website')){
+        expired=true;
+        deadline.abort();
+        init.signal.throwIfAborted();
+      }
+      const headers={[scopeKey]:scope};
+      return init.method==='HEAD'?new Response(null,{headers}):
+        Response.json({state:'created',siteId,requestId:input.requestId},{headers});
+    });
+
+    assert.equal(await submitOwnerSetup(scope,lifetime.signal,input),'unknown');
+    const receipt={requestId:input.requestId,fingerprint:await setupFingerprint(input)};
+    assert.deepEqual(readSetupReceipt(scope),receipt);
+    assert.equal(lifetime.signal.aborted,false);
+    deadline=new AbortController();
+    assert.equal(await submitOwnerSetup(scope,lifetime.signal,createInput()),'created');
+    assert.deepEqual(observed.filter(([,body])=>body),[[ownerSetupPath,input],[ownerSetupPath+'/receipt',receipt]]);
+    assert.equal(readSetupReceipt(scope),undefined);
+  });
+}
