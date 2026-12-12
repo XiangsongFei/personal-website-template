@@ -1,0 +1,138 @@
+-- Review source only. Do not load from a migration or a Phase 1 installer.
+-- Requires an independently verified new, isolated project. Stage 39 preparation
+-- must be the sole source of workspaces. No imports or legacy site creation.
+-- Revision zero alone does not establish provenance. Do not expose this RPC
+-- unless the baseline, complete Owner visibility and write policies are proven.
+-- No owner, ACL, RLS policy or open step is supplied by this candidate.
+BEGIN;
+DO $offline$ BEGIN RAISE EXCEPTION 'OFFLINE_REVIEW_ONLY'; END $offline$;
+
+CREATE TABLE site_private.staging_setup_runtime (
+ singleton boolean PRIMARY KEY CHECK(singleton),
+ enabled boolean NOT NULL DEFAULT false
+);
+INSERT INTO site_private.staging_setup_runtime(singleton) VALUES(true);
+CREATE TABLE site_private.staging_setup_receipts (
+ owner_uid uuid PRIMARY KEY,
+ site_id uuid UNIQUE NOT NULL,
+ request_id uuid NOT NULL,
+ fingerprint text NOT NULL CHECK(fingerprint ~ '^[a-f0-9]{64}$'),
+ name text NOT NULL CHECK(char_length(name) BETWEEN 1 AND 80 AND name=btrim(name)),
+ FOREIGN KEY(site_id,owner_uid) REFERENCES site_data.sites(id,owner_auth_user_id)
+);
+ALTER TABLE site_private.staging_setup_runtime ENABLE ROW LEVEL SECURITY;
+ALTER TABLE site_private.staging_setup_runtime FORCE ROW LEVEL SECURITY;
+ALTER TABLE site_private.staging_setup_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE site_private.staging_setup_receipts FORCE ROW LEVEL SECURITY;
+
+-- Intended for a dedicated non-login executor subject to RLS. The reviewed
+-- installer must separately scope its privileges and deny public execution.
+CREATE FUNCTION goal_c_r3_api.staging_workspace_setup(action text,args jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $setup$
+DECLARE
+ actor record;
+ workspace uuid;
+ can_create boolean;
+ receipt site_private.staging_setup_receipts%ROWTYPE;
+ domain_slug text;
+ default_language text;
+ site_name text;
+ request_key uuid;
+ digest text;
+ collision text;
+BEGIN
+ IF current_database()<>'postgres' OR session_user<>'goal_c_r3_probe_api'
+    OR current_setting('role',true) IS DISTINCT FROM 'goal_c_r3_probe_request'
+    OR current_setting('transaction_isolation')<>'read committed'
+    OR current_setting('server_version_num')<>'__STAGING_PG_VERSION__'
+    OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND enabled AND proof_verifier_ready
+      AND project_ref='__STAGING_PROJECT_REF__' AND auth_issuer='https://__STAGING_PROJECT_REF__.supabase.co/auth/v1')
+ THEN RAISE insufficient_privilege; END IF;
+ IF action IS NULL OR action NOT IN ('status','create','resolve') OR jsonb_typeof(args) IS DISTINCT FROM 'object'
+    OR (action='status' AND args<>'{}'::jsonb)
+ THEN RAISE invalid_parameter_value; END IF;
+ IF action<>'status' THEN
+   IF jsonb_typeof(args->'requestId') IS DISTINCT FROM 'string'
+      OR args->>'requestId' !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+   THEN RAISE invalid_parameter_value; END IF;
+   request_key:=(args->>'requestId')::uuid;
+ END IF;
+ IF action='create' THEN
+   site_name:=args->>'name';
+   IF (SELECT count(*) FROM jsonb_object_keys(args))<>4
+      OR jsonb_typeof(args->'name') IS DISTINCT FROM 'string'
+      OR jsonb_typeof(args->'slug') IS DISTINCT FROM 'string'
+      OR jsonb_typeof(args->'contentLanguage') IS DISTINCT FROM 'string'
+      OR site_name<>btrim(site_name) OR char_length(site_name) NOT BETWEEN 1 AND 80
+      OR site_name ~ '[[:cntrl:]]' OR site_name ~ U&'[\202A-\202E\2066-\2069]'
+      OR args->>'slug' !~ '^[a-z][a-z0-9-]{1,46}[a-z0-9]$'
+      OR args->>'slug' IN ('admin','cms-admin','www','api','auth','hr','mail','support','static','assets')
+      OR args->>'contentLanguage' NOT IN ('zh','en')
+   THEN RAISE invalid_parameter_value; END IF;
+   digest:=encode(sha256(convert_to('ecv.owner_setup.v1'||chr(10)||site_name||chr(10)
+       ||(args->>'slug')||chr(10)||(args->>'contentLanguage')||chr(10),'UTF8')),'hex');
+ ELSIF action='resolve' THEN
+   digest:=args->>'fingerprint';
+   IF (SELECT count(*) FROM jsonb_object_keys(args))<>2
+      OR jsonb_typeof(args->'fingerprint') IS DISTINCT FROM 'string' OR digest !~ '^[a-f0-9]{64}$'
+   THEN RAISE invalid_parameter_value; END IF;
+ END IF;
+
+ -- Same Owner lock and current business qualification as workspace preparation.
+ SELECT * INTO STRICT actor FROM site_private.lock_business_qualification();
+ workspace:=(site_api.get_my_site()->'site'->>'id')::uuid;
+ IF workspace IS NULL THEN
+   IF action='status' THEN RETURN jsonb_build_object('state','empty','creationEnabled',false); END IF;
+   RETURN jsonb_build_object('state',CASE WHEN action='resolve' THEN 'unknown' ELSE 'closed' END);
+ END IF;
+ IF site_private.business_site_complete(workspace) IS NOT TRUE
+    OR NOT EXISTS(SELECT FROM site_data.site_publications WHERE site_id=workspace
+      AND state='unpublished' AND snapshot_id IS NULL AND publication_revision=0)
+    OR (SELECT count(*) FROM site_data.site_locales l WHERE l.site_id=workspace AND l.enabled AND l.locale IN ('zh','en'))<>2
+    OR NOT EXISTS(SELECT FROM site_data.section_state WHERE site_id=workspace AND section_key='introduction')
+    OR NOT EXISTS(SELECT FROM site_data.draft_revisions WHERE site_id=workspace AND site_revision=0
+      AND section_key='introduction' AND section_revision=0 AND actor_auth_user_id=actor.uid)
+ THEN RAISE EXCEPTION 'INCOMPLETE_PRIVATE_WORKSPACE' USING ERRCODE='PT503'; END IF;
+
+ SELECT enabled INTO STRICT can_create FROM site_private.staging_setup_runtime WHERE singleton FOR SHARE;
+ SELECT * INTO receipt FROM site_private.staging_setup_receipts WHERE site_id=workspace AND owner_uid=actor.uid;
+ SELECT d.slug INTO domain_slug FROM site_data.site_domains d WHERE d.site_id=workspace AND d.is_primary
+   AND d.kind='test' AND d.state='reserved' AND d.verified_at IS NULL
+   AND d.hostname_normalized=d.slug||'.sites.example.test';
+ SELECT s.default_locale INTO default_language FROM site_data.site_settings s WHERE s.site_id=workspace;
+ IF receipt.site_id IS NOT NULL AND domain_slug IS NOT NULL AND default_language IS NOT NULL THEN
+   IF (SELECT count(*) FROM site_data.site_domains WHERE site_id=workspace)<>1
+      OR receipt.fingerprint<>encode(sha256(convert_to('ecv.owner_setup.v1'||chr(10)||receipt.name||chr(10)
+             ||domain_slug||chr(10)||default_language||chr(10),'UTF8')),'hex')
+   THEN RAISE EXCEPTION 'INCONSISTENT_SETUP' USING ERRCODE='PT503'; END IF;
+   IF action='status' THEN
+     RETURN jsonb_build_object('state','ready','siteId',workspace,'name',receipt.name,
+         'slug',domain_slug,'contentLanguage',default_language);
+   END IF;
+   IF receipt.request_id<>request_key THEN
+     RETURN jsonb_build_object('state',CASE WHEN action='resolve' THEN 'unknown' ELSE 'conflict' END);
+   END IF;
+   IF receipt.fingerprint<>digest THEN RETURN jsonb_build_object('state','conflict'); END IF;
+   RETURN jsonb_build_object('state','created','siteId',workspace,'requestId',request_key);
+ END IF;
+ IF receipt.site_id IS NOT NULL OR default_language IS NOT NULL OR EXISTS(SELECT FROM site_data.site_domains WHERE site_id=workspace)
+ THEN RAISE EXCEPTION 'PARTIAL_SETUP' USING ERRCODE='PT503'; END IF;
+ IF action='status' THEN RETURN jsonb_build_object('state','private','siteId',workspace,'creationEnabled',can_create); END IF;
+ IF action='resolve' THEN RETURN jsonb_build_object('state','unknown'); END IF;
+ IF can_create IS NOT TRUE THEN RETURN jsonb_build_object('state','closed'); END IF;
+
+ BEGIN
+   INSERT INTO site_data.site_domains(site_id,slug,hostname_normalized,kind)
+     VALUES(workspace,args->>'slug',(args->>'slug')||'.sites.example.test','test');
+   INSERT INTO site_data.site_settings(site_id,default_locale) VALUES(workspace,args->>'contentLanguage');
+   INSERT INTO site_private.staging_setup_receipts(owner_uid,site_id,request_id,fingerprint,name)
+     VALUES(actor.uid,workspace,request_key,digest,site_name);
+ EXCEPTION WHEN unique_violation THEN
+   GET STACKED DIAGNOSTICS collision=CONSTRAINT_NAME;
+   IF collision='site_domains_hostname_normalized_key' THEN RETURN jsonb_build_object('state','conflict'); END IF;
+   RAISE;
+ END;
+ RETURN jsonb_build_object('state','created','siteId',workspace,'requestId',request_key);
+END;
+$setup$;
+ROLLBACK;
