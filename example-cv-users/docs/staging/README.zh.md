@@ -41,7 +41,9 @@ Mac 管理面保管独立批准的目标清单，记录版本和摘要。发布�
 
 在 `example-cv-users` 中用仓库锁定的 Node 和依赖运行 `npm run build:staging`。脚本读取独立的 `wrangler.staging.json`，先校验显式的 `env.staging` 及闭态字段，再在独立目录调用项目现有 Vite 配置。构建后对照本次 Vite 指向文件、展开的变量和绑定、服务入口及静态资产位置。配置不符时退出，清理本次临时目录。
 
-校验通过后，命令打印独立产物目录 `.runtime/staging-builds/build-…`。目录包含 `dist/`、Vite 原始配置读回 `wrangler.readback.json` 及记录源配置和读回 SHA-256 的 `manifest.json`。构建读回原样留作证据，配置内原临时路径仅供追溯。产物去除了自动部署入口和生成配置的部署文件名。每次成功结果独立存放，可按该次路径检查或清理。常规构建的 `dist/` 和 `.wrangler/deploy/config.json` 由原入口维护。
+校验通过后，命令打印独立产物目录 `.runtime/staging-builds/build-…`。目录包含 `dist/`、Vite 原始配置读回 `wrangler.readback.json` 和 `manifest.json`。清单记录两份配置的 SHA-256、每个输出文件的相对路径和 SHA-256，以及整个文件清单的 `artifactSha256`。构建读回原样留作证据，配置内原临时路径仅供追溯。产物去除了自动部署入口和生成配置的部署文件名。每次成功结果独立存放，常规构建产物仍由原入口维护。
+
+交接后可运行 `npm run verify:staging -- <产物目录> <预先留存的-artifactSha256>`。验证会检查文件字节、路径及文件是否增减，也可省略预期摘要检查产物与随附清单是否一致。使用独立留存的摘要可核对交接对象；真实 Hosted 的目标身份和部署权限仍按各自审批核证。早期只含配置摘要的产物继续保留作历史证据，全文件核验适用于带版本 1 文件清单的产物。
 
 定向检查可用 `node --test tests/staging-build.test.mjs`。现有 Users Required CI 自动包含该测试，可证明缺少 Staging 段时 Vite 未启动、错误产物不通过校验，以及正确构建的闭态隔离。
 
