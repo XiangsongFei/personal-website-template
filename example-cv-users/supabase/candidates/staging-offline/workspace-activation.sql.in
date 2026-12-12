@@ -67,7 +67,12 @@ BEGIN
       OR jsonb_typeof(args->'name') IS DISTINCT FROM 'string'
       OR jsonb_typeof(args->'slug') IS DISTINCT FROM 'string'
       OR jsonb_typeof(args->'contentLanguage') IS DISTINCT FROM 'string'
-      OR site_name<>btrim(site_name) OR char_length(site_name) NOT BETWEEN 1 AND 80
+      -- Match validOwnerSiteName: JS trims Unicode space and counts UTF-16
+      -- units. Control whitespace is already rejected below. Never rewrite
+      -- the name used in the original request fingerprint.
+      OR site_name<>btrim(site_name,U&'\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')
+      OR char_length(site_name) NOT BETWEEN 1 AND 80
+      OR char_length(site_name)+regexp_count(site_name COLLATE "C",U&'[\+010000-\+10FFFF]')>80
       OR site_name ~ '[[:cntrl:]]' OR site_name ~ U&'[\202A-\202E\2066-\2069]'
       OR args->>'slug' !~ '^[a-z][a-z0-9-]{1,46}[a-z0-9]$'
       OR args->>'slug' IN ('admin','cms-admin','www','api','auth','hr','mail','support','static','assets')
