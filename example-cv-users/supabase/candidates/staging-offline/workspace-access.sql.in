@@ -1,0 +1,148 @@
+-- Review fragment only, after workspace-activation in the same unpublished
+-- transaction. Never run fragments separately. No login or enabling operation.
+BEGIN;
+DO $offline$ BEGIN RAISE EXCEPTION 'OFFLINE_REVIEW_ONLY'; END $offline$;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL createrole_self_grant='';
+SET LOCAL lock_timeout='2s';
+SET LOCAL statement_timeout='20s';
+
+-- An approved installer must acquire the temporary owner contexts before the
+-- table definitions. Only the issuer of those grants may release them below.
+DO $baseline$
+BEGIN
+ IF session_user<>'postgres' OR current_user<>session_user OR current_database()<>'postgres'
+    OR current_setting('server_version_num')<>'__STAGING_PG_VERSION__'
+    OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled AND NOT proof_verifier_ready
+       AND project_ref='__STAGING_PROJECT_REF__' AND auth_issuer='https://__STAGING_PROJECT_REF__.supabase.co/auth/v1')
+    OR EXISTS(SELECT FROM goal_c_r3_private.scope)
+    OR EXISTS(SELECT FROM pg_roles WHERE rolname LIKE 'goal_c_r3_probe_%' AND rolcanlogin)
+    OR to_regprocedure('goal_c_r3_api.prepare_owner_workspace()') IS NULL
+    OR NOT EXISTS(SELECT FROM pg_proc WHERE oid='goal_c_r3_api.staging_workspace_setup(text,jsonb)'::regprocedure
+       AND proowner=current_user::regrole AND prosecdef AND proconfig=ARRAY['search_path=""'])
+    OR EXISTS(SELECT FROM unnest(ARRAY['site_private.business_runtime','site_private.staging_setup_runtime',
+       'site_private.staging_setup_receipts','site_data.site_domains','site_data.site_settings',
+       'site_data.site_publications','site_data.site_locales','site_data.section_state','site_data.draft_revisions']) t(name)
+       WHERE NOT EXISTS(SELECT FROM pg_class WHERE oid=to_regclass(t.name)
+          AND relowner='ecv_s3_owner'::regrole AND relrowsecurity AND relforcerowsecurity))
+ THEN RAISE EXCEPTION 'STAGING_SETUP_BASELINE'; END IF;
+END $baseline$;
+
+CREATE ROLE ecv_staging_setup_writer NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
+CREATE ROLE ecv_staging_setup_stop NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
+GRANT ecv_staging_setup_writer TO postgres WITH ADMIN FALSE,INHERIT FALSE,SET TRUE GRANTED BY postgres;
+REVOKE ALL ON FUNCTION goal_c_r3_api.staging_workspace_setup(text,jsonb)
+ FROM PUBLIC,anon,authenticated,authenticator,service_role,goal_c_r3_probe_api,goal_c_r3_probe_request;
+GRANT USAGE,CREATE ON SCHEMA goal_c_r3_api TO ecv_staging_setup_writer;
+ALTER FUNCTION goal_c_r3_api.staging_workspace_setup(text,jsonb) OWNER TO ecv_staging_setup_writer;
+SET LOCAL ROLE ecv_staging_setup_writer;
+GRANT EXECUTE ON FUNCTION goal_c_r3_api.staging_workspace_setup(text,jsonb) TO goal_c_r3_probe_request;
+RESET ROLE;
+REVOKE USAGE,CREATE ON SCHEMA goal_c_r3_api FROM ecv_staging_setup_writer;
+
+SET LOCAL ROLE ecv_s3_authz_reader;
+GRANT EXECUTE ON FUNCTION site_private.request_uid(),site_private.business_site_complete(uuid),
+ site_private.business_qualified() TO ecv_staging_setup_writer;
+RESET ROLE;
+SET LOCAL ROLE ecv_s3_grant_writer;
+GRANT EXECUTE ON FUNCTION site_private.lock_business_qualification() TO ecv_staging_setup_writer;
+RESET ROLE;
+SET LOCAL ROLE ecv_s3_command_writer;
+GRANT EXECUTE ON FUNCTION site_api.get_my_site() TO ecv_staging_setup_writer;
+RESET ROLE;
+SET LOCAL ROLE ecv_s3_owner;
+GRANT USAGE ON SCHEMA site_data,site_private,site_api TO ecv_staging_setup_writer;
+REVOKE ALL ON site_private.staging_setup_runtime,site_private.staging_setup_receipts
+ FROM PUBLIC,anon,authenticated,authenticator,service_role,goal_c_r3_probe_api,goal_c_r3_probe_request;
+GRANT SELECT(singleton,enabled,proof_verifier_ready,project_ref,auth_issuer)
+ ON site_private.business_runtime TO ecv_staging_setup_writer;
+CREATE POLICY staging_business_read ON site_private.business_runtime FOR SELECT TO ecv_staging_setup_writer
+ USING(singleton AND project_ref='__STAGING_PROJECT_REF__' AND enabled AND proof_verifier_ready);
+-- UPDATE privilege is required for SELECT FOR SHARE. No writer may change this switch.
+GRANT SELECT(singleton,enabled),UPDATE(enabled) ON site_private.staging_setup_runtime TO ecv_staging_setup_writer;
+CREATE POLICY staging_gate_read ON site_private.staging_setup_runtime FOR SELECT TO ecv_staging_setup_writer USING(singleton);
+CREATE POLICY staging_gate_lock ON site_private.staging_setup_runtime FOR UPDATE TO ecv_staging_setup_writer
+ USING(singleton) WITH CHECK(false);
+
+GRANT SELECT(site_id,state,snapshot_id,publication_revision) ON site_data.site_publications TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,locale,enabled) ON site_data.site_locales TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,section_key) ON site_data.section_state TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,site_revision,section_key,section_revision,actor_auth_user_id)
+ ON site_data.draft_revisions TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,slug,is_primary,kind,state,verified_at,hostname_normalized),INSERT(site_id,slug,hostname_normalized,kind)
+ ON site_data.site_domains TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,default_locale),INSERT(site_id,default_locale) ON site_data.site_settings TO ecv_staging_setup_writer;
+GRANT SELECT(owner_uid,site_id,request_id,fingerprint,name),
+ INSERT(owner_uid,original_sid,site_id,request_id,fingerprint,name)
+ ON site_private.staging_setup_receipts TO ecv_staging_setup_writer;
+
+CREATE POLICY staging_publication_read ON site_data.site_publications FOR SELECT TO ecv_staging_setup_writer
+ USING(site_private.business_site_complete(site_id) AND site_private.business_qualified());
+CREATE POLICY staging_locale_read ON site_data.site_locales FOR SELECT TO ecv_staging_setup_writer
+ USING(site_private.business_site_complete(site_id) AND site_private.business_qualified());
+CREATE POLICY staging_section_read ON site_data.section_state FOR SELECT TO ecv_staging_setup_writer
+ USING(site_private.business_site_complete(site_id) AND site_private.business_qualified());
+CREATE POLICY staging_revision_read ON site_data.draft_revisions FOR SELECT TO ecv_staging_setup_writer
+ USING(site_revision=0 AND actor_auth_user_id=site_private.request_uid()
+       AND site_private.business_site_complete(site_id) AND site_private.business_qualified());
+-- Include every domain of this Owner so partial or multiple rows cannot look empty.
+CREATE POLICY staging_domain_read ON site_data.site_domains FOR SELECT TO ecv_staging_setup_writer
+ USING(site_private.business_site_complete(site_id) AND site_private.business_qualified());
+CREATE POLICY staging_settings_read ON site_data.site_settings FOR SELECT TO ecv_staging_setup_writer
+ USING(site_private.business_site_complete(site_id) AND site_private.business_qualified());
+CREATE POLICY staging_receipt_read ON site_private.staging_setup_receipts FOR SELECT TO ecv_staging_setup_writer
+ USING(owner_uid=site_private.request_uid() AND site_private.business_site_complete(site_id) AND site_private.business_qualified());
+
+CREATE POLICY staging_domain_insert ON site_data.site_domains FOR INSERT TO ecv_staging_setup_writer
+ WITH CHECK(site_private.business_site_complete(site_id) AND site_private.business_qualified()
+   AND kind='test' AND is_primary AND state='reserved' AND verified_at IS NULL
+   AND hostname_normalized=slug||'.sites.example.test'
+   AND EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND enabled));
+CREATE POLICY staging_settings_insert ON site_data.site_settings FOR INSERT TO ecv_staging_setup_writer
+ WITH CHECK(site_private.business_site_complete(site_id) AND site_private.business_qualified()
+   AND default_locale IN ('zh','en') AND EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND enabled));
+CREATE POLICY staging_receipt_insert ON site_private.staging_setup_receipts FOR INSERT TO ecv_staging_setup_writer
+ WITH CHECK(owner_uid=site_private.request_uid() AND site_private.business_site_complete(site_id)
+   AND site_private.business_qualified() AND EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND enabled));
+
+-- The existing operator has BYPASSRLS. Never grant gate updates to that identity.
+-- The stop-only role is assumed temporarily inside the stop transaction.
+GRANT USAGE ON SCHEMA site_private TO ecv_staging_setup_stop;
+GRANT SELECT(singleton,enabled),UPDATE(enabled) ON site_private.staging_setup_runtime TO ecv_staging_setup_stop;
+CREATE POLICY staging_operator_gate ON site_private.staging_setup_runtime FOR SELECT TO ecv_staging_setup_stop
+ USING(session_user='postgres' AND singleton);
+CREATE POLICY staging_operator_stop ON site_private.staging_setup_runtime FOR UPDATE TO ecv_staging_setup_stop
+ USING(session_user='postgres' AND singleton) WITH CHECK(NOT enabled);
+GRANT SELECT(singleton,enabled) ON site_private.staging_setup_runtime TO postgres;
+GRANT SELECT(owner_uid,original_sid,site_id,request_id,fingerprint) ON site_private.staging_setup_receipts TO postgres;
+RESET ROLE;
+REVOKE ecv_staging_setup_writer,ecv_s3_owner,ecv_s3_authz_reader,ecv_s3_grant_writer,ecv_s3_command_writer
+ FROM postgres GRANTED BY postgres RESTRICT;
+
+DO $closed$
+DECLARE writer oid:='ecv_staging_setup_writer'::regrole;
+        rpc oid:='goal_c_r3_api.staging_workspace_setup(text,jsonb)'::regprocedure;
+BEGIN
+ IF NOT EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND NOT enabled)
+    OR NOT has_schema_privilege('postgres','site_private','USAGE')
+    OR EXISTS(SELECT FROM unnest(ARRAY['singleton','project_ref','auth_issuer','enabled','proof_verifier_ready']) c(col)
+        WHERE NOT has_column_privilege('postgres','site_private.business_runtime',c.col,'SELECT'))
+    OR has_column_privilege('postgres','site_private.staging_setup_runtime','enabled','UPDATE')
+    OR has_column_privilege(writer,'site_private.staging_setup_receipts','original_sid','SELECT')
+    OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='ecv_staging_setup_stop' AND NOT
+        (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit OR rolcreaterole OR rolcreatedb OR rolreplication))
+    OR has_schema_privilege(writer,'goal_c_r3_api','CREATE')
+    OR EXISTS(SELECT FROM pg_roles WHERE oid=writer AND
+        (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit OR rolcreaterole OR rolcreatedb OR rolreplication))
+    OR EXISTS(SELECT FROM pg_auth_members WHERE member IN (writer,'ecv_staging_setup_stop'::regrole) OR
+        (roleid IN (writer,'ecv_staging_setup_stop'::regrole) AND
+         (member<>'postgres'::regrole OR grantor<>10 OR NOT admin_option OR inherit_option OR set_option)))
+    OR EXISTS(SELECT FROM unnest(ARRAY['ecv_staging_setup_writer','ecv_staging_setup_stop','ecv_s3_owner','ecv_s3_authz_reader',
+         'ecv_s3_grant_writer','ecv_s3_command_writer']) r(name)
+        WHERE pg_has_role('postgres',r.name,'USAGE') OR pg_has_role('postgres',r.name,'SET'))
+    OR NOT has_function_privilege('goal_c_r3_probe_request',rpc,'EXECUTE')
+    OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+        WHERE p.oid=rpc AND (p.proowner<>writer OR a.grantee NOT IN (writer,'goal_c_r3_probe_request'::regrole)))
+ THEN RAISE EXCEPTION 'STAGING_SETUP_NOT_CLOSED'; END IF;
+END $closed$;
+ROLLBACK;
