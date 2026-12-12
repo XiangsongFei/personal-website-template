@@ -80,9 +80,13 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={}}={
     if(path==='/rpc/prepare_owner_workspace'){
       if(!sites.has(actor.id)){
         const siteId=randomUUID();
-        drafts.set(actor.id,await initialTextPublication({site_id:siteId,owner_uid:actor.id,payload:{schema_version:1,entries:[]}}));
-        sites.set(actor.id,siteId);
-        events.workspaces++;
+        const draft=await initialTextPublication({site_id:siteId,owner_uid:actor.id,payload:{schema_version:1,entries:[]}});
+        // Another login can initialize this user while the draft digest is pending.
+        if(!sites.has(actor.id)){
+          drafts.set(actor.id,draft);
+          sites.set(actor.id,siteId);
+          events.workspaces++;
+        }
       }
       return Response.json({siteId:sites.get(actor.id)});
     }
@@ -90,14 +94,15 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={}}={
     const draft=drafts.get(actor.id);
     if(path==='/rpc/owner_workspace_setup'){
       const {action,args:input}=args;
-      const setup=setups.get(actor.id);
       if(action==='status'){
+        const setup=setups.get(actor.id);
         if(!siteId)return Response.json({state:'empty',creationEnabled:false});
         if(!setup)return Response.json({state:'private',siteId,creationEnabled:true});
         const {name,slug,contentLanguage}=setup;
         return Response.json({state:'ready',siteId,name,slug,contentLanguage});
       }
       const fingerprint=action==='resolve'?input.fingerprint:await setupFingerprint(input);
+      const setup=setups.get(actor.id);
       const sameOperation=setup?.requestId===input.requestId&&setup.fingerprint===fingerprint;
       if(sameOperation)return Response.json({state:'created',siteId,requestId:input.requestId});
       if(action==='resolve')return Response.json({state:'unknown'});

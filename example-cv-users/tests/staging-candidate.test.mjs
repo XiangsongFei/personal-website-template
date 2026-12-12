@@ -46,6 +46,26 @@ function newBrowser(mf){
   return {visit,post,login,cookies,get scope(){return scope;}};
 }
 
+function overlapDigests(t,matches){
+  const digest=crypto.subtle.digest.bind(crypto.subtle);
+  const ready=Promise.withResolvers();
+  let arrivals=0;
+  let timeout;
+  t.after(()=>clearTimeout(timeout));
+  t.mock.method(crypto.subtle,'digest',async (algorithm,input)=>{
+    if(matches(new TextDecoder().decode(input))){
+      arrivals++;
+      if(arrivals===1)timeout=setTimeout(()=>ready.reject(Error('expected two overlapping fixture requests')),2500);
+      if(arrivals===2){
+        clearTimeout(timeout);
+        ready.resolve();
+      }
+      await ready.promise;
+    }
+    return digest(algorithm,input);
+  });
+}
+
 test('Staging startup requires the pinned synthetic identity tuple and all dedicated bindings',()=>{
   const binding={fetch(){throw Error('configuration must not call a binding');}};
   const env={...candidateBindings,USERS_STAGING_AUTH:binding,USERS_STAGING_QUALIFICATION:binding,
@@ -137,6 +157,44 @@ test('Staging candidate runs the normal private workflow through the built Worke
   assert.equal(f.text.writes,1);
   assert.deepEqual(f.events.external,[]);
   assert.deepEqual(f.errors,[]);
+});
+
+test('Staging fixture initializes one workspace across overlapping first logins',async t=>{
+  const f=await stagingCandidateFixture();
+  t.after(()=>f.mf.dispose());
+  const first=newBrowser(f.mf),second=newBrowser(f.mf);
+  overlapDigests(t,value=>value==='{"schema_version":1,"entries":[]}');
+  await Promise.all([first.login('user-a@example.invalid'),second.login('user-a@example.invalid')]);
+
+  const siteId=f.sites.get(f.auth.ids.A);
+  assert.equal(f.events.workspaces,1);
+  assert.equal(f.drafts.get(f.auth.ids.A).site_id,siteId);
+  for(const browser of [first,second]){
+    const response=await browser.visit(resumeTextPath+'/profile');
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).siteId,siteId);
+  }
+});
+
+test('Staging fixture activates once across overlapping setup requests and preserves the winning receipt',async t=>{
+  const f=await stagingCandidateFixture();
+  t.after(()=>f.mf.dispose());
+  const alice=newBrowser(f.mf);
+  await alice.login('user-a@example.invalid');
+  const siteId=f.sites.get(f.auth.ids.A);
+  const commands=['first','second'].map(name=>({name,slug:`staging-${name}`,contentLanguage:'en',requestId:randomUUID()}));
+  overlapDigests(t,value=>value.startsWith('ecv.owner_setup.v1\n'));
+  const results=await Promise.all(commands.map(command=>alice.post(ownerSetupPath,command)));
+
+  assert.deepEqual(results.map(response=>response.status).sort(),[200,409]);
+  const winner=results.findIndex(response=>response.ok);
+  const {requestId}=commands[winner];
+  const created={state:'created',siteId,requestId};
+  assert.deepEqual(await results[winner].json(),created);
+  const receipt=await alice.post(ownerSetupPath+'/receipt',{requestId,fingerprint:await setupFingerprint(commands[winner])});
+  assert.equal(receipt.status,200);
+  assert.deepEqual(await receipt.json(),created);
+  assert.equal(f.events.activations,1);
 });
 
 test('Staging candidate rejects a wrong project before contacting Auth and leaves other workflows closed',async t=>{
