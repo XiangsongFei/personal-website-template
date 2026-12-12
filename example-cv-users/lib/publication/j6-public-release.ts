@@ -4,7 +4,7 @@ import {textSections} from '../editor/resume-text';
 import {parseVersionMaterial} from '../editor/site-version-persistence';
 import {projectJ6PublishedText} from '../../scripts/j6/public-text-contract.mjs';
 import {readJ6PublishedFile} from '../../scripts/j6/public-file-contract.mjs';
-import {j6PublicPage,type J6PublicPageFile} from './j6-public-page';
+import {j6PublicPage,j6UnavailablePage,type J6PublicPageFile} from './j6-public-page';
 import {ownerReleaseFileOrigin,ownerReleaseProjectionEnabled,ownerReleaseProjectionOrigin} from './owner-site-release-contract';
 
 const privateProjection='https://users.j6-projection.example.invalid/current';
@@ -66,6 +66,16 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
     !['GET','HEAD'].includes(request.method))return closed(404);
   const location=contentPath.exec(url.pathname);
   if(url.pathname!=='/'&&url.pathname!=='/en'&&!location)return closed(404);
+  const language=url.pathname==='/en'?'en':'zh';
+  const html=!location&&(language==='en'||wantsHtml(request.headers.get('Accept')??''));
+  function htmlResponse(status:number,render:(nonce:string)=>string){
+    const nonce=crypto.randomUUID();
+    const policy="default-src 'none'; img-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
+      "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    return new Response(request.method==='HEAD'?null:render(nonce),{status,headers:{...headers,Vary:'Accept',
+      'Content-Type':'text/html; charset=utf-8','Content-Language':language,'Content-Security-Policy':policy}});
+  }
+  const unavailable=(status:404|503)=>html?htmlResponse(status,nonce=>j6UnavailablePage(status,language,nonce)):closed(status);
   async function current(origin:string){
     const body=await bindingBody(publication!,projectionEndpoint,{hostname:url.hostname},cap);
     if(body===null)return null;
@@ -108,7 +118,7 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
         'Content-Length':String(file.bytes.byteLength)}});
     }
     const release=await current(url.origin);
-    if(!release)return closed(404);
+    if(!release)return unavailable(404);
     const {snapshot,pointer}=release;
     const introduction=snapshot.saved.introduction;
     const translations=introduction.record?.translations;
@@ -116,7 +126,7 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
     const saved=defaultIntroduction?{...snapshot.saved,introduction:{...introduction,record:null}}:snapshot.saved;
     const sections=projectJ6PublishedText({saved,hidden:snapshot.hidden});
     const available=['introduction',...textSections].filter(section=>!snapshot.hidden.some(hidden=>hidden===section));
-    if(Object.keys(sections).length!==available.length)return closed(503);
+    if(Object.keys(sections).length!==available.length)return unavailable(503);
     const projects=snapshot.saved.sections.find(row=>row.section==='projects')!.content as {entries:{id:string}[]};
     const files=snapshot.publicFiles.map<J6PublicPageFile>(file=>({
       ...(file.slot==='avatar'?{slot:'avatar'}:{slot:'project',
@@ -125,15 +135,10 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
     }));
     const body={publicationRevision:pointer.revision,sections,appearance:snapshot.appearance,files};
     const variants={...headers,Vary:'Accept'};
-    if(url.pathname==='/en'||wantsHtml(request.headers.get('Accept')??'')){
-      const language=url.pathname==='/en'?'en':'zh';
-      const nonce=crypto.randomUUID();
-      const policy="default-src 'none'; img-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
-        "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-      return new Response(request.method==='HEAD'?null:j6PublicPage(sections,files,snapshot.appearance,language,nonce),
-        {headers:{...variants,'Content-Type':'text/html; charset=utf-8','Content-Language':language,'Content-Security-Policy':policy}});
+    if(html){
+      return htmlResponse(200,nonce=>j6PublicPage(sections,files,snapshot.appearance,language,nonce,url.origin,!production));
     }
     if(request.method==='HEAD')return new Response(null,{headers:{...variants,'Content-Type':'application/json'}});
     return Response.json(body,{headers:variants});
-  }catch{return closed(503);}
+  }catch{return unavailable(503);}
 }

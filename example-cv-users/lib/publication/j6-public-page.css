@@ -1,17 +1,53 @@
 body { margin: 0; }
 .public-preview { min-height: 100vh; overflow-x: clip; }
 .public-preview :is(a, img) { box-sizing: border-box; }
-.public-preview .public-nav a { color: inherit; font-size: 15px; text-decoration: none; }
+.public-preview .public-nav a { min-width: 0; padding-block: 5px; color: inherit; font-size: 15px; text-decoration: none; }
 .public-preview .public-nav a:hover, .public-preview .public-contact a:hover { text-decoration: underline; }
 .public-preview .public-actions a { color: inherit; text-decoration: none; }
 .public-preview .public-nav a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.public-preview :is(.public-section, .public-contact) { scroll-margin-top: 7rem; }
 .public-preview .public-project-image { display: block; max-width: 100%; height: auto; margin-block: 10px; }
 .public-preview .public-contact-extension { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
 .public-preview .public-status-list .public-status { display: block; }
 .public-preview .public-footer-meta { display: flex; flex-wrap: wrap; justify-content: space-between; }
 .public-preview:not([data-portrait]) .public-hero { grid-template-columns: minmax(0, 1fr); }
-.public-preview .public-nav-links a { min-width: 0; overflow-wrap: anywhere; }
+
+/* Visitor anchors also work with a wrapped, translated navigation bar. */
+.public-preview .site-preview-nav[data-tall] { position: static; }
+.public-preview :is(.public-hero, .public-section, .public-contact, main a) {
+  scroll-margin-top: calc(var(--nav-offset, 6rem) + 12px);
+}
+.public-preview .public-skip {
+  position: absolute; left: 1rem; top: 0; z-index: 2; transform: translateY(-120%);
+  padding: .6rem 1rem; background: inherit; color: inherit;
+}
+.public-preview .public-skip:focus { transform: translateY(6px); }
+.public-preview a { overflow-wrap: anywhere; text-underline-offset: .2em; }
+.public-preview a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.public-preview .public-nav-links:empty { display: none; }
+.public-preview .public-nav-language { grid-column: 3; }
+.public-preview .public-actions:empty { display: none; }
+.public-preview .public-actions .public-action { border-color: currentColor; }
+.public-preview[data-full-site] .public-portrait:not(:has(img)) {
+  box-sizing: border-box; aspect-ratio: 1; height: auto; width: min(100%, 17rem);
+  border-color: var(--public-rule); overflow-wrap: anywhere; text-align: center;
+  background: color-mix(in srgb, currentColor 6%, transparent); color: inherit;
+  box-shadow: inset 0 0 0 10px color-mix(in srgb, currentColor 4%, transparent);
+}
+.public-preview .public-timeline .public-date { max-width: var(--public-date-width); }
+.public-preview .public-timeline :is(.public-date b, .public-mobile-date) { white-space: normal; }
+.public-preview .public-timeline .public-entry-copy { min-width: 0; }
+.public-preview .public-skill-grid > :only-child { grid-column: 1 / -1; }
+.public-preview .public-contact-links dt { overflow-wrap: anywhere; }
+.public-preview .public-section .public-project-link { max-width: 100%; }
 @media (max-width: 640px) {
-  .public-preview .public-nav a { font-size: 13px; padding-block: 5px; }
+  .public-preview .public-nav a { font-size: 13px; }
+  .public-preview[data-site-layout=mobile] .public-portrait:not(:has(img)) { height: auto; width: min(48vw, 12rem); }
+  .public-preview[data-site-layout=mobile] .public-action:only-child { grid-column: 1 / -1; }
+  .public-preview[data-site-layout=mobile] .public-hero { padding-block: 32px 36px; }
+  .public-preview[data-site-layout=mobile] .public-timeline :is(.public-date, .public-mobile-date) {
+    max-width: 31vw;
+  }
+  .public-preview[data-site-layout=mobile] .public-education b { max-width: 31vw; }
+  .public-preview[data-site-layout=mobile] .public-contact-extension { grid-template-columns: 1fr; }
+  .public-preview[data-site-layout=mobile] .public-contact-extension div span:not([data-preview-ink]) { font-size: 13px; }
 }

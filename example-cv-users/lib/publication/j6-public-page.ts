@@ -29,9 +29,56 @@ export type J6PublicPageFile={slot:'avatar';url:string}|{slot:'project';projectI
 const entities={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'} as const;
 const escape=(value:string|undefined)=>value?.replace(/[&<>"']/g,char=>entities[char as keyof typeof entities])??'';
 
-// Select the existing preview's narrow layout at the same breakpoint.
-const responsiveScript='const narrow=matchMedia("(max-width: 640px)");const page=document.body.firstElementChild;'+
-  'const layout=()=>{page.dataset.siteLayout=narrow.matches?"mobile":"desktop";};layout();narrow.addEventListener("change",layout);';
+// Bind before images start loading. Keep the same layout breakpoint as the editor preview.
+const responsiveScript=`
+const page=document.body.firstElementChild;
+const narrow=matchMedia("(max-width: 640px)");
+const layout=()=>{page.dataset.siteLayout=narrow.matches?"mobile":"desktop";};
+layout();
+narrow.addEventListener("change",layout);
+page.addEventListener("error",event=>{
+  const img=event.target;
+  if(!(img instanceof HTMLImageElement))return;
+  if(img.hasAttribute("data-photo-ready")){
+    const initials=img.dataset.initials;
+    if(initials)img.replaceWith(initials);
+    else{img.parentElement.remove();page.removeAttribute("data-portrait");}
+  }else img.remove();
+},true);
+document.addEventListener("DOMContentLoaded",()=>{
+  const nav=page.querySelector("nav");
+  const adjust=()=>{
+    const height=nav.offsetHeight;
+    const tall=height>innerHeight/3;
+    nav.toggleAttribute("data-tall",tall);
+    page.style.setProperty("--nav-offset",(tall?0:height)+"px");
+  };
+  adjust();
+  new ResizeObserver(adjust).observe(nav);
+  addEventListener("resize",adjust);
+  const language=nav.querySelector(".public-nav-language");
+  const path=language.getAttribute("href");
+  const sync=()=>{
+    const target=document.getElementById(location.hash.slice(1));
+    language.setAttribute("href",path+(target&&target.closest("main")?location.hash:""));
+  };
+  sync();
+  addEventListener("hashchange",sync);
+});`;
+
+export function j6UnavailablePage(status:404|503,locale:ContentLocale,nonce:string){
+  const zh=locale==='zh';
+  const title=status===404?(zh?'找不到此页面':'Page not found'):(zh?'服务暂时不可用':'Service unavailable');
+  const detail=status===404?(zh?'请检查网址是否正确。':'Please check the web address.'):
+    (zh?'请稍后再试。':'Please try again later.');
+  return '<!doctype html><html lang="'+(zh?'zh-CN':'en')+'"><head><meta charset="utf-8">'+
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">'+
+    '<title>'+status+' · '+title+'</title><style nonce="'+nonce+'">'+
+    'body{margin:0;display:grid;place-items:center;min-height:100vh;font:1rem/1.6 system-ui;color:#203e32;background:#f7faf6}'+
+    'main{padding:2rem}strong{font:4rem Georgia,serif}h1{font-size:1.6rem}a{color:inherit}</style></head>'+
+    '<body><main><strong>'+status+'</strong><h1>'+title+'</h1><p>'+detail+'</p>'+
+    (zh?'<a href="/en" lang="en">English</a>':'<a href="/" lang="zh-CN">中文</a>')+'</main></body></html>';
+}
 
 function themeStyle(appearance:PreviewAppearance,locale:ContentLocale){
   const theme=appearance.palette==='custom'?customPreviewTheme(appearance.customColors):undefined;
@@ -75,7 +122,7 @@ function list(rows:Translations[]|undefined,locale:ContentLocale,className:strin
 }
 
 export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],savedAppearance:PreviewAppearance|null,
-  locale:ContentLocale,nonce:string){
+  locale:ContentLocale,nonce:string,origin:string,isolated:boolean){
   const appearance=savedAppearance??defaultPreviewAppearance;
   const zh=locale==='zh';
   const lang=zh?'zh-CN':'en';
@@ -94,11 +141,13 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
   const sectionLabel=(id:PreviewSection)=>previewSections[id][zh?0:1];
   const heading=(id:keyof typeof sectionTitleFields)=>siteText[sectionTitleFields[id]]?.trim()||sectionLabel(id);
   const contactHeading=contact.contactLabel?.trim()||sectionLabel('contact');
-  const portrait=avatar?'<img data-photo-ready src="'+escape(avatar.url)+'" alt="'+escape(profile.avatarLabel?.trim()||
-    text('个人头像','Portrait'))+'">':escape(shared?.avatarInitials);
+  const initials=escape(shared?.avatarInitials?.trim());
+  const portrait=avatar?'<img data-photo-ready data-initials="'+initials+'" src="'+escape(avatar.url)+'" alt="'+escape(profile.avatarLabel?.trim()||
+    text('个人头像','Portrait'))+'">':initials;
 
   const education=timeline((sections.education??[]).map(({translations,category})=>{
     const {title,program,period,grade,courseTitle,courseDescription,customCategoryLabel}=local(translations);
+    if(!Object.values(local(translations)).some(value=>value?.trim()))return '';
     const categoryTitle=category==='custom'?customCategoryLabel:category?educationCategoryLabel(category,locale):undefined;
     const course=category==='summerSchool'?line('p',courseTitle,'public-course')+
       line('p',courseDescription,'public-course-detail'):'';
@@ -129,23 +178,37 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
   }),heading('awards'),'awards','public-awards');
   const focus=list(sections.contact?.focus,locale,'public-focus-list');
   const status=list(sections.contact?.status.map(item=>item.translations),locale,'public-status-list');
+  const hasContact=contact.availability?.trim()||email||linkedIn||focus||status;
   const nav=local(sections['site-text']?.navigation);
   const navigation=([['education',education],['experience',experience],['projects',projects],['skills',skills],['awards',awards],
-    ['contact',contactHeading]] as const).filter(([,content])=>content).map(([id])=>{
+    ['contact',hasContact]] as const).filter(([,content])=>content).map(([id])=>{
     const label=id==='contact'?contactHeading:sectionLabel(id);
     return link('#'+id,nav[id]?.trim()||label);
   }).join('');
 
+  const title=profile.name?.trim()?name+text(' · 个人简历',' · Résumé'):name;
+  const description=Array.from(sections.introduction?.[locale]?.trim().replace(/\s+/g,' ')??'').slice(0,160).join('');
+  const root=escape(origin)+'/';
+  const canonical=zh?root:root+'en';
+  const metadata='<title>'+escape(title)+'</title>'+
+    (isolated?'<meta name="robots" content="noindex,nofollow">':'')+
+    '<link rel="canonical" href="'+canonical+'"><link rel="alternate" hreflang="zh-CN" href="'+root+'">'+
+    '<link rel="alternate" hreflang="en" href="'+root+'en"><link rel="alternate" hreflang="x-default" href="'+root+'">'+
+    '<meta property="og:type" content="profile"><meta property="og:url" content="'+canonical+'">'+
+    '<meta property="og:title" content="'+escape(title)+'">'+
+    (description?'<meta name="description" content="'+escape(description)+'"><meta property="og:description" content="'+escape(description)+'">':'');
+
   return '<!doctype html><html lang="'+lang+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-    '<title>'+escape(name)+'</title><style nonce="'+nonce+'">'+previewStyles+visitorStyles+themeStyle(appearance,locale)+'</style></head><body>'+
+    metadata+'<style nonce="'+nonce+'">'+previewStyles+visitorStyles+themeStyle(appearance,locale)+'</style></head><body>'+
     '<div class="public-preview" lang="'+lang+'" data-full-site data-site-layout="mobile" data-preview-palette="'+appearance.palette+
     '" data-preview-layout="'+appearance.layout+'" data-preview-font="'+appearance.font+'"'+(portrait?' data-portrait':'')+'>'+
     '<script nonce="'+nonce+'">'+responsiveScript+'</script>'+
+    link('#profile',text('跳到正文','Skip to content'),'public-skip')+
     '<nav class="site-preview-nav" aria-label="'+text('网站导航','Site navigation')+'"><div class="public-canvas"><div class="public-nav">'+
     link('#profile',profile.navAboutLabel?.trim()||sectionLabel('profile'),'public-nav-home')+
     '<div class="public-nav-links">'+navigation+'</div><a class="public-nav-language" href="'+(zh?'/en':'/')+'" hreflang="'+
     (zh?'en':'zh-CN')+'" lang="'+(zh?'en':'zh-CN')+'">'+(zh?'English':'中文')+'</a><span class="public-nav-divider" aria-hidden="true"></span></div></div></nav>'+
-    '<main class="site-preview-page public-canvas"><header class="public-hero" id="profile"><div class="public-hero-copy"><h1>'+escape(name)+'</h1>'+
+    '<main class="site-preview-page public-canvas"><header class="public-hero" id="profile" tabindex="-1"><div class="public-hero-copy"><h1>'+escape(name)+'</h1>'+
     line('p',sections.introduction?.[locale],'public-intro')+'<div class="public-actions">'+
     link(email,profile.emailActionLabel?.trim()||text('联系我','Get in touch'),'public-action')+
     link(linkedIn,sections.links?.shared.linkedInLabel?.trim()||'LinkedIn','public-action')+
@@ -155,7 +218,8 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
     (portrait?'<div class="public-portrait">'+portrait+'</div>':'')+'</header>'+
     education+experience+projects+(skills?'<section class="public-section public-skills" id="skills"><h2>'+escape(heading('skills'))+
       '</h2><div class="public-skill-grid">'+skills+'</div></section>':'')+awards+
-    '<footer class="public-contact" id="contact"><p class="public-contact-label">'+escape(contactHeading)+'</p>'+line('h2',contact.availability)+
+    (hasContact||shared?.footerName||shared?.copyright?'<footer class="public-contact" id="contact">'+
+    (hasContact?line('p',contactHeading,'public-contact-label'):'')+line('h2',contact.availability)+
     (email||linkedIn?'<dl class="public-contact-links">'+
       (email?'<div><dt>'+escape(sections.links?.shared.emailLabel||text('邮箱','Email'))+'</dt><dd>'+
         link(email,publicEmail??'')+'</dd></div>':'')+
@@ -165,5 +229,5 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
       line('h3',profile.contactFocusHeading||text('职业关注方向','Career interests'))+focus+'</div>':'')+
       (status?'<div>'+line('h3',profile.contactStatusHeading||text('当前状态','Current status'))+status+'</div>':'')+'</div>':'')+
     (shared?.footerName||shared?.copyright?'<div class="public-footer-meta">'+line('span',shared.footerName)+
-      line('span',shared.copyright)+'</div>':'')+'</footer></main></div></body></html>';
+      line('span',shared.copyright)+'</div>':'')+'</footer>':'')+'</main></div></body></html>';
 }
