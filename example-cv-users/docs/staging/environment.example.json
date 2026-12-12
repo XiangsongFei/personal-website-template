@@ -1,0 +1,82 @@
+{
+  "templateVersion": 1,
+  "target": "staging",
+  "approvalState": "design-review",
+  "approvedInventorySha256": null,
+  "sourceCommit": null,
+  "artifactSha256": null,
+  "generatedWranglerConfigSha256": null,
+  "worker": {
+    "accountId": null,
+    "environmentName": "staging",
+    "name": "example-cv-users-staging",
+    "publisherScopeReadback": null,
+    "applicationOrigin": "https://app.staging.example.invalid",
+    "routes": [],
+    "workersDev": false,
+    "previewUrls": false,
+    "variables": {
+      "USERS_MODE": "disabled",
+      "USERS_CURRENT_PASSWORD_POLICY": "UNVERIFIED"
+    },
+    "bindings": {
+      "ASSETS": {
+        "buildDirectory": "dist/client",
+        "runWorkerFirst": true
+      },
+      "USERS_RECOVERY_STATE": {
+        "className": "RecoveryState",
+        "storage": "sqlite",
+        "namespaceReadback": null
+      },
+      "USERS_OWNER_QUALIFICATION_HANDOFF": {
+        "origin": "https://qualification.staging.example.invalid",
+        "workerClientCertificateId": null
+      },
+      "USERS_OWNER_SITE_SETUP_RPC": {
+        "origin": "https://owner.staging.example.invalid",
+        "workerClientCertificateId": null
+      },
+      "USERS_OWNER_DRAFT_TEXT_RPC": {
+        "origin": "https://draft.staging.example.invalid",
+        "workerClientCertificateId": null
+      }
+    }
+  },
+  "supabase": {
+    "organizationId": null,
+    "projectRef": null,
+    "projectOrigin": null,
+    "authIssuer": null,
+    "jwksFingerprintSha256": null,
+    "postgresVersion": null,
+    "databaseHost": null,
+    "databaseTlsMode": "verify-full",
+    "allowedDatabaseSourceCidrs": [],
+    "siteUrl": "https://app.staging.example.invalid",
+    "allowedRedirectUrls": [],
+    "smtpSender": null
+  },
+  "privateBackend": {
+    "hostReference": null,
+    "postgrestSocket": null,
+    "postgrestSchema": null,
+    "approvedRpcInventory": null,
+    "businessLoginRole": null,
+    "registrarLoginRole": null,
+    "verifierServiceIdentity": null,
+    "databaseCaFingerprintSha256": null
+  },
+  "protectedInputs": {
+    "USERS_PUBLISHABLE_KEY": "resolve-from-staging-project",
+    "workerMtlsClientPrivateKeys": "worker-account-certificate-store",
+    "backendTlsPrivateKeys": "backend-secret-store",
+    "smtpSendingCredential": "staging-supabase-auth-settings",
+    "businessAndRegistrarDbPasswords": "backend-secret-store",
+    "proofHmacKey": "independent-verifier-secret-store"
+  },
+  "featureScope": {
+    "initialSmoke": [],
+    "everythingElse": "closed"
+  }
+}
