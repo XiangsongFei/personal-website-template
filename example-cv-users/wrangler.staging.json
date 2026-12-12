@@ -1,0 +1,33 @@
+{
+  "name": "example-cv-users-offline",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "env": {
+    "staging": {
+      "name": "example-cv-users-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [],
+      "vars": {
+        "USERS_MODE": "disabled",
+        "USERS_CURRENT_PASSWORD_POLICY": "UNVERIFIED",
+        "USERS_APP_ORIGIN": "https://app.staging.example.invalid"
+      },
+      "assets": {
+        "directory": "dist/client",
+        "binding": "ASSETS",
+        "run_worker_first": true
+      },
+      "durable_objects": {
+        "bindings": [{"name": "USERS_RECOVERY_STATE", "class_name": "RecoveryState"}]
+      },
+      "migrations": [{"tag": "users-v1", "new_sqlite_classes": ["RecoveryState"]}],
+      "observability": {"enabled": false},
+      "cache": {"enabled": false, "cross_version_cache": false}
+    }
+  }
+}
