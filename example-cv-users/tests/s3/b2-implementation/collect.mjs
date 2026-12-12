@@ -12,6 +12,7 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 export async function observeSite(reader,uid,sid){
   await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   try{
+    await reader.query("SET LOCAL TIME ZONE 'UTC'");
     const {rows}=await reader.query(snapshot,[uid,sid]);
     assert.equal(rows.length,1,'workspace, saved bilingual introduction or grant not visible');
     const {provenance,...site}=rows[0];
@@ -30,11 +31,15 @@ export async function observeSite(reader,uid,sid){
 // except synthetic setup request IDs, which the command contract validates.
 export function assemble({service,native,operator,snapshots}){
   const {winner,loser,overlap,rollback,stop,exit}=native;
+  const {installer,stopOperator,catalogReviewer}=operator.connections;
+  const management=[installer,stopOperator,catalogReviewer];
+  for(const label of management)assert.match(label,/^[a-z0-9-]{1,64}$/);
+  assert.equal(new Set(management).size,3);
   for(const row of [winner,loser,rollback,stop,exit]){
     assert.ok(row.writer&&row.reader);
-    assert.ok(!operator.connections.includes(row.reader)&&!operator.connections.includes(row.writer));
+    assert.ok(!management.includes(row.reader)&&!management.includes(row.writer));
   }
-  assert.ok(operator.connections.length>0&&!operator.connections.includes(overlap.otherWriter));
+  assert.ok(!management.includes(overlap.otherWriter));
   const labels=({reader,writer})=>({reader,writer});
   const {before,after,afterRollback,afterStop,afterExit}=snapshots;
   return {

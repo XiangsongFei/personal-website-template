@@ -20,8 +20,11 @@ SELECT n.role_name,r.oid IS NOT NULL AS present,r.rolcanlogin,r.rolinherit,
        (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid=rpc) AS rpc_owner,
        has_function_privilege(r.oid,rpc::oid,'EXECUTE') AS can_execute,
        has_column_privilege(r.oid,gate::oid,'enabled','UPDATE') AS gate_update,
-       has_any_column_privilege(r.oid,receipts::oid,'SELECT') AS receipt_read,
-       has_any_column_privilege(r.oid,receipts::oid,'INSERT') AS receipt_insert,
+       (SELECT jsonb_object_agg(a.attname,jsonb_build_object(
+          'read',has_column_privilege(r.oid,receipts::oid,a.attnum,'SELECT'),
+          'insert',has_column_privilege(r.oid,receipts::oid,a.attnum,'INSERT'),
+          'update',has_column_privilege(r.oid,receipts::oid,a.attnum,'UPDATE')))
+        FROM pg_attribute a WHERE a.attrelid=receipts AND a.attnum>0 AND NOT a.attisdropped) AS receipt_columns,
        (SELECT count(*)::int FROM pg_stat_activity WHERE usesysid=r.oid AND datname=current_database()) AS connections
 FROM names n CROSS JOIN resources LEFT JOIN pg_roles r ON r.rolname=n.role_name
 ORDER BY n.role_name;

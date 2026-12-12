@@ -20,7 +20,8 @@ test('raw observations remain separate, including conflicting or absent values',
   const native={winner:event,loser:event,rollback:{...event,attempt:'unknown'},stop:event,
     exit:{...event,reader:'exit'},overlap:{otherWriter:'w2',concurrent:false},committedAfterRetry:2};
   const service={stop:{fresh:'unknown'},first:{reply:'unknown'}};
-  const operator={connections:['admin'],stagingClosed:[false]};
+  const connections={installer:'install',stopOperator:'stop',catalogReviewer:'catalog'};
+  const operator={connections,stagingClosed:[false]};
   const snapshots={before:{},after:{},afterRollback:{},afterStop:{},afterExit:{winner:{history:'different'}}};
   const raw={native,service,operator,snapshots};
   const observed=assemble(raw);
@@ -30,6 +31,9 @@ test('raw observations remain separate, including conflicting or absent values',
   assert.equal(observed.exit.phaseOne,undefined);
   assert.deepEqual(observed.exit.stagingClosed,[false]);
   assert.equal(observed.stop.fresh,'unknown');
-  operator.connections=['r'];
-  assert.throws(()=>assemble(raw));
+  for(const invalid of ['admin',[null],{...connections,installer:' '},{...connections,stopOperator:'install'},
+    {...connections,catalogReviewer:'exit'},{...connections,installer:'w2'},{...connections,stopOperator:'r'}]){
+    operator.connections=invalid;
+    assert.throws(()=>assemble(raw),assert.AssertionError);
+  }
 });

@@ -17,7 +17,7 @@
     "import": false,
     "setupSource": "goal_c_r3_api.prepare_owner_workspace()",
     "businessWriters": 2,
-    "separateConnections": ["installer","observer","stopOperator","exitObserver"],
+    "separateConnections": ["installer","observer","stopOperator","exitObserver","catalogReviewer"],
     "disallowSharedWith": ["private-pilot","hosted","historical"]
   },
   "closedInstall": {

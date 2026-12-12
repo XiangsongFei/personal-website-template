@@ -15,7 +15,7 @@
 |service.json|应用实际请求 request、同名竞争 competingRequest、initialStatus、ready、first 和 second 原请求与应答、retry 的原键回读及冲突记录、stop 的 status/fresh/existing。原字段见 [比较器](../staging-activation-observations.mjs)。|
 |native.json|原生独立记录 winner、loser、rollback、stop、exit 各自的 writer/reader 配对，overlap 的 otherWriter、concurrent 和 committedActivations，committedAfterRetry，rollback.attempt 来自实际中止证据。不可用最终行数推断事务重叠或插入顺序。|
 |snapshots.json|before、after、afterStop、afterExit 各含 winner 和 loser 两份独立 observeSite 结果。afterRollback.loser 必须重新读取。|
-|operator.json|管理连接标签 connections，独立读回 phaseOne 和 stagingClosed，reconciliation 保留原五元组与结果、变更会话、变更指纹和败方的实际查询结果。|
+|operator.json|管理连接标签 connections 含 installer、stopOperator、catalogReviewer 三个不同标签。临时观察权限释放并断连后，由仍有目录只读能力的独立 catalogReviewer 复核最终权限差异，独立读回 phaseOne 和 stagingClosed，reconciliation 保留原五元组与结果、变更会话、变更指纹和败方的实际查询结果。|
 
 从应用目录调用 `node tests/s3/b2-implementation/collect.mjs <独立脱敏原件目录>`。只拼接采集文件并调用原 compareActivation，无数据库驱动、无默认目录、无写入或验收授权。缺件立即失败，冲突、超时或未知不可填为预期。核对来源和权限释放仍由独立观察人负责。
 
