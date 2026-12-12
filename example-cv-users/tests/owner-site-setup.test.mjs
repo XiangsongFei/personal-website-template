@@ -223,6 +223,31 @@ test('an unexpected successful activation reply preserves the original request f
   assert.equal(f.sites.get(f.auth.ids.A).siteId,siteId);
 });
 
+test('activation keeps the original receipt until the response matches the displayed site',async t=>{
+  const siteId=randomUUID(),otherSiteId=randomUUID();
+  let reportedSiteId=otherSiteId;
+  const f=await fixture(t,'owner-workspace-v1',{filterReply:result=>
+    result.state==='created'?{...result,siteId:reportedSiteId}:result});
+  const actor=await session(f,'a');
+  f.sites.set(f.auth.ids.A,{siteId});
+  t.mock.method(globalThis,'fetch',(path,init)=>{
+    const headers=new Headers(init.headers);
+    headers.set('Cookie',actor.cookie);
+    if(init.method==='POST')headers.set('Origin',appOrigin);
+    return f.mf.dispatchFetch(appOrigin+path,{...init,headers});
+  });
+  const input=createInput(),signal=new AbortController().signal;
+  const receipt={requestId:input.requestId,fingerprint:await setupFingerprint(input)};
+  assert.equal(await submitOwnerSetup(actor.scope,signal,input,siteId),'unknown');
+  assert.deepEqual(readSetupReceipt(actor.scope),receipt);
+  assert.equal(await submitOwnerSetup(actor.scope,signal,undefined,siteId),'unknown');
+  assert.deepEqual(readSetupReceipt(actor.scope),receipt);
+  reportedSiteId=siteId;
+  assert.equal(await submitOwnerSetup(actor.scope,signal,undefined,siteId),'created');
+  assert.equal(readSetupReceipt(actor.scope),undefined);
+  assert.deepEqual(f.events,['create','resolve','resolve']);
+});
+
 test('a temporary website confirmation error allows retry with the original activation receipt',async t=>{
   const f=await fixture(t,'owner-workspace-v1'),actor=await session(f,'a');
   const siteId=randomUUID();
