@@ -176,6 +176,37 @@ test('Staging fixture initializes one workspace across overlapping first logins'
   }
 });
 
+test('Staging setup distinguishes an unknown request from a conflicting receipt on the same key',async t=>{
+  const f=await stagingCandidateFixture();
+  t.after(()=>f.mf.dispose());
+  const alice=newBrowser(f.mf);
+  await alice.login('user-a@example.invalid');
+  const setup={name:'工作区',slug:'my-workspace',contentLanguage:'zh',requestId:randomUUID()};
+  const {requestId}=setup;
+  const fingerprint=await setupFingerprint(setup);
+  const changed=await setupFingerprint({...setup,contentLanguage:'en'});
+  const receipt=(id,digest)=>alice.post(ownerSetupPath+'/receipt',{requestId:id,fingerprint:digest});
+  const created={state:'created',siteId:f.sites.get(f.auth.ids.A),requestId};
+
+  const first=await alice.post(ownerSetupPath,setup);
+  assert.equal(first.status,200);
+  assert.deepEqual(await first.json(),created);
+  const unknown=await receipt(randomUUID(),fingerprint);
+  assert.equal(unknown.status,503);
+  assert.deepEqual(await unknown.json(),{state:'unknown'});
+  const conflict=await receipt(requestId,changed);
+  assert.equal(conflict.status,409);
+  assert.deepEqual(await conflict.json(),{state:'conflict'});
+  const replay=await alice.post(ownerSetupPath,setup);
+  assert.equal(replay.status,200);
+  assert.deepEqual(await replay.json(),created);
+  const original=await receipt(requestId,fingerprint);
+  assert.equal(original.status,200);
+  assert.deepEqual(await original.json(),created);
+  assert.equal(f.events.activations,1);
+  assert.deepEqual(f.errors,[]);
+});
+
 test('Staging fixture activates once across overlapping setup requests and preserves the winning receipt',async t=>{
   const f=await stagingCandidateFixture();
   t.after(()=>f.mf.dispose());

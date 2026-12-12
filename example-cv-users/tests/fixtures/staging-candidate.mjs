@@ -103,8 +103,10 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={}}={
       }
       const fingerprint=action==='resolve'?input.fingerprint:await setupFingerprint(input);
       const setup=setups.get(actor.id);
-      const sameOperation=setup?.requestId===input.requestId&&setup.fingerprint===fingerprint;
-      if(sameOperation)return Response.json({state:'created',siteId,requestId:input.requestId});
+      if(setup?.requestId===input.requestId){
+        if(setup.fingerprint!==fingerprint)return Response.json({state:'conflict'});
+        return Response.json({state:'created',siteId,requestId:input.requestId});
+      }
       if(action==='resolve')return Response.json({state:'unknown'});
       if(setup||!siteId||[...setups.values()].some(row=>row.slug===input.slug))return Response.json({state:'conflict'});
       setups.set(actor.id,{...input,fingerprint});

@@ -35,7 +35,7 @@ export function forgetSetupReceipts(keep?:string){
 }
 
 type Result='created'|'invalid'|'denied'|'conflict'|'closed'|'unknown'|'workspace-changed';
-export async function submitOwnerSetup(scope:string,lifetime:AbortSignal,input?:SetupCreate):Promise<Result>{
+export async function submitOwnerSetup(scope:string,lifetime:AbortSignal,input?:SetupCreate,expectedSiteId?:string):Promise<Result>{
   if(active.has(scope))return 'unknown';
   active.add(scope);
   try{
@@ -71,6 +71,7 @@ export async function submitOwnerSetup(scope:string,lifetime:AbortSignal,input?:
       signal.throwIfAborted();
       if(check.status===408||check.status===429||check.status>=500)return 'unknown';
       if(!check.ok||check.headers.get(workspaceScopeHeader)!==scope)return 'workspace-changed';
+      if(expectedSiteId!==undefined&&reply.siteId!==expectedSiteId)return 'unknown';
       remember(scope);
       return 'created';
     }

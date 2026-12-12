@@ -49,6 +49,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
   const trigger = useRef<HTMLButtonElement>(null);
   const scope=useWorkspaceScope();
   const activation=model.state==='private';
+  const expectedSiteId=activation?model.siteId:model.state==='ready'?model.sites[0]?.siteId:undefined;
   const [hasPendingReceipt,setHasPendingReceipt]=useState(false);
   useEffect(()=>{
     if(!guide)setHasPendingReceipt(!!scope&&!!readSetupReceipt(scope));
@@ -86,6 +87,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
       </div>}
     </section>
     {guide && guideAvailable && <WebsiteGuide key={scope} scope={scope} canCreate={model.creationEnabled} activation={activation}
+      expectedSiteId={expectedSiteId}
       onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
     <section className="website-address" aria-labelledby="website-address-title">
       <h2 id="website-address-title">{text('网站地址', 'Website addresses')}</h2>
@@ -112,7 +114,9 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
   </div>;
 }
 
-function WebsiteGuide({scope,canCreate,activation,onClose}: {scope?:string;canCreate:boolean;activation:boolean;onClose: () => void}) {
+function WebsiteGuide({scope,canCreate,activation,expectedSiteId,onClose}: {
+  scope?:string;canCreate:boolean;activation:boolean;expectedSiteId?:string;onClose: () => void;
+}) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const [step, setStep] = useState(0);
@@ -150,7 +154,7 @@ function WebsiteGuide({scope,canCreate,activation,onClose}: {scope?:string;canCr
     setSending(true);
     const input=pending?undefined:{requestId:crypto.randomUUID(),name:intent.name.trim(),slug:intent.slug,contentLanguage:intent.contentLanguage};
     try{
-      const reply=await submitOwnerSetup(scope,signal,input);
+      const reply=await submitOwnerSetup(scope,signal,input,expectedSiteId);
       if(signal.aborted)return;
       if(reply==='created'){location.reload();return;}
       setResult(reply);
