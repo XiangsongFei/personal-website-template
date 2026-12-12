@@ -50,8 +50,10 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
   const scope=useWorkspaceScope();
   const activation=model.state==='private';
   const [hasPendingReceipt,setHasPendingReceipt]=useState(false);
-  useEffect(()=>{setHasPendingReceipt(!!scope&&!!readSetupReceipt(scope));},[scope]);
-  const checkPending=model.state==='ready'&&hasPendingReceipt;
+  useEffect(()=>{
+    if(!guide)setHasPendingReceipt(!!scope&&!!readSetupReceipt(scope));
+  },[scope,guide]);
+  const checkPending=(model.state==='ready'||activation)&&hasPendingReceipt;
   const guideAvailable = activation||checkPending||model.state==='empty'||model.state==='unavailable';
   return <div className="website-workspace">
     <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
@@ -63,8 +65,10 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
         {model.state === 'empty' && <p>{model.creationEnabled?
           text('当前账户还没有网站。请通过建站引导创建私人站点。','This account has no website yet. Use the setup guide to create a private site.'):
           text('当前账户还没有网站。你可以查看建站引导，真实创建尚未开放。', 'This account has no website yet. Explore the setup guide; real creation is not available.')}</p>}
-        {activation && <p>{text('你可以继续编辑和预览私人简历。准备好后，确认网站设置再选择何时发布。',
-          'You can keep editing and previewing your private resume. Confirm your website settings when you are ready, then choose when to publish.')}</p>}
+        {activation && <p>{model.creationEnabled ?
+          text('你可以继续编辑和预览私人简历。准备好后，确认网站设置再选择何时发布。',
+            'You can keep editing and previewing your private resume. Confirm your website settings when you are ready, then choose when to publish.') :
+          text('网站激活暂未开放。你仍可编辑和预览简历。', 'Website activation is currently unavailable. You can still edit and preview your resume.')}</p>}
         {model.state === 'unavailable' && <p>{text('目前无法确认你是否已有网站。', 'We cannot confirm whether this account already has a website.')}</p>}
         {model.state === 'denied' && <p>{text('当前账户未获站点读取授权。', 'This account is not authorized to read website information.')}</p>}
         {model.state === 'revoked' && <p>{text('站点业务资格已撤销。站点读取与创建保持关闭；账户与安全仍可使用。', 'Website eligibility has been revoked. Website reads and creation remain closed; account security is still available.')}</p>}
@@ -76,7 +80,8 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
       </div>)}
       {!guide && guideAvailable && <div className="website-status-actions">
         <button ref={trigger} type="button" className="dashboard-action dashboard-action-primary" onClick={()=>setGuide(true)}>{checkPending?text('核对原请求','Check original request'):
-          activation?text('激活网站','Activate website'):text('查看首次建站引导', 'Explore the setup guide')}</button>
+          activation?(model.creationEnabled?text('激活网站','Activate website'):text('查看激活引导','Explore the activation guide')):
+          text('查看首次建站引导', 'Explore the setup guide')}</button>
         {model.state === 'unavailable' && <button type="button" className="dashboard-action dashboard-action-text" onClick={()=>location.reload()}>{text('重新读取状态', 'Reload status')}</button>}
       </div>}
     </section>
@@ -162,8 +167,10 @@ function WebsiteGuide({scope,canCreate,activation,onClose}: {scope?:string;canCr
     'workspace-changed':text('工作区已变化，请重新加载。','The workspace has changed. Reload the page.'),
     created:'',
   };
+  const title = !activation ? text('首次建站引导', 'First website guide') :
+    canCreate ? text('激活网站', 'Activate website') : text('网站激活引导', 'Website activation guide');
   return <section className="website-guide" aria-labelledby="website-guide-title">
-    <div className="website-guide-heading"><h2 id="website-guide-title" tabIndex={-1} ref={heading}>{activation?text('激活网站', 'Activate website'):text('首次建站引导', 'First website guide')}</h2><button className="dashboard-action dashboard-action-text" type="button" onClick={onClose}>{text('关闭引导', 'Close guide')}</button></div>
+    <div className="website-guide-heading"><h2 id="website-guide-title" tabIndex={-1} ref={heading}>{title}</h2><button className="dashboard-action dashboard-action-text" type="button" onClick={onClose}>{text('关闭引导', 'Close guide')}</button></div>
     <ol className="website-steps" aria-label={text('建站步骤', 'Setup steps')}>{names.map((name,i)=><li key={i} aria-current={i===step?'step':undefined}><span>{i+1}</span>{name}</li>)}</ol>
     <form className="website-guide-form" onSubmit={next} method="post" action="/dashboard/website" noValidate>
       <h3>{names[step]}</h3>

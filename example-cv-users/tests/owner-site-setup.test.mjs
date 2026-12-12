@@ -133,6 +133,24 @@ test('first-site setup uses the private Owner RPC, reads back the name and isola
   assert.equal(f.sites.size,1);
 });
 
+test('a private workspace with activation closed offers editing and an informational guide only',async t=>{
+  const f=await fixture(t,'owner-workspace-v1');
+  const alice=await session(f,'a');
+  f.controls.allowCreation=false;
+  f.sites.set(f.auth.ids.A,{siteId:randomUUID()});
+  const dashboard=await f.mf.dispatchFetch(appOrigin+'/dashboard',{headers:{Cookie:alice.cookie}});
+  const website=await page(f,alice);
+  for(const [response,action] of [[dashboard,'查看网站状态'],[website,'查看激活引导']]){
+    assert.equal(response.status,200);
+    const html=await response.text();
+    assert.match(html,/私人工作区已就绪/);
+    assert.match(html,/网站激活暂未开放/);
+    assert.ok(html.includes(action));
+    assert.doesNotMatch(html,/准备好后可在网站页激活|>激活网站</);
+  }
+  assert.ok(f.events.length>0&&f.events.every(action=>action==='status'));
+});
+
 test('a private workspace can be edited first and can later activate the same site',async t=>{
   const f=await fixture(t,'owner-workspace-v1');
   const alice=await session(f,'a'),bob=await session(f,'b');
@@ -144,6 +162,7 @@ test('a private workspace can be edited first and can later activate the same si
   assert.match(html,/私人工作区已就绪/);
   assert.match(html,/继续编辑/);
   assert.match(html,/激活网站/);
+  assert.match(await (await page(f,alice)).text(),/>激活网站</);
   assert.doesNotMatch(await (await page(f,bob)).text(),/私人工作区已就绪/);
   assert.deepEqual(f.sites.get(f.auth.ids.A),draft);
 
