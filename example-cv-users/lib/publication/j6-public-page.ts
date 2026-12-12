@@ -60,7 +60,12 @@ document.addEventListener("DOMContentLoaded",()=>{
   const path=language.getAttribute("href");
   const sync=()=>{
     const target=document.getElementById(location.hash.slice(1));
-    language.setAttribute("href",path+(target&&target.closest("main")?location.hash:""));
+    const fragment=target&&target.closest("main")?location.hash:"";
+    language.setAttribute("href",path+fragment);
+    for(const anchor of nav.querySelectorAll('a[href^="#"]')){
+      if(anchor.hash===fragment)anchor.setAttribute("aria-current","location");
+      else anchor.removeAttribute("aria-current");
+    }
   };
   sync();
   addEventListener("hashchange",sync);
@@ -93,8 +98,20 @@ function line(tag:string,value?:string,className?:string){
   return value?.trim()?'<'+tag+(className?' class="'+className+'"':'')+'>'+escape(value)+'</'+tag+'>':'';
 }
 
-function link(href:string|undefined,label:string,className?:string){
-  return href?'<a'+(className?' class="'+className+'"':'')+' href="'+escape(href)+'">'+escape(label)+'</a>':'';
+function link(href:string|undefined,label:string,className?:string,context?:string){
+  const accessible=context?' aria-label="'+escape(label+' · '+context)+'"':'';
+  return href?'<a'+(className?' class="'+className+'"':'')+accessible+' href="'+escape(href)+'">'+escape(label)+'</a>':'';
+}
+
+function summary(value:string|undefined,locale:ContentLocale){
+  const cleaned=value?.trim().replace(/\s+/g,' ')??'';
+  const chars=Array.from(cleaned);
+  if(chars.length<=160)return cleaned;
+  const prefix=chars.slice(0,159).join('');
+  // Prefer a complete sentence near the limit, then a word boundary for English.
+  const end=prefix.search(/[。！？.!?](?=[^。！？.!?]*$)/u);
+  const boundary=end>=119?end+1:locale==='en'?prefix.lastIndexOf(' '):-1;
+  return (boundary>=120?prefix.slice(0,boundary):prefix.trimEnd())+'…';
 }
 
 function timeline(items:string[],heading:string,id:string,className:string){
@@ -151,22 +168,23 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
     const categoryTitle=category==='custom'?customCategoryLabel:category?educationCategoryLabel(category,locale):undefined;
     const course=category==='summerSchool'?line('p',courseTitle,'public-course')+
       line('p',courseDescription,'public-course-detail'):'';
-    return entry(line('h3',title||categoryTitle)+line('p',program,'public-program')+
-      (categoryTitle!==title&&title?line('p',categoryTitle,'public-secondary'):'')+
+    return entry(line('h3',title?.trim()||categoryTitle)+line('p',program,'public-program')+
+      (categoryTitle!==title&&title?.trim()?line('p',categoryTitle,'public-secondary'):'')+
       course,period,line('span',grade,'public-grades'));
   }),heading('education'),'education','public-education');
   const experience=timeline((sections.experience??[]).map(row=>{
     const {organization,title,period,location,description}=local(row);
-    return workEntry(organization||title,period,(organization&&organization!==title?line('p',title,'public-subtitle'):'')+
+    return workEntry(organization?.trim()||title,period,(organization?.trim()&&organization!==title?line('p',title,'public-subtitle'):'')+
       line('p',location,'public-secondary')+line('p',description));
   }),heading('experience'),'experience','public-work');
   const projects=timeline((sections.projects??[]).map(({translations,methods},index)=>{
     const {title,subtitle,period,description,href}=local(translations);
     const image=projectImages.get(index);
     return workEntry(title,period,line('p',subtitle,'public-subtitle')+
-      (image?'<img class="public-project-image" src="'+escape(image)+'" alt="'+escape(title||text('项目图片','Project image'))+'" loading="lazy">':'')+
-      line('p',methods[locale]?.join(' · '),'public-methods')+line('p',description)+
-      link(safeHttpUrl(href),siteText.kaggleLabel?.trim()||text('项目链接','Project URL'),'public-project-link'));
+      (image?'<img class="public-project-image" src="'+escape(image)+'" alt="'+escape(title?.trim()||text('项目图片','Project image'))+'" loading="lazy">':'')+
+      line('p',methods[locale]?.filter(value=>value.trim()).join(' · '),'public-methods')+line('p',description)+
+      link(safeHttpUrl(href),siteText.kaggleLabel?.trim()||text('项目链接','Project URL'),'public-project-link',
+        title?.trim()||subtitle?.trim()||text('项目 ','Project ')+(index+1)));
   }),heading('projects'),'projects','public-work public-projects');
   const skills=(sections.skills??[]).map(row=>{
     const {title,items}=local(row);
@@ -178,7 +196,7 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
   }),heading('awards'),'awards','public-awards');
   const focus=list(sections.contact?.focus,locale,'public-focus-list');
   const status=list(sections.contact?.status.map(item=>item.translations),locale,'public-status-list');
-  const hasContact=contact.availability?.trim()||email||linkedIn||focus||status;
+  const hasContact=contact.availability?.trim()||email||linkedIn||github||focus||status;
   const nav=local(sections['site-text']?.navigation);
   const navigation=([['education',education],['experience',experience],['projects',projects],['skills',skills],['awards',awards],
     ['contact',hasContact]] as const).filter(([,content])=>content).map(([id])=>{
@@ -187,7 +205,7 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
   }).join('');
 
   const title=profile.name?.trim()?name+text(' · 个人简历',' · Résumé'):name;
-  const description=Array.from(sections.introduction?.[locale]?.trim().replace(/\s+/g,' ')??'').slice(0,160).join('');
+  const description=summary(sections.introduction?.[locale],locale);
   const root=escape(origin)+'/';
   const canonical=zh?root:root+'en';
   const metadata='<title>'+escape(title)+'</title>'+
@@ -220,11 +238,12 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
       '</h2><div class="public-skill-grid">'+skills+'</div></section>':'')+awards+
     (hasContact||shared?.footerName||shared?.copyright?'<footer class="public-contact" id="contact">'+
     (hasContact?line('p',contactHeading,'public-contact-label'):'')+line('h2',contact.availability)+
-    (email||linkedIn?'<dl class="public-contact-links">'+
-      (email?'<div><dt>'+escape(sections.links?.shared.emailLabel||text('邮箱','Email'))+'</dt><dd>'+
+    (email||linkedIn||github?'<dl class="public-contact-links">'+
+      (email?'<div><dt>'+escape(sections.links?.shared.emailLabel?.trim()||text('邮箱','Email'))+'</dt><dd>'+
         link(email,publicEmail??'')+'</dd></div>':'')+
-      (linkedIn?'<div><dt>'+escape(local(sections.links?.translations).linkedInLabel||'LinkedIn')+'</dt><dd>'+
-        link(linkedIn,sections.links?.shared.linkedInDisplayName?.trim()||'LinkedIn')+'</dd></div>':'')+'</dl>':'')+
+      (linkedIn?'<div><dt>'+escape(local(sections.links?.translations).linkedInLabel?.trim()||'LinkedIn')+'</dt><dd>'+
+        link(linkedIn,sections.links?.shared.linkedInDisplayName?.trim()||'LinkedIn')+'</dd></div>':'')+
+      (github?'<div><dt>GitHub</dt><dd>'+link(github,sections.links?.shared.githubLabel?.trim()||'GitHub')+'</dd></div>':'')+'</dl>':'')+
     (focus||status?'<div class="public-contact-extension">'+(focus?'<div>'+
       line('h3',profile.contactFocusHeading||text('职业关注方向','Career interests'))+focus+'</div>':'')+
       (status?'<div>'+line('h3',profile.contactStatusHeading||text('当前状态','Current status'))+status+'</div>':'')+'</div>':'')+

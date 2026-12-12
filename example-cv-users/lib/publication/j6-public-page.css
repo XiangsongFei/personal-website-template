@@ -27,8 +27,11 @@ body { margin: 0; }
 .public-preview .public-nav-language { grid-column: 3; }
 .public-preview .public-actions:empty { display: none; }
 .public-preview .public-actions .public-action { border-color: currentColor; }
-.public-preview[data-full-site] .public-portrait:not(:has(img)) {
+.public-preview[data-full-site] .public-portrait {
   box-sizing: border-box; aspect-ratio: 1; height: auto; width: min(100%, 17rem);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.public-preview[data-full-site] .public-portrait:not(:has(img)) {
   border-color: var(--public-rule); overflow-wrap: anywhere; text-align: center;
   background: color-mix(in srgb, currentColor 6%, transparent); color: inherit;
   box-shadow: inset 0 0 0 10px color-mix(in srgb, currentColor 4%, transparent);
@@ -41,7 +44,7 @@ body { margin: 0; }
 .public-preview .public-section .public-project-link { max-width: 100%; }
 @media (max-width: 640px) {
   .public-preview .public-nav a { font-size: 13px; }
-  .public-preview[data-site-layout=mobile] .public-portrait:not(:has(img)) { height: auto; width: min(48vw, 12rem); }
+  .public-preview[data-full-site][data-site-layout=mobile] .public-portrait { height: auto; width: min(48vw, 12rem); }
   .public-preview[data-site-layout=mobile] .public-action:only-child { grid-column: 1 / -1; }
   .public-preview[data-site-layout=mobile] .public-hero { padding-block: 32px 36px; }
   .public-preview[data-site-layout=mobile] .public-timeline :is(.public-date, .public-mobile-date) {
@@ -51,3 +54,27 @@ body { margin: 0; }
   .public-preview[data-site-layout=mobile] .public-contact-extension { grid-template-columns: 1fr; }
   .public-preview[data-site-layout=mobile] .public-contact-extension div span:not([data-preview-ink]) { font-size: 13px; }
 }
+
+.public-preview .public-nav a[aria-current] { text-decoration: underline; text-decoration-thickness: 2px; }
+/* Align the English entry text with the separators, including on small tablets. */
+.public-preview[data-site-layout=desktop][lang=en] .public-education article > div.public-entry-copy { transform: none; }
+.public-preview .public-timeline:not(.public-awards) > article + article {
+  margin-block-start: 22px; padding-block-start: 22px; border-top: 1px dashed var(--public-rule);
+}
+.public-preview[data-preview-layout=compact] .public-timeline:not(.public-awards) > article + article {
+  margin-block-start: 14px; padding-block-start: 14px;
+}
+.public-preview .public-contact-links > div { max-width: 100%; grid-template-columns: minmax(0, 1fr); }
+.public-preview .public-contact-links a { display: inline-block; max-width: 100%; }
+.public-preview .public-contact-extension :is(p, span) { white-space: pre-line; }
+.public-preview .public-contact-extension .public-focus-list { border-color: var(--public-rule); }
+.public-preview .public-contact-extension .public-focus-list > div::before { background: currentColor; border-color: currentColor; }
+.public-preview .public-contact-extension h3::after { background: currentColor; }
+.public-preview .public-project-link { border-color: currentColor; }
+.public-preview[data-site-layout=mobile] .public-project-link { justify-self: start; min-height: 28px; }
+/* The shared preview reserves fixed rows for optional fields. Flow the published subset in reading order. */
+.public-preview[data-site-layout=mobile] .public-education :is(.public-grades, .public-course, .public-course-detail) {
+  grid-row: auto;
+}
+.public-preview:not([data-preview-palette=custom]) :is(.public-contact-links dt, .public-footer-meta),
+.public-preview:not([data-preview-palette=custom]) .public-contact-extension div span:not([data-preview-ink]) { color: #606060; }

@@ -6,8 +6,9 @@ import {pathToFileURL} from 'node:url';
 import {test} from 'node:test';
 import {sha256} from '../../scripts/j1-a/inputs.mjs';
 import {fixturePng} from '../fixtures/private-assets.mjs';
-import {publicSites} from '../fixtures/s5-public-sites.mjs';
+import {extendProfile,publicSites} from '../fixtures/s5-public-sites.mjs';
 
+const cacheHeaders=['cache-control','cdn-cache-control','cloudflare-cdn-cache-control'];
 const engine=process.argv[2]??'chromium';
 const output=process.env.S5_EVIDENCE;
 assert.ok(output&&process.env.S5_PLAYWRIGHT_MODULE);
@@ -15,7 +16,7 @@ mkdirSync(output,{recursive:true});
 const pw=await import(pathToFileURL(process.env.S5_PLAYWRIGHT_MODULE).href);
 assert.ok(['chromium','webkit','firefox'].includes(engine));
 
-test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',async t=>{
+async function openSites(t,prefix=''){
   const {alice,bob,mf}=publicSites();
   t.after(()=>mf.dispose());
   const browser=await pw[engine].launch();
@@ -23,8 +24,9 @@ test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',asyn
   const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block',
     ...(process.env.S5_VIDEO?{recordVideo:{dir:output,size:{width:1280,height:900}}}:{})});
   const requests=[],errors=[];
-  let capture=process.env.S5_CAPTURE;
-  t.after(()=>writeFileSync(join(output,'network.json'),JSON.stringify({engine,version:browser.version(),requests,errors},null,2)));
+  let capture=Boolean(process.env.S5_CAPTURE);
+  let phase=prefix;
+  t.after(()=>writeFileSync(join(output,prefix+'network.json'),JSON.stringify({engine,version:browser.version(),requests,errors},null,2)));
   await context.route('**/*',async route=>{
     const request=route.request();
     const url=new URL(request.url());
@@ -36,19 +38,25 @@ test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',asyn
     const body=Buffer.from(await response.arrayBuffer());
     const headers=Object.fromEntries(response.headers);
     if(capture&&[200,404].includes(response.status)){
-      const suffix=url.pathname.startsWith('/media/')?'project.png':(url.pathname==='/en'?'en':'zh')+'-'+response.status+'.html';
-      writeFileSync(join(output,url.hostname.split('.')[0]+'-'+suffix),body);
+      const name=url.hostname.split('.')[0];
+      const file=url.pathname.startsWith('/media/')?
+        (prefix?sha256(body)+'.png':name+'-project.png'):
+        phase+name+'-'+(url.pathname==='/en'?'en':'zh')+'-'+response.status+'.html';
+      writeFileSync(join(output,file),body);
     }
-    requests.push({url:url.href,status:response.status,headers,sha256:sha256(body)});
+    requests.push({phase,url:url.href,status:response.status,headers,sha256:sha256(body)});
     await route.fulfill({status:response.status,headers,body});
   });
   const a=await context.newPage(),b=await context.newPage();
   for(const page of [a,b])page.on('pageerror',error=>errors.push(error.message));
-  const shot=(page,name)=>page.screenshot({path:join(output,name+'.png'),fullPage:true});
+  const shot=async(page,name)=>{
+    await page.mouse.move(1,1);
+    return page.screenshot({path:join(output,prefix+name+'.png'),fullPage:true});
+  };
   const visit=async(page,url,status=200)=>{
     const result=url===page.url()?await page.reload():await page.goto(url);
     assert.equal(result.status(),status,url);
-    assert.equal(result.headers()['cache-control'],'no-store');
+    for(const key of cacheHeaders)assert.equal(result.headers()[key],'no-store');
     assert.equal(page.url(),url);
   };
   async function layout(page,width){
@@ -84,6 +92,7 @@ test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',asyn
     }
   }
   // Generate two synthetic charts before publication. The browser must fetch them back via /media/.
+  const charts=new Map();
   for(const site of [alice,bob]){
     const png=await a.evaluate(map=>{
       const canvas=document.createElement('canvas');
@@ -121,8 +130,15 @@ test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',asyn
     },site===alice);
     const bytes=Buffer.from(png,'base64');
     console.log(site.origin,'chart bytes',bytes.length);
+    charts.set(site,bytes);
     site.setImage(bytes);
   }
+  return {alice,bob,a,b,context,requests,errors,charts,visit,layout,shot,check,
+    phase(value){phase=value;},stopCapture(){capture=false;}};
+}
+
+test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',async t=>{
+  const {alice,bob,a,b,context,requests,errors,visit,layout,shot,check,stopCapture}=await openSites(t);
   alice.publish();
   bob.publish();
   await Promise.all([visit(a,alice.origin+'/'),visit(b,bob.origin+'/')]);
@@ -167,7 +183,7 @@ test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',asyn
   await shot(b,'bob-after-withdrawal');
   const media=requests.filter(row=>row.url.startsWith(bob.origin+'/media/'));
   assert.ok(media.length>=2&&media.every(row=>row.status===200&&row.sha256===media[0].sha256));
-  capture=false;
+  stopCapture();
   // Stress the same renderer with unbroken strings, sparse sections and missing images.
   const {sections,appearance}=alice.draft.material;
   const long='Unbroken'.repeat(28);
@@ -192,6 +208,203 @@ test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',asyn
   await visit(a,alice.origin+'/');
   await a.locator('img').waitFor({state:'detached',timeout:4000});
   assert.equal(await a.locator('.public-portrait').innerText(),'AL');
+  assert.deepEqual(errors,[]);
+  await context.close();
+});
+
+// Small synthetic PNGs for the actual avatar and project bindings, including replacement versions.
+async function emblem(page,initials,color){
+  const data=await page.evaluate(({initials,color})=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=320;
+    const c=canvas.getContext('2d');
+    c.translate(160,160);
+    c.fillStyle=color;
+    c.beginPath();
+    c.arc(0,0,158,0,2*Math.PI);
+    c.fill();
+    c.clip();
+    c.strokeStyle='#ffffff66';
+    c.lineWidth=2;
+    for(let n=-6;n<=6;n++){
+      c.beginPath();
+      if(initials==='AL')c.ellipse(94,-112,140+n*13,195+n*13,0.5,0,2*Math.PI);
+      else{
+        for(let x=-160;x<=160;x++)c.lineTo(x,Math.sin(x*.025+n*.32)*28+n*18);
+      }
+      c.stroke();
+    }
+    c.fillStyle=color;
+    c.beginPath();
+    c.arc(0,0,86,0,2*Math.PI);
+    c.fill();
+    c.fillStyle='white';
+    c.font='72px Georgia,serif';
+    c.textAlign='center';
+    c.fillText(initials,0,24);
+    return canvas.toDataURL().split(',')[1];
+  },{initials,color});
+  return Buffer.from(data,'base64');
+}
+
+async function chart(page,colors){
+  const data=await page.evaluate(colors=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=640;
+    canvas.height=160;
+    const c=canvas.getContext('2d');
+    c.fillStyle=colors[0];
+    c.fillRect(0,0,640,160);
+    for(const [i,color] of colors.slice(1).entries()){
+      c.fillStyle=c.strokeStyle=color;
+      c.lineWidth=3;
+      c.beginPath();
+      for(let x=0;x<=640;x+=64){
+        const y=80+Math.sin(x/78+i)*36+i*16;
+        c.lineTo(x,y);
+        c.fillRect(x-4,y-4,8,8);
+      }
+      c.stroke();
+    }
+    return canvas.toDataURL().split(',')[1];
+  },colors);
+  return Buffer.from(data,'base64');
+}
+
+test('S5 multiple entries, localized contact, media replacement and unavailable states',async t=>{
+  const {alice,bob,a,b,context,requests,errors,charts,visit,layout,shot,phase}=await openSites(t,'multi-');
+  const home=alice.origin+'/';
+  const loadImages=async page=>{
+    const images=page.locator('main img');
+    assert.equal(await images.count(),3);
+    for(const img of await images.all()){
+      await img.scrollIntoViewIfNeeded();
+      await img.evaluate(node=>node.decode());
+    }
+    await page.evaluate(()=>scrollTo(0,0));
+    return images.evaluateAll(nodes=>nodes.map(n=>n.src));
+  };
+  const imageHashes=urls=>urls.map(url=>{
+    const response=requests.findLast(r=>r.url===url);
+    assert.equal(response.status,200);
+    return response.sha256;
+  });
+  await visit(a,home,404);
+  const unavailable=await a.locator('main').innerHTML();
+  await shot(a,'unpublished');
+  for(const [page,site,slug] of [[a,alice,'alice'],[b,bob,'bob']]){
+    extendProfile(site);
+    const {sections}=site.draft.material;
+    sections['site-text'].translations.zh.kaggleLabel='相关资料';
+    sections['site-text'].translations.en.kaggleLabel='Related details';
+    const [first,second]=sections.projects.entries;
+    const avatar=await emblem(page,sections.profile.shared.avatarInitials,site===alice?'#20634c':'#3e448a');
+    const series=await chart(page,site===alice?['#f1eadb','#19674c','#bf5628']:['#e3e6fa','#352f71','#5278b6','#31918f']);
+    site.setImages({['project:'+second.id]:series,avatar,['project:'+first.id]:charts.get(site)});
+    site.publish();
+    for(const locale of ['zh','en']){
+      const url=site.origin+(locale==='zh'?'/':'/en');
+      await visit(page,url);
+      const urls=await loadImages(page);
+      assert.deepEqual(imageHashes(urls),[avatar,charts.get(site),series].map(sha256));
+      assert.equal(await page.locator('.public-portrait img').getAttribute('alt'),sections.profile.translations[locale].avatarLabel);
+      assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'),url);
+      assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'),url);
+      for(const id of ['education','experience','projects']){
+        const rows=page.locator('#'+id+' article');
+        assert.equal(await rows.count(),2);
+        for(const [index,entry] of sections[id].entries.entries()){
+          const text=entry.translations[locale];
+          assert.equal(await rows.nth(index).locator('h3').textContent(),text.organization??text.title);
+        }
+      }
+      const labels=await page.locator('.public-project-link').evaluateAll(links=>links.map(a=>a.getAttribute('aria-label')));
+      assert.equal(new Set(labels).size,2);
+      for(const [i,row] of sections.projects.entries.entries())assert.ok(labels[i].includes(row.translations[locale].title));
+      assert.equal(await page.locator('.public-contact-links a').getAttribute('href'),
+        'mailto:'+sections.links.shared.email.replace('+','%2B'));
+      for(const width of [320,390,640,641,768,1024,1280]){
+        await layout(page,width);
+        const course=page.locator('#education article').last();
+        const category=await course.locator('.public-secondary').boundingBox();
+        const title=await course.locator('.public-course').boundingBox();
+        assert.ok(category.y+category.height<=title.y+1);
+        if([390,768,1280].includes(width))await shot(page,slug+'-'+locale+'-'+width);
+      }
+      await page.locator('a[href="#projects"]').focus();
+      await page.keyboard.press('Enter');
+      await page.locator('nav [aria-current="location"][href="#projects"]').waitFor({timeout:3000});
+      assert.equal(await page.locator('[aria-current]').count(),1);
+    }
+  }
+  const old=await loadImages(a),other=await loadImages(b);
+  const otherHashes=imageHashes(other);
+  const [first,second]=alice.draft.material.sections.projects.entries;
+  const updated=await emblem(a,'AL','#9c492b');
+  const updatedChart=await chart(a,['#2a3945','#d0efe7','#e6976d','#f2df95']);
+  alice.setImages({avatar:updated,['project:'+first.id]:charts.get(alice),['project:'+second.id]:updatedChart});
+  alice.draft.basis.files++;
+  phase('draft-');
+  await visit(a,home);
+  assert.deepEqual(await loadImages(a),old);
+  await shot(a,'before-replace');
+  alice.publish();
+  phase('replaced-');
+  for(const path of ['/','/en']){
+    await visit(a,alice.origin+path);
+    const fresh=await loadImages(a);
+    assert.deepEqual(imageHashes(fresh),[updated,charts.get(alice),updatedChart].map(sha256));
+    assert.ok(fresh.every(url=>!old.includes(url)));
+    await shot(a,path==='/'?'after-replace':'after-replace-en');
+  }
+  // Request obsolete URLs as images. WebKit treats a navigation to the empty 404 as a download.
+  for(const url of old){
+    const result=await a.evaluate(src=>new Promise(resolve=>{
+      const image=new Image();
+      image.onload=()=>resolve('loaded');
+      image.onerror=()=>resolve('error');
+      image.src=src;
+    }),url);
+    assert.equal(result,'error');
+    const response=requests.findLast(row=>row.url===url);
+    assert.equal(response.status,404);
+    assert.equal(response.sha256,sha256(Buffer.alloc(0)));
+    for(const key of cacheHeaders)assert.equal(response.headers[key],'no-store');
+  }
+  phase('disabled-');
+  alice.enabled=false;
+  await visit(a,home,404);
+  assert.equal(await a.locator('main').innerHTML(),unavailable);
+  await shot(a,'disabled');
+  alice.enabled=true;
+  alice.withdraw();
+  phase('withdrawn-');
+  for(const path of ['/','/en'])await visit(a,alice.origin+path,404);
+  await visit(b,bob.origin+'/');
+  assert.deepEqual(await loadImages(b),other);
+  assert.deepEqual(imageHashes(other),otherHashes);
+  await shot(b,'bob-still-live');
+
+  const {sections,appearance}=alice.draft.material;
+  sections.links.shared.linkedInDisplayName='FieldworkAndCartography'.repeat(8);
+  sections.links.translations.en={linkedInLabel:'Professional profile',linkedInHref:home+'en#experience'};
+  appearance.customColors={background:'#162834',accent:'#93d6eb'};
+  for(const palette of ['default','white','custom']){
+    phase(palette+'-');
+    appearance.palette=palette;
+    alice.draft.basis.appearance++;
+    alice.publish();
+    await visit(a,home+'en');
+    await loadImages(a);
+    assert.equal(await a.locator('[data-preview-palette]').getAttribute('data-preview-palette'),palette);
+    assert.equal(await a.locator('.public-contact-links a').last().innerText(),sections.links.shared.linkedInDisplayName);
+    for(const width of [320,390,768,1280])await layout(a,width);
+    await a.locator('.public-project-link').first().focus();
+    await a.keyboard.press('Enter');
+    await a.locator('nav [aria-current="location"][href="#contact"]').waitFor({timeout:3000});
+    await a.mouse.move(1,1);
+    await a.locator('#contact').screenshot({path:join(output,'multi-contact-'+palette+'.png')});
+  }
   assert.deepEqual(errors,[]);
   await context.close();
 });

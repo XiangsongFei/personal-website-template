@@ -66,15 +66,20 @@ function createSite(slug){
   const draft={basis:{siteId,introduction:1,sections:Object.fromEntries(textSections.map(key=>[key,1])),appearance:1,methodPairs:0,files:1},
     material:{introduction:{schema_version:1,entries:[intro]},sections,appearance,methodPairs:[],files:[]}};
   const objects=new Map();
+  function setImages(images){
+    draft.material.files=Object.entries(images).map(([slot,bytes])=>{
+      const nativeVersion=randomUUID();
+      objects.set(nativeVersion,bytes);
+      return {slot,kind:slot==='avatar'?'avatar':'image',assetId:randomUUID(),nativeVersion,objectVersion:randomUUID(),
+        displayName:slug+'.png',size:bytes.length,sha256:sha256(bytes)};
+    });
+  }
   function setImage(bytes,slot='project:'+projects.entries[0].id){
-    const nativeVersion=randomUUID();
-    objects.set(nativeVersion,bytes);
-    draft.material.files=[{slot,kind:slot==='avatar'?'avatar':'image',assetId:randomUUID(),nativeVersion,objectVersion:randomUUID(),
-      displayName:slug+'.png',size:bytes.length,sha256:sha256(bytes)}];
+    setImages({[slot]:bytes});
   }
   setImage(alice?fixturePng:fixtureReplacementPng);
   let revision=alice?0:2;
-  return {origin,draft,objects,setImage,enabled:true,current:null,
+  return {origin,draft,objects,setImage,setImages,enabled:true,current:null,
     publish(){
       const snapshot=structuredClone(draft);
       parseVersionMaterial(snapshot,siteId);
@@ -109,4 +114,49 @@ export function publicSites(){
     },
   }});
   return {alice,bob,mf};
+}
+
+// Extend the ordinary profiles in-place before taking a new synthetic snapshot.
+export function extendProfile(site){
+  const alice=site.origin==='https://alice.sites.example.test';
+  const {profile,education,experience,projects,skills,links,contact}=site.draft.material.sections;
+  const append=(section,item)=>section.entries.push({...item,position:section.entries.length});
+  profile.translations.zh.avatarLabel=alice?'林知夏的地图标志':'陈远舟的声波标志';
+  profile.translations.en.avatarLabel=alice?'Alice Lin map emblem':'Bob Chen wave emblem';
+  append(education,row(
+    {title:alice?'河湾社区学院':'海岛野外观测学校',program:alice?'城市口述史':'海洋生态',period:'2019.07 – 2019.08',
+      grade:'优秀',courseTitle:alice?'街巷记忆工作坊':'近海观测实习',courseDescription:alice?
+        '每周沿同一条街散步，记录沿街店铺的更替。结课时，和居民一起为消失的店铺补绘招牌。':
+        '从布放传感器到整理原始数据，完成一次覆盖完整潮汐周期的近岸调查。'},
+    {title:alice?'Riverbend Community College':'Island School for Field Observation',
+      program:alice?'Oral History of Cities':'Marine Ecology',period:'July – August 2019',grade:'Distinction',
+      courseTitle:alice?'Street Memory Workshop':'Coastal Field Methods',courseDescription:alice?
+        'Each week we walked the same street to document changes in local shops. Residents helped us redraw signs for the shops that had closed.':
+        'Deployed sensors and catalogued a complete tidal cycle of recordings from the rocky shore.'},
+    {category:'summerSchool'}
+  ));
+  append(experience,alice?row(
+    {organization:'南湾城市档案馆',title:'地图编辑实习生',period:'2021 – 2022',description:'对照三版旧地图，核对街名变迁。\n与志愿者逐段复走早期公交线路，标出已经迁移的车站。'},
+    {organization:'South Bay City Archives',title:'Cartography Intern',period:'2021 – 2022',description:'Matched street names across three editions of the city atlas.\nWalked old bus routes with volunteers to identify relocated stops.'}
+  ):row(
+    {organization:'海峡环境观测站',title:'研究助理',period:'2018 – 2020',description:'核对水听器校准记录，区分航道噪声与动物鸣声。'},
+    {organization:'Strait Environmental Observatory',title:'Research Assistant',period:'2018 – 2020',description:'Reviewed hydrophone calibration records to distinguish vessel noise from animal calls.'}
+  ));
+  const path=site.origin+'/';
+  projects.entries[0].translations.zh.href=path+'#contact';
+  projects.entries[0].translations.en.href=path+'en#contact';
+  append(projects,row(
+    {title:alice?'渡口的最后一班船':'浮标的冬季日志',period:'2023',href:path+'#experience',description:alice?
+      '把渡轮时刻、口述记录与沿岸步道叠在同一张地图上，呈现夜班工人回家的路径。':'对比不同水深的温度曲线，复核浮标在寒潮期间的采样间隔。'},
+    {title:alice?'The Last Ferry':'Winter Buoy Log',period:'2023',href:path+'en#experience',description:alice?
+      'Layered ferry timetables, oral histories and shore paths to trace the journey home for night workers.':
+      'Compared water temperatures at several depths to check the sampling interval during cold spells.'},
+    {methods:{zh:method(alice?'路线分析':'时间序列'),en:method(alice?'Route analysis':'Time series')}}
+  ));
+  append(skills,alice?row({title:'田野调查',items:'访谈、档案整理'},{title:'Fieldwork',items:'Interviews, archival research'}):
+    row({title:'数据分析',items:'Python、时频分析'},{title:'Analysis',items:'Python, time-frequency analysis'}));
+  links.shared.email=(alice?'alice.lin+neighbourhood-cartography':'bob.chen+underwater-acoustics')+'@field-research.example.test';
+  contact.focus=[row({title:alice?'公共空间':'近岸监测',detail:alice?'步行与无障碍出行':'季节性声景变化'},
+    {title:alice?'Public space':'Coastal monitoring',detail:alice?'Walking and accessible mobility':'Seasonal soundscapes'})];
+  contact.status=[row({title:'开放合作',detail:'欢迎邮件联系'},{title:'Open to collaboration',detail:'Please contact me by email'},{statusType:'open'})];
 }
