@@ -20,6 +20,7 @@ async function compareCase(run,sameOwner){
   const {winner,loser,request,overlap,rollback,stop,exit}=run;
   const samples=[winner,loser,rollback,stop,exit];
   const writers=new Set([overlap.otherWriter,...samples.map(s=>s.writer)]);
+  assert.equal(writers.size,2,'expected only the two concurrent application writers');
   for(const writer of writers)label(writer);
   for(const {reader} of samples){
     label(reader);
