@@ -204,6 +204,43 @@ test('an unexpected successful activation reply preserves the original request f
   assert.equal(f.sites.get(f.auth.ids.A).siteId,siteId);
 });
 
+test('a temporary website confirmation error allows retry with the original activation receipt',async t=>{
+  const f=await fixture(t,'owner-workspace-v1'),actor=await session(f,'a');
+  const siteId=randomUUID();
+  f.sites.set(f.auth.ids.A,{siteId});
+  const unavailable=[503,429,408];
+  t.mock.method(globalThis,'fetch',(path,init)=>{
+    if(init.method==='HEAD'&&unavailable.length)return new Response(null,{status:unavailable.shift()});
+    const headers=new Headers(init.headers);
+    headers.set('Cookie',actor.cookie);
+    if(init.method==='POST')headers.set('Origin',appOrigin);
+    return f.mf.dispatchFetch(appOrigin+path,{...init,headers});
+  });
+  const input=createInput(),signal=new AbortController().signal;
+  const receipt={requestId:input.requestId,fingerprint:await setupFingerprint(input)};
+  assert.equal(await submitOwnerSetup(actor.scope,signal,input),'unknown');
+  assert.deepEqual(readSetupReceipt(actor.scope),receipt);
+  for(let attempt=0;attempt<2;attempt++){
+    assert.equal(await submitOwnerSetup(actor.scope,signal),'unknown');
+    assert.deepEqual(readSetupReceipt(actor.scope),receipt);
+  }
+  assert.equal(await submitOwnerSetup(actor.scope,signal),'created');
+  assert.equal(readSetupReceipt(actor.scope),undefined);
+  assert.deepEqual(f.events,['create','resolve','resolve','resolve']);
+  assert.equal(f.sites.get(f.auth.ids.A).siteId,siteId);
+});
+
+test('a changed workspace still rejects a successful setup receipt',async t=>{
+  const scope='b'.repeat(64),siteId=randomUUID(),input=createInput();
+  const signal=new AbortController().signal;
+  t.after(()=>forgetSetupReceipts());
+  t.mock.method(globalThis,'fetch',async (_,init)=>init.method==='HEAD'
+    ? new Response(null,{headers:{[scopeKey]:'c'.repeat(64)}})
+    : Response.json({state:'created',siteId,requestId:input.requestId},{headers:{[scopeKey]:scope}}));
+  assert.equal(await submitOwnerSetup(scope,signal,input),'workspace-changed');
+  assert.deepEqual(readSetupReceipt(scope),{requestId:input.requestId,fingerprint:await setupFingerprint(input)});
+});
+
 for(const phase of ['submission','status read']){
   test(`a delayed site setup ${phase} leaves the original receipt available for retry`,async t=>{
     const input=createInput(),siteId=randomUUID(),scope='c'.repeat(64);

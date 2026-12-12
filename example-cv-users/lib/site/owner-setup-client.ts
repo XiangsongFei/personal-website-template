@@ -69,6 +69,7 @@ export async function submitOwnerSetup(scope:string,lifetime:AbortSignal,input?:
     if(reply.state==='created'&&response.ok){
       const check=await fetch('/dashboard/website',{method:'HEAD',cache:'no-store',redirect:'manual',signal});
       signal.throwIfAborted();
+      if(check.status===408||check.status===429||check.status>=500)return 'unknown';
       if(!check.ok||check.headers.get(workspaceScopeHeader)!==scope)return 'workspace-changed';
       remember(scope);
       return 'created';
