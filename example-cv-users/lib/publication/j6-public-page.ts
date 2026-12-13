@@ -32,6 +32,25 @@ const escape=(value:string|undefined)=>value?.replace(/[&<>"']/g,char=>entities[
 // Bind before images start loading. Keep the same layout breakpoint as the editor preview.
 const responsiveScript=`
 const page=document.body.firstElementChild;
+// A history cache can restore the live document without consulting HTTP caches.
+// Never reveal that copy, even when the replacement navigation fails.
+const conceal=()=>{
+  page.remove();
+  document.title="";
+};
+let refreshing=false;
+addEventListener("pagehide",()=>{
+  conceal();
+  refreshing=false;
+});
+addEventListener("pageshow",event=>{
+  if(!event.persisted||refreshing)return;
+  refreshing=true;
+  conceal();
+  document.body.textContent=document.documentElement.lang==="en"?
+    "Checking this page. If it does not load, please try again.":"正在检查页面。如未能加载，请重试。";
+  location.reload();
+});
 const narrow=matchMedia("(max-width: 640px)");
 const layout=()=>{page.dataset.siteLayout=narrow.matches?"mobile":"desktop";};
 layout();
