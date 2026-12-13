@@ -19,6 +19,19 @@ body { margin: 0; }
 .public-preview :is(.public-hero, .public-section, .public-contact, main a) {
   scroll-margin-top: calc(var(--nav-offset, 6rem) + 12px);
 }
+/* Tuck the border under the sticky rule, allowing for fractional scroll rounding.
+   The section padding provides the heading gap. Keep dividers during normal scrolling. */
+.public-preview[data-full-site] .site-preview-nav:not([data-tall]) { background-color: inherit; }
+.public-preview .site-preview-nav:not([data-tall]) + main > :is(.public-section, .public-contact) {
+  scroll-margin-top: calc(var(--nav-offset, 6rem) - 2px);
+}
+/* Keep keyboard focus visible on the label of a multi-screen region. */
+.public-preview main > :is(.public-section, .public-contact)[tabindex="-1"]:focus { outline: none; }
+.public-preview main > :is(.public-section, .public-contact):focus[data-keyboard-nav] > :first-child {
+  outline: 2px solid currentColor; outline-offset: 3px;
+}
+.public-preview .public-hero:focus { outline: 2px solid currentColor; outline-offset: -2px; }
+.public-preview .public-hero:target:focus:not([data-keyboard-nav]) { outline: none; }
 .public-preview .public-skip {
   position: absolute; left: 1rem; top: 0; z-index: 2; transform: translateY(-120%);
   padding: .6rem 1rem; background: inherit; color: inherit;
@@ -46,6 +59,10 @@ body { margin: 0; }
 .public-preview .public-contact-links dt { overflow-wrap: anywhere; }
 .public-preview .public-section .public-project-link { max-width: 100%; }
 @media (max-width: 640px) {
+  /* Keep the measured mobile bar in the viewport across long fragment jumps.
+     Until measured, or when too tall, it occupies its own space in the flow. */
+  .public-preview .site-preview-nav[data-pinned] { position: fixed; inset-inline: 0; }
+  .public-preview .site-preview-nav[data-pinned] + main { padding-top: var(--nav-offset); }
   .public-preview .public-nav a { font-size: .8125rem; }
   .public-preview[data-full-site][data-site-layout=mobile] .public-portrait { height: auto; width: min(48vw, 12rem); }
   .public-preview[data-site-layout=mobile] .public-action:only-child { grid-column: 1 / -1; }
@@ -73,7 +90,7 @@ body { margin: 0; }
 .public-preview .public-contact-extension .public-focus-list { border-color: var(--public-rule); }
 .public-preview .public-contact-extension .public-focus-list > div::before { background: currentColor; border-color: currentColor; }
 .public-preview .public-contact-extension h3::after { background: currentColor; }
-.public-preview .public-project-link { border-color: currentColor; }
+.public-preview .public-project-link { border-bottom: 0; padding-bottom: 0; text-decoration: underline; }
 .public-preview[data-site-layout=mobile] .public-project-link { justify-self: start; min-height: 28px; }
 /* The shared preview reserves fixed rows for optional fields. Flow the published subset in reading order. */
 .public-preview[data-site-layout=mobile] .public-education :is(.public-grades, .public-course, .public-course-detail) {
