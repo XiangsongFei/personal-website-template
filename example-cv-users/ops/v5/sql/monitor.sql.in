@@ -1,0 +1,21 @@
+-- No session tokens, owner identifiers, SQL text, email or draft bytes.
+-- Keep the reader external to the application. Unknown values block opening.
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='5s';
+SELECT clock_timestamp() AS observed_at,
+ (SELECT enabled AND proof_verifier_ready FROM site_private.business_runtime
+    WHERE singleton AND project_ref='@project@' AND auth_issuer='https://@project@.supabase.co/auth/v1') AS signing_ready,
+ (SELECT enabled FROM site_private.resume_text_runtime WHERE singleton) AS text_ready,
+ (SELECT write_enabled FROM site_private.text_publication_runtime WHERE singleton) AS draft_write,
+ (SELECT NOT public_read_enabled AND NOT outbox_enabled FROM site_private.text_publication_runtime WHERE singleton) AS public_closed,
+ (SELECT enabled FROM site_private.staging_setup_runtime WHERE singleton) AS setup_ready,
+ (SELECT count(*) FROM goal_c_r3_private.pilot WHERE approved_until>clock_timestamp()) AS live_pilots,
+ (SELECT count(*) FROM goal_c_r3_private.pilot WHERE activity_enabled) AS renewals,
+ (SELECT count(*) FROM goal_c_r3_private.scope) AS scoped_sessions,
+ (SELECT count(*) FROM site_private.staging_setup_receipts) AS original_keys,
+ (SELECT count(*) FROM pg_roles WHERE rolcanlogin AND rolname IN
+   ('goal_c_r3_probe_api','goal_c_r3_probe_verifier','goal_c_r3_probe_registrar')) AS login_roles,
+ (SELECT count(*) FROM pg_stat_activity WHERE usename IN
+   ('goal_c_r3_probe_api','goal_c_r3_probe_verifier','goal_c_r3_probe_registrar')) AS connections;
+ROLLBACK;

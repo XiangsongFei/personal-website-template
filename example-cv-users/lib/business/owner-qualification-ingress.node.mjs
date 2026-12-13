@@ -1,3 +1,4 @@
+import {v5Scope,v5Target} from '../v5-target.ts';
 import {request as unixRequest} from 'node:http';
 import {createServer} from 'node:https';
 import {TLSSocket} from 'node:tls';
@@ -119,14 +120,17 @@ export function createOwnerQualificationIngress({
 }={}){
   const scope=businessBinding(binding);
   const candidate=stagingCandidate===true;
-  const matchingScope=candidate?stagingCandidateScope(scope,'qualification'):validScope(scope);
+  const v5=!candidate&&v5Scope(scope,'qualification');
+  if(v5&&(!phaseOne||phaseOneActivity||dispatch!==undefined||openUnixRequest!==unixRequest||
+    trustedFingerprint!==v5Target().qualificationChannel.trustedFingerprint))deny('NOT_CONFIGURED',503);
+  const matchingScope=v5|| (candidate?stagingCandidateScope(scope,'qualification'):validScope(scope));
   if(enabled!==true||typeof phaseOne!=='boolean'||typeof preparePrivateWorkspace!=='boolean'||!matchingScope||!certificate.test(trustedFingerprint)||
     typeof auth?.getClaims!=='function'||typeof auth?.getUser!=='function'||
     (candidate&&(!phaseOne||phaseOneActivity||dispatch!==undefined||openUnixRequest===unixRequest))||
     (phaseOne && (!preparePrivateWorkspace||typeof initialOptions?.phaseOneRegistration!=='function'||renewalOptions!==undefined))||
     (!phaseOne&&typeof dispatch!=='function'&&(initialOptions===undefined||renewalOptions===undefined))||
     typeof clock!=='function'||typeof openUnixRequest!=='function')deny('NOT_CONFIGURED',503);
-  const issuer=candidate?STAGING_CANDIDATE.issuer:productionIssuer;
+  const issuer=candidate?STAGING_CANDIDATE.issuer:v5?scope.authIssuer:productionIssuer;
   const getClaims=auth.getClaims.bind(auth);
   const getUser=auth.getUser.bind(auth);
   const loginAttestations=new WeakSet();
@@ -136,7 +140,9 @@ export function createOwnerQualificationIngress({
   const dispatchRenewal=renewalOptions===undefined?dispatch:
     createOwnerRenewalDispatcher({...renewalOptions,binding,clock});
 
+  const deadline=v5?v5Target().expiresAt:0;
   return async function handle(req,peerFingerprint,signal){
+    if(v5&&Date.now()>=deadline)return denied;
     const kind=events.get(req.url);
     if(peerFingerprint!==trustedFingerprint)return denied;
     if(req.method!=='POST'||!kind)return {status:404};

@@ -1,0 +1,216 @@
+-- V5 dedicated project only. Derived from B2 79dee62. No fault hooks or local observer.
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL lock_timeout='2s';
+SET LOCAL statement_timeout='15s';
+SET LOCAL createrole_self_grant='';
+DO $$
+BEGIN
+ IF current_setting('cluster_name') <> '@cluster@' OR current_user <> 'postgres'
+ OR session_user <> current_user OR current_database()<>'postgres' OR inet_client_addr() IS NULL
+ OR current_setting('server_version_num') <> '@version@' OR current_setting('ssl') <> 'on'
+ OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND NOT rolsuper AND rolbypassrls)
+ OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND project_ref='@project@'
+   AND auth_issuer='https://@project@.supabase.co/auth/v1' AND NOT enabled AND NOT proof_verifier_ready)
+ OR EXISTS(SELECT FROM goal_c_r3_private.scope) OR EXISTS(SELECT FROM goal_c_r3_private.pilot)
+ OR EXISTS(SELECT FROM auth.users) OR EXISTS(SELECT FROM site_data.sites)
+ OR EXISTS(SELECT FROM pg_roles WHERE rolname LIKE 'goal_c_r3_probe_%' AND rolcanlogin)
+ OR to_regprocedure('goal_c_r3_api.prepare_owner_workspace()') IS NULL
+ THEN RAISE EXCEPTION 'B2 baseline mismatch'; END IF;
+END $$;
+CREATE ROLE ecv_staging_setup_writer NOLOGIN NOINHERIT;
+CREATE ROLE ecv_staging_setup_stop NOLOGIN NOINHERIT;
+GRANT ecv_s3_owner, ecv_s3_authz_reader, ecv_s3_command_writer, ecv_s3_grant_writer, ecv_staging_setup_writer
+ TO postgres WITH ADMIN FALSE, INHERIT FALSE, SET TRUE GRANTED BY postgres;
+SET LOCAL ROLE ecv_s3_authz_reader;
+GRANT EXECUTE ON FUNCTION site_private.request_uid(),site_private.business_qualified(),
+ site_private.business_site_complete(uuid) TO ecv_staging_setup_writer;
+SET LOCAL ROLE ecv_s3_command_writer;
+GRANT EXECUTE ON FUNCTION site_api.get_my_site() TO ecv_staging_setup_writer;
+SET LOCAL ROLE ecv_s3_grant_writer;
+GRANT EXECUTE ON FUNCTION site_private.lock_business_qualification() TO ecv_staging_setup_writer;
+SET LOCAL ROLE ecv_s3_owner;
+CREATE TABLE site_private.staging_setup_receipts (
+ site_id uuid UNIQUE NOT NULL, owner_uid uuid PRIMARY KEY, request_id uuid NOT NULL,
+ original_sid uuid NOT NULL, name text NOT NULL CHECK(length(name) BETWEEN 1 AND 80 AND name=btrim(name)),
+ fingerprint text NOT NULL CHECK(fingerprint ~ '^[0-9a-f]{64}$'),
+ FOREIGN KEY(site_id,owner_uid) REFERENCES site_data.sites(id,owner_auth_user_id)
+);
+CREATE TABLE site_private.staging_setup_runtime (
+ singleton boolean PRIMARY KEY CHECK(singleton), enabled boolean NOT NULL DEFAULT false
+);
+INSERT INTO site_private.staging_setup_runtime(singleton) VALUES(true);
+ALTER TABLE site_private.staging_setup_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE site_private.staging_setup_receipts FORCE ROW LEVEL SECURITY;
+ALTER TABLE site_private.staging_setup_runtime ENABLE ROW LEVEL SECURITY;
+ALTER TABLE site_private.staging_setup_runtime FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON site_private.staging_setup_receipts,site_private.staging_setup_runtime
+ FROM PUBLIC,anon,authenticated,authenticator,service_role,goal_c_r3_probe_api,goal_c_r3_probe_request;
+GRANT USAGE ON SCHEMA site_private TO ecv_staging_setup_stop,ecv_staging_setup_writer;
+GRANT USAGE ON SCHEMA site_data TO ecv_staging_setup_writer;
+GRANT USAGE ON SCHEMA site_api TO ecv_staging_setup_writer;
+GRANT SELECT(singleton,enabled) ON site_private.staging_setup_runtime TO postgres,ecv_staging_setup_stop,ecv_staging_setup_writer;
+GRANT UPDATE(enabled) ON site_private.staging_setup_runtime TO ecv_staging_setup_stop,ecv_staging_setup_writer;
+CREATE POLICY b2_stop_read ON site_private.staging_setup_runtime FOR SELECT TO ecv_staging_setup_stop
+ USING(session_user='postgres' AND singleton);
+CREATE POLICY b2_stop ON site_private.staging_setup_runtime FOR UPDATE TO ecv_staging_setup_stop
+ USING(session_user='postgres' AND singleton) WITH CHECK(enabled=false);
+CREATE POLICY b2_gate ON site_private.staging_setup_runtime FOR SELECT TO ecv_staging_setup_writer USING(singleton);
+CREATE POLICY b2_lock ON site_private.staging_setup_runtime FOR UPDATE TO ecv_staging_setup_writer USING(singleton) WITH CHECK(false);
+GRANT SELECT(owner_uid,original_sid,site_id,request_id,fingerprint) ON site_private.staging_setup_receipts TO postgres;
+GRANT SELECT(singleton,enabled,proof_verifier_ready,project_ref,auth_issuer) ON site_private.business_runtime TO ecv_staging_setup_writer;
+CREATE POLICY b2_runtime ON site_private.business_runtime FOR SELECT TO ecv_staging_setup_writer
+ USING(singleton AND enabled AND proof_verifier_ready AND project_ref='@project@');
+GRANT SELECT(site_id,state,snapshot_id,publication_revision) ON site_data.site_publications TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,locale,enabled) ON site_data.site_locales TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,section_key) ON site_data.section_state TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,site_revision,section_key,section_revision,actor_auth_user_id) ON site_data.draft_revisions TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,slug,hostname_normalized,kind,state,is_primary,verified_at), INSERT(site_id,slug,hostname_normalized,kind)
+ ON site_data.site_domains TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,default_locale), INSERT(site_id,default_locale) ON site_data.site_settings TO ecv_staging_setup_writer;
+GRANT SELECT(site_id,owner_uid,name,request_id,fingerprint), INSERT(site_id,owner_uid,name,original_sid,request_id,fingerprint)
+ ON site_private.staging_setup_receipts TO ecv_staging_setup_writer;
+DO $$
+DECLARE rel regclass;
+BEGIN
+ FOREACH rel IN ARRAY ARRAY['site_data.site_domains','site_data.site_settings','site_data.site_publications',
+  'site_data.site_locales','site_data.section_state']::regclass[] LOOP
+  EXECUTE format('CREATE POLICY b2_read ON %s FOR SELECT TO ecv_staging_setup_writer
+    USING(site_private.business_qualified() AND site_private.business_site_complete(site_id))',rel);
+ END LOOP;
+END $$;
+CREATE POLICY b2_initial ON site_data.draft_revisions FOR SELECT TO ecv_staging_setup_writer
+ USING(site_revision=0 AND actor_auth_user_id=site_private.request_uid()
+  AND site_private.business_qualified() AND site_private.business_site_complete(site_id));
+CREATE POLICY b2_read ON site_private.staging_setup_receipts FOR SELECT TO ecv_staging_setup_writer
+ USING(owner_uid=site_private.request_uid() AND site_private.business_qualified() AND site_private.business_site_complete(site_id));
+CREATE POLICY b2_domain ON site_data.site_domains FOR INSERT TO ecv_staging_setup_writer
+ WITH CHECK(site_private.business_qualified() AND site_private.business_site_complete(site_id)
+  AND EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND enabled)
+  AND kind='test' AND is_primary AND state='reserved' AND verified_at IS NULL AND hostname_normalized=slug||'.sites.example.test');
+CREATE POLICY b2_settings ON site_data.site_settings FOR INSERT TO ecv_staging_setup_writer
+ WITH CHECK(site_private.business_qualified() AND site_private.business_site_complete(site_id)
+  AND EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND enabled) AND default_locale IN ('zh','en'));
+CREATE POLICY b2_receipt ON site_private.staging_setup_receipts FOR INSERT TO ecv_staging_setup_writer
+ WITH CHECK(owner_uid=site_private.request_uid() AND site_private.business_qualified() AND site_private.business_site_complete(site_id)
+  AND EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND enabled));
+
+RESET ROLE;
+GRANT CREATE, USAGE ON SCHEMA goal_c_r3_api TO ecv_staging_setup_writer;
+SET LOCAL ROLE ecv_staging_setup_writer;
+CREATE FUNCTION goal_c_r3_api.staging_workspace_setup(action text,args jsonb) RETURNS jsonb
+ LANGUAGE plpgsql SECURITY DEFINER VOLATILE SET search_path='' AS $b2$
+DECLARE
+ who record; sid uuid; active boolean; prior record; req uuid; expected text; nm text; code text;
+BEGIN
+ IF clock_timestamp()>=to_timestamp(@deadline@/1000.0)
+ OR current_setting('cluster_name')<>'@cluster@' OR current_database()<>'postgres'
+ OR current_setting('server_version_num')<>'@version@' OR session_user<>'goal_c_r3_probe_api'
+ OR current_setting('role',true) IS DISTINCT FROM 'goal_c_r3_probe_request'
+ OR current_user<>'ecv_staging_setup_writer' OR current_setting('transaction_isolation')<>'read committed'
+ OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND proof_verifier_ready AND enabled
+    AND project_ref='@project@' AND auth_issuer='https://@project@.supabase.co/auth/v1')
+ THEN RAISE insufficient_privilege; END IF;
+ IF action IS NULL OR action NOT IN ('status','create','resolve') OR jsonb_typeof(args) IS DISTINCT FROM 'object'
+ THEN RAISE invalid_parameter_value; END IF;
+ IF action='status' THEN
+   IF args<>'{}' THEN RAISE invalid_parameter_value; END IF;
+ ELSE
+   IF jsonb_typeof(args->'requestId') IS DISTINCT FROM 'string'
+    OR args->>'requestId' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+   THEN RAISE invalid_parameter_value; END IF;
+   req:=(args->>'requestId')::uuid;
+   IF action='resolve' THEN
+     expected:=args->>'fingerprint';
+     IF args-ARRAY['requestId','fingerprint'] <> '{}' OR jsonb_typeof(args->'fingerprint') IS DISTINCT FROM 'string'
+       OR expected !~ '^[0-9a-f]{64}$' THEN RAISE invalid_parameter_value; END IF;
+   ELSE
+     nm:=args->>'name';
+     IF args-ARRAY['name','slug','requestId','contentLanguage'] <> '{}'
+       OR jsonb_typeof(args->'name') IS DISTINCT FROM 'string' OR jsonb_typeof(args->'slug') IS DISTINCT FROM 'string'
+       OR jsonb_typeof(args->'contentLanguage') IS DISTINCT FROM 'string'
+       OR length(nm)+regexp_count(nm COLLATE "C",U&'[\+010000-\+10FFFF]') NOT BETWEEN 1 AND 80
+       OR nm<>btrim(nm,U&'\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')
+       OR nm ~ U&'[\0001-\001F\007F-\009F\202A-\202E\2066-\2069]'
+       OR args->>'slug' !~ '^[a-z][a-z0-9-]{1,46}[a-z0-9]$'
+       OR args->>'slug' IN ('admin','cms-admin','www','api','auth','hr','mail','support','static','assets')
+       OR args->>'contentLanguage' NOT IN ('zh','en') THEN RAISE invalid_parameter_value; END IF;
+     expected:=encode(sha256(convert_to(concat_ws(chr(10),'ecv.owner_setup.v1',nm,args->>'slug',args->>'contentLanguage',''),'UTF8')),'hex');
+   END IF;
+ END IF;
+ SELECT * INTO STRICT who FROM site_private.lock_business_qualification();
+ sid:=(site_api.get_my_site()#>>'{site,id}')::uuid;
+ IF sid IS NULL THEN
+   IF action='status' THEN RETURN jsonb_build_object('state','empty','creationEnabled',false); END IF;
+   RETURN jsonb_build_object('state',CASE WHEN action='resolve' THEN 'unknown' ELSE 'closed' END);
+ END IF;
+ IF NOT (site_private.business_site_complete(sid) IS TRUE
+   AND EXISTS(SELECT FROM site_data.site_publications WHERE site_id=sid AND state='unpublished' AND snapshot_id IS NULL AND publication_revision=0)
+   AND (SELECT count(*) FROM site_data.site_locales WHERE site_id=sid AND enabled AND locale IN ('zh','en'))=2
+   AND EXISTS(SELECT FROM site_data.section_state WHERE site_id=sid AND section_key='introduction')
+   AND EXISTS(SELECT FROM site_data.draft_revisions WHERE site_id=sid AND site_revision=0 AND section_revision=0
+         AND section_key='introduction' AND actor_auth_user_id=who.uid))
+ THEN RAISE EXCEPTION 'B2 incomplete site' USING ERRCODE='PT503'; END IF;
+ SELECT enabled INTO STRICT active FROM site_private.staging_setup_runtime WHERE singleton FOR SHARE;
+ SELECT r.request_id,r.fingerprint,r.name,d.slug,s.default_locale INTO prior
+ FROM site_private.staging_setup_receipts r JOIN site_data.site_settings s USING(site_id)
+ JOIN site_data.site_domains d USING(site_id) WHERE r.site_id=sid AND r.owner_uid=who.uid
+ AND d.is_primary AND d.kind='test' AND d.state='reserved' AND d.verified_at IS NULL
+ AND d.hostname_normalized=d.slug||'.sites.example.test';
+ IF FOUND THEN
+   IF (SELECT count(*) FROM site_data.site_domains WHERE site_id=sid)<>1 OR prior.fingerprint<>
+    encode(sha256(convert_to(concat_ws(chr(10),'ecv.owner_setup.v1',prior.name,prior.slug,prior.default_locale,''),'UTF8')),'hex')
+   THEN RAISE EXCEPTION 'B2 invalid receipt' USING ERRCODE='PT503'; END IF;
+   IF action='status' THEN RETURN jsonb_build_object('state','ready','siteId',sid,'name',prior.name,'slug',prior.slug,'contentLanguage',prior.default_locale); END IF;
+   IF req<>prior.request_id AND action='resolve' THEN RETURN '{"state":"unknown"}'; END IF;
+   IF (req,expected)<>(prior.request_id,prior.fingerprint) THEN RETURN '{"state":"conflict"}'; END IF;
+ ELSE
+   IF EXISTS(SELECT FROM site_private.staging_setup_receipts WHERE site_id=sid)
+      OR EXISTS(SELECT FROM site_data.site_settings WHERE site_id=sid)
+      OR EXISTS(SELECT FROM site_data.site_domains WHERE site_id=sid)
+   THEN RAISE EXCEPTION 'B2 partial setup' USING ERRCODE='PT503'; END IF;
+   IF action='status' THEN RETURN jsonb_build_object('state','private','siteId',sid,'creationEnabled',active); END IF;
+   IF action='resolve' THEN RETURN '{"state":"unknown"}'; END IF;
+   IF NOT active THEN RETURN '{"state":"closed"}'; END IF;
+   BEGIN
+     INSERT INTO site_data.site_domains(site_id,slug,hostname_normalized,kind)
+       VALUES(sid,args->>'slug',(args->>'slug')||'.sites.example.test','test');
+     INSERT INTO site_data.site_settings(site_id,default_locale) VALUES(sid,args->>'contentLanguage');
+     INSERT INTO site_private.staging_setup_receipts(site_id,owner_uid,original_sid,request_id,name,fingerprint)
+       VALUES(sid,who.uid,who.sid,req,nm,expected);
+   EXCEPTION WHEN unique_violation THEN
+     GET STACKED DIAGNOSTICS code=CONSTRAINT_NAME;
+     IF code='site_domains_hostname_normalized_key' THEN RETURN '{"state":"conflict"}'; END IF;
+     RAISE;
+   END;
+ END IF;
+ RETURN jsonb_build_object('state','created','siteId',sid,'requestId',req);
+END $b2$;
+REVOKE ALL ON FUNCTION goal_c_r3_api.staging_workspace_setup(text,jsonb) FROM PUBLIC,anon,authenticated,service_role,authenticator,goal_c_r3_probe_api;
+GRANT EXECUTE ON FUNCTION goal_c_r3_api.staging_workspace_setup(text,jsonb) TO goal_c_r3_probe_request;
+RESET ROLE;
+REVOKE USAGE,CREATE ON SCHEMA goal_c_r3_api FROM ecv_staging_setup_writer;
+REVOKE ecv_s3_owner,ecv_s3_authz_reader,ecv_s3_command_writer,ecv_s3_grant_writer,ecv_staging_setup_writer FROM postgres GRANTED BY postgres RESTRICT;
+DO $$
+DECLARE rpc oid:='goal_c_r3_api.staging_workspace_setup(text,jsonb)'::regprocedure;
+BEGIN
+ IF NOT EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND NOT enabled)
+ OR EXISTS(SELECT FROM unnest(ARRAY['site_private.business_runtime','site_data.site_locales',
+    'site_data.section_state','site_private.staging_setup_runtime']::regclass[]) t
+    WHERE NOT EXISTS(SELECT FROM pg_class WHERE oid=t AND relowner='ecv_s3_owner'::regrole AND relrowsecurity AND relforcerowsecurity))
+ OR EXISTS(SELECT FROM pg_auth_members WHERE member IN ('ecv_staging_setup_writer'::regrole,'ecv_staging_setup_stop'::regrole)
+   OR roleid IN ('ecv_staging_setup_writer'::regrole,'ecv_staging_setup_stop'::regrole)
+    AND NOT (member='postgres'::regrole AND grantor=10 AND admin_option AND NOT inherit_option AND NOT set_option))
+ OR has_column_privilege('postgres','site_private.staging_setup_runtime','enabled','UPDATE')
+ OR has_column_privilege('ecv_staging_setup_writer','site_private.staging_setup_receipts','original_sid','SELECT')
+ OR has_schema_privilege('ecv_staging_setup_writer','goal_c_r3_api','CREATE')
+ OR NOT has_function_privilege('goal_c_r3_probe_request',rpc,'EXECUTE')
+ OR EXISTS(SELECT FROM pg_roles WHERE has_function_privilege(oid,rpc,'EXECUTE') AND NOT rolsuper
+     AND rolname NOT IN ('ecv_staging_setup_writer','goal_c_r3_probe_request'))
+ OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('ecv_staging_setup_writer','ecv_staging_setup_stop')
+     AND (rolsuper OR rolinherit OR rolcanlogin OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication))
+ OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('ecv_s3_owner','ecv_s3_authz_reader','ecv_s3_command_writer','ecv_s3_grant_writer',
+    'ecv_staging_setup_writer','ecv_staging_setup_stop') AND (pg_has_role('postgres',oid,'USAGE') OR pg_has_role('postgres',oid,'SET')))
+ THEN RAISE EXCEPTION 'B2 closed ACL failure'; END IF;
+END $$;
+COMMIT;

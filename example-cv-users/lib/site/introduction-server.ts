@@ -1,3 +1,4 @@
+import {v5Worker} from '../v5-target.ts';
 import {createSession, type Session} from '../auth/session';
 import {configuration, digest, TARGET, type UsersEnv} from '../config';
 import {accountContext, createIdentityAdapter} from '../business/identity.mjs';
@@ -20,7 +21,7 @@ function ownerIntroductionEnabled(env:UsersEnv){
 }
 
 export function introductionEnabled(env: UsersEnv) {
-  return !!stagingCandidate(env)||ownerIntroductionEnabled(env)||(env.USERS_MODE === 'isolated' && env.USERS_INTRODUCTION_MODE === 'synthetic' &&
+  return !!v5Worker(env)||!!stagingCandidate(env)||ownerIntroductionEnabled(env)||(env.USERS_MODE === 'isolated' && env.USERS_INTRODUCTION_MODE === 'synthetic' &&
     typeof env.USERS_INTRODUCTION_RPC?.fetch === 'function');
 }
 
@@ -46,7 +47,8 @@ export async function authorizeDraft(env: UsersEnv, session: Session) {
 export function introductionService(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>) {
   const owner=ownerIntroductionEnabled(env);
   const candidate=stagingCandidate(env);
-  const destination=candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
+  const hosted=v5Worker(env);
+  const destination=hosted?{endpoint:hosted.target.textChannel.origin,mtls:hosted.text}:candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
     owner?{endpoint:ownerDraftTextOrigin,mtls:env.USERS_OWNER_DRAFT_TEXT_RPC!}:{endpoint,mtls:env.USERS_INTRODUCTION_RPC!};
   return createIntroductionService(createIntroductionRepository({...auth,...destination,testOnly:!!candidate}));
 }

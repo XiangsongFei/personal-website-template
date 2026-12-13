@@ -1,3 +1,4 @@
+import {v5Worker} from '../v5-target.ts';
 import {createSession,type Session} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
 import {BusinessError} from '../business/protocol.mjs';
@@ -11,21 +12,22 @@ import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate';
 
 const ownerSetupBound=(env:UsersEnv)=>env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
   typeof env.USERS_OWNER_SITE_SETUP_RPC?.fetch==='function';
-export const ownerWorkspaceSetupEnabled=(env:UsersEnv)=>!!stagingCandidate(env)||(ownerSetupBound(env)&&
+export const ownerWorkspaceSetupEnabled=(env:UsersEnv)=>!!v5Worker(env)||!!stagingCandidate(env)||(ownerSetupBound(env)&&
   env.USERS_OWNER_SITE_SETUP_MODE==='owner-workspace-v1');
 export const ownerSetupEnabled=(env:UsersEnv)=>ownerWorkspaceSetupEnabled(env)||
   (ownerSetupBound(env)&&env.USERS_OWNER_SITE_SETUP_MODE==='owner-v1');
 
 function setupRpc(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>){
   const candidate=stagingCandidate(env);
-  const endpoint=candidate?STAGING_CANDIDATE.setup:ownerSetupOrigin;
+  const hosted=v5Worker(env);
+  const endpoint=hosted?hosted.target.setupChannel.origin:candidate?STAGING_CANDIDATE.setup:ownerSetupOrigin;
   const privateWorkspace=ownerWorkspaceSetupEnabled(env);
-  const routine=privateWorkspace?ownerWorkspaceSetupRoutine:ownerSetupRoutine;
+  const routine=hosted?hosted.target.setup.routine:privateWorkspace?ownerWorkspaceSetupRoutine:ownerSetupRoutine;
   const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:endpoint,
     registrarHost:new URL(endpoint).hostname,testOnly:!!candidate};
   const binding=createBusinessBinding(settings);
   const rpc=createS36RpcTransport({scope:businessBinding(binding),enabled:ownerSetupEnabled(env),
-    project:auth.project,endpoint,mtls:candidate?.setup??env.USERS_OWNER_SITE_SETUP_RPC,identity:auth.identity,timeoutMs:5000,
+    project:auth.project,endpoint,mtls:hosted?.setup??candidate?.setup??env.USERS_OWNER_SITE_SETUP_RPC,identity:auth.identity,timeoutMs:5000,
     rpcResponseLimit:()=>1024,checkRpc(name:string,input:unknown){
       if(name!==routine)throw Error('OWNER_SITE_SETUP_INVALID');
       readOwnerSetupCall(input);

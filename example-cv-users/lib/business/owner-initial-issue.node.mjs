@@ -1,3 +1,4 @@
+import {v5Scope} from '../v5-target.ts';
 import {checkServerIdentity} from 'node:tls';
 import {TARGET} from '../config.ts';
 import {businessBinding} from './binding.mjs';
@@ -67,6 +68,7 @@ export function createOwnerInitialIssueDispatcher({enabled=false,binding,registr
   const scope=businessBinding(binding);
   const timeoutMs=registrar?.timeoutMs??3000;
   const validScope=stagingCandidate===true ? stagingCandidateScope(scope,'qualification')&&typeof phaseOneRegistration==='function' :
+    v5Scope(scope,'qualification') ? typeof phaseOneRegistration==='function' :
     scope?.testOnly===false&&scope.project===TARGET&&scope.privateOrigin===ownerQualificationOrigin&&
     scope.authIssuer==='https://'+TARGET+'.supabase.co/auth/v1';
   if(enabled!==true||!validScope||

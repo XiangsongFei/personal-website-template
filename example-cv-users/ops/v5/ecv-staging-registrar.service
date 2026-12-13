@@ -1,0 +1,25 @@
+[Unit]
+Description=Example CV V5 staging native SCRAM registrar
+Requires=ecv-staging-registrar.socket
+After=ecv-staging-registrar.socket
+BindsTo=ecv-staging-registrar.socket
+
+[Service]
+Type=exec
+User=ecv-staging-registrar
+Group=ecv-staging-registrar
+WorkingDirectory=/opt/ecv-staging/current
+UMask=0077
+LoadCredential=db-ca:/run/ecv-credentials/v5/db-ca
+LoadCredential=registrar-password:/run/ecv-credentials/v5-registrar/registrar-password
+ExecStart=/opt/ecv-staging/current/bin/node /opt/ecv-staging/current/ops/v5/services.mjs registrar
+Restart=no
+MemoryMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0

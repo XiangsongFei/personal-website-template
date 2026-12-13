@@ -1,0 +1,10 @@
+[Unit]
+Description=Example CV V5 staging registrar Unix socket
+
+[Socket]
+ListenStream=/run/ecv-staging-registrar.sock
+FileDescriptorName=v5-registrar
+SocketUser=ecv-staging
+SocketGroup=ecv-staging
+SocketMode=0600
+RemoveOnStop=yes

@@ -1,0 +1,45 @@
+-- V5 dedicated project only. Derived from B2 79dee62. No fault hooks or local observer.
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='15s';
+SET LOCAL lock_timeout='2s';
+SELECT pg_advisory_xact_lock(3303,5);
+DO $$
+BEGIN
+ IF current_setting('cluster_name')<>'@cluster@' OR session_user<>'postgres' OR current_user<>session_user
+ OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND project_ref='@project@'
+    AND auth_issuer='https://@project@.supabase.co/auth/v1')
+ OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE enabled AND proof_verifier_ready AND project_ref='@project@')
+ OR (SELECT count(*) FROM goal_c_r3_private.pilot WHERE approved_until>clock_timestamp() AND NOT activity_enabled)<>2
+ OR (SELECT count(*) FROM goal_c_r3_private.pilot)<>2
+ OR EXISTS(SELECT FROM goal_c_r3_private.pilot WHERE approved_until>to_timestamp(@deadline@/1000.0))
+ OR EXISTS(SELECT FROM site_private.text_publication_runtime WHERE public_read_enabled OR outbox_enabled)
+ OR EXISTS(SELECT FROM site_data.sites) OR EXISTS(SELECT FROM goal_c_r3_private.scope)
+ OR NOT EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE NOT enabled AND singleton)
+ THEN RAISE EXCEPTION 'B2 activation denied'; END IF;
+END $$;
+-- Before the first write verify that the independent readback can execute
+-- under the existing operator privileges. No rights are added by this probe.
+SELECT r.owner_uid,r.original_sid,r.site_id,r.request_id,r.fingerprint,
+ d.site_id,d.hostname_normalized,d.slug,d.kind,d.state,d.is_primary,d.verified_at,
+ s.site_id,s.default_locale,p.site_id,p.state,p.publication_revision,p.snapshot_id
+FROM site_private.staging_setup_receipts r
+ JOIN site_data.sites u ON (u.id,u.owner_auth_user_id)=(r.site_id,r.owner_uid)
+ JOIN site_data.site_domains d ON d.site_id=r.site_id
+ JOIN site_data.site_settings s ON s.site_id=r.site_id
+ JOIN site_data.site_publications p ON p.site_id=r.site_id
+LIMIT 0;
+GRANT ecv_s3_owner TO postgres WITH ADMIN FALSE, INHERIT FALSE, SET TRUE GRANTED BY postgres;
+SET LOCAL ROLE ecv_s3_owner;
+CREATE POLICY b2_open_read ON site_private.staging_setup_runtime FOR SELECT TO ecv_s3_owner USING(singleton AND session_user='postgres');
+CREATE POLICY b2_open ON site_private.staging_setup_runtime FOR UPDATE TO ecv_s3_owner USING(singleton AND NOT enabled AND session_user='postgres') WITH CHECK(enabled);
+UPDATE site_private.staging_setup_runtime SET enabled=true WHERE singleton;
+DROP POLICY b2_open ON site_private.staging_setup_runtime;
+DROP POLICY b2_open_read ON site_private.staging_setup_runtime;
+RESET ROLE;
+REVOKE ecv_s3_owner FROM postgres GRANTED BY postgres RESTRICT;
+DO $$ BEGIN
+ IF pg_has_role('postgres','ecv_s3_owner','SET') OR NOT EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND enabled)
+ THEN RAISE EXCEPTION 'B2 activation unknown'; END IF;
+END $$;
+COMMIT;

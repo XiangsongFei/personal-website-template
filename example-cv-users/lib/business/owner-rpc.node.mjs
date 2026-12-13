@@ -1,3 +1,4 @@
+import {v5Scope,v5Target} from '../v5-target.ts';
 import {request as unixRequest} from 'node:http';
 import {createServer} from 'node:https';
 import {TLSSocket} from 'node:tls';
@@ -51,9 +52,15 @@ export function callPostgrest(route,socketPath,authorization,body,signal,open,re
 }
 
 export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2048,responseLimit=1024,routines,profile='site_api',
-  stagingCandidate=false}){
+  stagingCandidate=false,v5Channel=undefined}){
   const allowed=new Map((routines??[{routine,readCall,readReply,requestLimit,responseLimit}]).map(config=>['/rpc/'+config.routine,config]));
-  const validScope=scope=>stagingCandidate===true ?
+  const hosted=v5Channel!==undefined?v5Target():undefined;
+  if(hosted){
+    const policies=v5Channel==='setup'?[hosted.setup]:v5Channel==='text'?hosted.text:[];
+    if(stagingCandidate||profile!=='goal_c_r3_api'||!policies.length||allowed.size!==policies.length||
+      policies.some(policy=>allowed.get('/rpc/'+policy.routine)!==policy))deny('NOT_CONFIGURED',503);
+  }
+  const validScope=scope=>hosted ? scope?.privateOrigin===origin&&v5Scope(scope,v5Channel) : stagingCandidate===true ?
     profile==='goal_c_r3_api'&&((origin===STAGING_CANDIDATE.setup&&stagingCandidateScope(scope,'setup'))||
       (origin===STAGING_CANDIDATE.text&&stagingCandidateScope(scope,'text'))) :
     scope?.project===TARGET&&scope.authIssuer===projectIssuer&&scope.privateOrigin===origin&&!scope.testOnly;
@@ -65,6 +72,7 @@ export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2
     try{
       const scope=businessBinding(binding);
       if(!validScope(scope)||(stagingCandidate===true&&openUnixRequest===unixRequest))return deny('NOT_CONFIGURED',503);
+      if(hosted&&(openUnixRequest!==unixRequest||trustedFingerprint!==hosted.channels.find(c=>c.service===v5Channel).trustedFingerprint))return deny();
       if(!certificate.test(trustedFingerprint)||peerFingerprint!==trustedFingerprint)return deny();
       const route=req.url;
       const policy=allowed.get(route);

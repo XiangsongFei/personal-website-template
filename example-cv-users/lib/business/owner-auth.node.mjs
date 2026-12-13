@@ -1,14 +1,18 @@
+import {v5Target} from '../v5-target.ts';
 import { AuthClient } from '@supabase/supabase-js';
 import { TARGET } from '../config.ts';
 import { createIdentityAdapter } from './identity.mjs';
 import { deny } from './protocol.mjs';
 
-const origin = `https://${TARGET}.supabase.co`;
-const issuer = origin + '/auth/v1';
+
 const allowedPaths = new Set(['/auth/v1/user', '/auth/v1/.well-known/jwks.json']);
 const bearer = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
-export function createOwnerAuth({ publishableKey, fetcher = globalThis.fetch } = {}) {
+export function createOwnerAuth({ publishableKey, fetcher = globalThis.fetch, hostedV5 = false } = {}) {
+  const target = hostedV5 === true ? v5Target() : undefined;
+  if (target && publishableKey !== target.publishableKey) return deny('NOT_CONFIGURED',503);
+  const origin = target?.authOrigin ?? `https://${TARGET}.supabase.co`;
+  const issuer = origin + '/auth/v1';
   if (typeof publishableKey !== 'string' || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey) ||
       typeof fetcher !== 'function') {
     return deny('NOT_CONFIGURED', 503);
