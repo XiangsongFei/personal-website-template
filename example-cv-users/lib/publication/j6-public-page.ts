@@ -29,8 +29,8 @@ export type J6PublicPageFile={slot:'avatar';url:string}|{slot:'project';projectI
 const entities={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'} as const;
 const escape=(value:string|undefined)=>value?.replace(/[&<>"']/g,char=>entities[char as keyof typeof entities])??'';
 
-// Bind before images start loading. Keep the same layout breakpoint as the editor preview.
-const responsiveScript=`
+// Both templates put the document content in the first child of body.
+const historyScript=`
 const page=document.body.firstElementChild;
 // A history cache can restore the live document without consulting HTTP caches.
 // Never reveal that copy, even when the replacement navigation fails.
@@ -50,7 +50,10 @@ addEventListener("pageshow",event=>{
   document.body.textContent=document.documentElement.lang==="en"?
     "Checking this page. If it does not load, please try again.":"正在检查页面。如未能加载，请重试。";
   location.reload();
-});
+});`;
+
+// Bind before images start loading. Keep the same layout breakpoint as the editor preview.
+const responsiveScript=historyScript+`
 const narrow=matchMedia("(max-width: 640px)");
 const layout=()=>{page.dataset.siteLayout=narrow.matches?"mobile":"desktop";};
 layout();
@@ -101,7 +104,8 @@ export function j6UnavailablePage(status:404|503,locale:ContentLocale,nonce:stri
     'body{margin:0;display:grid;place-items:center;min-height:100vh;font:1rem/1.6 system-ui;color:#203e32;background:#f7faf6}'+
     'main{padding:min(2rem,6vw);overflow-wrap:anywhere}strong{font:4rem Georgia,serif}h1{font-size:1.6rem}a{color:inherit}</style></head>'+
     '<body><main><strong>'+status+'</strong><h1>'+title+'</h1><p>'+detail+'</p>'+
-    (zh?'<a href="/en" lang="en">English</a>':'<a href="/" lang="zh-CN">中文</a>')+'</main></body></html>';
+    (zh?'<a href="/en" lang="en">English</a>':'<a href="/" lang="zh-CN">中文</a>')+'</main>'+
+    '<script nonce="'+nonce+'">'+historyScript+'</script></body></html>';
 }
 
 function themeStyle(appearance:PreviewAppearance,locale:ContentLocale){

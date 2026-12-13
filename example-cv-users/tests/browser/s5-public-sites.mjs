@@ -591,3 +591,43 @@ test('S5 simulated persisted transitions conceal the old page and request the cu
   assert.deepEqual(errors,[]);
   await context.close();
 });
+
+for(const status of [404,503])test('S5 simulated persisted error recovery from '+status,async t=>{
+  const {alice,bob,a,b,visit,requests,errors,context,phase}=await openSites(t,'error-'+status+'-');
+  const en=status===404;
+  const url=alice.origin+(en?'/en':'/');
+  alice.publish();
+  if(status===404)alice.withdraw();
+  else alice.current.snapshot=null;
+  bob.publish();
+  await visit(b,bob.origin+'/');
+  const other=await b.locator('main').innerHTML();
+  await visit(a,url,status);
+  const length=await a.evaluate(()=>history.length);
+  for(const expected of [status,200]){
+    assert.equal(await a.locator('strong').innerText(),String(status));
+    assert.equal(await a.locator('meta[name=robots]').getAttribute('content'),'noindex,nofollow');
+    assert.equal(await a.locator('main a').getAttribute('href'),en?'/':'/en');
+    const nonce=await a.locator('style').evaluate(node=>node.nonce);
+    const policy=requests.findLast(r=>r.url===url).headers['content-security-policy'];
+    assert.ok(nonce&&policy.includes("script-src 'nonce-"+nonce+"'"));
+    assert.deepEqual(await a.locator('script').evaluateAll(nodes=>nodes.map(n=>n.nonce)),[nonce]);
+    const label=status+'-to-'+expected;
+    phase(label);
+    await a.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+    assert.equal(await a.locator('main').count(),0);
+    if(expected===200)alice.publish();
+    const [response]=await Promise.all([a.waitForNavigation({timeout:5000}),a.evaluate(()=>{
+      for(let i=0;i<2;i++)dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    })]);
+    assert.equal(response.status(),expected);
+    for(const key of cacheHeaders)assert.equal(response.headers()[key],'no-store');
+    assert.equal(a.url(),url);
+    assert.equal(await a.evaluate(()=>history.length),length);
+    assert.equal(requests.filter(r=>r.phase===label&&r.url===url).length,1);
+  }
+  assert.equal(await a.locator('h1').innerText(),en?'Alice Lin':'林知夏');
+  assert.equal(await b.locator('main').innerHTML(),other);
+  assert.deepEqual(errors,[]);
+  await context.close();
+});
