@@ -1,3 +1,4 @@
+import {requireVpcOwner} from './v5-access';
 import {approval as v5Approval} from '../lib/v5-approval';
 import {v5Worker} from '../lib/v5-target';
 import handler from 'vinext/server/app-router-entry';
@@ -53,6 +54,7 @@ export default {
             try {
                 const hosted = v5Worker(env);
                 if (!hosted || url.origin !== hosted.target.appOrigin) throw Error('V5_ORIGIN');
+                if (hosted.target.vpc) await requireVpcOwner(hosted.target.vpc,request);
             } catch {
                 return new Response(null, {status:503,headers:{'Cache-Control':'no-store'}});
             }

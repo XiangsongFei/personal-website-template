@@ -1,3 +1,4 @@
+import {businessBindings} from './business-vpc.mjs';
 // Only for a reviewed build with its own existing RecoveryState namespace.
 // Return a no-route version configuration, never deploy or change traffic.
 import {v5Target} from '../../lib/v5-target.ts';
@@ -5,8 +6,12 @@ export function workerVersion(observation){
   const t=v5Target();
   if(observation?.account!==t.accountId||observation.worker!==t.worker||
     observation.recoveryNamespace!==t.recoveryNamespace)throw Error('V5_WORKER_READBACK');
+  const transport=t.vpc?{vpc_services:businessBindings(observation)}:{mtls_certificates:directCertificates(t,observation)};
+  return {...transport,...workerConfig(t)};
+}
+function directCertificates(t,observation){
   const ids=new Set();
-  const mtls_certificates=t.channels.map(({binding,service,origin,certificateSha256})=>{
+  return t.channels.map(({binding,service,origin,certificateSha256})=>{
     const cert=observation.certificates?.[service];
     // Workers cannot present mTLS client certificates to proxied origins.
     const records=observation.serviceDns?.[service];
@@ -20,12 +25,14 @@ export function workerVersion(observation){
     ids.add(cert.id.replaceAll('-',''));
     return {binding,certificate_id:cert.id};
   });
+}
+function workerConfig(t){
   return {name:t.worker,account_id:t.accountId,main:'index.js',no_bundle:true,
     compatibility_date:'2026-08-15',compatibility_flags:['nodejs_compat','enable_request_signal'],
     find_additional_modules:true,rules:[{type:'ESModule',globs:['**/*.js'],fallthrough:true}],
     workers_dev:false,preview_urls:false,routes:[],observability:{enabled:false},
     assets:{directory:'../client',binding:'ASSETS',run_worker_first:true},
     durable_objects:{bindings:[{name:'USERS_RECOVERY_STATE',class_name:'RecoveryState'}]},
-    mtls_certificates,vars:{USERS_MODE:'hosted-staging-v5',USERS_APP_ORIGIN:t.appOrigin,
+    vars:{USERS_MODE:'hosted-staging-v5',USERS_APP_ORIGIN:t.appOrigin,
       USERS_SUPABASE_URL:t.authOrigin,USERS_PROJECT_REF:t.project,USERS_PUBLISHABLE_KEY:t.publishableKey}};
 }

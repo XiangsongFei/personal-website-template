@@ -137,6 +137,93 @@ async function openSites(t,prefix=''){
     phase(value){phase=value;},stopCapture(){capture=false;}};
 }
 
+test('S5 sticky visitor anchors show one divider and preserve keyboard focus',async t=>{
+  const {alice,bob,a,b,visit,context,errors}=await openSites(t,'anchors-');
+  for(const [site,page] of [[alice,a],[bob,b]]){
+    extendProfile(site);
+    site.publish();
+    await page.setViewportSize({width:430,height:775});
+    await visit(page,site.origin+'/');
+    const profile=page.locator('#profile');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(site.origin+'/#profile');
+    assert.ok(await profile.evaluate(el=>el===document.activeElement&&getComputedStyle(el).outlineStyle!=='none'));
+    await page.keyboard.press('Tab');
+    assert.ok(await page.locator('main a').first().evaluate(el=>el===document.activeElement&&el.matches(':focus-visible')));
+    const home=page.locator('.public-nav-home');
+    await home.click();
+    assert.ok(await profile.evaluate(el=>el===document.activeElement&&getComputedStyle(el).outlineStyle==='none'));
+    await home.click();
+    for(const lang of ['/en','/']){
+      await page.locator('.public-nav-language').click();
+      await page.waitForURL(site.origin+lang+'#profile');
+      assert.ok(await profile.evaluate(el=>el===document.activeElement&&getComputedStyle(el).outlineStyle==='none'));
+    }
+    await home.focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await profile.evaluate(el=>el===document.activeElement&&getComputedStyle(el).outlineStyle!=='none'));
+    for(const [link,path] of [['a[href="#projects"]','/#projects'],['.public-nav-language','/en#projects'],
+      ['a[href="#education"]','/en#education']]){
+      await page.locator('nav '+link).click();
+      await page.waitForURL(site.origin+path);
+      await page.locator('nav [aria-current="location"][href="'+new URL(page.url()).hash+'"]').waitFor({timeout:3000});
+      assert.equal((await page.locator('nav').boundingBox()).y,0);
+      if(path.endsWith('#projects')){
+        const links=page.locator('.public-project-link');
+        assert.equal(await links.count(),2);
+        await links.first().hover();
+        assert.ok(await links.evaluateAll(nodes=>nodes.every(node=>{
+          const style=getComputedStyle(node);
+          return style.textDecorationLine==='underline'&&style.borderBottomWidth==='0px';
+        })));
+      }
+      const rule=await page.locator('.public-nav-divider').boundingBox();
+      const section=await page.locator('main > :target').boundingBox();
+      const title=await page.locator('main > :target > h2').boundingBox();
+      assert.equal(rule.height,1);
+      assert.ok(section.y+1<=rule.y+rule.height&&title.y>rule.y+rule.height&&title.y+title.height<775,page.url());
+      if(path.endsWith('#projects')){
+        const links=page.locator('.public-project-link');
+        await links.first().focus();
+        await page.keyboard.press('Tab');
+        assert.ok(await links.last().evaluate(el=>el===document.activeElement&&el.matches(':focus-visible')&&
+          getComputedStyle(el).outlineStyle!=='none'));
+      }
+    }
+    await page.evaluate(()=>scrollBy(0,-100));
+    assert.ok(await page.locator('#education').evaluate(el=>
+      el.getBoundingClientRect().top>document.querySelector('nav').getBoundingClientRect().bottom&&
+      getComputedStyle(el).borderTopWidth==='1px'&&getComputedStyle(el).borderTopColor!=='transparent'));
+    for(const id of ['education','experience','projects','skills','awards','contact','projects','projects']){
+      const anchor=page.locator('nav a[href="#'+id+'"]');
+      await anchor.focus();
+      await page.keyboard.press('Enter');
+      const target=page.locator('main > #'+id);
+      await page.locator('main > #'+id+':target:focus').waitFor({timeout:3000});
+      const label=target.locator(':scope > :first-child');
+      assert.equal(await target.getAttribute('tabindex'),'-1');
+      assert.equal(await target.getAttribute('aria-labelledby'),await label.getAttribute('id'));
+      assert.ok(await label.evaluate(el=>{
+        const style=getComputedStyle(el);
+        const box=el.getBoundingClientRect();
+        return el.textContent.trim()&&box.top>=document.querySelector('nav').getBoundingClientRect().bottom&&
+          box.bottom<innerHeight&&style.outlineStyle==='solid'&&style.outlineWidth==='2px';
+      }),id);
+      if(id==='projects'){
+        await page.keyboard.press('Tab');
+        assert.ok(await target.locator('a').first().evaluate(el=>el===document.activeElement&&el.matches(':focus-visible')));
+      }
+    }
+    await page.setViewportSize({width:430,height:200});
+    await page.locator('nav[data-tall]').waitFor({timeout:3000});
+    assert.equal(await page.locator('nav').evaluate(el=>getComputedStyle(el).position),'static');
+    assert.equal(await page.locator('main').evaluate(el=>getComputedStyle(el).paddingTop),'0px');
+  }
+  assert.deepEqual(errors,[]);
+  await context.close();
+});
+
 test('S5 isolated bilingual sites, draft, withdrawal and responsive layout',async t=>{
   const {alice,bob,a,b,context,requests,errors,visit,layout,shot,check,stopCapture}=await openSites(t);
   alice.publish();

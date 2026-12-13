@@ -43,6 +43,14 @@ export async function receiverCredentials(directory){
     if(cred.publishableKey!==t.publishableKey)throw Error('V5_RECEIVER_PROJECT');
     const server=new X509Certificate(cred.tls.cert);
     if(!(server.validToDate.getTime()>t.expiresAt))throw Error('V5_RECEIVER_EXPIRY');
+    if(t.vpc){
+      const r=t.vpc.routes[channel.service],ca=new X509Certificate(cred.tls.ca);
+      const single=pem=>pem.trim().match(/-----BEGIN CERTIFICATE-----/g)?.length===1;
+      if(!single(cred.tls.ca)||!single(cred.tls.cert)||!ca.ca||server.ca||
+        sha(server.raw)!==r.serverSha256||sha(ca.raw)!==r.caSha256||
+        ca.validFromDate.getTime()>Date.now()||ca.validToDate.getTime()<=t.expiresAt||
+        !server.checkIssued(ca)||!server.verify(ca.publicKey))throw Error('V5_VPC_TLS');
+    }
     createSecureContext({...cred.tls,minVersion:'TLSv1.2'});
     result.set(channel.service,cred);
   }

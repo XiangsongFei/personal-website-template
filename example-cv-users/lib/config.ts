@@ -11,6 +11,9 @@ export interface UsersEnv {
     USERS_PUBLISHABLE_KEY?: string;
     USERS_CURRENT_PASSWORD_POLICY?: string;
     // Dedicated in-process Staging bindings, with no fallback to global fetch.
+    USERS_V5_QUALIFICATION_VPC?: Fetcher;
+    USERS_V5_SETUP_VPC?: Fetcher;
+    USERS_V5_TEXT_VPC?: Fetcher;
     USERS_STAGING_QUALIFICATION_MTLS?: Fetcher;
     USERS_STAGING_SETUP_MTLS?: Fetcher;
     USERS_STAGING_TEXT_MTLS?: Fetcher;

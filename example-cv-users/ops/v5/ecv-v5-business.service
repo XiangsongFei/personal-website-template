@@ -1,0 +1,46 @@
+[Unit]
+Description=V5 business VPC connector (closed candidate)
+After=network-online.target ecv-staging.service
+Requisite=ecv-staging.service
+PartOf=ecv-staging.service
+RefuseManualStart=yes
+ConditionPathExists=/run/ecv-credentials/v5/business-approved
+ConditionPathExists=!/run/ecv-credentials/v5/transport-approved
+ConditionPathExists=!/run/ecv-credentials/v5/private-approved
+ConditionPathExists=/run/ecv-credentials/v5/runtime-approved
+ConditionPathExists=!/run/ecv-credentials/v5/ingress-approved
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=ecv-v5-business
+LoadCredential=tunnel:/run/ecv-credentials/v5/business-token
+LoadCredential=window:/run/ecv-credentials/v5/business-window
+ExecStart=/usr/bin/python3 -I -B /opt/ecv-v5-business/business-connector.py
+RuntimeMaxSec=24h
+TimeoutStopSec=5s
+KillMode=control-group
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitCORE=0
+TasksMax=64
+MemoryMax=256M
+RestrictAddressFamilies=AF_INET AF_NETLINK
+InaccessiblePaths=-/opt/ecv-staging -/opt/ecv-v5-private -/run/ecv-staging-api -/run/ecv-staging-registrar.sock
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32 127.0.0.53/32
+IPAddressAllow=198.41.192.167/32 198.41.192.67/32 198.41.192.57/32 198.41.192.107/32 198.41.192.27/32 198.41.192.7/32 198.41.192.227/32 198.41.192.47/32 198.41.192.37/32 198.41.192.77/32
+IPAddressAllow=198.41.200.13/32 198.41.200.193/32 198.41.200.33/32 198.41.200.233/32 198.41.200.53/32 198.41.200.63/32 198.41.200.113/32 198.41.200.73/32 198.41.200.43/32 198.41.200.23/32
