@@ -73,11 +73,28 @@ document.addEventListener("DOMContentLoaded",()=>{
     const height=nav.offsetHeight;
     const tall=height>innerHeight/3;
     nav.toggleAttribute("data-tall",tall);
+    nav.toggleAttribute("data-pinned",!tall);
     page.style.setProperty("--nav-offset",(tall?0:height)+"px");
   };
   adjust();
   new ResizeObserver(adjust).observe(nav);
   addEventListener("resize",adjust);
+  // Fragment focus also happens on a new language document. Only a keyboard
+  // jump or the skip link should draw a ring around the entire profile.
+  const profile=page.querySelector("#profile");
+  // Firefox can focus a fragment without matching :focus-visible on Enter.
+  const clearRing=()=>page.querySelector("[data-keyboard-nav]")?.removeAttribute("data-keyboard-nav");
+  const showRing=target=>{
+    clearRing();
+    target.setAttribute("data-keyboard-nav","");
+  };
+  nav.addEventListener("keydown",event=>{
+    const link=event.target.closest('a[href^="#"]');
+    if(link&&event.key==="Enter")showRing(document.getElementById(link.hash.slice(1)));
+  });
+  page.querySelector(".public-skip").addEventListener("click",()=>showRing(profile));
+  page.addEventListener("pointerdown",clearRing,true);
+  page.addEventListener("blur",event=>event.target.removeAttribute("data-keyboard-nav"),true);
   const language=nav.querySelector(".public-nav-language");
   const path=language.getAttribute("href");
   const sync=()=>{
@@ -137,10 +154,15 @@ function summary(value:string|undefined,locale:ContentLocale){
   return (boundary>=120?prefix.slice(0,boundary):prefix.trimEnd())+'…';
 }
 
+// A native fragment jump should leave focus at the named reading destination.
+// Negative tabindex keeps headings and sections out of sequential Tab order.
+function section(id:string,heading:string,className:string,rows:string){
+  return rows?'<section id="'+id+'" class="public-section '+className+'" tabindex="-1" aria-labelledby="'+id+'-title">'+
+    '<h2 id="'+id+'-title">'+escape(heading)+'</h2>'+rows+'</section>':'';
+}
+
 function timeline(items:string[],heading:string,id:string,className:string){
-  const rows=items.join('');
-  return rows?'<section id="'+id+'" class="public-section public-timeline '+className+'"><h2>'+
-    escape(heading)+'</h2>'+rows+'</section>':'';
+  return section(id,heading,'public-timeline '+className,items.join(''));
 }
 
 function entry(copy:string,period?:string,details=''){
@@ -257,10 +279,11 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
     (shared?.graduationValue?.trim()?'<div class="public-graduation">'+line('span',profile.graduationLabel||text('毕业时间','Graduation'))+
       line('b',shared.graduationValue)+'</div>':'')+'</div>'+
     (portrait?'<div class="public-portrait">'+portrait+'</div>':'')+'</header>'+
-    education+experience+projects+(skills?'<section class="public-section public-skills" id="skills"><h2>'+escape(heading('skills'))+
-      '</h2><div class="public-skill-grid">'+skills+'</div></section>':'')+awards+
-    (hasContact||shared?.footerName||shared?.copyright?'<footer class="public-contact" id="contact">'+
-    (hasContact?line('p',contactHeading,'public-contact-label'):'')+line('h2',contact.availability)+
+    education+experience+projects+section('skills',heading('skills'),'public-skills',
+      skills?'<div class="public-skill-grid">'+skills+'</div>':'')+awards+
+    (hasContact||shared?.footerName||shared?.copyright?'<footer class="public-contact" id="contact"'+
+    (hasContact?' role="group" tabindex="-1" aria-labelledby="contact-title"><p class="public-contact-label" id="contact-title">'+
+      escape(contactHeading)+'</p>':'>')+line('h2',contact.availability)+
     (email||linkedIn||github?'<dl class="public-contact-links">'+
       (email?'<div><dt>'+escape(sections.links?.shared.emailLabel?.trim()||text('邮箱','Email'))+'</dt><dd>'+
         link(email,publicEmail??'')+'</dd></div>':'')+
