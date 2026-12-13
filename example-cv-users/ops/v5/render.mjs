@@ -13,7 +13,7 @@ BEGIN
  OR current_setting('server_version_num')<>'${t.database.serverVersionNum}'
  OR current_setting('cluster_name')<>'${t.cluster}'
  OR inet_client_addr() IS NULL OR NOT EXISTS(SELECT FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)
- ${live?`OR clock_timestamp() NOT BETWEEN to_timestamp(${t.createdAt}/1000.0) AND to_timestamp(${t.expiresAt}/1000.0)`:''}
+ ${live?`OR clock_timestamp()<to_timestamp(${t.createdAt}/1000.0) OR clock_timestamp()>=to_timestamp(${t.expiresAt}/1000.0)`:''}
  THEN RAISE EXCEPTION 'V5_WRONG_TARGET'; END IF;
 END $v5_target$;`;
 }
@@ -33,6 +33,18 @@ export function renderV5(stagesDirectory){
     if(/@[a-z]+@|ecv-b2-local|pg_sleep|b2_abort|ecv_b2_observer/.test(sql))throw Error('V5_BAD_TEMPLATE');
     files.set('v5-'+part+'.sql',sql);
   }
+  // Exercise the exact observer query under the operator's existing rights
+  // before committing the closed install, then again just before setup opens.
+  const observe=files.get('v5-observe.sql');
+  const query=observe.match(/^SELECT clock_timestamp\(\) AS observed_at,[^;]+;/m)?.[0];
+  if(!query)throw Error('V5_OBSERVER_QUERY');
+  const probe=query.slice(0,-1).replace(/:'(actor_id|session_id|site_id|operation_id)'/g,'NULL')+'\nLIMIT 0;';
+  if(probe.includes(":'"))throw Error('V5_OBSERVER_PARAMS');
+  for(const part of ['install','enable']){
+    const name='v5-'+part+'.sql',source=files.get(name);
+    if(source.split('@observer_probe@').length!==2)throw Error('V5_OBSERVER_ANCHOR');
+    files.set(name,source.replace('@observer_probe@',()=>probe));
+  }
   manifest.installOrder.push('v5-install.sql');
   manifest.separateApprovals.setupOpening='v5-enable.sql';
   manifest.readOnly.beforeRelease='v5-monitor.sql';
@@ -43,6 +55,7 @@ export function renderV5(stagesDirectory){
   manifest.cluster=t.cluster;
   for(const [name,sql] of files){
     const live=manifest.installOrder.includes(name)||['phase1-watermark-activation.sql','phase1-open.sql','v5-enable.sql'].includes(name);
+    if(/@[a-z_]+@/.test(sql))throw Error('V5_UNRESOLVED_TEMPLATE');
     if(!/^BEGIN( READ ONLY)?;$/m.test(sql))throw Error('V5_TRANSACTION_REQUIRED');
     let checked=sql.replace(/^BEGIN( READ ONLY)?;$/m,begin=>begin+'\n'+guard(t,live));
     if(name==='phase1-open.sql'){

@@ -1,5 +1,6 @@
 BEGIN READ ONLY;
 SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='5s';
 DO $retired$
 BEGIN
  IF NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled
@@ -12,8 +13,14 @@ BEGIN
  OR EXISTS(SELECT FROM pg_stat_activity WHERE usename IN
    ('goal_c_r3_probe_verifier','goal_c_r3_probe_api','goal_c_r3_probe_registrar'))
  OR EXISTS(SELECT FROM pg_roles WHERE rolname LIKE 'goal_c_r3_probe_%' AND rolcanlogin)
+ OR pg_has_role('goal_c_r3_probe_api','goal_c_r3_probe_request','MEMBER')
  OR has_function_privilege('goal_c_r3_probe_request','goal_c_r3_api.staging_workspace_setup(text,jsonb)','EXECUTE')
+ OR has_schema_privilege('ecv_staging_setup_writer','goal_c_r3_api','USAGE')
  OR has_schema_privilege('ecv_staging_setup_writer','goal_c_r3_api','CREATE')
+ OR EXISTS(SELECT FROM pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) g
+   WHERE a.attrelid IN ('site_private.staging_setup_runtime'::regclass,
+                         'site_private.staging_setup_receipts'::regclass)
+     AND g.grantee='postgres'::regrole AND g.privilege_type='SELECT')
  OR pg_has_role('postgres','ecv_staging_setup_stop','SET')
  OR pg_has_role('postgres','ecv_staging_setup_writer','SET')
  THEN RAISE EXCEPTION 'V5_CLOSURE_UNCONFIRMED'; END IF;

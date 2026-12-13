@@ -4,6 +4,10 @@ import test,{mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {existsSync} from 'node:fs';
+import {mkdtemp,rm,writeFile,copyFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {realAuthority,TEST_KEY,TEST_PASSWORD} from '../../tests/auth-fixture.mjs';
 
@@ -28,14 +32,50 @@ registerHooks({resolve(specifier,context,next){
 const {v5Target,buildV5Target,v5Scope}=await import('../../lib/v5-target.ts');
 const {configuration}=await import('../../lib/config.ts');
 const {workerVersion}=await import('./worker.mjs');
-const {v5Receivers}=await import('./services.mjs');
+const {v5Receivers,receiverCredentials}=await import('./services.mjs');
 const {accountAPI}=await import('../../lib/account/api.ts');
 const {createSession}=await import('../../lib/auth/session.ts');
 const {authorizeDraft,introductionService}=await import('../../lib/site/introduction-server.ts');
 const {ownerSetupAPI}=await import('../../lib/site/owner-setup-server.ts');
 const {setupFingerprint}=await import('../../lib/site/owner-setup-contract.ts');
 const observation={account:pins.accountId,worker:observed.worker,recoveryNamespace:pins.recoveryNamespace,
-  certificates:Object.fromEntries(Object.entries(peers).map(([k,p])=>[k,{id:randomUUID(),origin:p.origin,sha256:p.certificateSha256}]))};
+  serviceDns:Object.fromEntries(Object.entries(peers).map(([k,p])=>[k,[{name:new URL(p.origin).hostname,type:'AAAA',proxied:false}]])),
+  certificates:Object.fromEntries(Object.entries(peers).map(([k,p])=>[k,{id:randomUUID(),origin:p.origin,
+    sha256:p.certificateSha256,expiresAt:approval.expiresAt+1000}]))};
+
+test('all three direct service names and certificate lifetimes must cover the window',()=>{
+  for(const service of Object.keys(peers)){
+    const bad=structuredClone(observation);
+    const records=bad.serviceDns[service];
+    records.push({...records[0],type:'A',proxied:true});
+    assert.throws(()=>workerVersion(bad),/V5_DIRECT_DNS_REQUIRED/);
+    bad.serviceDns[service]=[];
+    assert.throws(()=>workerVersion(bad),/V5_DIRECT_DNS_REQUIRED/);
+    bad.serviceDns[service]=observation.serviceDns[service];
+    bad.certificates[service].expiresAt=approval.expiresAt;
+    assert.throws(()=>workerVersion(bad),/V5_MTLS_READBACK/);
+  }
+});
+
+test('validate TLS contexts and project credentials as a set before listening',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'ecv-v5-'));
+  t.after(()=>rm(dir,{recursive:true}));
+  for(const [name,peer] of Object.entries(peers)){
+    const prefix=join(dir,name+'-');
+    execFileSync('openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256',
+      '-nodes','-days','1','-subj','/CN=fixture','-addext','subjectAltName=DNS:'+new URL(peer.origin).hostname,
+      '-keyout',prefix+'tls-key','-out',prefix+'tls-cert'],{stdio:'pipe',timeout:5000});
+    await copyFile(prefix+'tls-cert',prefix+'tls-ca');
+    await writeFile(prefix+'publishable-key',TEST_KEY);
+  }
+  assert.equal((await receiverCredentials(dir)).size,3);
+  const last=join(dir,'text-publishable-key');
+  await writeFile(last,TEST_KEY+'other');
+  await assert.rejects(receiverCredentials(dir),/V5_RECEIVER_PROJECT/);
+  await writeFile(last,TEST_KEY);
+  await copyFile(join(dir,'setup-tls-key'),join(dir,'text-tls-key'));
+  await assert.rejects(receiverCredentials(dir),/key values mismatch/i);
+});
 
 test('separate PostgREST subtree, exact server bindings, no cross-channel policy',()=>{
   const t=v5Target(),services=v5Receivers();
@@ -124,6 +164,12 @@ if(process.env.V5_PARSER_STAGES){
     assert.equal(files.size,32);
     for(const name of manifest.shutdownOrder)assert.ok(files.has(name));
     assert.ok(!files.has('overlay-04.sql'));
+    for(const file of ['v5-install.sql','v5-enable.sql']){
+      const sql=files.get(file);
+      assert.ok(sql.includes('AS owner_hash')&&sql.indexOf('LIMIT 0;')>sql.indexOf('AS owner_hash'));
+      assert.doesNotMatch(sql,/@observer_probe@|:'[a-z_]+/);
+      assert.match(sql,/clock_timestamp\(\)>=to_timestamp/);
+    }
     for(const [name,sql] of files){
       assert.ok(sql.includes('V5_WRONG_TARGET'),name);
       assert.equal(sql.includes('UNEXPECTED_HOSTED_RLS_TRIGGER_ACL'),name==='overlay-01.sql'&&approval.platformAcl);

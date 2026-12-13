@@ -20,15 +20,7 @@ BEGIN
 END $$;
 -- Before the first write verify that the independent readback can execute
 -- under the existing operator privileges. No rights are added by this probe.
-SELECT r.owner_uid,r.original_sid,r.site_id,r.request_id,r.fingerprint,
- d.site_id,d.hostname_normalized,d.slug,d.kind,d.state,d.is_primary,d.verified_at,
- s.site_id,s.default_locale,p.site_id,p.state,p.publication_revision,p.snapshot_id
-FROM site_private.staging_setup_receipts r
- JOIN site_data.sites u ON (u.id,u.owner_auth_user_id)=(r.site_id,r.owner_uid)
- JOIN site_data.site_domains d ON d.site_id=r.site_id
- JOIN site_data.site_settings s ON s.site_id=r.site_id
- JOIN site_data.site_publications p ON p.site_id=r.site_id
-LIMIT 0;
+@observer_probe@
 GRANT ecv_s3_owner TO postgres WITH ADMIN FALSE, INHERIT FALSE, SET TRUE GRANTED BY postgres;
 SET LOCAL ROLE ecv_s3_owner;
 CREATE POLICY b2_open_read ON site_private.staging_setup_runtime FOR SELECT TO ecv_s3_owner USING(singleton AND session_user='postgres');

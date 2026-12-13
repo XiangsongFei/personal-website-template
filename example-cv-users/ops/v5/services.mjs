@@ -1,5 +1,6 @@
 // Separate OS processes and credential directories. The build has no approved target by default.
-import {createHash} from 'node:crypto';
+import {createHash,X509Certificate} from 'node:crypto';
+import {createSecureContext} from 'node:tls';
 import {createRequire} from 'node:module';
 import {request} from 'node:http';
 import {lstat,readFile,writeFile,rename,chmod} from 'node:fs/promises';
@@ -28,10 +29,29 @@ export function v5Receivers(){
   return {binding,setup:rpc(t.setupChannel,[t.setup]),text:rpc(t.textChannel,t.text)};
 }
 
-async function register(proof,signal){
-  v5Target();
+async function checkRegistrar(){
   const socket=await lstat(registrarSocket);
   if(!socket.isSocket()||socket.uid!==process.geteuid()||(socket.mode&0o7777)!==0o600)throw Error('V5_SOCKET');
+}
+
+// Read and validate the entire set before starting even the first listener.
+export async function receiverCredentials(directory){
+  const t=v5Target();
+  const result=new Map();
+  for(const channel of t.channels){
+    const cred=await readReceiverCredentials(directory,new URL(channel.origin).hostname,channel.service+'-');
+    if(cred.publishableKey!==t.publishableKey)throw Error('V5_RECEIVER_PROJECT');
+    const server=new X509Certificate(cred.tls.cert);
+    if(!(server.validToDate.getTime()>t.expiresAt))throw Error('V5_RECEIVER_EXPIRY');
+    createSecureContext({...cred.tls,minVersion:'TLSv1.2'});
+    result.set(channel.service,cred);
+  }
+  return result;
+}
+
+async function register(proof,signal){
+  v5Target();
+  await checkRegistrar();
   await new Promise((resolve,reject)=>{
     const body=JSON.stringify(proof);
     const req=request({socketPath:registrarSocket,path:'/register',method:'POST',agent:false,
@@ -121,13 +141,17 @@ async function serve(role,directory,signal){
         await wait(100,undefined,{signal});
       }
       const {binding,setup,text}=v5Receivers();
-      const endpoint=async(channel,listenPort)=>{
-        const cred=await readReceiverCredentials(directory,new URL(channel.origin).hostname,channel.service+'-');
+      await checkRegistrar();
+      const credentials=await receiverCredentials(directory);
+      const endpoint=(channel,listenPort)=>{
+        const cred=credentials.get(channel.service);
         const auth=createOwnerAuth({publishableKey:cred.publishableKey,hostedV5:true});
         return {enabled:true,binding:binding(channel),...auth,tls:cred.tls,trustedFingerprint:channel.trustedFingerprint,
           listenHost:'127.0.0.1',listenPort,peerPolicy:{uid,gid,access:'phase1-group-readonly'}};
       };
-      const qualification=await endpoint(t.qualificationChannel,9541);
+      const qualification=endpoint(t.qualificationChannel,9541);
+      const setupOptions=endpoint(t.setupChannel,9542);
+      const textOptions=endpoint(t.textChannel,9543);
       const lookupKey=await signingKey(read,t);
       const phaseOneRegistration=createPhaseOneRegistration({binding:qualification.binding,Client,ca,
         verifierPassword:(await read('verifier-password')).trimEnd(),lookupKey,register});
@@ -135,9 +159,9 @@ async function serve(role,directory,signal){
       listeners.push(await startOwnerQualificationIngressService({...qualification,phaseOne:true,phaseOneActivity:false,
         preparePrivateWorkspace:true,initial:{enabled:true,phaseOneRegistration,lookupKey,lookupSigningKey:lookupKey}}));
       signal.throwIfAborted();
-      listeners.push(await setup.start(await endpoint(t.setupChannel,9542)));
+      listeners.push(await setup.start(setupOptions));
       signal.throwIfAborted();
-      listeners.push(await text.start(await endpoint(t.textChannel,9543)));
+      listeners.push(await text.start(textOptions));
     }
     if(!signal.aborted)await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
   }finally{await drain(listeners);}

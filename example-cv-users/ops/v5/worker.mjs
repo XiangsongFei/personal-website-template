@@ -8,7 +8,13 @@ export function workerVersion(observation){
   const ids=new Set();
   const mtls_certificates=t.channels.map(({binding,service,origin,certificateSha256})=>{
     const cert=observation.certificates?.[service];
+    // Workers cannot present mTLS client certificates to proxied origins.
+    const records=observation.serviceDns?.[service];
+    if(!Array.isArray(records)||!records.length||Array.from(records).some(record=>
+      record?.name!==new URL(origin).hostname||record.proxied!==false||!['A','AAAA'].includes(record.type)))
+      throw Error('V5_DIRECT_DNS_REQUIRED');
     if(cert?.origin!==origin||cert.sha256!==certificateSha256||
+       !Number.isSafeInteger(cert.expiresAt)||cert.expiresAt<=t.expiresAt||
        typeof cert.id!=='string'||!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.test(cert.id)||
        ids.has(cert.id.replaceAll('-','')))throw Error('V5_MTLS_READBACK');
     ids.add(cert.id.replaceAll('-',''));

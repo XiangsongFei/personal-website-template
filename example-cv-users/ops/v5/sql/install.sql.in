@@ -213,4 +213,5 @@ BEGIN
     'ecv_staging_setup_writer','ecv_staging_setup_stop') AND (pg_has_role('postgres',oid,'USAGE') OR pg_has_role('postgres',oid,'SET')))
  THEN RAISE EXCEPTION 'B2 closed ACL failure'; END IF;
 END $$;
+@observer_probe@
 COMMIT;
