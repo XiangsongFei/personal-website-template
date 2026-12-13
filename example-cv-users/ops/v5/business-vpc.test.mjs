@@ -23,6 +23,8 @@ const pins={organizationId:'hwrahfowwsmukqccyybf',accountId:'c'.repeat(32),recov
   serverVersionNum:170012,project,appOrigin,peers:{}};
 const vpc={accessIssuer:'https://fixture.cloudflareaccess.com',tunnelId:randomUUID(),aud:sha('fixture'),ownerHash:sha(email),routes:{}};
 const observation={account:pins.accountId,worker:'example-cv-users-staging',project,recoveryNamespace:pins.recoveryNamespace,
+  recovery:{namespace:pins.recoveryNamespace,worker:'example-cv-users-staging',className:'RecoveryState',
+    storage:'sqlite',migrationTag:'users-v1'},
   services:{},certificates:{},receivers:{},access:{worker:'example-cv-users-staging',origin:appOrigin,issuer:vpc.accessIssuer,aud:vpc.aud,
     ownerHash:vpc.ownerHash,defaultDeny:true,bypass:false,workersDev:false,preview:false},
   tunnel:{id:vpc.tunnelId,name:'ecv-v5-business',account:pins.accountId,status:'healthy',protocol:'quic',
@@ -80,8 +82,12 @@ test('three VPC business bindings only, no direct mTLS or probe fallback',()=>{
   assert.deepEqual(config.vpc_services,channels.map(k=>({binding:'USERS_V5_'+k.toUpperCase()+'_VPC',service_id:vpc.routes[k].serviceId})));
   assert.equal(config.mtls_certificates,undefined);
   assert.equal(config.main,'index.js');
+  const staging=JSON.parse(readFileSync(new URL('../../wrangler.staging.json',import.meta.url))).env.staging;
+  assert.deepEqual(config.migrations,staging.migrations);
+  assert.deepEqual(config.durable_objects,staging.durable_objects);
   assert.deepEqual(config.routes,[]);
-  for(const change of [o=>o.host.cutoffArmed=false,o=>o.host.probeActive=true,o=>o.access.bypass=true,
+  for(const change of [o=>o.recovery.namespace='0'.repeat(32),o=>o.recovery.storage='legacy-kv',
+    o=>o.recovery.migrationTag=null,o=>o.host.cutoffArmed=false,o=>o.host.probeActive=true,o=>o.access.bypass=true,
     o=>o.tunnel.id=randomUUID(),o=>o.tunnel.networkRoutes.push('x'),o=>o.services.setup.http_port=80,
     o=>o.services.setup.tls_settings.cert_verification_mode='verify_ca',o=>o.services.setup.host.hostname='other',
     o=>o.certificates.text.ca.validUntil=Date.now(),o=>o.receivers.text.port=9542,o=>o.services.text=o.services.setup]){

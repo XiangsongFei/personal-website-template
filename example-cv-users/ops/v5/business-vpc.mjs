@@ -18,8 +18,10 @@ export function businessServices(){
 }
 export function businessBindings(o){
   const t=v5Target(),v=t.vpc, expected=businessServices();
-  match(Object.keys(o).sort(),['access','account','certificates','host','project','receivers','recoveryNamespace','services','tunnel','worker'],'FIELDS');
+  match(Object.keys(o).sort(),['access','account','certificates','host','project','receivers','recovery','recoveryNamespace','services','tunnel','worker'],'FIELDS');
   match([o.account,o.worker,o.project,o.recoveryNamespace],[t.accountId,t.worker,t.project,t.recoveryNamespace],'TARGET');
+  match(o.recovery,{namespace:t.recoveryNamespace,worker:t.worker,className:'RecoveryState',
+    storage:'sqlite',migrationTag:'users-v1'},'RECOVERY');
   match(o.access,{worker:t.worker,origin:t.appOrigin,issuer:v.accessIssuer,aud:v.aud,ownerHash:v.ownerHash,
     defaultDeny:true,bypass:false,workersDev:false,preview:false},'ACCESS');
   match(o.tunnel,{id:v.tunnelId,name:'ecv-v5-business',account:t.accountId,status:'healthy',protocol:'quic',

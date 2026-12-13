@@ -6,7 +6,11 @@ export function workerVersion(observation){
   const t=v5Target();
   if(observation?.account!==t.accountId||observation.worker!==t.worker||
     observation.recoveryNamespace!==t.recoveryNamespace)throw Error('V5_WORKER_READBACK');
-  const transport=t.vpc?{vpc_services:businessBindings(observation)}:{mtls_certificates:directCertificates(t,observation)};
+  // Only describe the existing users-v1 namespace after its exact readback.
+  // No migration or switch to the irreversible exports lifecycle is performed here.
+  const transport=t.vpc?{vpc_services:businessBindings(observation),
+    migrations:[{tag:'users-v1',new_sqlite_classes:['RecoveryState']}]}:
+    {mtls_certificates:directCertificates(t,observation)};
   return {...transport,...workerConfig(t)};
 }
 function directCertificates(t,observation){
