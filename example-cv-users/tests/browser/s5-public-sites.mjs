@@ -506,3 +506,88 @@ test('S5 large text, narrow reflow, extreme PNGs and history after republication
   assert.deepEqual(errors,[]);
   await context.close();
 });
+
+test('S5 Chinese education dates at double text size keep months and separators together',async t=>{
+  const {alice,a,visit,layout,errors,context}=await openSites(t,'dates-');
+  extendProfile(alice);
+  alice.publish();
+  await visit(a,alice.origin+'/');
+  await a.evaluate(()=>{document.documentElement.style.fontSize='200%';});
+  for(const width of [390,320]){
+    await layout(a,width);
+    const lines=await a.locator('#education article:last-child b').evaluate(date=>{
+      const range=document.createRange(),rows=new Map();
+      for(let i=0;i<date.textContent.length;i++){
+        range.setStart(date.firstChild,i);
+        range.setEnd(date.firstChild,i+1);
+        const y=range.getBoundingClientRect().top;
+        rows.set(y,(rows.get(y)??'')+date.textContent[i]);
+      }
+      return [...rows.values()].map(row=>row.trim()).filter(Boolean);
+    });
+    assert.ok(['2019.07 – 2019.08','2019.07 –|2019.08','2019.07|– 2019.08'].includes(lines.join('|')),
+      width+'px '+JSON.stringify(lines));
+  }
+  assert.deepEqual(errors,[]);
+  await context.close();
+});
+
+// Exercise the persisted branch even when an automation engine declines to cache no-store pages.
+test('S5 simulated persisted transitions conceal the old page and request the current document once',async t=>{
+  const {alice,bob,a,b,visit,requests,errors,context,phase}=await openSites(t,'restore-');
+  alice.publish();
+  bob.publish();
+  const url=alice.origin+'/en';
+  await visit(a,url);
+  await visit(b,bob.origin+'/');
+  const other=await b.locator('main').innerHTML();
+  await a.locator('a[href="#projects"]').click();
+  await a.locator('a[href="/#projects"]').waitFor({timeout:3000});
+  const historyLength=await a.evaluate(()=>history.length);
+  const hide=async()=>assert.deepEqual(await a.evaluate(()=>{
+    dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    return [document.title,document.querySelector('main,img,nav'),document.body.innerText.includes('Alice')];
+  }),['',null,false]);
+  const restore=()=>a.evaluate(()=>{
+    for(let i=0;i<2;i++)dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    return document.querySelector('main')===null;
+  });
+  for(const step of [2,3,'withdrawn']){
+    await hide();
+    phase(String(step));
+    if(step==='withdrawn')alice.withdraw();
+    else{
+      alice.draft.material.introduction.entries[0].translations.en='Field notes · edition '+step;
+      alice.draft.basis.introduction++;
+      alice.publish();
+    }
+    const [response,closed]=await Promise.all([a.waitForNavigation({timeout:5000}),restore()]);
+    assert.ok(closed);
+    assert.equal(response.status(),step==='withdrawn'?404:200);
+    for(const key of cacheHeaders)assert.equal(response.headers()[key],'no-store');
+    assert.equal(a.url(),url+'#projects');
+    assert.equal(await a.evaluate(()=>history.length),historyLength);
+    if(step==='withdrawn'){
+      assert.equal(await a.locator('strong').innerText(),'404');
+      assert.doesNotMatch(await a.locator('body').innerText(),/Alice|Field notes/);
+    }else{
+      assert.equal(await a.locator('.public-intro').innerText(),'Field notes · edition '+step);
+      assert.equal(await a.locator('.public-nav-language').getAttribute('href'),'/#projects');
+    }
+    assert.equal(requests.filter(r=>r.phase===String(step)&&r.url===url).length,1);
+  }
+  phase('network-failure');
+  alice.publish();
+  await visit(a,url);
+  await hide();
+  let attempts=0;
+  await a.route(url,route=>{attempts++;return route.abort('failed');});
+  const failed=a.waitForEvent('requestfailed',{predicate:r=>r.url()===url&&r.isNavigationRequest(),timeout:5000});
+  assert.ok(await restore());
+  await failed;
+  assert.equal(attempts,1);
+  assert.doesNotMatch(await a.locator('body').innerText({timeout:3000}),/Alice Lin|Field notes/);
+  assert.equal(await b.locator('main').innerHTML(),other);
+  assert.deepEqual(errors,[]);
+  await context.close();
+});

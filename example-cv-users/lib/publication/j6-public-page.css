@@ -105,3 +105,11 @@ body { margin: 0; }
 .public-preview[data-site-layout=mobile] .public-contact h2 { font-size: clamp(1.375rem, 6cqi, 1.75rem); }
 .public-preview[data-site-layout=mobile] .public-contact-extension p { font-size: .8125rem; }
 .public-preview[data-site-layout=mobile] .public-footer-meta { font-size: clamp(.53125rem, 2.5cqi, .6875rem); }
+
+/* Let enlarged dates use a full row before a month or range separator breaks away. */
+@container public-site (max-width: 24rem) {
+  .public-preview[data-site-layout=mobile] .public-education > article { grid-template-columns: minmax(0, 1fr); }
+  .public-preview[data-site-layout=mobile] .public-education b {
+    grid-row: 2; grid-column: 1; justify-self: end; max-width: 100%; text-wrap: balance;
+  }
+}
