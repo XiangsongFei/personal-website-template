@@ -3,19 +3,45 @@ import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {renderPhaseOne} from '../../scripts/s36-hosted/render-goal-c-phase1.mjs';
+import {adminMismatch,bindRuntime} from './identity.mjs';
 import {v5Target} from '../../lib/v5-target.ts';
 
 const sha=value=>createHash('sha256').update(value).digest('hex');
+function mismatch(t,live){
+  return `current_database()<>'postgres' OR session_user<>'postgres' OR current_user<>session_user
+ OR current_setting('server_version_num')<>'${t.database.serverVersionNum}'
+ OR current_setting('cluster_name')<>'${t.cluster}'
+${adminMismatch(t,live)} OR inet_client_addr() IS NULL OR NOT EXISTS(SELECT FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)
+ ${live?`OR clock_timestamp()<to_timestamp(${t.createdAt}/1000.0) OR clock_timestamp()>=to_timestamp(${t.expiresAt}/1000.0)`:''}`;
+}
+
 function guard(t,live){
   return `DO $v5_target$
 BEGIN
- IF current_database()<>'postgres' OR session_user<>'postgres' OR current_user<>session_user
- OR current_setting('server_version_num')<>'${t.database.serverVersionNum}'
- OR current_setting('cluster_name')<>'${t.cluster}'
- OR inet_client_addr() IS NULL OR NOT EXISTS(SELECT FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)
- ${live?`OR clock_timestamp()<to_timestamp(${t.createdAt}/1000.0) OR clock_timestamp()>=to_timestamp(${t.expiresAt}/1000.0)`:''}
+ IF ${mismatch(t,live)}
  THEN RAISE EXCEPTION 'V5_WRONG_TARGET'; END IF;
 END $v5_target$;`;
+}
+
+// The termination DO runs after COMMIT. It must independently gate every signal,
+// even when an operator resumes after an interrupted or unsuccessful shutdown.
+function guardTermination(t,sql){
+  const anchor='DO $terminate$\nDECLARE observed record;\nBEGIN\n';
+  if(sql.split(anchor).length!==2||sql.indexOf('COMMIT;')<0||
+     sql.indexOf('COMMIT;')>sql.indexOf(anchor))throw Error('V5_STOP_ANCHOR');
+  return sql.replace(anchor,()=>anchor+` PERFORM pg_catalog.set_config('search_path','pg_catalog',true);
+ IF ${mismatch(t,false)} THEN RAISE EXCEPTION 'V5_WRONG_TARGET'; END IF;
+ IF NOT pg_catalog.pg_try_advisory_xact_lock(3303,5) THEN RAISE EXCEPTION 'V5_SHUTDOWN_BUSY'; END IF;
+ IF NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND NOT enabled
+     AND NOT proof_verifier_ready AND project_ref='${t.project}' AND auth_issuer='${t.issuer}')
+ OR NOT EXISTS(SELECT FROM site_private.resume_text_runtime WHERE singleton AND NOT enabled)
+ OR NOT EXISTS(SELECT FROM site_private.text_publication_runtime WHERE singleton AND NOT write_enabled)
+ OR NOT EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND NOT enabled)
+ OR EXISTS(SELECT FROM goal_c_r3_private.scope)
+ OR (SELECT count(*) FROM pg_catalog.pg_roles WHERE NOT rolcanlogin AND rolname IN
+    ('goal_c_r3_probe_api','goal_c_r3_probe_registrar','goal_c_r3_probe_verifier'))<>3
+ THEN RAISE EXCEPTION 'V5_NOT_CLOSED'; END IF;
+`);
 }
 
 export function renderV5(stagesDirectory){
@@ -53,11 +79,13 @@ export function renderV5(stagesDirectory){
   manifest.shutdownOrder=['v5-disable.sql','phase1-stop.sql','v5-release.sql','v5-retired.sql'];
   manifest.expiresAt=t.expiresAt;
   manifest.cluster=t.cluster;
+  if(t.native)manifest.native=t.native;
   for(const [name,sql] of files){
     const live=manifest.installOrder.includes(name)||['phase1-watermark-activation.sql','phase1-open.sql','v5-enable.sql'].includes(name);
     if(/@[a-z_]+@/.test(sql))throw Error('V5_UNRESOLVED_TEMPLATE');
     if(!/^BEGIN( READ ONLY)?;$/m.test(sql))throw Error('V5_TRANSACTION_REQUIRED');
-    let checked=sql.replace(/^BEGIN( READ ONLY)?;$/m,begin=>begin+'\n'+guard(t,live));
+    let checked=bindRuntime(sql,name,t).replace(/^BEGIN( READ ONLY)?;$/m,begin=>begin+'\n'+guard(t,live));
+    if(name==='phase1-stop.sql')checked=guardTermination(t,checked);
     if(name==='phase1-open.sql'){
       const anchor='DO $open$';
       if(checked.split(anchor).length!==2)throw Error('V5_PHASE1_OPEN');
