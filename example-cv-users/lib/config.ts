@@ -1,3 +1,4 @@
+import {v5Worker} from './v5-target.ts';
 import type { RecoveryState } from '../worker/recovery-state';
 import { normalizeEmail } from './account/policy.ts';
 import { stagingCandidate } from './staging-candidate.ts';
@@ -10,6 +11,12 @@ export interface UsersEnv {
     USERS_PUBLISHABLE_KEY?: string;
     USERS_CURRENT_PASSWORD_POLICY?: string;
     // Dedicated in-process Staging bindings, with no fallback to global fetch.
+    USERS_V5_QUALIFICATION_VPC?: Fetcher;
+    USERS_V5_SETUP_VPC?: Fetcher;
+    USERS_V5_TEXT_VPC?: Fetcher;
+    USERS_STAGING_QUALIFICATION_MTLS?: Fetcher;
+    USERS_STAGING_SETUP_MTLS?: Fetcher;
+    USERS_STAGING_TEXT_MTLS?: Fetcher;
     USERS_STAGING_AUTH?: Fetcher;
     USERS_STAGING_QUALIFICATION?: Fetcher;
     USERS_STAGING_SITE_SETUP?: Fetcher;
@@ -100,6 +107,9 @@ export function configuration(env: UsersEnv) {
             || !Number.isSafeInteger(until) || until <= Date.now() || until > Date.now() + 40 * 60_000
             || typeof env.USERS_CONTROLLED_EGRESS?.fetch !== 'function')
             throw Error('configuration_denied');
+    }
+    else if (env.USERS_MODE === 'hosted-staging-v5') {
+        if (!v5Worker(env)) throw Error('configuration_denied');
     }
     else if (env.USERS_MODE === 'staging-candidate') {
         if (!stagingCandidate(env)) throw Error('configuration_denied');

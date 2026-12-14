@@ -1,0 +1,23 @@
+-- Independent read-only operator. One approved original key per invocation.
+-- Zero rows are UNKNOWN. Require separate records for the two distinct owners.
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='5s';
+SELECT clock_timestamp() AS observed_at,current_user AS reader,
+ encode(sha256(convert_to(r.owner_uid::text,'UTF8')),'hex') AS owner_hash,
+ encode(sha256(convert_to(r.site_id::text,'UTF8')),'hex') AS site_hash,
+ encode(sha256(convert_to(r.request_id::text,'UTF8')),'hex') AS key_hash,
+ r.fingerprint, d.slug,d.kind,d.state,d.is_primary,d.verified_at IS NULL AS not_verified,
+ d.hostname_normalized=d.slug||'.sites.example.test' AS reserved_mapping,
+ s.default_locale,p.state AS publication,p.publication_revision,p.snapshot_id IS NULL AS no_snapshot,
+ (SELECT count(*) FROM site_data.site_domains x WHERE x.site_id=r.site_id) AS domain_count,
+ (SELECT enabled FROM site_private.staging_setup_runtime WHERE singleton) AS creation_enabled
+FROM site_private.staging_setup_receipts r
+ JOIN site_data.sites u ON (u.id,u.owner_auth_user_id)=(r.site_id,r.owner_uid)
+ JOIN site_data.site_domains d ON d.site_id=r.site_id
+ JOIN site_data.site_settings s ON s.site_id=r.site_id
+ JOIN site_data.site_publications p ON p.site_id=r.site_id
+WHERE (r.owner_uid,r.original_sid,r.site_id,r.request_id)=
+ (:'actor_id'::uuid,:'session_id'::uuid,:'site_id'::uuid,:'operation_id'::uuid)
+ AND EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND project_ref='@project@');
+ROLLBACK;

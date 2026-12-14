@@ -1,8 +1,11 @@
+import {v5Worker} from '../v5-target.ts';
 import {TARGET,type UsersEnv} from '../config.ts';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
 import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate.ts';
 
 function qualificationBinding(env:UsersEnv){
+  const hosted=v5Worker(env);
+  if(hosted)return {binding:hosted.qualification,origin:hosted.target.qualificationChannel.origin,loginOnly:true};
   const candidate=stagingCandidate(env);
   if(candidate)return {binding:candidate.qualification,origin:STAGING_CANDIDATE.qualification,loginOnly:true};
   const binding=env.USERS_OWNER_QUALIFICATION_HANDOFF;

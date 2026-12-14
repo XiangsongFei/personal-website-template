@@ -1,0 +1,30 @@
+-- V5 dedicated project only. Derived from B2 79dee62. No fault hooks or local observer.
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='15s';
+SET LOCAL lock_timeout='2s';
+SELECT pg_advisory_xact_lock(3303,5);
+DO $$ BEGIN
+ IF current_setting('cluster_name')<>'@cluster@' OR session_user<>'postgres' OR current_user<>session_user
+ OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton AND project_ref='@project@'
+    AND auth_issuer='https://@project@.supabase.co/auth/v1')
+ OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='ecv_staging_setup_stop'
+     AND NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit OR rolcreaterole OR rolcreatedb OR rolreplication))
+ OR pg_has_role('postgres','ecv_staging_setup_stop','USAGE')
+ OR has_column_privilege('postgres','site_private.staging_setup_runtime','enabled','UPDATE')
+ OR pg_has_role('postgres','ecv_staging_setup_stop','SET')
+ THEN RAISE EXCEPTION 'B2 stop scope'; END IF;
+END $$;
+GRANT ecv_staging_setup_stop TO postgres WITH ADMIN FALSE, INHERIT FALSE, SET TRUE GRANTED BY postgres;
+SET LOCAL ROLE ecv_staging_setup_stop;
+DO $$ BEGIN
+ UPDATE site_private.staging_setup_runtime SET enabled=false WHERE singleton;
+ IF NOT FOUND THEN RAISE EXCEPTION 'B2 no stop row'; END IF;
+END $$;
+RESET ROLE;
+REVOKE ecv_staging_setup_stop FROM postgres GRANTED BY postgres RESTRICT;
+DO $$ BEGIN
+ IF pg_has_role('postgres','ecv_staging_setup_stop','USAGE') OR pg_has_role('postgres','ecv_staging_setup_stop','SET') OR NOT EXISTS(SELECT FROM site_private.staging_setup_runtime WHERE singleton AND NOT enabled)
+ THEN RAISE EXCEPTION 'B2 stop unknown'; END IF;
+END $$;
+COMMIT;

@@ -1,0 +1,29 @@
+[Unit]
+Description=Example CV V5 staging private PostgREST
+After=network-online.target
+Wants=network-online.target
+StartLimitBurst=2
+StartLimitIntervalSec=120
+
+[Service]
+Type=exec
+User=ecv-staging-api
+Group=ecv-staging-api
+WorkingDirectory=/opt/ecv-staging/current
+RuntimeDirectory=ecv-staging-api
+RuntimeDirectoryMode=0750
+UMask=0077
+LoadCredential=db-ca:/run/ecv-credentials/v5/db-ca
+LoadCredential=api-password:/run/ecv-credentials/v5-api/api-password
+LoadCredential=startup-token:/run/ecv-credentials/v5-api/startup-token
+ExecStart=/opt/ecv-staging/current/bin/node /opt/ecv-staging/current/ops/v5/services.mjs api
+Restart=no
+MemoryMax=384M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0

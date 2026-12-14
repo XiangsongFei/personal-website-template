@@ -71,6 +71,9 @@ const opaque = () => crypto.randomUUID() + crypto.randomUUID();
 export async function accountAPI(request: Request, env: UsersEnv) {
     const path = new URL(request.url).pathname, action = path.slice('/api/account/'.length), raw = request.headers.get('cookie') ?? '';
     const respond = (status: number, message: string, extra: Record<string, unknown> = {}) => reply(request, status, message, extra);
+    // V5 uses only the two test accounts provisioned by the project owner.
+    if (env.USERS_MODE === 'hosted-staging-v5' && !['session','login','logout','refresh'].includes(action))
+        return respond(404, messages.endpoint);
     if (env.USERS_MODE === 'staging-candidate' &&
         !['session', 'register', 'resend-confirmation', 'verify-email', 'login', 'logout', 'refresh'].includes(action))
         return respond(404, messages.endpoint);
@@ -169,7 +172,12 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             if (!who || who.email !== email || who.id !== data.user?.id || who.id !== data.session?.user.id) {
                 return identityDenied();
             }
-            if(who.passwordPurpose)await handoffOwnerQualification(env,'login',data.session?.access_token,request.signal);
+            const qualified = who.passwordPurpose && await handoffOwnerQualification(env,'login',data.session?.access_token,request.signal);
+            if (env.USERS_MODE === 'hosted-staging-v5' && !qualified) {
+                const closed = await session.logout();
+                if (!closed) return respond(503, messages.logoutUnknown);
+                return respond(403, messages.pilotUnconfirmed);
+            }
             session.retirePriorChunks(raw);
             return out(200, messages.signedIn, { next: '/account', user: { id: who.id, email: who.email } });
         }

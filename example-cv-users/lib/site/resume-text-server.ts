@@ -1,3 +1,4 @@
+import {v5Worker} from '../v5-target.ts';
 import {createSession} from '../auth/session';
 import {TARGET,type UsersEnv} from '../config';
 import {BusinessError, deny} from '../business/protocol.mjs';
@@ -19,7 +20,7 @@ function ownerResumeTextEnabled(env:UsersEnv){
     typeof env.USERS_OWNER_DRAFT_TEXT_RPC?.fetch==='function';
 }
 export function resumeTextEnabled(env: UsersEnv) {
-  return !!stagingCandidate(env)||ownerResumeTextEnabled(env)||(env.USERS_MODE==='isolated' && env.USERS_RESUME_TEXT_MODE==='synthetic' &&
+  return !!v5Worker(env)||!!stagingCandidate(env)||ownerResumeTextEnabled(env)||(env.USERS_MODE==='isolated' && env.USERS_RESUME_TEXT_MODE==='synthetic' &&
     typeof env.USERS_RESUME_TEXT_RPC?.fetch==='function');
 }
 export async function resumeTextAPI(request: Request, env: UsersEnv) {
@@ -45,10 +46,11 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
     if(request.method==='HEAD'&&!preview) return new Response(null,{headers});
     const owner=ownerResumeTextEnabled(env);
     const candidate=stagingCandidate(env);
-    const destination=candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
+    const hosted=v5Worker(env);
+    const destination=hosted?{endpoint:hosted.target.textChannel.origin,mtls:hosted.text}:candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
       owner?{endpoint:ownerDraftTextOrigin,mtls:env.USERS_OWNER_DRAFT_TEXT_RPC!}:{endpoint,mtls:env.USERS_RESUME_TEXT_RPC!};
-    const repository=createResumeTextRepository({...auth,...destination,testOnly:!owner});
-    const batched=!owner&&!candidate&&env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private';
+    const repository=createResumeTextRepository({...auth,...destination,testOnly:!owner&&!hosted});
+    const batched=!hosted&&!owner&&!candidate&&env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private';
     const service=createResumeTextService(repository,{currentOwnerRead:batched});
     if(preview) {
       const intro=introductionService(env,auth);
