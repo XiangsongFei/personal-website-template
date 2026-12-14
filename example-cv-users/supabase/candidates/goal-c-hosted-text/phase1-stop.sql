@@ -86,38 +86,42 @@ BEGIN
      WHERE r.rolname IN ('goal_c_r3_probe_api','goal_c_r3_probe_registrar','goal_c_r3_probe_verifier'))
  THEN RAISE EXCEPTION 'PHASE1_TERMINATE_PRIVILEGES'; END IF;
 
- -- Validate the whole set before the first irreversible signal. Application
- -- names only narrow the native role / database / network tuple.
+ -- Scope by native login OID and database, never by a client-supplied
+ -- label. A foreign-database residual fails the final check, but cannot
+ -- veto revocation of the dedicated sessions in this database.
  PERFORM pg_stat_clear_snapshot();
- IF EXISTS(SELECT FROM pg_stat_activity a
+ FOR observed IN
+   SELECT a.pid,a.usesysid,a.usename,a.backend_start,a.datid,a.datname,a.client_addr,a.client_port,
+          a.application_name IS DISTINCT FROM expected.app AS label_mismatch
+   FROM pg_stat_activity a
+   JOIN pg_roles r ON r.oid=a.usesysid AND r.rolname=a.usename
    JOIN (VALUES ('goal_c_r3_probe_api','goal-c-hosted-text'),
                 ('goal_c_r3_probe_registrar','goal-c-phase1-registrar'),
                 ('goal_c_r3_probe_verifier','goal-c-phase1-verifier')) AS expected(login,app)
-     ON a.usename=expected.login
-   WHERE a.datname IS DISTINCT FROM current_database() OR a.backend_type IS DISTINCT FROM 'client backend'
-      OR a.usesysid IS DISTINCT FROM expected.login::regrole::oid OR a.application_name IS DISTINCT FROM expected.app
-      OR a.client_addr IS NULL OR a.client_port IS NULL OR a.backend_start IS NULL
-      OR NOT EXISTS(SELECT FROM pg_stat_ssl s WHERE s.pid=a.pid AND s.ssl))
- THEN RAISE EXCEPTION 'PHASE1_TERMINATE_UNOWNED'; END IF;
- FOR observed IN SELECT pid,usesysid,usename,backend_start,datid,datname,application_name,client_addr,client_port
-   FROM pg_stat_activity WHERE datname=current_database() AND backend_type='client backend'
-   AND pid<>pg_backend_pid()
-   AND usename IN ('goal_c_r3_probe_api','goal_c_r3_probe_registrar','goal_c_r3_probe_verifier')
+     ON r.rolname=expected.login
+   WHERE a.datname=current_database() AND a.datid=(SELECT oid FROM pg_database WHERE datname=current_database())
+     AND a.backend_type='client backend' AND a.pid<>pg_backend_pid() AND a.backend_start IS NOT NULL
  LOOP
    IF NOT has_function_privilege('pg_catalog.pg_terminate_backend(integer,bigint)','EXECUTE')
      OR NOT pg_has_role('pg_signal_backend','USAGE')
    THEN RAISE EXCEPTION 'PHASE1_TERMINATE_NO_SIGNAL'; END IF;
+   IF observed.client_addr IS NULL OR observed.client_port IS NULL
+     OR NOT EXISTS(SELECT FROM pg_stat_ssl WHERE pid=observed.pid AND ssl)
+   THEN RAISE WARNING 'PHASE1_TRANSPORT_ANOMALY role %, pid %',observed.usename,observed.pid; END IF;
+   IF observed.label_mismatch THEN
+     RAISE WARNING 'PHASE1_LABEL_MISMATCH role %, pid %',observed.usename,observed.pid;
+   END IF;
    PERFORM pg_stat_clear_snapshot();
-   IF EXISTS(SELECT FROM pg_stat_activity a JOIN pg_stat_ssl s ON s.pid=a.pid AND s.ssl
+   IF EXISTS(SELECT FROM pg_stat_activity a
       WHERE a.pid=observed.pid AND a.usesysid=observed.usesysid AND a.usename=observed.usename
       AND a.backend_type='client backend' AND a.datid=observed.datid
       AND a.backend_start=observed.backend_start AND a.datname=observed.datname
-      AND a.application_name=observed.application_name AND a.client_addr=observed.client_addr
-      AND a.client_port=observed.client_port)
+      AND a.client_addr IS NOT DISTINCT FROM observed.client_addr
+      AND a.client_port IS NOT DISTINCT FROM observed.client_port)
    THEN
      IF NOT pg_terminate_backend(observed.pid,1000) THEN RAISE EXCEPTION 'PHASE1_BACKEND_NOT_TERMINATED'; END IF;
-     RAISE NOTICE 'Stopped Phase 1 login %, PID %, backend_start %, application %',
-       observed.usename, observed.pid, observed.backend_start, observed.application_name;
+     RAISE NOTICE 'Stopped Phase 1 login %, PID %, backend_start %',
+       observed.usename, observed.pid, observed.backend_start;
    END IF;
  END LOOP;
  PERFORM set_config('ecv.phase1_closed','',false);

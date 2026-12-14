@@ -25,6 +25,9 @@ for(const version of [170011,170012]){
     assert.ok(marker.startsWith('SELECT set_config('));
     assert.doesNotMatch(marker+terminate,/\b(?:GRANT|ALTER|REVOKE|CREATE|DROP)\b/i);
     assert.match(terminate,/pg_terminate_backend\(observed.pid,1000\)/);
+    const selector=terminate.match(/FOR observed IN\n([^]*?)\n LOOP/)[1];
+    assert.match(terminate,/IF observed.label_mismatch THEN\s+RAISE WARNING/);
+    assert.doesNotMatch(terminate.slice(terminate.indexOf('\n LOOP')),/application_name/);
     const script=`set -euo pipefail
 cd /tmp
 openssl rand -hex 24 > pw
@@ -75,6 +78,26 @@ SQL
 reject OPEN -f marker.sql
 db -c "CREATE OR REPLACE VIEW goal_c_r3_private.pilot AS SELECT now()-interval '1 minute' approved_until"
 reject PRIVILEGES -f marker.sql
+# Test the unmodified selection query over synthetic rows only. No signal.
+db <<'SQL'
+WITH pg_roles(oid,rolname) AS (
+ VALUES (10::oid,'goal_c_r3_probe_api'),(11::oid,'goal_c_r3_probe_verifier'),(12::oid,'other')
+), pg_stat_activity AS (
+ SELECT cases.*,clock_timestamp() backend_start,current_database() datname,
+        (d.oid::bigint+offset_id)::oid AS datid,'client backend' backend_type,NULL::inet client_addr,-1 client_port
+ FROM (VALUES (-1,10::oid,'goal_c_r3_probe_api','unexpected',0),
+              (-2,11::oid,'goal_c_r3_probe_verifier','goal-c-phase1-verifier',0),
+              (-3,12::oid,'other','goal-c-hosted-text',0),
+              (-4,12::oid,'goal_c_r3_probe_api','goal-c-hosted-text',0),
+              (-5,10::oid,'goal_c_r3_probe_api','goal-c-hosted-text',1))
+ AS cases(pid,usesysid,usename,application_name,offset_id)
+ CROSS JOIN pg_database d WHERE d.datname=current_database()
+), selected AS (
+${selector}
+)
+SELECT 1 / (count(*)=2 AND bool_or(pid=-1 AND label_mismatch)
+ AND bool_or(pid=-2 AND NOT label_mismatch))::int AS selector_ok FROM selected;
+SQL
 `;
     const out=execFileSync('docker',['run','--rm','-i','--pull=never','--network','none','--cpus=1',
       '--memory=512m','--user','postgres','--cap-drop=ALL','--security-opt=no-new-privileges','--read-only',
