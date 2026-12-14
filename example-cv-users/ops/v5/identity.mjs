@@ -29,9 +29,53 @@ export function adminMismatch(target,live){
 ${live?' OR '+boot+" IS DISTINCT FROM '"+target.native.bootMicros+"'":''}`;
 }
 
+const tlsCheck='NOT EXISTS(SELECT FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl IS TRUE)';
+
+// Only for scoped Owner RPCs already allowed to call business_qualified().
+// Its API-login branch enters session_identity -> session_actor(true) on this
+// same backend. A restricted DEFINER cannot see the API login's pg_stat_ssl.
+export const ownerSessionDenied=`session_user IS DISTINCT FROM 'goal_c_r3_probe_api'
+ OR current_setting('role',true) IS DISTINCT FROM 'goal_c_r3_probe_request'
+ OR site_private.business_qualified() IS DISTINCT FROM TRUE`;
+
+function runtimeGuard(t,denied){
+  return ` IF current_database()<>'postgres' OR current_setting('cluster_name')<>'${t.cluster}'
+ OR current_setting('server_version_num')<>'${t.database.serverVersionNum}'
+ OR ${boot} IS DISTINCT FROM '${t.native.bootMicros}'
+ OR ${denied}
+ OR clock_timestamp()<to_timestamp(${t.createdAt}/1000.0) OR clock_timestamp()>=to_timestamp(${t.expiresAt}/1000.0)
+ THEN RAISE insufficient_privilege; END IF;
+`;
+}
+
+// Fail the closed install if the trusted TLS observer is missing, stale or
+// belongs to another target. No pg_proc/monitoring grants to the setup role.
+export function ownerSessionPreflight(admission,t){
+  const actor=admission?.split('$session$');
+  const bridge=admission?.split('$scope$');
+  if(actor?.length!==3||bridge?.length!==3||
+     !actor[1].includes('\nBEGIN\n'+runtimeGuard(t,tlsCheck))||
+     !actor[1].includes(`claims->>'iss' IS DISTINCT FROM '${t.issuer}'`)||
+     !actor[1].includes(`w.project_ref = '${t.project}'`)||
+     bridge[1].trim()!=='SELECT a.uid,a.sid FROM goal_c_r3_private.session_actor(true) a;')
+    throw Error('V5_TRUSTED_SESSION_REQUIRED');
+  const digest=body=>createHash('sha256').update(body).digest('hex');
+  return `DO $v5_session_pins$
+BEGIN
+ IF (SELECT count(*) FROM pg_catalog.pg_proc p
+     JOIN (VALUES ('goal_c_r3_private.session_actor(boolean)'::regprocedure,'${digest(actor[1])}'),
+                  ('goal_c_r3_private.session_identity()'::regprocedure,'${digest(bridge[1])}')) pin(id,sha)
+       ON p.oid=pin.id AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=pin.sha
+     WHERE p.prosecdef AND p.proowner='postgres'::regrole AND p.provolatile='v'
+       AND p.proconfig=ARRAY['search_path=""'])<>2
+ THEN RAISE EXCEPTION 'V5_TRUSTED_SESSION_MISMATCH'; END IF;
+END $v5_session_pins$;
+`;
+}
+
 // The RPC has no pg_control_system grant. Bind it to the same postmaster checked
 // by the administrator on every install/open transaction. A restart closes calls.
-export function bindRuntime(sql,name,t){
+export function bindRuntime(sql,name,t,admission){
   if(!t.native)return sql;
   const checks=name==='phase1-admission.sql'?['session','intent']:name==='v5-install.sql'?['b2']:[];
   for(const tag of checks){
@@ -41,13 +85,12 @@ export function bindRuntime(sql,name,t){
     if(start<0||sql.lastIndexOf(anchor)!==start||body<0||body>=sql.indexOf('$'+tag+'$',start+anchor.length))
       throw Error('V5_RUNTIME_ANCHOR');
     const at=body+'\nBEGIN\n'.length;
-    sql=sql.slice(0,at)+` IF current_database()<>'postgres' OR current_setting('cluster_name')<>'${t.cluster}'
- OR current_setting('server_version_num')<>'${t.database.serverVersionNum}'
- OR ${boot} IS DISTINCT FROM '${t.native.bootMicros}'
- OR NOT EXISTS(SELECT FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)
- OR clock_timestamp()<to_timestamp(${t.createdAt}/1000.0) OR clock_timestamp()>=to_timestamp(${t.expiresAt}/1000.0)
- THEN RAISE insufficient_privilege; END IF;
-`+sql.slice(at);
+    sql=sql.slice(0,at)+runtimeGuard(t,tag==='b2'?ownerSessionDenied:tlsCheck)+sql.slice(at);
+    if(tag==='b2'){
+      const marker='CREATE ROLE ecv_staging_setup_writer NOLOGIN NOINHERIT;';
+      if(sql.split(marker).length!==2||sql.indexOf(marker)>start)throw Error('V5_SETUP_ANCHOR');
+      sql=sql.replace(marker,()=>ownerSessionPreflight(admission,t)+marker);
+    }
   }
   return sql;
 }

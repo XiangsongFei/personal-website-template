@@ -52,12 +52,17 @@ async function readApprovedJwks(issuer, expectedSha256, signal) {
     await reader.cancel();
   }
   const jwks = JSON.parse(Buffer.concat(chunks));
-  const fields = ['alg', 'crv', 'key_ops', 'kid', 'kty', 'use', 'x', 'y'];
+  const fields = ['alg', 'crv', 'ext', 'key_ops', 'kid', 'kty', 'use', 'x', 'y'];
+  // Hosted may emit Web Crypto's extractable marker on public verification keys.
+  // Keep it in the pinned bytes and accept only the observed verify-only profile.
+  const validExt = key => !Object.hasOwn(key, 'ext') ||
+    (key.ext === true && key.use === 'sig' && Array.isArray(key.key_ops) &&
+      key.key_ops.length === 1 && key.key_ops[0] === 'verify');
   if (!Array.isArray(jwks?.keys) || !jwks.keys.length ||
       new Set(jwks.keys.map(key => key?.kid)).size !== jwks.keys.length ||
       jwks.keys.some(key => !key || key.alg !== 'ES256' || key.kty !== 'EC' || key.crv !== 'P-256' ||
         typeof key.kid !== 'string' || !key.kid || !publicCoordinate.test(key.x) || !publicCoordinate.test(key.y) ||
-        Object.keys(key).some(field => !fields.includes(field))))
+        !validExt(key) || Object.keys(key).some(field => !fields.includes(field))))
     throw new Error('GOAL_C_HOSTED_JWKS_FORMAT');
   for (const key of jwks.keys) createPublicKey({key, format:'jwk'});
   const jwtSecret = JSON.stringify({keys:jwks.keys});

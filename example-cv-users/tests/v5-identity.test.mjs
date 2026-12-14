@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {directHost,bindHostedIdentity} from '../lib/hosted-identity.ts';
 import {mainClusterIdentity} from '../ops/v5/identity-fixture.mjs';
-import {directConfig,identityQuery,readDirectIdentity} from '../ops/v5/identity.mjs';
+import {bindRuntime,directConfig,identityQuery,readDirectIdentity} from '../ops/v5/identity.mjs';
 
 const project='z'.repeat(20),host='db.'+project+'.supabase.co';
 const scope={project,organizationId:'hwrahfowwsmukqccyybf',databaseHost:host,cluster:'main',
@@ -110,4 +110,31 @@ test('read permit expiring during simulated TLS connect prevents query dispatch'
   await assert.rejects(readDirectIdentity({permit,management,certificate,ca,password:'offline-only'}),/HOSTED_APPROVAL/);
   assert.equal(query.mock.callCount(),0);
   assert.equal(close.mock.callCount(),1);
+});
+
+test('setup requires the pinned same-backend TLS observer with a scoped Owner session',()=>{
+  const t={...scope,issuer:'https://'+project+'.supabase.co/auth/v1',
+    database:{serverVersionNum:scope.serverVersionNum},native:{bootMicros:'1797229545000000'}};
+  const admission=bindRuntime(`AS $session$
+BEGIN
+ IF claims->>'iss' IS DISTINCT FROM '${t.issuer}' THEN RAISE insufficient_privilege; END IF;
+ SELECT 1 WHERE w.project_ref = '${project}';
+END $session$;
+AS $intent$
+BEGIN
+END $intent$;
+AS $scope$ SELECT a.uid,a.sid FROM goal_c_r3_private.session_actor(true) a; $scope$;`,'phase1-admission.sql',t);
+  const source='CREATE ROLE ecv_staging_setup_writer NOLOGIN NOINHERIT;\nAS $b2$\nBEGIN\nEND $b2$;';
+  const render=a=>bindRuntime(source,'v5-install.sql',t,a);
+  const setup=render(admission);
+  assert.equal(admission.split('pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl IS TRUE').length,3);
+  assert.match(setup,/p.proconfig=ARRAY\['search_path=""'\][^]*V5_TRUSTED_SESSION_MISMATCH[^]*CREATE ROLE/);
+  assert.match(setup,/goal_c_r3_probe_api[^]*goal_c_r3_probe_request[^]*business_qualified\(\) IS DISTINCT FROM TRUE/);
+  assert.doesNotMatch(setup,/pg_stat_ssl|GRANT/i);
+  assert.equal(bindRuntime(source,'v5-install.sql',{...t,native:undefined}),source);
+  assert.throws(()=>render(undefined),/V5_TRUSTED_SESSION_REQUIRED/);
+  for(const token of [t.native.bootMicros,t.issuer,"w.project_ref = '"+project+"'",String(t.expiresAt),
+    'session_actor(true)','ssl IS TRUE','pg_backend_pid()']){
+    assert.throws(()=>render(admission.replace(token,'changed')),/V5_TRUSTED_SESSION_REQUIRED/,token);
+  }
 });

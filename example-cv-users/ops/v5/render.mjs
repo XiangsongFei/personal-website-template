@@ -84,7 +84,7 @@ export function renderV5(stagesDirectory){
     const live=manifest.installOrder.includes(name)||['phase1-watermark-activation.sql','phase1-open.sql','v5-enable.sql'].includes(name);
     if(/@[a-z_]+@/.test(sql))throw Error('V5_UNRESOLVED_TEMPLATE');
     if(!/^BEGIN( READ ONLY)?;$/m.test(sql))throw Error('V5_TRANSACTION_REQUIRED');
-    let checked=bindRuntime(sql,name,t).replace(/^BEGIN( READ ONLY)?;$/m,begin=>begin+'\n'+guard(t,live));
+    let checked=bindRuntime(sql,name,t,files.get('phase1-admission.sql')).replace(/^BEGIN( READ ONLY)?;$/m,begin=>begin+'\n'+guard(t,live));
     if(name==='phase1-stop.sql')checked=guardTermination(t,checked);
     if(name==='phase1-open.sql'){
       const anchor='DO $open$';

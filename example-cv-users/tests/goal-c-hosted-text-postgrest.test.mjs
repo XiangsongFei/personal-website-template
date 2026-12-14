@@ -48,3 +48,32 @@ test('Hosted text binds JWKS to the exact project and refuses a changed key set'
     /PRIVATE_POSTGREST_OPTIONS/);
   assert.equal(read.mock.callCount(), 3);
 });
+
+test('Hosted pins the entire extractable public verification JWK and rejects other profiles', async t => {
+  const dir = mkdtempSync(join(realpathSync(homedir()), '.ecv-jwks-ca-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const caFile = join(dir, 'test.pem');
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  writeFileSync(caFile, 'test CA', {mode:0o600});
+  const {publicKey} = generateKeyPairSync('ec', {namedCurve:'prime256v1'});
+  const base = {...publicKey.export({format:'jwk'}), kid:'one', alg:'ES256', use:'sig', key_ops:['verify']};
+  const key = {...base, ext:true};
+  const digest = keys => sha(JSON.stringify({keys}));
+  let keys = [key];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({keys}));
+  const start = (jwksSha256 = digest(keys)) => startGoalCHostedTextPostgrest({
+    projectRef:ref, authIssuer:issuer, serverVersionNum:170012,
+    caFile, caSha256:sha('test CA'), jwksSha256, password:'fixture',
+  });
+  // No binary or socket: valid pins reach the supervisor without launching a process.
+  await assert.rejects(start(), /PRIVATE_POSTGREST_OPTIONS/);
+  await assert.rejects(start(digest([base])), /GOAL_C_HOSTED_JWKS_FINGERPRINT/);
+  for (const bad of [
+    {ext:'true'}, {ext:false}, {ext:null}, {use:'enc'}, {use:undefined},
+    {key_ops:undefined}, {key_ops:'verify'}, {key_ops:['verify','sign']},
+    {d:'private-field'}, {unexpected:true}, {alg:'ES384'},
+  ]) {
+    keys = [key, {...key, kid:'two', ...bad}];
+    await assert.rejects(start(digest(JSON.parse(JSON.stringify(keys)))), /GOAL_C_HOSTED_JWKS_FORMAT/);
+  }
+});
