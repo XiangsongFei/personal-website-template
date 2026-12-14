@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRequire} from 'node:module';
+import {createRequire,registerHooks} from 'node:module';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {directHost,bindHostedIdentity} from '../lib/hosted-identity.ts';
@@ -84,9 +84,23 @@ test('read permit expiring during simulated TLS connect prevents query dispatch'
   const ca=fixtureCA();
   const permit={...scope,caSha256:createHash('sha256').update(ca).digest('hex')};
   const {management,ca:certificate}=mainClusterIdentity(permit);
-  const {Client}=createRequire(new URL('../scripts/s36-hosted/package.json',import.meta.url))('pg');
+  // Users CI deliberately has no operator dependencies. Keep the simulated
+  // transport local to the operator's require() and to this test only.
+  const parent=new URL('../scripts/s36-hosted/package.json',import.meta.url);
+  const driver=new URL('../ops/v5/identity-fixture.mjs',import.meta.url).href;
+  const hook=registerHooks({
+    resolve(name,context,next){
+      if(name==='pg'&&context.parentURL===parent.href)return {shortCircuit:true,url:driver};
+      return next(name,context);
+    }
+  });
+  t.after(()=>hook.deregister());
+  const {Client}=createRequire(parent)('pg');
   const clock=t.mock.method(Date,'now',()=>permit.createdAt+10);
   t.mock.method(Client.prototype,'connect',async function(){
+    assert.equal(this.config.host,host);
+    assert.equal(this.config.ssl.rejectUnauthorized,true);
+    assert.equal(this.config.ssl.ca,ca);
     this.connection.stream={encrypted:true,authorized:true,servername:host,
       getPeerCertificate:()=>({subjectaltname:'DNS:'+host})};
     clock.mock.mockImplementation(()=>permit.expiresAt);

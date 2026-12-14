@@ -14,3 +14,11 @@ export function mainClusterIdentity(scope) {
     direct:{...row,host:databaseHost,port:5432,sslmode:'verify-full',caSha256}
   };
 }
+
+// Only the simulated handshake test installs this driver.
+export class Client {
+  constructor(config){this.config=config;this.connection={}}
+  connect(){throw Error('unexpected connect')}
+  query(){throw Error('unexpected query')}
+  end(){throw Error('unexpected close')}
+}
