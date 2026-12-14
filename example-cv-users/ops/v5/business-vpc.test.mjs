@@ -270,3 +270,42 @@ test('short business timer closes VPC ingress before write stop, including previ
   assert.equal(sent,0);
   assert.equal((await worker.fetch(new Request(appOrigin+'/'),env,{})).status,503);
 });
+
+test('VPC checks the final body chunk and EOF against the hard stop without extending ingress',async t=>{
+  const end=approval.expiresAt-10_000,cutoff=end-90_000;
+  let now;
+  t.mock.method(Date,'now',()=>now);
+  const {businessService}=await import('../../lib/v5-vpc.ts');
+  const origin=pins.peers.setup.origin,routine='staging_workspace_setup';
+  const target={channels:[{service:'setup',origin}],setup:{routine},expiresAt:approval.expiresAt};
+  for(const mode of ['on-time','late-chunk','late-eof','cancel']){
+    let source,cancelled=false;
+    const binding={fetch(){
+      now=end-2;
+      return new Response(new ReadableStream({
+        start(controller){source=controller;},
+        cancel(){cancelled=true;},
+      }),{headers:{'Content-Type':'application/json'}});
+    }};
+    now=cutoff-1;
+    const res=await businessService(target,'setup',binding,cutoff)
+      .fetch(origin+'/rpc/'+routine,{method:'POST',redirect:'manual'});
+    assert.equal(res.headers.get('content-type'),'application/json');
+    if(mode==='cancel'){
+      await res.body.cancel();
+      assert.equal(cancelled,true);
+      continue;
+    }
+    const reader=res.body.getReader();
+    const first=reader.read();
+    source.enqueue(new TextEncoder().encode('{}'));
+    assert.equal((await first).done,false);
+    const last=reader.read();
+    now=mode==='on-time'?end-1:end;
+    if(mode==='late-chunk')source.enqueue(new TextEncoder().encode(' '));
+    else source.close();
+    if(mode==='on-time')assert.equal((await last).done,true);
+    else await assert.rejects(last,/V5_VPC_RESPONSE/);
+    if(mode==='late-chunk')assert.equal(cancelled,true);
+  }
+});

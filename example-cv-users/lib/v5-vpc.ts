@@ -55,11 +55,30 @@ export function businessService(target:Draft & {expiresAt:number},service:Servic
   return Object.freeze({async fetch(url:string,init:RequestInit){
     if(!Number.isSafeInteger(close)||Date.now()>=Math.min(close,target.expiresAt)||init.method!=='POST'||init.redirect!=='manual'||
         !paths.some(path=>origin+path===url))throw Error('V5_VPC_REQUEST');
+    const deadline=Math.min(target.expiresAt,close+STOP_LEAD_MS);
     const res=await binding.fetch(url,init);
-    if(res.redirected||(res.status>=300&&res.status<400)||Date.now()>=Math.min(target.expiresAt,close+STOP_LEAD_MS)){
+    if(res.redirected||(res.status>=300&&res.status<400)||Date.now()>=deadline){
       await res.body?.cancel();
       throw Error('V5_VPC_RESPONSE');
     }
-    return res;
+    if(!res.body)return res;
+    // fetch resolves at headers. Keep the RPC reader's size/timeout limits
+    // and reject even a late EOF, before it can confirm a complete reply.
+    const reader=res.body.getReader();
+    const body=new ReadableStream<Uint8Array>({
+      async pull(controller){
+        const part=await reader.read();
+        if(Date.now()>=deadline){
+          const error=Error('V5_VPC_RESPONSE');
+          controller.error(error);
+          await reader.cancel(error);
+          return;
+        }
+        if(part.done)controller.close();
+        else controller.enqueue(part.value);
+      },
+      cancel(reason){return reader.cancel(reason);},
+    },{highWaterMark:0});
+    return new Response(body,{status:res.status,statusText:res.statusText,headers:res.headers});
   }});
 }
