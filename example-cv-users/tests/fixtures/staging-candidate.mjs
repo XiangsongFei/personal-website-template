@@ -45,6 +45,7 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={},cr
     privateOrigin:origin,registrarHost:target.registrarHost,socketPath:target.socketPath,testOnly:true});
 
   const events={external:[],private:[],setupActions:[],expired:[],registered:0,applied:0,workspaces:0,activations:0};
+  const setupActors=[],appliedActors=[];
   const errors=[], sites=new Map(), setups=new Map(), drafts=new Map(), intents=new Map(), grants=new Map();
   const text=createResumeTextRpc(auth,sites);
   const qualificationBinding=binding(target.qualification);
@@ -72,6 +73,7 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={},cr
       current.state='applied';
       const expires=Date.now()+300_000;
       grants.set(actor.sid,expires);
+      appliedActors.push({uid:actor.id,sid:actor.sid});
       events.applied++;
       return Response.json({grant_id:randomUUID(),status:'active',expires_at:new Date(expires).toISOString()});
     }
@@ -103,6 +105,7 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={},cr
     if(path==='/rpc/owner_workspace_setup'){
       const {action,args:input}=args;
       events.setupActions.push(action);
+      setupActors.push({action,uid:actor.id,sid:actor.sid,requestId:input.requestId});
       if(action==='status'){
         const setup=setups.get(actor.id);
         if(!siteId)return Response.json({state:'empty',creationEnabled:false});
@@ -203,5 +206,5 @@ export async function stagingCandidateFixture({bindings={},serviceBindings={},cr
     events.external.push(new URL(request.url).origin);
     throw Error('unexpected external dispatch from Staging candidate');
   }});
-  return {mf,auth,events,errors,sites,setups,drafts,text};
+  return {mf,auth,events,errors,setupActors,appliedActors,sites,setups,drafts,text};
 }

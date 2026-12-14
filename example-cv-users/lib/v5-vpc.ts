@@ -35,16 +35,28 @@ export function bindVpc(draft:Draft, pins:BusinessVpc) {
   return Object.freeze({...pins,routes:Object.freeze(routes)});
 }
 
+// Independent short timer readback, never a request parameter. It can only
+// shorten a pinned VPC target. Reserve 35s before operator stop at T-55s.
+const STOP_LEAD_MS=90_000;
+export function ingressCutoff(target:{createdAt:number;expiresAt:number},window:unknown){
+  if(typeof window!=='string'||!/^\d{13}:\d{13}$/.test(window))throw Error('V5_VPC_WINDOW');
+  const [start,end]=window.split(':').map(Number);
+  const now=Date.now(),close=end-STOP_LEAD_MS;
+  if(start<target.createdAt||start>now||end>target.expiresAt||end-start>885_000||now>=close)
+    throw Error('V5_VPC_WINDOW');
+  return close;
+}
+
 // Only server-constructed POSTs from the three existing application adapters.
-export function businessService(target:Draft & {expiresAt:number},service:Service,binding:Fetcher) {
+export function businessService(target:Draft & {expiresAt:number},service:Service,binding:Fetcher,close:number) {
   const origin=target.channels.find(c=>c.service===service)!.origin;
   const paths=service==='qualification'?[ownerQualificationPaths.login]:
     (service==='setup'?[target.setup]:target.text).map(p=>'/rpc/'+p.routine);
   return Object.freeze({async fetch(url:string,init:RequestInit){
-    if(Date.now()>=target.expiresAt||init.method!=='POST'||init.redirect!=='manual'||
+    if(!Number.isSafeInteger(close)||Date.now()>=Math.min(close,target.expiresAt)||init.method!=='POST'||init.redirect!=='manual'||
         !paths.some(path=>origin+path===url))throw Error('V5_VPC_REQUEST');
     const res=await binding.fetch(url,init);
-    if(res.redirected||(res.status>=300&&res.status<400)||Date.now()>=target.expiresAt){
+    if(res.redirected||(res.status>=300&&res.status<400)||Date.now()>=Math.min(target.expiresAt,close+STOP_LEAD_MS)){
       await res.body?.cancel();
       throw Error('V5_VPC_RESPONSE');
     }
