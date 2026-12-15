@@ -1,5 +1,6 @@
 // Explicit offline test process only. No Worker deploy, service listeners or SQL connection.
 // Run with node --experimental-test-module-mocks --test ops/v5/offline.test.mjs
+import {mainClusterIdentity} from './identity-fixture.mjs';
 import test,{mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
@@ -22,6 +23,13 @@ const observed={...structuredClone(pins),worker:'example-cv-users-staging',proje
   authOrigin,issuer,jwks:issuer+'/.well-known/jwks.json',databaseHost:'db.'+project+'.supabase.co'};
 const approval={pins,observed,platformAcl:process.env.V5_PARSER_ACL==='1',cluster:'test-'+project,createdAt:Date.now()-1000,expiresAt:Date.now()+600000,
   caSha256:'e'.repeat(64),jwksSha256:'f'.repeat(64),publishableKey:TEST_KEY};
+function withNative(){
+  const {caSha256,createdAt,expiresAt}=approval;
+  return {...approval,cluster:'main',identity:mainClusterIdentity({
+    organizationId:pins.organizationId,project,projectName:observed.projectName,databaseHost:observed.databaseHost,
+    serverVersionNum:pins.serverVersionNum,cluster:'main',caSha256,createdAt,expiresAt})};
+}
+if(process.env.V5_PARSER_NATIVE==='1')Object.assign(approval,withNative());
 mock.method(globalThis,'fetch',()=>{throw Error('NO_EXTERNAL_IO');});
 mock.module('../../lib/v5-approval.ts',{exports:{approval}});
 registerHooks({resolve(specifier,context,next){
@@ -42,6 +50,14 @@ const observation={account:pins.accountId,worker:observed.worker,recoveryNamespa
   serviceDns:Object.fromEntries(Object.entries(peers).map(([k,p])=>[k,[{name:new URL(p.origin).hostname,type:'AAAA',proxied:false}]])),
   certificates:Object.fromEntries(Object.entries(peers).map(([k,p])=>[k,{id:randomUUID(),origin:p.origin,
     sha256:p.certificateSha256,expiresAt:approval.expiresAt+1000}]))};
+
+test('main never authorizes a target alone and incomplete evidence cannot downgrade',()=>{
+  const input=withNative();
+  assert.throws(()=>buildV5Target({...input,identity:undefined}),/V5_BINDING_DENIED/);
+  assert.equal(buildV5Target(input).native.systemDigest,input.identity.approved.systemDigest);
+  assert.throws(()=>buildV5Target({...input,cluster:'test-'+project}),/HOSTED_APPROVAL/);
+  assert.equal(buildV5Target({...input,cluster:'test-'+project,identity:undefined}).native,undefined);
+});
 
 test('all three direct service names and certificate lifetimes must cover the window',()=>{
   for(const service of Object.keys(peers)){
@@ -170,8 +186,20 @@ if(process.env.V5_PARSER_STAGES){
       assert.doesNotMatch(sql,/@observer_probe@|:'[a-z_]+/);
       assert.match(sql,/clock_timestamp\(\)>=to_timestamp/);
     }
+    const terminate=files.get('phase1-stop.sql').split('DO $terminate$')[1];
+    assert.match(terminate,/V5_WRONG_TARGET[^]*V5_SHUTDOWN_BUSY[^]*V5_NOT_CLOSED[^]*pg_terminate_backend/);
+    assert.doesNotMatch(terminate,/pg_postmaster_start_time|to_timestamp/);
     for(const [name,sql] of files){
       assert.ok(sql.includes('V5_WRONG_TARGET'),name);
+      assert.equal(sql.includes('pg_catalog.pg_control_system()'),!!approval.identity,name);
+      if(approval.identity){
+        const live=manifest.installOrder.includes(name)||['phase1-watermark-activation.sql','phase1-open.sql','v5-enable.sql'].includes(name);
+        const extra=name==='phase1-admission.sql'?2:name==='v5-install.sql'?1:0;
+        assert.equal(sql.split('pg_catalog.pg_postmaster_start_time()').length-1,Number(live)+extra,name);
+        assert.equal(sql.split('pg_catalog.pg_control_system()').length,name==='phase1-stop.sql'?3:2,name);
+        assert.ok(sql.includes(approval.identity.approved.systemDigest),name);
+        assert.doesNotMatch(sql,/GRANT[^;]+pg_control_system/i);
+      }
       assert.equal(sql.includes('UNEXPECTED_HOSTED_RLS_TRIGGER_ACL'),name==='overlay-01.sql'&&approval.platformAcl);
       assert.doesNotMatch(sql,/ecv-b2-local|ecv_b2_observer|b2_abort|b2_pause|pg_sleep\(|@cluster@|@version@|@deadline@/);
     }
@@ -183,7 +211,7 @@ for name,sql in data.items():
     sql=re.sub(r":'(actor_id|site_id|operation_id|session_id)'","'00000000-0000-4000-8000-000000000001'",sql)
     try:
         assert pglast.parse_sql(sql)
-        if name.startswith("v5-"): pglast.parse_plpgsql(sql)
+        if name.startswith("v5-") or name in ("phase1-stop.sql","phase1-admission.sql"): pglast.parse_plpgsql(sql)
     except Exception as e:
         raise RuntimeError(name) from e
 print("PG17 parsed",len(data),"SQL units, including 7 V5 templates checked by parse_plpgsql")

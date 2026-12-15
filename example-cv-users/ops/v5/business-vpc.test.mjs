@@ -61,7 +61,8 @@ const observed={...structuredClone(pins),worker:observation.worker,projectName:'
   authOrigin,issuer,jwks:issuer+'/.well-known/jwks.json',databaseHost:'db.'+project+'.supabase.co'};
 const approval={pins,observed,vpc,platformAcl:false,cluster:'test-'+project,createdAt:Date.now()-1000,
   expiresAt:Date.now()+600000,caSha256:sha('pg'),jwksSha256:sha('jwks'),publishableKey:TEST_KEY};
-observation.host={connector:'ecv-v5-business.service',receiver:'ecv-staging.service',receiverActive:true,
+observation.host={businessWindow:approval.createdAt+':'+(approval.expiresAt-10_000),
+  shortDeadline:approval.expiresAt-10_000,connector:'ecv-v5-business.service',receiver:'ecv-staging.service',receiverActive:true,
   deadline:approval.expiresAt,cutoffArmed:true,probeActive:false,publicSocket:false,publicEdge:false,ingressApproved:false,port443Listening:false};
 mock.module('../../lib/v5-approval.ts',{exports:{approval}});
 registerHooks({resolve(specifier,ctx,next){
@@ -87,7 +88,7 @@ test('three VPC business bindings only, no direct mTLS or probe fallback',()=>{
   assert.deepEqual(config.durable_objects,staging.durable_objects);
   assert.deepEqual(config.routes,[]);
   for(const change of [o=>o.recovery.namespace='0'.repeat(32),o=>o.recovery.storage='legacy-kv',
-    o=>o.recovery.migrationTag=null,o=>o.host.cutoffArmed=false,o=>o.host.probeActive=true,o=>o.access.bypass=true,
+    o=>o.recovery.migrationTag=null,o=>o.host.cutoffArmed=false,o=>o.host.shortDeadline++,o=>o.host.probeActive=true,o=>o.access.bypass=true,
     o=>o.tunnel.id=randomUUID(),o=>o.tunnel.networkRoutes.push('x'),o=>o.services.setup.http_port=80,
     o=>o.services.setup.tls_settings.cert_verification_mode='verify_ca',o=>o.services.setup.host.hostname='other',
     o=>o.certificates.text.ca.validUntil=Date.now(),o=>o.receivers.text.port=9542,o=>o.services.text=o.services.setup]){
@@ -222,4 +223,89 @@ test('Static Assets entry requires a signed Access application assertion for the
   assert.equal(served,0);
   assert.equal(await (await entry(await sign({}))).text(),'asset');
   assert.equal(served,1);
+  // Do not mistake an unsigned/expired assertion rejection for ingress cutoff.
+  const good=await sign({});
+  const end=Date.now()+95_000;
+  env.USERS_V5_BUSINESS_WINDOW=approval.createdAt+':'+end;
+  assert.equal((await entry(good)).status,200);
+  t.mock.method(Date,'now',()=>end-90_000);
+  assert.equal((await entry(good)).status,503);
+  assert.equal(served,2);
+});
+
+test('short business timer closes VPC ingress before write stop, including previously bound clients',async t=>{
+  const {createdAt,expiresAt}=approval;
+  const end=expiresAt-10_000,cutoff=end-90_000;
+  assert.equal(config.vars.USERS_V5_BUSINESS_WINDOW,createdAt+':'+end);
+  const env={...config.vars,USERS_RECOVERY_STATE:{}};
+  let sent=0;
+  for(const {binding} of config.vpc_services)env[binding]={fetch(){sent++;return new Response(null,{status:204});}};
+  for(const wrong of [undefined,'',String(end),createdAt+':'+(expiresAt+1),(createdAt-1)+':'+end,
+    (Date.now()+50_000)+':'+end,createdAt+':'+(createdAt+90_000)]){
+    const bad=structuredClone(observation);
+    bad.host.businessWindow=wrong;
+    assert.throws(()=>workerVersion(bad),/V5_VPC_WINDOW/);
+    assert.throws(()=>v5Worker({...env,USERS_V5_BUSINESS_WINDOW:wrong}),/V5_VPC_WINDOW/);
+  }
+  const {ingressCutoff}=await import('../../lib/v5-vpc.ts');
+  assert.throws(()=>ingressCutoff({...approval,expiresAt:createdAt+1_000_000},
+    createdAt+':'+(createdAt+885_001)),/V5_VPC_WINDOW/);
+  const {default:worker}=await import('../../worker/index.ts');
+  let now=cutoff-1;
+  t.mock.method(Date,'now',()=>now);
+  const uri=pins.peers.text.origin+'/rpc/get_my_site';
+  const call=()=>({method:'POST',redirect:'manual'});
+  const inFlight=at=>v5Worker({...env,USERS_V5_TEXT_VPC:{fetch:async()=>{
+    now=at;
+    return new Response(null,{status:204});
+  }}}).text.fetch(uri,call());
+  assert.equal((await inFlight(cutoff)).status,204);
+  now=cutoff-1;
+  await assert.rejects(inFlight(end),/V5_VPC_RESPONSE/);
+  now=cutoff-1;
+  const live=v5Worker(env);
+  now=cutoff;
+  assert.throws(()=>v5Worker(env),/V5_VPC_WINDOW/);
+  await assert.rejects(live.text.fetch(uri,call()),/V5_VPC_REQUEST/);
+  assert.equal(sent,0);
+  assert.equal((await worker.fetch(new Request(appOrigin+'/'),env,{})).status,503);
+});
+
+test('VPC checks the final body chunk and EOF against the hard stop without extending ingress',async t=>{
+  const end=approval.expiresAt-10_000,cutoff=end-90_000;
+  let now;
+  t.mock.method(Date,'now',()=>now);
+  const {businessService}=await import('../../lib/v5-vpc.ts');
+  const origin=pins.peers.setup.origin,routine='staging_workspace_setup';
+  const target={channels:[{service:'setup',origin}],setup:{routine},expiresAt:approval.expiresAt};
+  for(const mode of ['on-time','late-chunk','late-eof','cancel']){
+    let source,cancelled=false;
+    const binding={fetch(){
+      now=end-2;
+      return new Response(new ReadableStream({
+        start(controller){source=controller;},
+        cancel(){cancelled=true;},
+      }),{headers:{'Content-Type':'application/json'}});
+    }};
+    now=cutoff-1;
+    const res=await businessService(target,'setup',binding,cutoff)
+      .fetch(origin+'/rpc/'+routine,{method:'POST',redirect:'manual'});
+    assert.equal(res.headers.get('content-type'),'application/json');
+    if(mode==='cancel'){
+      await res.body.cancel();
+      assert.equal(cancelled,true);
+      continue;
+    }
+    const reader=res.body.getReader();
+    const first=reader.read();
+    source.enqueue(new TextEncoder().encode('{}'));
+    assert.equal((await first).done,false);
+    const last=reader.read();
+    now=mode==='on-time'?end-1:end;
+    if(mode==='late-chunk')source.enqueue(new TextEncoder().encode(' '));
+    else source.close();
+    if(mode==='on-time')assert.equal((await last).done,true);
+    else await assert.rejects(last,/V5_VPC_RESPONSE/);
+    if(mode==='late-chunk')assert.equal(cancelled,true);
+  }
 });

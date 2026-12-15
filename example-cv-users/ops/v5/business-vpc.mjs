@@ -1,5 +1,6 @@
 // Nonsecret inputs only. No probe Worker IDs, test markers, credentials or fallback routes.
 import {isDeepStrictEqual} from 'node:util';
+import {ingressCutoff} from '../../lib/v5-vpc.ts';
 import {v5Target} from '../../lib/v5-target.ts';
 
 function match(actual,expected,label){
@@ -26,7 +27,10 @@ export function businessBindings(o){
     defaultDeny:true,bypass:false,workersDev:false,preview:false},'ACCESS');
   match(o.tunnel,{id:v.tunnelId,name:'ecv-v5-business',account:t.accountId,status:'healthy',protocol:'quic',
     publicHostnames:[],networkRoutes:[],inboundServices:['http_status:404']},'TUNNEL');
-  match(o.host,{connector:'ecv-v5-business.service',receiver:'ecv-staging.service',receiverActive:true,
+  ingressCutoff(t,o.host.businessWindow);
+  // The unit's short timer must agree with the sealed start/end receipt.
+  const shortDeadline=Number(o.host.businessWindow.split(':')[1]);
+  match(o.host,{businessWindow:o.host.businessWindow,shortDeadline,connector:'ecv-v5-business.service',receiver:'ecv-staging.service',receiverActive:true,
     deadline:t.expiresAt,cutoffArmed:true,probeActive:false,publicSocket:false,publicEdge:false,
     ingressApproved:false,port443Listening:false},'HOST');
   for(const group of [o.services,o.certificates,o.receivers])
