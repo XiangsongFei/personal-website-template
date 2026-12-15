@@ -11,7 +11,7 @@ export function workerVersion(observation){
   const transport=t.vpc?{vpc_services:businessBindings(observation),
     migrations:[{tag:'users-v1',new_sqlite_classes:['RecoveryState']}]}:
     {mtls_certificates:directCertificates(t,observation)};
-  return {...transport,...workerConfig(t)};
+  return {...transport,...workerConfig(t,observation.host)};
 }
 function directCertificates(t,observation){
   const ids=new Set();
@@ -30,13 +30,14 @@ function directCertificates(t,observation){
     return {binding,certificate_id:cert.id};
   });
 }
-function workerConfig(t){
+function workerConfig(t,host){
   return {name:t.worker,account_id:t.accountId,main:'index.js',no_bundle:true,
     compatibility_date:'2026-08-15',compatibility_flags:['nodejs_compat','enable_request_signal'],
     find_additional_modules:true,rules:[{type:'ESModule',globs:['**/*.js'],fallthrough:true}],
     workers_dev:false,preview_urls:false,routes:[],observability:{enabled:false},
     assets:{directory:'../client',binding:'ASSETS',run_worker_first:true},
     durable_objects:{bindings:[{name:'USERS_RECOVERY_STATE',class_name:'RecoveryState'}]},
-    vars:{USERS_MODE:'hosted-staging-v5',USERS_APP_ORIGIN:t.appOrigin,
+    vars:{...(t.vpc?{USERS_V5_BUSINESS_WINDOW:host.businessWindow}:{}),
+      USERS_MODE:'hosted-staging-v5',USERS_APP_ORIGIN:t.appOrigin,
       USERS_SUPABASE_URL:t.authOrigin,USERS_PROJECT_REF:t.project,USERS_PUBLISHABLE_KEY:t.publishableKey}};
 }

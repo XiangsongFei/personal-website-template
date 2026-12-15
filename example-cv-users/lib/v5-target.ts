@@ -1,5 +1,5 @@
 import {directHost,bindHostedIdentity,type HostedIdentity} from './hosted-identity.ts';
-import {bindVpc,businessService,type BusinessVpc} from './v5-vpc.ts';
+import {bindVpc,businessService,ingressCutoff,type BusinessVpc} from './v5-vpc.ts';
 import type {UsersEnv} from './config.ts';
 import {composeClosedStaging} from './hosted-staging-offline.ts';
 import {approval} from './v5-approval.ts';
@@ -55,7 +55,7 @@ export function v5Scope(scope:{testOnly:boolean;project:string;authIssuer:string
 
 const workerKeys=new Set(['USERS_MODE','USERS_PROJECT_REF','USERS_APP_ORIGIN','USERS_SUPABASE_URL',
   'USERS_PUBLISHABLE_KEY','USERS_RECOVERY_STATE']);
-const vpcKeys=new Set([...workerKeys,'USERS_V5_QUALIFICATION_VPC','USERS_V5_SETUP_VPC','USERS_V5_TEXT_VPC']);
+const vpcKeys=new Set([...workerKeys,'USERS_V5_BUSINESS_WINDOW','USERS_V5_QUALIFICATION_VPC','USERS_V5_SETUP_VPC','USERS_V5_TEXT_VPC']);
 const directKeys=new Set([...workerKeys,'USERS_STAGING_QUALIFICATION_MTLS',
   'USERS_STAGING_SETUP_MTLS','USERS_STAGING_TEXT_MTLS']);
 export function v5Worker(env:UsersEnv){
@@ -70,7 +70,10 @@ export function v5Worker(env:UsersEnv){
      Object.keys(env).some(k=>k.startsWith('USERS_')&&!keys.has(k))||
      !env.USERS_RECOVERY_STATE||typeof qualification?.fetch!=='function'||typeof setup?.fetch!=='function'||
      typeof text?.fetch!=='function'||new Set([qualification,setup,text]).size!==3)throw Error('V5_WORKER_DENIED');
-  if(target.vpc)return {target,qualification:businessService(target,'qualification',qualification),
-    setup:businessService(target,'setup',setup),text:businessService(target,'text',text)};
+  if(target.vpc){
+    const close=ingressCutoff(target,env.USERS_V5_BUSINESS_WINDOW);
+    return {target,qualification:businessService(target,'qualification',qualification,close),
+      setup:businessService(target,'setup',setup,close),text:businessService(target,'text',text,close)};
+  }
   return {target,qualification,setup,text};
 }

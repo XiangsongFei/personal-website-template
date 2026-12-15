@@ -7,7 +7,9 @@
 3. 目标决定增加 vpc。字段见 lib/v5-vpc.ts。accessIssuer 为专属团队 HTTPS 源，aud 属于本次业务应用，ownerHash 为负责人邮箱去首尾空格、小写后 UTF-8 的 SHA-256。Worker 使用自己的 RecoveryState 命名空间、单人 Access、无预览和无 workers.dev。先用无路由闭态版本取得独立平台标识。按本次决定分别构建接收器和 Worker。禁止把实参提交仓库。
 4. OVH 仅在另批后安装 /opt/ecv-v5-business 下 root 只读的 business-connector.py 和 cloudflared 2026.12.0 linux-amd64，二进制 SHA-256 为 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef。单元默认拒绝手启。API 与登记 socket 先就绪，接收器通过三组凭据校验后仅监听回环。管理面先武装独立定时停止。business-window 四个十进制数分别为 ecv-staging 主 PID、启动 ticks、业务起点和本次批准的绝对截止 Unix 毫秒。截止不得晚于单独批准的业务终点或项目到期，预留撤收时间。business-token 仅供该单元。进入业务窗需要 runtime-approved 和 business-approved，禁止 ingress-approved、transport-approved 和 private-approved。
 5. workerVersion 取独立实读，业务绑定与直连互斥。生产、直连、探针均无兜底。按固定目标、无路由预检、Access 及服务读回的顺序放行。静态资源内部路由不传 ctx.access，须按 [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) 与[签名断言](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)在真实入口验证。缺少断言或断言不匹配一律不能进入应用。不得记录断言、Cookie 或内容。真实应用仍需自己的 Auth、当前资格和数据库检查。
-6. 退场先封外部流量、停建站及资格和写入，保存原键对账。独立停连接器、接收器、登记 socket 和下游进程，核对 PID、端口、连接归零，再按 renderV5 清单撤权和读回。按本次 ID 清除专用域、Worker、Access、命名空间、服务、证书、Tunnel 及运行材料，保存撤收回执。审批、预算或时钟失效即停。身份、密钥、角色和资源不得转交其他项目。
+6. 从本批启动回执取起止 Unix 毫秒，以十进制字符串 `start:end` 写入观测 `host.businessWindow`，另从独立短定时器读回 `host.shortDeadline` 毫秒。必须与 end 一致，窗口不得超过 885 秒或超出目标授权。核对 Worker 版本的 `USERS_V5_BUSINESS_WINDOW` 与回执相同。缺项禁止开放。长定时器不得代替短定时器。
+7. 以短截止为 T。T−90 秒 VPC Worker 停止受理新请求，在途响应仍受原截止约束。操作者在 T−55 秒前启动原有 shutdownOrder，逐项读回停签、停写、撤权、连接清零及原键对账。T−40 秒连接器独立发送一次 TERM，cloudflared 宽限 20 秒，包装器最多等 30 秒。异常立即收口，不等对账、不续窗。保留短定时器和绝对硬停。drained 只说明已请求正常退出且子进程返回 0。判定完整退场还须关联入口拒绝、数据库停写、在途操作终态、隧道连接和各服务的独立回执。
+8. 独立停连接器、接收器、登记 socket 和下游进程，核对 PID、端口、连接归零，按 renderV5 清单复核撤权，禁止重复执行已提交的停写脚本。按本次 ID 清除专用域、Worker、Access、命名空间、服务、证书、Tunnel 及运行材料，保存撤收回执。审批、预算或时钟失效即停。身份、密钥、角色和资源不得转交其他项目。
 
 ## Hosted 数据库归属
 
