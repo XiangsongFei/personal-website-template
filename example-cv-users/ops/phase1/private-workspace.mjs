@@ -151,6 +151,8 @@ function readHistory(input, ownerId, siteId) {
 function introOperation(op,siteId,ownerId,number,content,changed) {
   const result = op.result;
   need(result && op.state === 'succeeded','UNCONFIRMED_OPERATION');
+  // No-op saves have no revision row to validate the receipt envelope against.
+  check(op.result_schema_version === 1,'RECEIPT_SCHEMA');
   check(id(op.id) && id(op.request_id) && id(op.actor_session_id) && op.site_id === siteId &&
     op.actor_auth_user_id === ownerId && result.schema_version === 1 &&
     result.request_id === op.request_id && result.site_id === siteId, 'INTRO_RECEIPT');

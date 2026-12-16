@@ -31,6 +31,24 @@ test('changed and unchanged introduction saves, per-section counters and histori
   f.observed.heads.reverse();
   assert.deepEqual(await f.run(),out);
 });
+for (const changed of [true,false]) {
+  for (const [label,mutate] of [
+    ['unsupported envelope',op=>op.result_schema_version=2],
+    ['missing envelope version',op=>delete op.result_schema_version],
+    ['unsupported nested version',op=>op.result.schema_version=2],
+    ['matching but unsupported versions',op=>op.result_schema_version=op.result.schema_version=2],
+  ]) {
+    test(`introduction receipt rejects ${label} (changed=${changed})`,async()=>{
+      const f=await edited();
+      const op=f.input.operation_requests.find(row=>row.operation==='save_text_draft' && row.result.changed===changed);
+      assert.ok(op);
+      mutate(op);
+      const result=await f.run();
+      assert.equal(result.status,'MISMATCH');
+      assert.equal(result.executable,false);
+    });
+  }
+}
 test('all supported text sections use the editor wire format and independent revision sequences',async()=>{
   const f=await fixture();
   for(const name of textSections)await f.save(name,emptyTextContent(name));
