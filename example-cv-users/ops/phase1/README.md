@@ -33,3 +33,15 @@
 首段已提交而第二段失败时保持入口关闭，保留错误及残留连接清单。由独立观察方复读闭态并核对角色、证书、来源和连接归属，重新批准后才可在新连接从头执行。不得以已提交或连接数零代替实际非零连接撤权、独立恢复及非试点改密验证。
 
 以目标库和专用登录角色 OID 确定撤权范围。客户端可改的 application_name 只作差异告警，不记录原值，不允许阻止已归属连接的撤权。不得向其他库的连接发信号。跨库残留会使终检失败，必须另行核对处置。
+
+## 私人工作区离线核对
+
+`private-workspace.mjs` 的 `await mapPrivateWorkspace(input, observed)` 只比较一个切点的一位 Owner 和一个私人站点。输入须为合成资料。模块没有数据库客户端、文件导入、归档、签署或恢复操作。独立来源、跨切点比较、备份、保管与恢复验收归 S6。不可把本地两份输入视为独立签收。
+
+- 业务投影 `input` 和旁证 `observed` 都标记 `kind='synthetic'`，共用小写 UUID `cutId`。源端按单站过滤，使用原表列名，见 [合成记录样例](../../tests/fixtures/phase1-private-workspace.mjs)。`site`、`site_publication`、`section_state` 各为单行。成员、语言、域名、发布地址、设置、修订、回执和审计为数组。无域名、无发布地址和无设置须分别提供空数组。PostgreSQL 修订列接受安全整数或规范十进制字符串，计数只接受 0 或字符串 `0`，嵌套回执和正文的 JSON 类型保持不变。第 0 版 `payload_text` 是观测到的 JSONB 文本字节对应的字符串，不能用重新序列化的正文替代。实际数据库原件和生命周期不在本版本支持范围。
+- 旁证包含 `siteId`、`ownerId`、十项 `heads`、独立的 `operations` 清单与 `closed`。每个栏目读回含 siteId、section、revision、content。介绍使用 entries 聚合，其余九区沿用编辑器线格式。每条旁证操作含输出操作的全部字段及仅在内存比较的 actorSid。须独立保留包括无变化提交在内的已知原键，不能从待核对的同一行反推旁证。
+- `closed` 要求 scopeRows、activeGrants、loginRoles 和 backendConnections 均为数字 0，businessEnabled、proofVerifierReady、textEnabled、publicationEnabled、publicReadEnabled 和 outboxEnabled 均为 false。watermarkEverActivated 单列观测；credentialWatermark 是 UTC Unix 微秒十进制字符串，明确观测无水位行才传 null。缺少证据时不能用默认值填充。非零连接实际撤权、角色与 ACL 归属、时间窗、密钥代次和独立观察仍须另证。
+- `phase1-private/v1` 的成功状态仅为 `SYNTHETIC_MATCH_CLOSED`。缺少所需集合、观测或回执时为 UNKNOWN，内容矛盾、格式错误或边界不符为 MISMATCH。所有结果均为 `executable=false`。失败不输出输入明细。对账数据含受限站点、Owner、原键和摘要，不得直接写监测日志。
+- 初始化 `create_site` 限私人准备语义，第 0 版以初始化记录和原生正文摘要核对。`save_text_draft` 与原内容相同时保留回执而不新增修订或变更审计。其余九区 `save_resume_text` 按栏目各自递增，回执摘要由应用原有序列化规则计算。保留已移除条目的历史归属。输出的 revisionDigest 与 auditDigest 只覆盖已核的语义字段，不替代原始数据摘要。空回执或提交不明时保留 UNKNOWN，不重派写入。
+
+监测字段、报警和独立 15+30 分钟要求见 [Phase 1 容量验收](CAPACITY.zh.md)。本地执行 `node --test tests/phase1-private-workspace.test.mjs tests/phase1-monitoring.test.mjs`。没有运行授权时不得连接任何实例。
