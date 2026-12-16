@@ -182,6 +182,10 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   } : readiness === 'read-error' || readiness === 'session-expiring' ? {
     label: text('重新读取', 'Retry read'), run: () => void persistence.refresh(), enabled: true,
   } : undefined;
+  // A receipt covers the submitted values. The user can keep editing while it arrives.
+  function savedMessage(zh:string,en:string,unsaved:boolean) {
+    return unsaved ? text(zh+'，后续修改尚未保存。',en+'. Later edits are still unsaved.') : text(zh+'。',en+'.');
+  }
   // A denial can have multiple causes. The editor cannot infer grant expiry.
   function deniedMessage(unsaved:boolean) {
     if(recoveryEnabled)return text('当前权限不可用。尚未确认保存，可重新登录后检查。','Access is unavailable. Saving is unconfirmed. Sign in again to check.');
@@ -205,7 +209,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     advanced: text('原保存有回执，另一个会话已提交更新版本。请保留当前修改，再读取最新版本。',
       'The save has a receipt and a newer version exists. Keep a copy of your edits before reloading.'),
     invalid: text('提交内容无效或超过双语总长度限制。', 'The submission is invalid or exceeds the combined text size limit.'),
-    saved: text('已保存个人介绍。', 'Introduction saved.'),
+    saved: savedMessage('已保存个人介绍','Introduction saved',dirtyModules.includes('introduction')),
     ready: undefined,
   }[outcome ?? readiness ?? 'loading']) : undefined;
   const [checkpointFailed,setCheckpointFailed]=useState(false);
@@ -250,20 +254,22 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   }
   const textMessages=parts.flatMap(({owner,worker})=>{
     const phase=worker.state?.phase??'loading';
+    const unsaved=pageDirty(owner);
     const attempted=pageAttempt?.scope===scope&&pageAttempt?.page===module&&pageAttempt.owners.includes(owner);
     const message=(attempted&&pageAttempt.failed.includes(owner))?text('暂时无法完成此项操作。','This operation could not be completed.'):({
       loading:text('正在读取草稿。','Reading your draft.'),
       failure:text('暂时无法读取草稿。','Your draft could not be read.'),
       'no-site':text('此账户没有可编辑的网站。','This account has no editable website.'),
       renewal:text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then retry.'),
-      denied: deniedMessage(pageDirty(owner)),
+      denied: deniedMessage(unsaved),
       saving:text('正在核对保存回执。','Confirming the save receipt.'),
       unknown:text('保存结果待核对。','The save is unconfirmed.'),
       conflict:recoveryEnabled?text('草稿版本或原回执需要核对。请先保留当前修改，再撤销并与已存版本比较。','Review the saved version or original receipt. Copy your edits before undoing them to compare with the saved draft.'):
         text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。','Another session updated the draft. Keep a copy of your edits before reloading.'),
       invalid:text('提交内容无效或超过限制。','The submission is invalid or exceeds its limits.'),
-      saved:attempted?(pageAttempt.checking?text('原保存回执已确认。','The original save receipt is confirmed.'):
-        text('已保存草稿。','Draft saved.')):undefined,
+      saved:attempted?(pageAttempt.checking?
+        savedMessage('原保存回执已确认','The original save receipt is confirmed',unsaved):
+        savedMessage('已保存草稿','Draft saved',unsaved)):undefined,
       ready:undefined,
     }[phase]);
     if(!message)return [];

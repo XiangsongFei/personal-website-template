@@ -1,6 +1,7 @@
 // Run after npm run build. Point S47_PLAYWRIGHT_MODULE to Playwright's ESM entry.
 // node tests/browser/phase1-private-pilot.mjs <empty screenshot directory> [--sections] [--expiry]
-// Use --denial-only instead for focused permission feedback without the full pilot.
+// Use --denial-only for permission feedback, or --save-feedback-only for edits
+// made while an earlier save receipt is on its way back to the editor.
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -27,6 +28,7 @@ const users=[
 ];
 let browser;
 async function open(user){
+  let holdReceipt;
   const context=await browser.newContext({serviceWorkers:'block',locale:'zh-CN',viewport:{width:1440,height:960}});
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url()),method=request.method();
@@ -41,6 +43,12 @@ async function open(user){
       const response=await f.mf.dispatchFetch(request.url(),{
         method,headers:await request.allHeaders(),redirect:'manual',...(body?{body}:{}),
       });
+      if(method==='POST'&&holdReceipt?.path===url.pathname){
+        const {arrived,release}=holdReceipt;
+        holdReceipt=undefined;
+        arrived.resolve(response.status);
+        await release.promise;
+      }
       const headers=Object.fromEntries(response.headers);
       if(response.headers.has('set-cookie'))headers['set-cookie']=response.headers.getSetCookie().join('\n');
       if(url.pathname===savedPreviewPath)previewReads.push([method,response.status]);
@@ -295,13 +303,74 @@ async function open(user){
     await shot('read-denied');
     console.log('PASS read denial without edits does not imply a save attempt');
   }
-  return {demonstrate,sections,expiry,unchanged,readBoth,go,denialOnly};
+  async function saveFeedback(){
+    await login();
+    await go('/dashboard/editor#introduction');
+    const notices=[];
+    for(const section of ['introduction','profile']){
+      if(section==='profile')await select(section);
+      await check(section,['','']);
+      const first=user[section],later=[first[0],first[1]+' (edited)'];
+      await fill(section,first);
+      const arrived=Promise.withResolvers(),release=Promise.withResolvers();
+      const path=section==='introduction'?introductionPath:resumeTextPath+'/save';
+      holdReceipt={path,arrived,release};
+      try{
+        await button('保存草稿').click();
+        assert.equal(await Promise.race([arrived.promise,wait(8000,0,{ref:false})]),200);
+        await field(section==='profile'?'name':section,'en').fill(later[1]);
+      }finally{release.resolve();}
+      await page.waitForFunction(()=>document.querySelector('.editor-save:enabled'));
+      await check(section,later);
+      const summary=page.locator('.editor-change-summary');
+      await summary.locator('[data-dirty=true]').waitFor();
+      const zh=await summary.innerText();
+      await shot(section+'-later-edit');
+      await page.locator('.ui-locale-switch').getByRole('button',{name:'English'}).click();
+      await summary.getByText(/^Unsaved:/).waitFor();
+      const en=await summary.innerText();
+      notices.push({section,zh,en});
+      await shot(section+'-later-edit-en');
+      await page.locator('.ui-locale-switch').getByRole('button',{name:'中文'}).click();
+      await save(section);
+      await summary.locator('[data-dirty=false]').waitFor();
+      assert.doesNotMatch(await summary.innerText(),/后续修改尚未保存/);
+      // Changing another resource on the same page must not relabel the saved content.
+      if(section==='profile'){
+        await field('updatedAtLabel','zh').fill('资料更新');
+        await summary.locator('[data-dirty=true]').waitFor();
+        assert.match(await summary.innerText(),/正文：已保存草稿。/);
+        assert.doesNotMatch(await summary.innerText(),/后续修改尚未保存/);
+      }else{
+        await field('introduction','zh').fill(first[0]+'新修改');
+        await summary.getByText('已保存个人介绍，后续修改尚未保存。',{exact:true}).waitFor();
+      }
+      await button('撤销修改').click();
+      await summary.locator('[data-dirty=false]').waitFor();
+      await check(section,later);
+      await page.reload();
+      await check(section,later);
+      unchanged();
+    }
+    console.log('Save feedback',notices);
+    for(const {section,zh,en} of notices){
+      const intro=section==='introduction';
+      assert.ok(zh.includes((intro?'已保存个人介绍':'已保存草稿')+'，后续修改尚未保存。'),zh);
+      assert.doesNotMatch(zh,/已保存个人介绍。|已保存草稿。/);
+      assert.ok(en.includes((intro?'Introduction saved':'Draft saved')+'. Later edits are still unsaved.'),en);
+    }
+  }
+  return {demonstrate,sections,expiry,unchanged,readBoth,go,denialOnly,saveFeedback};
 }
 try{
   browser=await chromium.launch({executablePath:process.env.S47_CHROMIUM_PATH,
     args:['--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server']});
   const focused=process.argv.includes('--denial-only');
-  if(focused){
+  if(process.argv.includes('--save-feedback-only')){
+    assert.deepEqual(process.argv.slice(3),['--save-feedback-only']);
+    await (await open(users[0])).saveFeedback();
+    assert.equal(f.events.workspaces,1);
+  }else if(focused){
     assert.deepEqual(process.argv.slice(3),['--denial-only']);
     await (await open(users[0])).denialOnly();
     assert.equal(f.events.workspaces,1);
