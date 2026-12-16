@@ -477,7 +477,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     {scope&&previewPanel&&(!publicationOpen||publicationPreview)&&<SitePreviewDialog key={scope}
       assets={assets} draft={draft} scope={scope} dirty={dirtyModules.length>0}
       guides={guideOverrides} modified={modified} showExamples={showExamples} savedEnabled={introductionEnabled&&resumeTextEnabled}
-      panel="preview" initialSource={publicationPreview}
+      panel="preview" initialSource={previewPanel==='saved'?'saved':publicationPreview}
       exampleSaved={previewExample?exampleDraft(previewExample.savedRevision):undefined}
       published={previewExample?examplePreview(previewExample):undefined}
       publicationCandidate={publicationCandidate} appearance={appearance} onAppearance={setAppearance}

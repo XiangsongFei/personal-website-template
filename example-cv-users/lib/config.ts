@@ -29,6 +29,7 @@ export interface UsersEnv {
     USERS_CONTROLLED_APPROVAL?: string;
     USERS_CONTROLLED_EXPIRES_AT?: string;
     USERS_CONTROLLED_EGRESS?: Fetcher;
+    USERS_OWNER_TEXT_AUDIENCE?: string;
     USERS_OWNER_QUALIFICATION_HANDOFF_MODE?: string;
     USERS_OWNER_QUALIFICATION_ACTIVITY_MODE?: string;
     USERS_TEXT_RECOVERY_KEY?: string;
@@ -122,5 +123,20 @@ export function configuration(env: UsersEnv) {
     return { url: env.USERS_SUPABASE_URL, key: env.USERS_PUBLISHABLE_KEY, origin: env.USERS_APP_ORIGIN, project: env.USERS_PROJECT_REF };
 }
 export async function digest(s: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(n => n.toString(16).padStart(2, '0')).join(''); }
+// Presentation and handoff selection only. The API and database still independently
+// authorize the verified session. Never derive the audience from browser input.
+export async function usesOwnerText(env: UsersEnv, verifiedId: string) {
+    const list = env.USERS_OWNER_TEXT_AUDIENCE;
+    if (env.USERS_MODE !== 'production') return true;
+    // The combined admin rollout must never opt every existing account in
+    // when a release omits its audience. Preserve standalone integrations.
+    if (list === undefined) return !(env.USERS_OWNER_SITE_SETUP_MODE === 'owner-workspace-v1' &&
+        env.USERS_OWNER_QUALIFICATION_HANDOFF_MODE === 'owner-r3-v1' &&
+        env.USERS_INTRODUCTION_MODE === 'owner-v1' && env.USERS_RESUME_TEXT_MODE === 'owner-v1');
+    if (typeof list !== 'string' || !/^[a-f0-9]{64}(,[a-f0-9]{64})?$/.test(list)) return false;
+    const pins = list.split(',');
+    return new Set(pins).size === pins.length &&
+        pins.includes(await digest('admin-text:' + TARGET + ':' + verifiedId));
+}
 export async function accountKey(project: string, email: string) { return digest(project + '\0' + normalizeEmail(email)); }
 export function safeReturn(value: unknown) { return value === undefined || value === '/account'; }

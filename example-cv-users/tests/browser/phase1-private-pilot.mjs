@@ -1,3 +1,4 @@
+// --saved-shortcut-only exercises the Dashboard → confirmed saved draft entry.
 // --alpha-save-only covers unsent saves, original receipt lookup and a cold login.
 // Run after npm run build. Point S47_PLAYWRIGHT_MODULE to Playwright's ESM entry.
 // node tests/browser/phase1-private-pilot.mjs <empty screenshot directory> [--sections] [--expiry]
@@ -489,13 +490,41 @@ async function open(user){
     assert.equal(calls.length,0);
     unchanged();
   }
-  return {alphaSave,coldRead,demonstrate,sections,expiry,unchanged,readBoth,go,denialOnly,saveFeedback};
+  async function savedShortcut(){
+    await login();
+    await go('/dashboard/editor#introduction');
+    await field('introduction','zh').waitFor();
+    await fill('introduction',user.introduction);
+    await save('introduction');
+    await go('/dashboard');
+    const link=page.locator('a[href="/dashboard/editor?preview=saved"]');
+    await link.waitFor();
+    assert.equal(await page.locator('a[href="/dashboard/editor?preview=1"]').count(),1);
+    assert.equal(previewReads.length,0);
+    await link.click();
+    const dialog=page.locator('dialog.site-preview-dialog[open]');
+    await dialog.getByText('已确认保存的私人草稿',{exact:true}).waitFor();
+    assert.equal(await dialog.getByRole('combobox',{name:'来源'}).inputValue(),'saved');
+    for(const [i,locale] of ['zh','en'].entries()){
+      await dialog.getByRole('combobox',{name:'内容语言'}).selectOption(locale);
+      await dialog.getByText(user.introduction[i],{exact:true}).first().waitFor();
+      await shot('saved-shortcut-'+locale);
+    }
+    assert.deepEqual(previewReads,[['GET',200],['HEAD',200]]);
+    unchanged();
+    console.log('PASS Dashboard shortcut, saved source, two languages, GET plus HEAD');
+  }
+  return {savedShortcut,alphaSave,coldRead,demonstrate,sections,expiry,unchanged,readBoth,go,denialOnly,saveFeedback};
 }
 try{
   browser=await chromium.launch({executablePath:process.env.S47_CHROMIUM_PATH,
     args:['--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server']});
   const focused=process.argv.includes('--denial-only');
-  if(process.argv.includes('--alpha-save-only')){
+  if(process.argv.includes('--saved-shortcut-only')){
+    assert.deepEqual(process.argv.slice(3),['--saved-shortcut-only']);
+    await (await open(users[0])).savedShortcut();
+    assert.equal(f.events.workspaces,1);
+  }else if(process.argv.includes('--alpha-save-only')){
     assert.deepEqual(process.argv.slice(3),['--alpha-save-only']);
     await (await open(users[0])).alphaSave();
     assert.equal(f.events.workspaces,1);

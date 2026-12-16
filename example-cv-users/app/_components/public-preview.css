@@ -124,6 +124,10 @@
 .public-preview .public-work h3 { margin-bottom: 5px; }
 .public-preview .public-projects { --public-label-width: 110px; }
 .public-preview[data-site-layout=desktop][lang=en] .public-work { --public-label-width: 90px; --public-date-width: 115px; --public-column-gap: 14px; }
+/* Borrow 4px of the 14px gap for wider local fonts without shifting the timeline. */
+.public-preview[data-full-site][data-site-layout=desktop][lang=en] [data-site-section="experience"] > h2 {
+  inline-size: calc(100% + 4px);
+}
 .public-preview[data-site-layout=desktop][lang=en] .public-education article > div:first-child { transform: translateX(-14px); }
 .public-preview .public-section .public-subtitle { color: #303030; font-weight: 400; }
 .public-preview .public-work .public-secondary { margin-top: 4px; }

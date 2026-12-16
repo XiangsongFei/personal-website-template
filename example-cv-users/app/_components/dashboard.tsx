@@ -251,7 +251,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   </div>;
 }
 
-export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNavigation?:boolean}) {
+export function Dashboard({site,fileNavigation,savedPreview}: {site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean}) {
   const {locale} = useUiLocale();
   const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
@@ -263,6 +263,9 @@ export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNaviga
     {icon:'introduction', label:text('历史记录', 'History'), href:'/dashboard/history'},
     {icon:'ai', label:text('AI 助手', 'AI assistant'), href:ai !== 'closed' ? '/dashboard/ai' : undefined},
     {icon:'preview', label:text('完整预览', 'Full preview'), href:'/dashboard/editor?preview=1'},
+    {icon:'preview', label:text('预览已保存的简历', 'Preview saved résumé'),
+      href:savedPreview && site.source==='trusted-service' && (site.state==='private'||site.state==='ready')
+        ? '/dashboard/editor?preview=saved' : undefined},
     {icon:'website', label:text('预览与发布', 'Preview & publish'), href:'/dashboard/editor?preview=publication'},
   ];
   return <DashboardShell fileNavigation={fileNavigation}>
