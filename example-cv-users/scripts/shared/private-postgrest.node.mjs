@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { request } from 'node:http';
+import { constants } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -85,6 +86,105 @@ function observeIdentity(path, rpc, token, signal) {
   });
 }
 
+// Keep the supervisor status separate from the actual PostgREST result.
+// Existing callers only check code. A missing or conflicting report must never yield 0.
+const receipts = new WeakSet();
+const validSignal = name => typeof name === 'string' && Object.hasOwn(constants.signals, name);
+
+function terminal(record, wrapperCode, signal, cause, broken) {
+  let stopSignal = null, stopRequested = null, overrun = null;
+  const result = (kind, childCode = null, childSignal = null) => Object.freeze({
+    kind, code: kind !== 'normal' && wrapperCode === 0 ? 1 : wrapperCode,
+    signal, wrapperCode, childCode, childSignal, stopSignal, stopRequested, overrun,
+  });
+  if (signal !== null) return result(wrapperCode === null && validSignal(signal) ? 'signal' : 'unknown');
+  if (broken || !Number.isInteger(wrapperCode)) return result('unknown');
+  let row;
+  try { row = JSON.parse(record); } catch { return result('unknown'); }
+  if (!Array.isArray(row) || row.length !== 5 || JSON.stringify(row) !== record) return result('unknown');
+  const [code, childSignal, asked, late, interrupted] = row;
+  if (![null, 'SIGINT', 'SIGTERM', 'fault'].includes(interrupted) ||
+      typeof asked !== 'boolean' || typeof late !== 'boolean' ||
+      !((Number.isInteger(code) && code >= 0 && code <= 255 && childSignal === null) ||
+        (code === null && validSignal(childSignal)))) return result('unknown');
+  stopSignal = validSignal(interrupted) ? interrupted : null;
+  stopRequested = asked;
+  overrun = late;
+  const clean = asked && !late && !interrupted && code === 0;
+  if (cause === 'fault' || (asked && cause === undefined) || wrapperCode !== (clean ? 0 : 1))
+    return result('unknown', code, childSignal);
+  if (late || cause === 'timeout') return result('timeout', code, childSignal);
+  if (interrupted === 'fault') return result('unknown', code, childSignal);
+  if (interrupted || childSignal !== null) return result('signal', code, childSignal);
+  if (!clean) return result('abnormal', code, childSignal);
+  return result(cause === 'stop' ? 'normal' : 'unknown', code, childSignal);
+}
+
+function supervise(binary, env, signal) {
+  const supervisor = spawn(process.execPath, [modulePath, binary], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  let record = '', broken = false, cause, outcome;
+  const fault = () => { broken = true; };
+  supervisor.stdin.on('error', fault);
+  supervisor.stdout.on('error', fault);
+  supervisor.stdout.on('data', bytes => {
+    if (record.length + bytes.length > 128) fault();
+    else record += bytes.toString('latin1');
+  });
+  const exited = new Promise(resolve => {
+    supervisor.once('error', fault);
+    supervisor.once('close', (code, exitSignal) => {
+      outcome = terminal(record, code, exitSignal, cause, broken);
+      receipts.add(outcome);
+      resolve(outcome);
+    });
+  });
+  const stop = () => {
+    if (cause !== undefined || outcome) return;
+    cause = !signal?.aborted || signal.reason?.name === 'AbortError' ? 'stop' :
+      signal.reason?.name === 'TimeoutError' ? 'timeout' : 'fault';
+    supervisor.stdin.end('S');
+  };
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) stop();
+  void exited.then(() => signal?.removeEventListener('abort', stop));
+  return { exited, stop, finished: () => outcome !== undefined };
+}
+
+// Never log launch options or exceptions. A handle alone does not imply readiness.
+function noteExit(status, launchFailed) {
+  const local = receipts.has(status) ? status : { kind: 'unknown' };
+  console.error('PRIVATE_POSTGREST_PROCESS', JSON.stringify({
+    pid: process.pid, at: Date.now(), tick: process.hrtime.bigint().toString(), launchFailed, local,
+  }));
+}
+
+export async function observeApiLaunch(start, options) {
+  try {
+    const handle = await start(options);
+    void handle.exited.then(status => noteExit(status, false));
+    return handle;
+  } catch (error) {
+    noteExit(error?.exit, true);
+    throw error;
+  }
+}
+
+// This only attests a local process exit. Network drain requires independent evidence.
+export function requireApiStop(status, signal, deadline) {
+  const expired = signal?.reason?.name === 'TimeoutError' ||
+    (Number.isSafeInteger(deadline) && Date.now() >= deadline);
+  if ((deadline !== null && !Number.isSafeInteger(deadline)) || expired ||
+      !signal?.aborted || signal.reason?.name !== 'AbortError' || !receipts.has(status) ||
+      status.kind !== 'normal' || status.wrapperCode !== 0 || status.stopRequested !== true ||
+      status.overrun !== false || status.stopSignal !== null || status.code !== 0 ||
+      status.signal !== null || status.childCode !== 0 || status.childSignal !== null) {
+    const reason = expired ? 'timeout' :
+      ['abnormal', 'timeout', 'signal'].includes(status?.kind) ? status.kind : 'unknown';
+    console.error('PRIVATE_POSTGREST_LOCAL_EXIT', reason);
+    throw Error('PRIVATE_POSTGREST_STOP_' + reason.toUpperCase());
+  }
+}
+
 // The caller supplies the approved database URI, JWT configuration and a
 // read-only identity RPC in the selected schema.
 // A mapped claim uses only the supplied narrow execution role as fallback.
@@ -126,21 +226,11 @@ export async function startPrivatePostgrest({
     env.PGRST_DB_ANON_ROLE = executionRole;
   }
   inspect(binary, env);
-  const supervisor = spawn(process.execPath, [modulePath, binary], { env, stdio: ['pipe', 'ignore', 'ignore'] });
-  supervisor.stdin.on('error', () => {});
-  let outcome;
-  const exited = new Promise(resolve => {
-    supervisor.once('error', () => resolve(outcome = { code: null, signal: null }));
-    supervisor.once('close', (code, exitSignal) => resolve(outcome = { code, signal: exitSignal }));
-  });
-  const stop = () => supervisor.stdin.end();
-  signal?.addEventListener('abort', stop, { once: true });
-  if (signal?.aborted) stop();
-  void exited.then(() => signal?.removeEventListener('abort', stop));
+  const { exited, stop, finished } = supervise(binary, env, signal);
   try {
     const expired = AbortSignal.timeout(startupMs);
     const startupSignal = signal ? AbortSignal.any([signal, expired]) : expired;
-    while (!startupSignal.aborted && !outcome) {
+    while (!startupSignal.aborted && !finished()) {
       if (!lstatSync(socketPath, { throwIfNoEntry: false })) {
         await delay(25);
         continue;
@@ -152,13 +242,13 @@ export async function startPrivatePostgrest({
       if (who) {
         if (who.connection_role !== connectionRole || who.execution_role !== executionRole ||
             who.target_fingerprint !== targetFingerprint) fail('IDENTITY');
-        if (startupSignal.aborted || outcome) break;
+        if (startupSignal.aborted || finished()) break;
         return Object.freeze({ socketPath, connectionRole, executionRole, targetFingerprint, exited,
           close: async () => { stop(); return exited; } });
       }
       await delay(25);
     }
-    fail(outcome ? 'EXIT' : 'NOT_READY');
+    fail(finished() ? 'EXIT' : 'NOT_READY');
   } catch (error) {
     stop();
     const exit = await exited;
@@ -173,20 +263,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // This dedicated supervisor does not change the caller's process mask.
   process.umask(process.env.PGRST_SERVER_UNIX_SOCKET_MODE==='660'?0o117:0o177);
   const child = spawn(binary, [], { env: process.env, stdio: 'ignore' });
-  let force;
-  function stop() {
-    if (force) return;
-    child.kill('SIGTERM');
-    force = setTimeout(() => child.kill('SIGKILL'), 1000);
+  let force, limit, requested = false, escalated = false, interrupted = null, marker = false;
+  function stop(reason = null) {
+    if (reason !== null) interrupted = reason;
+    if (force || child.exitCode !== null || child.signalCode !== null) return;
+    limit = process.hrtime.bigint() + 1_000_000_000n;
+    requested = child.kill('SIGTERM');
+    force = setTimeout(() => {
+      escalated = true;
+      child.kill('SIGKILL');
+    }, 1000);
     force.unref();
   }
-  process.stdin.on('end', stop).on('error', stop).resume();
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
-  child.once('error', () => process.exit(1));
-  child.once('close', code => {
+  // An EOF without the single stop marker (e.g. launcher death) still stops the child.
+  process.stdin.on('data', bytes => {
+    if (bytes.length !== 1 || bytes[0] !== 'S'.charCodeAt(0) || marker) stop('fault');
+    else marker = true;
+  });
+  process.stdin.once('end', () => stop(marker ? null : 'fault')).on('error', () => stop('fault')).resume();
+  process.once('SIGTERM', () => stop('SIGTERM'));
+  process.once('SIGINT', () => stop('SIGINT'));
+  child.on('error', () => { interrupted = 'fault'; });
+  child.once('close', (code, signal) => {
     clearTimeout(force);
     process.stdin.destroy();
-    process.exitCode = force ? 0 : code ?? 1;
+    const late = escalated || (limit !== undefined && process.hrtime.bigint() >= limit);
+    const asked = requested && marker;
+    process.exitCode = asked && !late && !interrupted && code === 0 && signal === null ? 0 : 1;
+    process.stdout.write(JSON.stringify([code, signal, asked, late, interrupted]));
   });
 }
