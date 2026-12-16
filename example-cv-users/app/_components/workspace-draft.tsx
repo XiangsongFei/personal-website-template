@@ -64,10 +64,10 @@ let appearancePersistence:AppearancePersistence|undefined;
 type IntroductionState = {scope: string} & (
   {state: 'loading' | 'no-site' | 'read-error' | 'session-expiring' | 'unavailable' | 'denied' | 'unsupported'} |
   {state: 'ready'; baseline: Introduction;
-    outcome?: 'saved' | 'saving' | 'unknown' | 'session-expiring' | 'conflict' | 'advanced' | 'invalid' | 'denied';
+    outcome?: 'saved' | 'confirmed' | 'storage' | 'saving' | 'unknown' | 'session-expiring' | 'conflict' | 'advanced' | 'invalid' | 'denied';
     attempt?: SaveAttempt; pending?:PendingKey<'introduction'>; retryUnsent?: boolean});
 let introduction: IntroductionState | undefined;
-type TextPersistence = {phase:'loading'|'ready'|'saving'|'unknown'|'failure'|'conflict'|'denied'|'no-site'|'renewal'|'invalid'|'saved';
+type TextPersistence = {phase:'storage'|'loading'|'ready'|'saving'|'unknown'|'failure'|'conflict'|'denied'|'no-site'|'renewal'|'invalid'|'saved';
   snapshot?:TextSnapshot; pending?:TextReceiptKey; submitted?:TextSnapshot['content']};
 let textDrafts: ReadonlyMap<TextSection,TextPersistence> = new Map();
 let operationSequence=0;
@@ -405,7 +405,7 @@ const loadIntroduction = async (scope: string, attempt?: SaveAttempt, reconcile 
   finally { window.clearTimeout(deadline); }
 };
 
-function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: Introduction, saved: Introduction, submitted: LocalDraft['introduction'], recoveryEnabled: boolean) {
+function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: Introduction, saved: Introduction, submitted: LocalDraft['introduction'], recoveryEnabled: boolean, checked: boolean) {
   initial=withSavedText(initial,textDrafts);
   const confirmed = introductionText(saved);
   const previousEntry = entry?.scope === scope ? entry : undefined;
@@ -425,7 +425,7 @@ function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: I
     scope, draft: next, dirtyModules, reviews: {...reviews, introduction: introductionReviews}, guideOverrides: overrides,
   } : undefined;
   const pending=recoveryEnabled?readMarker(scope,'introduction'):undefined;
-  setIntroduction({scope,state:'ready',baseline:saved,outcome:pending?'unknown':'saved',pending});
+  setIntroduction({scope,state:'ready',baseline:saved,outcome:pending?'unknown':checked?'confirmed':'saved',pending});
 }
 
 function useIntroduction(scope: string | undefined, enabled: boolean, initial: LocalDraft, recoveryEnabled: boolean) {
@@ -485,7 +485,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       if(confirmed){
         clearMarker(scope,recovered);
         return acceptSavedIntroduction(scope,initial,previous.baseline,
-          saved.revision<previous.baseline.revision?previous.baseline:saved,baseline,recoveryEnabled);
+          saved.revision<previous.baseline.revision?previous.baseline:saved,baseline,recoveryEnabled,true);
       }
       return setIntroduction({...previous,pending:recovered,outcome:code==='BUSINESS_DENIED'?'denied':
         code==='SESSION_REFRESH_REQUIRED'?'session-expiring':'unknown'});
@@ -500,9 +500,9 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
         pending={section:'introduction',siteId:attempt.body.siteId,requestId:attempt.body.command.request_id,
           expectedRevision:attempt.body.command.expected_draft_revision,digest:await attempt.digest};
         if(read()!==previous||scope!==currentScope)return;
-        if(!recordPendingText(window.localStorage,scope,pending)){
+        if(!reserveMarker(scope,pending)){
           const other=readMarker(scope,'introduction');
-          return setIntroduction({...previous,attempt:undefined,pending:other,outcome:other?'unknown':'invalid'});
+          return setIntroduction({...previous,attempt:undefined,pending:other,outcome:other?'unknown':'storage'});
         }
       }
     } catch {return setIntroduction({...previous,outcome:'invalid'});}
@@ -523,7 +523,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
     if (code === 'IDENTITY_REQUIRED') return reloadInvalidWorkspace();
     if (saved) {
       if(pending)clearMarker(scope,pending);
-      return acceptSavedIntroduction(scope, initial, previous.baseline, saved, attempt.submitted, recoveryEnabled);
+      return acceptSavedIntroduction(scope, initial, previous.baseline, saved, attempt.submitted, recoveryEnabled, lookup);
     }
     const outcome = code === 'REQUEST_CONFLICT' ? 'conflict' : code === 'DRAFT_ADVANCED' ? 'advanced' :
       code === 'SESSION_REFRESH_REQUIRED' ? 'session-expiring' :
@@ -536,6 +536,13 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       pending:unresolved&&!retryUnsent?pending:undefined,retryUnsent});
   }
   return {state, refresh, save};
+}
+
+// Reserve the receipt locator before dispatch. Storage may be unavailable even
+// for valid text. A competing marker still takes precedence over a new write.
+function reserveMarker(scope:string,key:PendingKey) {
+  try {return recordPendingText(window.localStorage,scope,key);}
+  catch {return false;}
 }
 
 function readMarker<S extends PendingSection>(scope:string,section:S) {
@@ -677,9 +684,9 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
         pending={siteId:command.siteId,section,requestId:command.requestId,expectedRevision:command.expectedRevision,
           digest:await textCommandDigest(command)};
         if(!valid(generation)||read()!==previous)return;
-        if(!recordPendingText(window.localStorage,scope,pending)){
+        if(!reserveMarker(scope,pending)){
           const existing=readMarker(scope,section);
-          return setTextState(section,{phase:existing?'unknown':'failure',snapshot,pending:existing});
+          return setTextState(section,{phase:existing?'unknown':'storage',snapshot,pending:existing});
         }
         payload=command;
         submitted=command.content;
@@ -865,6 +872,14 @@ export function useWorkspaceDraft(initialDraft: LocalDraft, module: EditorModule
     const next = change(before);
     if(!next)return;
     draftEditSequence++;
+    // A storage error describes a specific unsent edit. Do not carry it into
+    // a new edit or undo, and never clear pending or uncertain requests here.
+    if(owner==='introduction'&&introduction?.state==='ready'&&introduction.outcome==='storage')
+      introduction={...introduction,outcome:undefined};
+    if(isTextSection(owner)){
+      const state=textDrafts.get(owner);
+      if(state?.phase==='storage')textDrafts=new Map(textDrafts).set(owner,{...state,phase:'ready'});
+    }
     const nextDirty = draftDirtyModules(next,initial,undo&&wholeOwner?owner:undefined);
     const guideOverrides = updateGuideOverrides(previous?.guideOverrides ?? noGuideOverrides, before, next, owner, undo);
     if (!nextDirty.length && !Object.keys(guideOverrides).length) {

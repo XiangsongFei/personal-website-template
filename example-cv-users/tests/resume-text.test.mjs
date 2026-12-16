@@ -204,3 +204,22 @@ test('confirmed account changes retire previous scopes and retain a concurrent n
   assert.deepEqual(readPendingText(local,nextScope,'links'),newer);
   assert.equal(local.getItem('unrelated-setting'),'keep');
 });
+
+test('failed pending marker readback does not strand an unsent save or erase another reservation',()=>{
+  for(const section of ['introduction','profile']){
+    const marker={siteId:uuid(),section,expectedRevision:1,requestId:uuid(),digest:'a'.repeat(64)};
+    const local=storage();
+    const read=local.getItem;
+    let interrupt=true;
+    local.getItem=k=>{
+      if(interrupt&&read(k)!==null){interrupt=false;throw Error('STORAGE_READ_FAILED');}
+      return read(k);
+    };
+    assert.equal(recordPendingText(local,scope,marker),false);
+    assert.equal(readPendingText(local,scope,section),undefined);
+    const other={...marker,requestId:uuid()};
+    assert.equal(recordPendingText(local,scope,other),true);
+    assert.equal(recordPendingText(local,scope,marker),false);
+    assert.deepEqual(readPendingText(local,scope,section),other);
+  }
+});

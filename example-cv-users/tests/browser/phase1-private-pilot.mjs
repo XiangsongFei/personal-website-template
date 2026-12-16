@@ -1,3 +1,4 @@
+// --alpha-save-only covers unsent saves, original receipt lookup and a cold login.
 // Run after npm run build. Point S47_PLAYWRIGHT_MODULE to Playwright's ESM entry.
 // node tests/browser/phase1-private-pilot.mjs <empty screenshot directory> [--sections] [--expiry]
 // Use --denial-only for permission feedback, or --save-feedback-only for edits
@@ -28,7 +29,8 @@ const users=[
 ];
 let browser;
 async function open(user){
-  let holdReceipt;
+  let holdReceipt,dropReplyFor;
+  const calls=[];
   const context=await browser.newContext({serviceWorkers:'block',locale:'zh-CN',viewport:{width:1440,height:960}});
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url()),method=request.method();
@@ -40,9 +42,19 @@ async function open(user){
        [ownerQualificationActivityPath,draftRecoveryPath].includes(url.pathname))unexpected.push([method,url.pathname]);
     try{
       const body=request.postDataBuffer();
+      const observed=process.argv.includes('--alpha-save-only') && method==='POST' &&
+        [introductionPath,introductionPath+'/operation',resumeTextPath+'/save',resumeTextPath+'/operation',
+          resumeTextPath+'/introduction-receipt'].includes(url.pathname);
+      if(observed)calls.push({path:url.pathname,value:request.postDataJSON()});
       const response=await f.mf.dispatchFetch(request.url(),{
         method,headers:await request.allHeaders(),redirect:'manual',...(body?{body}:{}),
       });
+      if(observed&&dropReplyFor===url.pathname){
+        assert.equal(response.status,200);
+        await response.arrayBuffer();
+        dropReplyFor=undefined;
+        return route.abort('failed');
+      }
       if(method==='POST'&&holdReceipt?.path===url.pathname){
         const {arrived,release}=holdReceipt;
         holdReceipt=undefined;
@@ -360,13 +372,134 @@ async function open(user){
       assert.ok(en.includes((intro?'Introduction saved':'Draft saved')+'. Later edits are still unsaved.'),en);
     }
   }
-  return {demonstrate,sections,expiry,unchanged,readBoth,go,denialOnly,saveFeedback};
+  async function alphaSave(){
+    await login();
+    await go('/dashboard/editor#introduction');
+    const summary=page.locator('.editor-change-summary');
+    const feedback=[];
+    for(const section of ['introduction','profile']){
+      if(section==='profile')await select(section);
+      await check(section,['','']);
+      const intro=section==='introduction';
+      const path=intro?introductionPath:resumeTextPath+'/save';
+      const query=intro?introductionPath+'/operation':resumeTextPath+'/operation';
+      const writes=()=>intro?draft().operations.length:f.text.writes;
+      const prior=writes();
+      const first=[user[section][0]+'（初稿）',user[section][1]+' (draft)'];
+      await fill(section,first);
+      const before=calls.length;
+      // Simulate browser storage failing before dispatch. Never touch account storage.
+      await page.evaluate(()=>{
+        const set=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(key,value){
+          if(key.startsWith('ecv:pending-text:v1:'))throw new DOMException('Full','QuotaExceededError');
+          return set.call(this,key,value);
+        };
+        window.restoreMarkerStorage=()=>{Storage.prototype.setItem=set;};
+      });
+      await button('保存草稿').click();
+      await summary.getByRole('status').filter({hasText:'浏览器无法记录保存请求'}).first().waitFor();
+      const blocked=await summary.innerText();
+      await shot(section+'-not-sent');
+      await page.locator('.ui-locale-switch').getByRole('button',{name:'English'}).click();
+      await summary.getByText(/^Unsaved:/).waitFor();
+      const blockedEn=await summary.innerText();
+      await page.locator('.ui-locale-switch').getByRole('button',{name:'中文'}).click();
+      await page.evaluate(()=>window.restoreMarkerStorage());
+      assert.equal(calls.length,before);
+      assert.equal(writes(),prior);
+      await check(section,first);
+      await button('撤销修改').click();
+      await summary.locator('[data-dirty=false]').waitFor();
+      assert.doesNotMatch(await summary.innerText(),/浏览器无法记录保存请求/);
+      await fill(section,first);
+      await page.waitForFunction(()=>document.querySelector('.editor-save:enabled'));
+      assert.doesNotMatch(await summary.innerText(),/浏览器无法记录保存请求/);
+      // Discard only the response of this synthetic save, after the Worker committed it.
+      dropReplyFor=path;
+      await button('保存草稿').click();
+      await button('核对保存结果').waitFor();
+      await page.waitForFunction(()=>document.querySelector('.editor-save:enabled'));
+      assert.equal(dropReplyFor,undefined);
+      assert.equal(writes(),prior+1);
+      assert.match(await summary.innerText(),/保存结果待核对/);
+      await fill(section,user[section]);
+      await button('核对保存结果').click();
+      await summary.getByRole('status').filter({hasText:/已保存|回执已确认/}).first().waitFor();
+      await summary.locator('[data-dirty=true]').waitFor();
+      await check(section);
+      const checked=await summary.innerText();
+      await shot(section+'-original');
+      await page.locator('.ui-locale-switch').getByRole('button',{name:'English'}).click();
+      await summary.getByText(/^Unsaved:/).waitFor();
+      const checkedEn=await summary.innerText();
+      await page.locator('.ui-locale-switch').getByRole('button',{name:'中文'}).click();
+      assert.deepEqual(calls.slice(before).map(c=>c.path),[path,query]);
+      const [sent,lookup]=calls.slice(before);
+      if(intro) assert.deepEqual(lookup.value,sent.value);
+      else {
+        assert.deepEqual(Object.keys(lookup.value).sort(),['digest','expectedRevision','requestId','section','siteId']);
+        assert.equal(lookup.value.requestId,sent.value.requestId);
+      }
+      assert.equal(writes(),prior+1);
+      await save(section);
+      await summary.locator('[data-dirty=false]').waitFor();
+      assert.doesNotMatch(await summary.innerText(),/原保存回执|尚未保存/);
+      assert.equal(writes(),prior+2);
+      assert.deepEqual(calls.slice(before).map(c=>c.path),[path,query,path]);
+      await page.reload();
+      await check(section);
+      await shot(section+'-reload');
+      feedback.push({section,blocked,blockedEn,checked,checkedEn});
+    }
+    console.log('Alpha feedback',feedback);
+    const originalSite=site;
+    await logout();
+    await context.close();
+    assert.deepEqual(calls.map(c=>c.path),[
+      introductionPath,introductionPath+'/operation',introductionPath,
+      resumeTextPath+'/save',resumeTextPath+'/operation',resumeTextPath+'/save',
+    ]);
+    const cold=await open(user);
+    await cold.coldRead(originalSite);
+    for(const result of feedback){
+      assert.match(result.blocked,/浏览器无法记录保存请求/);
+      assert.match(result.blocked,/未发送/);
+      assert.match(result.blockedEn,/browser couldn’t record the save request/);
+      assert.match(result.blockedEn,/changes weren’t sent/);
+      assert.doesNotMatch(result.blocked,/内容无效|已保存草稿|已保存个人介绍/);
+      assert.match(result.checked,/原保存回执已确认/);
+      assert.match(result.checked,/后续修改尚未保存/);
+      assert.match(result.checkedEn,/original save receipt is confirmed/i);
+      assert.match(result.checkedEn,/Later edits are still unsaved/);
+    }
+    console.log('PASS Alpha 0.2 synthetic: 2 pre-dispatch stops, 2 lost responses, 2 lookups, 4 saved revisions, reload and fresh context');
+  }
+  async function coldRead(originalSite){
+    await login();
+    assert.equal(site,originalSite);
+    assert.equal(draft().draft_revision,2);
+    assert.equal(f.text.writes,2);
+    await go('/dashboard/editor#introduction');
+    await check('introduction');
+    await shot('cold-introduction');
+    await select('profile');
+    await check('profile');
+    await shot('cold-profile');
+    assert.equal(calls.length,0);
+    unchanged();
+  }
+  return {alphaSave,coldRead,demonstrate,sections,expiry,unchanged,readBoth,go,denialOnly,saveFeedback};
 }
 try{
   browser=await chromium.launch({executablePath:process.env.S47_CHROMIUM_PATH,
     args:['--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server']});
   const focused=process.argv.includes('--denial-only');
-  if(process.argv.includes('--save-feedback-only')){
+  if(process.argv.includes('--alpha-save-only')){
+    assert.deepEqual(process.argv.slice(3),['--alpha-save-only']);
+    await (await open(users[0])).alphaSave();
+    assert.equal(f.events.workspaces,1);
+  }else if(process.argv.includes('--save-feedback-only')){
     assert.deepEqual(process.argv.slice(3),['--save-feedback-only']);
     await (await open(users[0])).saveFeedback();
     assert.equal(f.events.workspaces,1);

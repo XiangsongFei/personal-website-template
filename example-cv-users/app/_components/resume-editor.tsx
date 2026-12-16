@@ -193,6 +193,8 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       'You can’t access this draft. Saving is unconfirmed. Copy your edits before signing in again to check.');
     return text('当前权限无法访问此草稿。', 'Your current permissions do not allow access to this draft.');
   }
+  const storageMessage=text('浏览器无法记录保存请求，本次修改未发送。请先复制修改，再检查浏览器存储。',
+    'Your browser couldn’t record the save request. Your changes weren’t sent. Copy your edits before checking browser storage.');
   const saveMessage = introductionEnabled && module === 'introduction' ? ({
     loading: text('正在读取个人介绍。', 'Reading your introduction.'),
     'no-site': text('此账户没有可编辑的网站。', 'This account has no editable website.'),
@@ -209,6 +211,10 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     advanced: text('原保存有回执，另一个会话已提交更新版本。请保留当前修改，再读取最新版本。',
       'The save has a receipt and a newer version exists. Keep a copy of your edits before reloading.'),
     invalid: text('提交内容无效或超过双语总长度限制。', 'The submission is invalid or exceeds the combined text size limit.'),
+    storage: dirtyModules.includes('introduction')?storageMessage:undefined,
+    confirmed: dirtyModules.includes('introduction')?
+      savedMessage('原保存回执已确认','The original save receipt is confirmed',true):
+      text('已保存个人介绍（原保存回执已确认）。','Introduction saved. The original save receipt is confirmed.'),
     saved: savedMessage('已保存个人介绍','Introduction saved',dirtyModules.includes('introduction')),
     ready: undefined,
   }[outcome ?? readiness ?? 'loading']) : undefined;
@@ -267,6 +273,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       conflict:recoveryEnabled?text('草稿版本或原回执需要核对。请先保留当前修改，再撤销并与已存版本比较。','Review the saved version or original receipt. Copy your edits before undoing them to compare with the saved draft.'):
         text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。','Another session updated the draft. Keep a copy of your edits before reloading.'),
       invalid:text('提交内容无效或超过限制。','The submission is invalid or exceeds its limits.'),
+      storage:attempted&&unsaved?storageMessage:undefined,
       saved:attempted?(pageAttempt.checking?
         savedMessage('原保存回执已确认','The original save receipt is confirmed',unsaved):
         savedMessage('已保存草稿','Draft saved',unsaved)):undefined,
