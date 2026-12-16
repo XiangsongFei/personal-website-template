@@ -1,3 +1,4 @@
+import {observeApiLaunch,requireApiStop} from '../../scripts/shared/private-postgrest.node.mjs';
 // Separate OS processes and credential directories. The build has no approved target by default.
 import {createHash,X509Certificate} from 'node:crypto';
 import {createSecureContext} from 'node:tls';
@@ -111,7 +112,7 @@ async function serve(role,directory,signal){
   const listeners=[];
   try{
     if(role==='api'){
-      const runtime=await startGoalCHostedTextPostgrest({projectRef:t.project,authIssuer:t.issuer,
+      const runtime=await observeApiLaunch(startGoalCHostedTextPostgrest,{projectRef:t.project,authIssuer:t.issuer,
         serverVersionNum:t.database.serverVersionNum,jwksSha256:t.jwksSha256,caSha256:t.caSha256,
         caFile:join(directory,'db-ca'),binary:'/opt/ecv-staging/current/bin/postgrest',groupAccess:true,
         password:(await read('api-password')).trimEnd(),identityToken:(await read('startup-token')).trim(),
@@ -121,8 +122,7 @@ async function serve(role,directory,signal){
         await writeFile(readiness+'.pending',identity,{mode:0o600,flag:'wx'});
         await chmod(readiness+'.pending',0o640);
         await rename(readiness+'.pending',readiness);
-        await runtime.exited;
-        if(!signal.aborted)throw Error('V5_API_EXIT');
+        requireApiStop(await runtime.exited,signal,t.expiresAt);
       }finally{await runtime.close();}
       return;
     }
@@ -183,7 +183,7 @@ if(import.meta.main){
   const timeout=setTimeout(stop,v5Target().expiresAt-Date.now());
   try{await serve(process.argv[2],process.env.CREDENTIALS_DIRECTORY,controller.signal);}
   catch(error){
-    if(!controller.signal.aborted||error.name!=='AbortError'){
+    if(process.argv[2]==='api'||!controller.signal.aborted||error.name!=='AbortError'){
       console.error('V5 service closed or unavailable');
       process.exitCode=1;
     }
