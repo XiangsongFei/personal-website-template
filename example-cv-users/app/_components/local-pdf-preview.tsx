@@ -86,6 +86,8 @@ export function PdfPreviewDialog({name,lifetime,read,dismiss,download,shareHeadi
   const pixelBudget=continuous?Math.min(maxPagePixels,Math.floor(maxTotalPagePixels/Math.max(1,paintedPages.length))):maxPagePixels;
 
   useEffect(()=>{
+    // Only the browser effect needs PDF.js, its CMaps and its worker.
+    if(import.meta.env.SSR)return;
     const controller=new AbortController(),signal=AbortSignal.any([lifetime.signal,controller.signal]);
     let opened:Reader|undefined;
     let timer=window.setTimeout(expired,45_000);

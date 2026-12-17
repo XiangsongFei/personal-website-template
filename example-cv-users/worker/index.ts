@@ -1,3 +1,4 @@
+import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
 import {approval as v5Approval} from '../lib/v5-approval';
 import {v5Worker} from '../lib/v5-target';
@@ -8,7 +9,7 @@ import {ownerQualificationActivityPath} from '../lib/business/owner-qualificatio
 import {draftRecoveryKeyAPI, draftRecoveryEnabled} from '../lib/site/draft-recovery-server';
 import {draftRecoveryPath} from '../lib/editor/draft-recovery';
 import {ownerQualificationActivityAPI} from '../lib/site/owner-qualification-activity-server';
-import { configuration, type UsersEnv } from '../lib/config';
+import { configuration, usesOwnerText, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {ownerSetupPath} from '../lib/site/owner-setup-contract';
@@ -164,6 +165,11 @@ export default {
         let user, session, failure: 'network' | 'limited' | 'unavailable' | undefined;
         const dashboard = pagePath === '/dashboard' || pagePath.startsWith('/dashboard/');
         const accountWorkspace = ['/account', '/change-password'].includes(url.pathname);
+        const product=productText(env);
+        const checking=product&&request.method==='HEAD'&&url.pathname==='/dashboard/editor'&&
+            request.headers.get('X-Product-Text-Check')==='1';
+        if(checking&&request.headers.get('sec-fetch-site')==='cross-site')
+            return new Response(null,{status:403,headers:{'Cache-Control':'private, no-store'}});
         if (dashboard || accountWorkspace) {
             try {
                 configuration(env);
@@ -172,7 +178,7 @@ export default {
             }
             catch { failure = 'unavailable'; }
             if (!user) failure ??= session?.transient();
-            if (!user && !failure) {
+            if (!user && !failure && !checking) {
                 const response = new Response(null, { status: 303, headers: { Location: '/login', 'Cache-Control': 'private, no-store' } });
                 return session ? session.apply(response) : response;
             }
@@ -189,18 +195,31 @@ export default {
                 Vary: 'Cookie',
             }}));
         }
+        const textAudience = !!user && (product ? user.passwordPurpose : await usesOwnerText(env,user.id));
+        if(checking){
+            const headers=new Headers({'Cache-Control':'private, no-store',Vary:'Cookie, X-Workspace-Draft-Scope'});
+            const status=failure?503:!user?401:!textAudience||!workspaceDraftScope||
+                request.headers.get('X-Workspace-Draft-Scope')!==workspaceDraftScope?409:200;
+            if(status===200&&workspaceDraftScope){
+                headers.set('X-Workspace-Draft-Scope',workspaceDraftScope);
+                headers.set('X-Product-Text-Check','confirmed');
+            }
+            const response=new Response(null,{status,headers});
+            return session?session.apply(response):response;
+        }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
-        const readSite = (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
-            (pagePath === '/dashboard/website' || (pagePath === '/dashboard' && ownerWorkspaceSetupEnabled(env))) &&
+        const readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
+            (pagePath === '/dashboard/website' || (pagePath === '/dashboard' && (product||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
-            ? (previewModes[0]==='1'?'preview':previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
+            ? (previewModes[0]==='1'?'preview':previewModes[0]==='saved'||previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
         const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
-            textRecovery:dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
-            ownerQualificationActivity:pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env), introduction, resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:aiMode(env), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+            textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
+            ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
+            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:aiMode(env), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

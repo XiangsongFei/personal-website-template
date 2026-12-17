@@ -44,8 +44,15 @@ export function recordPendingText(storage:Storage,scope:string,value:PendingKey)
   if(readPendingText(storage,scope,next.section)) return false;
   const key=sectionPrefix(scope,next.section)+next.requestId;
   if(storage.getItem(key)!==null)return false;
-  storage.setItem(key,JSON.stringify(next));
-  return storage.getItem(key)===JSON.stringify(next);
+  const encoded=JSON.stringify(next);
+  storage.setItem(key,encoded);
+  // No POST has been dispatched yet. If verification failed transiently,
+  // roll back only our exact reservation, never another tab's marker.
+  let verified=false;
+  try {verified=storage.getItem(key)===encoded;}
+  catch {verified=false;}
+  if(!verified&&storage.getItem(key)===encoded)storage.removeItem(key);
+  return verified;
 }
 export function removePendingText(storage:Storage,scope:string,value:PendingKey) {
   const key=sectionPrefix(scope,value.section)+value.requestId;

@@ -1,5 +1,8 @@
 'use client';
 
+import {checkProductSession} from '../../lib/editor/session-check';
+import {usePreviewCapabilities} from './workspace-draft';
+
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import type {EditFeedback} from '../../lib/editor/bilingual-review';
 import type {ContentLocale,LocalDraft} from '../../lib/editor/draft';
@@ -26,7 +29,7 @@ export type PreviewSource='local'|'saved'|'published';
 type SavedState={state:'loading'|'unavailable'|'denied'|'no-site'|'changed'|'incomplete'}|{state:'ready';snapshot:SavedPreviewSnapshot;catalog?:Catalog};
 const noPublication:PublishedPreview={state:'unavailable'};
 
-async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean):Promise<SavedState>{
+async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean,product=false):Promise<SavedState|{state:'session-changed'}>{
   const options={headers:{[workspaceScopeHeader]:scope},cache:'no-store',credentials:'same-origin',redirect:'error',signal} as const;
   const reportStatus=(response:Response):SavedState|undefined=>{
     if([401,403].includes(response.status))return {state:'denied'};
@@ -45,6 +48,11 @@ async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean)
     return catalog?{catalog}:{problem:{state:'incomplete'}};
   }
   try {
+    if(product){
+      const check=await checkProductSession(scope);
+      if(check==='changed')return {state:'session-changed'};
+      if(check!=='confirmed'||signal.aborted)return {state:'unavailable'};
+    }
     const before=includeAssets?await readFiles():undefined;
     if(before&&'problem'in before)return before.problem;
     const response=await fetch(savedPreviewPath,options);
@@ -119,6 +127,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
     :published;
   const [saved,setSaved]=useState<SavedState>({state:'loading'});
   const includeAssets=assets?.mode==='real';
+  const product=usePreviewCapabilities().productText;
   useLayoutEffect(()=>{
     const dialog=modal.current;
     const origin=document.activeElement;
@@ -158,9 +167,18 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       controller.abort();
       setSaved({state:'changed'});
     });
-    void fetchSaved(scope,signal,includeAssets).then(value=>{if(!controller.signal.aborted)setSaved(value);});
+    void fetchSaved(scope,signal,includeAssets,product).then(value=>{
+      if(controller.signal.aborted)return;
+      if(value.state==='session-changed'){
+        setSaved({state:'loading'});
+        setSessionChanged(true);
+        reloadInvalidWorkspace();
+        return;
+      }
+      setSaved(value);
+    });
     return ()=>{controller.abort();stop();};
-  },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets,exampleSaved]);
+  },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets,exampleSaved,product]);
 
   function select(next:PreviewSource){
     if(publicationCandidate&&next==='published')live.reload();

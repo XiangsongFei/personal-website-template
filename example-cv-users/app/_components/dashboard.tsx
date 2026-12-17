@@ -251,7 +251,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   </div>;
 }
 
-export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNavigation?:boolean}) {
+export function Dashboard({site,fileNavigation,savedPreview,productText}: {site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
   const {locale} = useUiLocale();
   const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
@@ -263,6 +263,9 @@ export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNaviga
     {icon:'introduction', label:text('历史记录', 'History'), href:'/dashboard/history'},
     {icon:'ai', label:text('AI 助手', 'AI assistant'), href:ai !== 'closed' ? '/dashboard/ai' : undefined},
     {icon:'preview', label:text('完整预览', 'Full preview'), href:'/dashboard/editor?preview=1'},
+    {icon:'preview', label:text('预览已保存的简历', 'Preview saved résumé'),
+      href:savedPreview && site.source==='trusted-service' && (site.state==='private'||site.state==='ready')
+        ? '/dashboard/editor?preview=saved' : undefined},
     {icon:'website', label:text('预览与发布', 'Preview & publish'), href:'/dashboard/editor?preview=publication'},
   ];
   return <DashboardShell fileNavigation={fileNavigation}>
@@ -276,7 +279,10 @@ export function Dashboard({site,fileNavigation}: {site: SiteViewModel;fileNaviga
         <div className="dashboard-overview-label"><DashboardIcon kind="website"/><div>
           <h2 id="dashboard-website-title">{text('我的网站', 'My website')}</h2>
           <p>{siteStatusTitle(site, locale)}</p>
-          <p>{site.state === 'ready' ? text('在网站页核对公开地址。', 'Check the public address on your website page.') :
+          <p>{productText&&site.state!=='private'&&site.state!=='ready'
+            ? text('你已登录，但私人工作区尚未确认。请先刷新工作台核对。若仍无法保存，请用密码重新登录。',
+              'You are signed in. Refresh the dashboard to check your private workspace. If saving is still unavailable, sign in again with your password.')
+            : site.state === 'ready' ? text('在网站页核对公开地址。', 'Check the public address on your website page.') :
             site.state === 'private' ? (site.creationEnabled ?
               text('你现在可以编辑和预览简历。准备好后可在网站页激活。', 'You can edit and preview your resume now. Activate your website when you are ready.') :
               text('网站激活暂未开放。你仍可编辑和预览简历。', 'Website activation is currently unavailable. You can still edit and preview your resume.')) :

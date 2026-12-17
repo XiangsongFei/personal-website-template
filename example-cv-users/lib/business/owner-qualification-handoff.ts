@@ -1,9 +1,11 @@
+import {productSelected} from '../site/product-text.ts';
 import {v5Worker} from '../v5-target.ts';
 import {TARGET,type UsersEnv} from '../config.ts';
 import {ownerQualificationOrigin,ownerQualificationPaths} from './owner-qualification-contract.mjs';
 import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate.ts';
 
 function qualificationBinding(env:UsersEnv){
+  if(productSelected(env))return;
   const hosted=v5Worker(env);
   if(hosted)return {binding:hosted.qualification,origin:hosted.target.qualificationChannel.origin,loginOnly:true};
   const candidate=stagingCandidate(env);

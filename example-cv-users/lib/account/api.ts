@@ -1,4 +1,5 @@
-import { configuration, COOKIE, accountKey, digest, normalizeEmail, safeReturn, type UsersEnv } from '../config';
+import {prepareProductWorkspace,productText} from '../site/product-text';
+import { configuration, COOKIE, usesOwnerText, accountKey, digest, normalizeEmail, safeReturn, type UsersEnv } from '../config';
 import { createSession, readCookies, cookieLine } from '../auth/session';
 import {handoffOwnerQualification,ownerQualificationHandoffEnabled} from '../business/owner-qualification-handoff';
 import { AUTH_COPY, RECOVERY_COPY } from './recovery-copy';
@@ -157,7 +158,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
         if (action === 'refresh') {
             const { data, error } = await session.client.auth.refreshSession();
             const who = !error && await session.identity();
-            if(who&&who.passwordPurpose&&data.session?.user.id===who.id)await handoffOwnerQualification(env,'refresh',data.session.access_token,request.signal);
+            if(who&&who.passwordPurpose&&data.session?.user.id===who.id&&await usesOwnerText(env,who.id))await handoffOwnerQualification(env,'refresh',data.session.access_token,request.signal);
             return who ? out(200, messages.refreshed, {user: {id: who.id, email: who.email}}) : noIdentity();
         }
         if (action === 'login') {
@@ -172,14 +173,18 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             if (!who || who.email !== email || who.id !== data.user?.id || who.id !== data.session?.user.id) {
                 return identityDenied();
             }
-            const qualified = who.passwordPurpose && await handoffOwnerQualification(env,'login',data.session?.access_token,request.signal);
+            const product=productText(env);
+            const qualified = who.passwordPurpose && (product
+                ? await prepareProductWorkspace(env,data.session.access_token,request.signal)
+                : await usesOwnerText(env,who.id) && await handoffOwnerQualification(env,'login',data.session.access_token,request.signal));
             if (env.USERS_MODE === 'hosted-staging-v5' && !qualified) {
                 const closed = await session.logout();
                 if (!closed) return respond(503, messages.logoutUnknown);
                 return respond(403, messages.pilotUnconfirmed);
             }
             session.retirePriorChunks(raw);
-            return out(200, messages.signedIn, { next: '/account', user: { id: who.id, email: who.email } });
+            return out(200, messages.signedIn, { next: '/account', user: { id: who.id, email: who.email },
+                ...(product ? {workspace:qualified?'ready':'unconfirmed'} : {}) });
         }
         if (action === 'register' || action === 'resend-confirmation') {
             const state = object(await accountKey(config.project, email));
@@ -212,7 +217,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             session.retirePriorChunks(raw);
             const user = {id: who.id, email: who.email};
             // Confirmation establishes account access. Ordinary Owner admission starts at password login.
-            if (ownerQualificationHandoffEnabled(env))
+            if (productText(env) || (ownerQualificationHandoffEnabled(env) && await usesOwnerText(env,who.id)))
                 return out(200, messages.confirmedSignInRequired, {next: '/login', user});
             return out(200, messages.confirmed, {next: '/account', user});
         }

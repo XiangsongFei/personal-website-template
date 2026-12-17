@@ -27,7 +27,7 @@ import {FullSitePreview} from './full-site-preview';
 import {useUiLocale} from './ui-locale';
 import {FieldFeedbackContext} from './field-feedback';
 import {isTextSection} from '../../lib/editor/resume-text';
-import {flushDraftRecovery,reloadInvalidWorkspace,useWorkspaceAppearance,useWorkspaceDraft} from './workspace-draft';
+import {flushDraftRecovery,reloadInvalidWorkspace,usePreviewCapabilities,useWorkspaceAppearance,useWorkspaceDraft} from './workspace-draft';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {SitePreviewDialog,type PreviewSource} from './site-preview-dialog';
 import type {PreviewPanel} from '../../lib/context';
@@ -132,6 +132,10 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
+  const product=usePreviewCapabilities().productText;
+  const sessionNotice=product
+    ? text('暂时无法核对登录状态。请保留本页，检查网络后重试。','Could not verify your session. Keep this page open, check your connection and try again.')
+    : text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then return here to retry.');
   const [module, setModule] = useState<EditorModule>('profile');
   const [previewLocale, setPreviewLocale] = useState<ContentLocale>('zh');
   const [showExamples, setShowExamples] = useState(true);
@@ -193,11 +197,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       'You can’t access this draft. Saving is unconfirmed. Copy your edits before signing in again to check.');
     return text('当前权限无法访问此草稿。', 'Your current permissions do not allow access to this draft.');
   }
+  const storageMessage=text('浏览器无法记录保存请求，本次修改未发送。请先复制修改，再检查浏览器存储。',
+    'Your browser couldn’t record the save request. Your changes weren’t sent. Copy your edits before checking browser storage.');
   const saveMessage = introductionEnabled && module === 'introduction' ? ({
     loading: text('正在读取个人介绍。', 'Reading your introduction.'),
     'no-site': text('此账户没有可编辑的网站。', 'This account has no editable website.'),
-    'session-expiring': text('请在另一个标签页打开工作台以续期，然后返回本页重试。',
-      'Open the dashboard in another tab to renew your session, then return here to retry.'),
+    'session-expiring': sessionNotice,
     'read-error': text('暂时无法读取个人介绍。', 'Your introduction could not be read.'),
     unavailable: text('个人介绍服务尚未开放。', 'Introduction service is unavailable.'),
     denied: deniedMessage(dirtyModules.includes('introduction')),
@@ -209,6 +214,10 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     advanced: text('原保存有回执，另一个会话已提交更新版本。请保留当前修改，再读取最新版本。',
       'The save has a receipt and a newer version exists. Keep a copy of your edits before reloading.'),
     invalid: text('提交内容无效或超过双语总长度限制。', 'The submission is invalid or exceeds the combined text size limit.'),
+    storage: dirtyModules.includes('introduction')?storageMessage:undefined,
+    confirmed: dirtyModules.includes('introduction')?
+      savedMessage('原保存回执已确认','The original save receipt is confirmed',true):
+      text('已保存个人介绍（原保存回执已确认）。','Introduction saved. The original save receipt is confirmed.'),
     saved: savedMessage('已保存个人介绍','Introduction saved',dirtyModules.includes('introduction')),
     ready: undefined,
   }[outcome ?? readiness ?? 'loading']) : undefined;
@@ -260,13 +269,14 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       loading:text('正在读取草稿。','Reading your draft.'),
       failure:text('暂时无法读取草稿。','Your draft could not be read.'),
       'no-site':text('此账户没有可编辑的网站。','This account has no editable website.'),
-      renewal:text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then retry.'),
+      renewal:sessionNotice,
       denied: deniedMessage(unsaved),
       saving:text('正在核对保存回执。','Confirming the save receipt.'),
       unknown:text('保存结果待核对。','The save is unconfirmed.'),
       conflict:recoveryEnabled?text('草稿版本或原回执需要核对。请先保留当前修改，再撤销并与已存版本比较。','Review the saved version or original receipt. Copy your edits before undoing them to compare with the saved draft.'):
         text('另一个会话已更新草稿。请保留当前修改，再读取最新版本。','Another session updated the draft. Keep a copy of your edits before reloading.'),
       invalid:text('提交内容无效或超过限制。','The submission is invalid or exceeds its limits.'),
+      storage:attempted&&unsaved?storageMessage:undefined,
       saved:attempted?(pageAttempt.checking?
         savedMessage('原保存回执已确认','The original save receipt is confirmed',unsaved):
         savedMessage('已保存草稿','Draft saved',unsaved)):undefined,
@@ -470,7 +480,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     {scope&&previewPanel&&(!publicationOpen||publicationPreview)&&<SitePreviewDialog key={scope}
       assets={assets} draft={draft} scope={scope} dirty={dirtyModules.length>0}
       guides={guideOverrides} modified={modified} showExamples={showExamples} savedEnabled={introductionEnabled&&resumeTextEnabled}
-      panel="preview" initialSource={publicationPreview}
+      panel="preview" initialSource={previewPanel==='saved'?'saved':publicationPreview}
       exampleSaved={previewExample?exampleDraft(previewExample.savedRevision):undefined}
       published={previewExample?examplePreview(previewExample):undefined}
       publicationCandidate={publicationCandidate} appearance={appearance} onAppearance={setAppearance}

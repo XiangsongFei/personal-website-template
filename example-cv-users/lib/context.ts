@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type {AiAccessMode} from './ai/contract.ts';
 import type {SiteViewModel} from './site/model.ts';
-export type PreviewPanel = 'preview'|'appearance'|'publication';
+export type PreviewPanel = 'preview'|'saved'|'appearance'|'publication';
 
 export const requestContext = new AsyncLocalStorage<{
     dashboard?: boolean;
+    productText?: boolean;
     introduction?: boolean;
     resumeText?: boolean;
     draftMetadata?: boolean;

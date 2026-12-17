@@ -1,3 +1,4 @@
+import {productSelected,productText} from './product-text.ts';
 import {v5Worker} from '../v5-target.ts';
 import {createSession, type Session} from '../auth/session';
 import {configuration, digest, TARGET, type UsersEnv} from '../config';
@@ -21,6 +22,7 @@ function ownerIntroductionEnabled(env:UsersEnv){
 }
 
 export function introductionEnabled(env: UsersEnv) {
+  if(productSelected(env))return !!productText(env);
   return !!v5Worker(env)||!!stagingCandidate(env)||ownerIntroductionEnabled(env)||(env.USERS_MODE === 'isolated' && env.USERS_INTRODUCTION_MODE === 'synthetic' &&
     typeof env.USERS_INTRODUCTION_RPC?.fetch === 'function');
 }
@@ -48,8 +50,8 @@ export function introductionService(env:UsersEnv,auth:Awaited<ReturnType<typeof 
   const owner=ownerIntroductionEnabled(env);
   const candidate=stagingCandidate(env);
   const hosted=v5Worker(env);
-  const destination=hosted?{endpoint:hosted.target.textChannel.origin,mtls:hosted.text}:candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
-    owner?{endpoint:ownerDraftTextOrigin,mtls:env.USERS_OWNER_DRAFT_TEXT_RPC!}:{endpoint,mtls:env.USERS_INTRODUCTION_RPC!};
+  const destination=productText(env)??(hosted?{endpoint:hosted.target.textChannel.origin,mtls:hosted.text}:candidate?{endpoint:STAGING_CANDIDATE.text,mtls:candidate.text}:
+    owner?{endpoint:ownerDraftTextOrigin,mtls:env.USERS_OWNER_DRAFT_TEXT_RPC!}:{endpoint,mtls:env.USERS_INTRODUCTION_RPC!});
   return createIntroductionService(createIntroductionRepository({...auth,...destination,testOnly:!!candidate}));
 }
 
@@ -66,6 +68,7 @@ export async function readIntroductionSite(env: UsersEnv, session: Session, uid:
       const base = {version: 1, accountId: uid, complete: true};
       try {
         const siteId = await context.service.mine(context.handle);
+        if(siteId&&productText(env))return {...base,state:'private',siteId};
         return siteId ? {...base, state: 'ready', sites: [{siteId}]} : {...base, state: 'empty', sites: []};
       } catch (error) {
         if (error instanceof BusinessError && error.status === 403) return {...base, state: 'denied'};

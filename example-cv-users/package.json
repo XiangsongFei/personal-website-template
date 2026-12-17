@@ -37,7 +37,7 @@
     "react-server-dom-webpack": "19.2.9",
     "typescript": "5.9.3",
     "vinext": "1.0.0",
-    "vite": "8.1.6",
+    "vite": "8.1.7",
     "wrangler": "4.154.0",
     "miniflare": "5.20261023.1-beta"
   },
@@ -51,7 +51,7 @@
     "miniflare@5.20261023.1-beta": {
       "ws": "8.23.0"
     },
-    "vite@8.1.6": {
+    "vite@8.1.7": {
       "terser": "5.51.3"
     },
     "minimizer-webpack-plugin@5.13.1": {
