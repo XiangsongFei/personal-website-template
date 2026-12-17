@@ -7,6 +7,7 @@ import {bytes,maxInputBytes,parseAiCommand,parseSuggestion,sendsAiRequest,type A
 import {createInlineRequests,pausesInline,type InlineOutcome} from '../../lib/ai/inline-requests';
 import {adoptAiDraft,aiDraftTarget,aiField,type AiBaseline,type AiDraftSnapshot,type DraftLocation} from '../../lib/ai/draft';
 import {inlineExample,mockSuggestion} from '../../lib/ai/mock';
+import {needsTranslationReview} from '../../lib/ai/review-gate';
 import {readAiRequest} from '../../lib/ai/pending';
 import {translationPromptVersion} from '../../lib/ai/contract';
 import {translationField} from '../../lib/ai/translation-fields';
@@ -169,7 +170,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
   }
   function review(trigger:HTMLElement,showFullText=false){
     if(!suggestion)return;
-    if(!showFullText&&!suggestion.notes?.length&&!suggestion.before[other(suggestion.source)]){void apply();return;}
+    if(!showFullText&&!needsTranslationReview(suggestion.before[other(suggestion.source)],suggestion.text,suggestion.notes)){void apply();return;}
     restoreFocus.current=trigger;setConfirming(true);
   }
   function key(event:KeyboardEvent<Field>,source:AiLanguage){
@@ -177,7 +178,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
       event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
     if(event.key==='Escape'){event.preventDefault();dismiss();return;}
     if(event.key!=='Tab'||suggestion.source!==source)return;
-    if(suggestion.before[other(source)]||suggestion.notes?.length)event.preventDefault();
+    if(needsTranslationReview(suggestion.before[other(source)],suggestion.text,suggestion.notes))event.preventDefault();
     review(event.currentTarget);
   }
   return {
@@ -198,11 +199,12 @@ export function TranslationSuggestion({control,language}:{
   const {suggestion}=control;
   if(!suggestion||suggestion.source===language)return null;
   const filled=Boolean(suggestion.before[language]);
-  const label=filled||suggestion.notes?.length?t('查看译文建议','Review translation'):t('采用译文建议','Apply translation');
+  const needsReview=needsTranslationReview(suggestion.before[language],suggestion.text,suggestion.notes);
+  const label=needsReview?t('查看译文建议','Review translation'):t('采用译文建议','Apply translation');
   return <>
     <button type="button" className="inline-translation-chip" aria-label={label+(control.synthetic?' · '+t('合成示例','Synthetic example'):'')}
-      aria-haspopup={filled||suggestion.notes?.length||suggestion.text.length>65?'dialog':undefined}
-      onClick={event=>control.review(event.currentTarget,!filled&&suggestion.text.length>65)}>
+      aria-haspopup={needsReview?'dialog':undefined}
+      onClick={event=>control.review(event.currentTarget)}>
       <span>{filled?t('译文','View'):'Tab'}</span>
     </button>
     {control.confirming&&<FileDialog title={filled?t('确认替换译文','Confirm translation replacement'):t('翻译建议','Suggested translation')} close={control.close} className="s412-ai-dialog">

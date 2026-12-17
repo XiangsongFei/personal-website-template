@@ -57,7 +57,7 @@ export async function aiFixture({origin='https://localhost:8795',production=fals
         return controls.unknown?new Response(null,{status:503}):reply('settled');
       }
       assert.equal(action,'reserve');
-      if(existing)return reply(state);
+      if(existing)return ownerProvider?Response.json({state,requestId:args.requestId}):reply(state);
       if(args.binding&&(args.binding.siteId!==site.id||
         args.binding.recordId!==(jointRehearsal&&args.binding.section==='profile'?null:site.record)))return reply('denied');
       const revision=editor&&args.binding?
