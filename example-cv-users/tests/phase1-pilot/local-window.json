@@ -1,0 +1,91 @@
+{
+  "status": "REVIEW_ONLY",
+  "source": "c8cd9b16b00db9058001f60dd49f378816b6be3b",
+  "target": "ecv-b3-private-p01",
+  "network": "ecv-b3-private-p01-isolated",
+  "volume": "ecv-b3-private-p01-data",
+  "reuse": false,
+  "serverVersionNum": 170011,
+  "images": {
+    "ghcr.io/supabase/postgres:17.11.0.003": "sha256:7374d196da7e301512cc5329e18040e0f7bb856287b323777cdadecccbc6c7e4",
+    "ghcr.io/supabase/gotrue:v2.197.0": "sha256:1736a63078f5922b198c4cbe50f80ab9a2d3b54fe8b7b6cfb2e9dc5dbbc12c6b",
+    "ghcr.io/supabase/postgrest:v16.6": "sha256:5ce030c153500fe90ba157da4da8ba99ab51d3bc7b95e071bd0b544b67a632f7",
+    "axllent/mailpit:v1.27.8": "sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707"
+  },
+  "hostPorts": {
+    "browser": "https://127.0.0.1:18443"
+  },
+  "projectRef": null,
+  "issuer": null,
+  "approved": false,
+  "enabled": false,
+  "installOrder": [
+    "stage-01.sql",
+    "stage-02.sql",
+    "stage-03.sql",
+    "stage-04.sql",
+    "stage-05.sql",
+    "stage-06.sql",
+    "stage-07.sql",
+    "stage-08.sql",
+    "stage-10.sql",
+    "stage-11.sql",
+    "stage-12.sql",
+    "stage-33-closed.sql",
+    "session-policy-closed.sql",
+    "overlay-01.sql",
+    "overlay-02.sql",
+    "overlay-03.sql",
+    "text-rpcs.sql",
+    "workspace-read.sql",
+    "worker-read-contracts.sql",
+    "phase1-admission.sql"
+  ],
+  "platformAclIncluded": false,
+  "separateApprovals": {
+    "credentialWatermark": "phase1-watermark-activation.sql",
+    "textOpening": "phase1-open.sql",
+    "emergencyStop": "phase1-stop.sql"
+  },
+  "readOnly": {
+    "restoreCheck": "phase1-closed-readback.sql",
+    "originalKey": "phase1-reconcile.sql"
+  },
+  "retirement": "overlay-04.sql",
+  "serviceOrder": [
+    "postgres",
+    "mailpit",
+    "gotrue",
+    "registrar.socket",
+    "postgrest",
+    "receivers",
+    "worker"
+  ],
+  "poolSize": 2,
+  "requestProfile": "goal_c_r3_api",
+  "channels": {
+    "qualification": {
+      "mode": "owner-r3-v1",
+      "receiver": "9441",
+      "preparePrivateWorkspace": true,
+      "activityEnabled": false
+    },
+    "setup": {
+      "mode": "owner-workspace-v1",
+      "receiver": "9442",
+      "routine": "owner_workspace_setup",
+      "actions": [
+        "status"
+      ]
+    },
+    "text": {
+      "mode": "owner-v1",
+      "receiver": "9443",
+      "policies": "ownerTextPolicies"
+    }
+  },
+  "creationEnabled": false,
+  "recoveryEnabled": false,
+  "publicRoutes": false,
+  "stage40": false
+}
