@@ -70,10 +70,25 @@ async function readApprovedJwks(issuer, expectedSha256, signal) {
   return jwtSecret;
 }
 
-export async function startGoalCHostedTextPostgrest({
+export function startGoalCHostedTextPostgrest(options) {
+  return startTextServer(options??{},{schema,connectionRole,executionRole,application:'goal-c-hosted-text',
+    claim:'.__ecv_r3_db_role'});
+}
+
+// Offline until a separately approved product service supplies its own
+// credentials, trust pins and authenticated readiness check. No pilot fallback.
+export async function startProductTextPostgrest(options) {
+  if(options?.projectRef!=='makwjnbubmrmopjhzror'||options.serverVersionNum!==170012||
+     options.socketPath!=='/run/ecv-product-api/rpc/postgrest.sock'||options.groupAccess!==true)
+    throw Error('PRODUCT_POSTGREST_SCOPE');
+  return startTextServer(options,{schema:'cv_product_api',connectionRole:'ecv_product_api',
+    executionRole:'ecv_product_request',application:'ecv-product-text',claim:'.__ecv_product_db_role'});
+}
+
+async function startTextServer({
   projectRef, authIssuer, serverVersionNum, jwksSha256, binary, password,
   caFile, caSha256, socketPath, identityToken, signal, groupAccess = false,
-} = {}) {
+}, {schema,connectionRole,executionRole,application,claim}) {
   if (!/^[a-z]{20}$/.test(projectRef ?? '') || authIssuer !== 'https://' + projectRef + '.supabase.co/auth/v1' ||
       !supportsPhaseOnePostgres(serverVersionNum) || !hexDigest.test(jwksSha256 ?? '') ||
       typeof password !== 'string' || !password || !isAbsolute(caFile ?? '') || !hexDigest.test(caSha256 ?? ''))
@@ -87,7 +102,7 @@ export async function startGoalCHostedTextPostgrest({
   uri.searchParams.set('sslmode', 'verify-full');
   uri.searchParams.set('sslrootcert', caFile);
   uri.searchParams.set('connect_timeout', '5');
-  uri.searchParams.set('application_name', 'goal-c-hosted-text');
+  uri.searchParams.set('application_name', application);
 
   return startPrivatePostgrest({
     binary, socketPath, identityToken, signal, groupAccess,
@@ -95,7 +110,7 @@ export async function startGoalCHostedTextPostgrest({
     jwtSecret: await readApprovedJwks(authIssuer, jwksSha256, signal),
     audience: 'authenticated',
     schema, connectionRole, executionRole,
-    jwtRoleClaimKey: '.__ecv_r3_db_role',
+    jwtRoleClaimKey: claim,
     identityRpc: 'identity',
     targetFingerprint: sha(projectRef + '/postgres/' + serverVersionNum),
     transactionEnd: 'commit',

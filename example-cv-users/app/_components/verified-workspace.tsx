@@ -9,6 +9,6 @@ export function VerifiedWorkspace({children}: {children: ReactNode}) {
     ownerQualificationActivity={ctx?.ownerQualificationActivity} textRecovery={ctx?.textRecovery}
     aiMode={ctx?.ai}
     shareNavigation={!!ctx?.workspaceDraftScope&&!!(ctx.pdfShareOwner||ctx.fileExperience)}
-    previewCapabilities={{introduction:ctx?.introduction,text:ctx?.resumeText,draftMetadata:ctx?.draftMetadata,
+    previewCapabilities={{productText:ctx?.productText,introduction:ctx?.introduction,text:ctx?.resumeText,draftMetadata:ctx?.draftMetadata,
       privateAssets:ctx?.privateAssets,fileExperience:ctx?.fileExperience}}>{children}</WorkspaceDraftScope>;
 }

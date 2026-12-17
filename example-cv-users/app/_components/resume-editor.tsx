@@ -27,7 +27,7 @@ import {FullSitePreview} from './full-site-preview';
 import {useUiLocale} from './ui-locale';
 import {FieldFeedbackContext} from './field-feedback';
 import {isTextSection} from '../../lib/editor/resume-text';
-import {flushDraftRecovery,reloadInvalidWorkspace,useWorkspaceAppearance,useWorkspaceDraft} from './workspace-draft';
+import {flushDraftRecovery,reloadInvalidWorkspace,usePreviewCapabilities,useWorkspaceAppearance,useWorkspaceDraft} from './workspace-draft';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {SitePreviewDialog,type PreviewSource} from './site-preview-dialog';
 import type {PreviewPanel} from '../../lib/context';
@@ -132,6 +132,10 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
+  const product=usePreviewCapabilities().productText;
+  const sessionNotice=product
+    ? text('暂时无法核对登录状态。请保留本页，检查网络后重试。','Could not verify your session. Keep this page open, check your connection and try again.')
+    : text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then return here to retry.');
   const [module, setModule] = useState<EditorModule>('profile');
   const [previewLocale, setPreviewLocale] = useState<ContentLocale>('zh');
   const [showExamples, setShowExamples] = useState(true);
@@ -198,8 +202,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const saveMessage = introductionEnabled && module === 'introduction' ? ({
     loading: text('正在读取个人介绍。', 'Reading your introduction.'),
     'no-site': text('此账户没有可编辑的网站。', 'This account has no editable website.'),
-    'session-expiring': text('请在另一个标签页打开工作台以续期，然后返回本页重试。',
-      'Open the dashboard in another tab to renew your session, then return here to retry.'),
+    'session-expiring': sessionNotice,
     'read-error': text('暂时无法读取个人介绍。', 'Your introduction could not be read.'),
     unavailable: text('个人介绍服务尚未开放。', 'Introduction service is unavailable.'),
     denied: deniedMessage(dirtyModules.includes('introduction')),
@@ -266,7 +269,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       loading:text('正在读取草稿。','Reading your draft.'),
       failure:text('暂时无法读取草稿。','Your draft could not be read.'),
       'no-site':text('此账户没有可编辑的网站。','This account has no editable website.'),
-      renewal:text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then retry.'),
+      renewal:sessionNotice,
       denied: deniedMessage(unsaved),
       saving:text('正在核对保存回执。','Confirming the save receipt.'),
       unknown:text('保存结果待核对。','The save is unconfirmed.'),

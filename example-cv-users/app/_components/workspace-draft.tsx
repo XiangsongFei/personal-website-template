@@ -1,5 +1,7 @@
 'use client';
 
+import {checkProductSession} from '../../lib/editor/session-check';
+
 import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
 import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
 import {announceSavedPreviewChange} from '../../lib/editor/saved-preview-change';
@@ -44,7 +46,7 @@ const noReviews: Reviews = new Map();
 const noGuideOverrides: GuideOverrides = {};
 const DraftRecoveryEnabled = createContext(false);
 const DraftScope = createContext<string | undefined>(undefined);
-type PreviewCapabilities={introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
+type PreviewCapabilities={productText?:boolean;introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
 const ShareNavigationContext=createContext(false);
 const AiModeContext=createContext<AiAccessMode>('closed');
@@ -377,7 +379,7 @@ function setIntroduction(value: IntroductionState) {
   notify();
 }
 
-const loadIntroduction = async (scope: string, attempt?: SaveAttempt, reconcile = false) => {
+const loadIntroduction = async (scope: string, attempt?: SaveAttempt, reconcile = false, product=false) => {
   const controller = new AbortController();
   const deadline = window.setTimeout(() => controller.abort(), 30_000);
   const headers = {[workspaceScopeHeader]: scope};
@@ -385,6 +387,11 @@ const loadIntroduction = async (scope: string, attempt?: SaveAttempt, reconcile 
   // even when the document's Referrer-Policy is no-referrer.
   const options = {headers, signal: controller.signal, cache: 'no-store', redirect: 'error', credentials: 'same-origin'} as const;
   try {
+    if(product){
+      const check=await checkProductSession(scope);
+      if(check==='changed'||scope!==currentScope)return {code:'IDENTITY_REQUIRED'};
+      if(check!=='confirmed'||controller.signal.aborted)return {code:'SESSION_REFRESH_REQUIRED',beforeDispatch:true};
+    }
     const response = await fetch(introductionPath + (reconcile ? '/operation' : ''), attempt ?
       {...options, method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(attempt.body)} : options);
     const value = await response.json() as {code?: string; state?: string} | null;
@@ -429,6 +436,7 @@ function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: I
 }
 
 function useIntroduction(scope: string | undefined, enabled: boolean, initial: LocalDraft, recoveryEnabled: boolean) {
+  const product=usePreviewCapabilities().productText;
   const read = () => enabled && scope && introduction?.scope === scope ? introduction : undefined;
   const state = useSyncExternalStore(subscribe, read, () => undefined);
   const restored=useRestoreSequence();
@@ -436,7 +444,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
     if (!enabled || !scope || scope !== currentScope || read()?.state === 'loading' || read()?.state === 'ready') return;
     const operation = {scope, state: 'loading'} as const;
     setIntroduction(operation);
-    const {value, code} = await loadIntroduction(scope);
+    const {value, code} = await loadIntroduction(scope,undefined,false,product);
     if (scope !== currentScope || introduction !== operation) return;
     if (code === 'IDENTITY_REQUIRED') return reloadInvalidWorkspace();
     const baseline = parseIntroduction(value);
@@ -472,7 +480,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
       if(recovered.siteId!==previous.baseline.siteId)return setIntroduction({...previous,outcome:'conflict'});
       const operation={...previous,pending:recovered,outcome:'saving'} as const;
       setIntroduction(operation);
-      const {value,code}=await requestText('introduction-receipt','introduction',scope,recovered);
+      const {value,code}=await requestText('introduction-receipt','introduction',scope,recovered,product);
       if(scope!==currentScope)return;
       const saved=parseIntroduction(value?.draft);
       const confirmed=value?.state==='saved'&&value.requestId===recovered.requestId&&value.digest===recovered.digest&&
@@ -509,7 +517,7 @@ function useIntroduction(scope: string | undefined, enabled: boolean, initial: L
 
     const operation = {...previous, attempt, pending, outcome:'saving'} as const;
     setIntroduction(operation);
-    const {value, code, beforeDispatch} = await loadIntroduction(scope, attempt, lookup);
+    const {value, code, beforeDispatch} = await loadIntroduction(scope, attempt, lookup,product);
     const saved = await parseSaveReceipt(value, attempt).catch(() => undefined);
     if (scope !== currentScope) return;
     if (introduction !== operation) {
@@ -566,13 +574,18 @@ function setTextState(section: TextSection, value: TextPersistence) {
   notify();
 }
 
-async function requestText(suffix: string, section: PendingSection, scope: string, body?: unknown) {
+async function requestText(suffix: string, section: PendingSection, scope: string, body?: unknown, product=false) {
   const controller = new AbortController();
   const timeout = window.setTimeout(()=>controller.abort(),30_000);
   const headers={[workspaceScopeHeader]:scope};
   const options={credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal} as const;
   const headerScope=(response: Response)=>response.headers.get(workspaceScopeHeader)===scope;
   try {
+    if(product){
+      const check=await checkProductSession(scope);
+      if(check==='changed'||scope!==currentScope)return {code:'WORKSPACE_CHANGED'};
+      if(check!=='confirmed'||controller.signal.aborted)return {code:'SESSION_REFRESH_REQUIRED',beforeDispatch:true};
+    }
     const response=await fetch(resumeTextPath+'/'+suffix,{...options,headers:body===undefined?headers:
       {...headers,'Content-Type':'application/json'},method:body===undefined?'GET':'POST',
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -602,6 +615,7 @@ function textContentMatches(section: TextSection, draft: LocalDraft, content: Te
 }
 
 function useTextPersistence(scope: string | undefined, section: TextSection | undefined, initial: LocalDraft) {
+  const product=usePreviewCapabilities().productText;
   const read=()=>section&&scope===currentScope ? textDrafts.get(section) : undefined;
   const state=useSyncExternalStore(subscribe,read,()=>undefined);
   const savedStates=useSyncExternalStore(subscribe,()=>scope&&scope===currentScope?textDrafts:undefined,()=>undefined);
@@ -645,7 +659,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
     if(!section||!scope||scope!==currentScope||read()?.phase==='loading')return;
     const generation=operationSequence;
     setTextState(section,{phase:'loading'});
-    const {value,code}=await requestText(section,section,scope);
+    const {value,code}=await requestText(section,section,scope,undefined,product);
     if(!valid(generation))return;
     if(code==='WORKSPACE_CHANGED')return reloadInvalidWorkspace();
     const snapshot=parseTextSnapshot(value,section);
@@ -694,7 +708,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
     }
     if(pending.siteId!==snapshot.siteId)return setTextState(section,{phase:'conflict',snapshot});
     setTextState(section,{phase:'saving',snapshot,pending,submitted});
-    const {code,value,beforeDispatch}=await requestText(lookup?'operation':'save',section,scope,payload);
+    const {code,value,beforeDispatch}=await requestText(lookup?'operation':'save',section,scope,payload,product);
     if(!valid(generation))return;
     if(code==='WORKSPACE_CHANGED')return reloadInvalidWorkspace();
     const next=parseTextSnapshot(value?.snapshot,section);

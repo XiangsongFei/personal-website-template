@@ -1,3 +1,4 @@
+import {productSelected} from './product-text.ts';
 import {v5Worker} from '../v5-target.ts';
 import {createSession,type Session} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
@@ -10,7 +11,7 @@ import {siteUnavailable,siteViewModel,type SiteViewModel} from './model';
 import {ownerSetupOrigin,ownerSetupPath,ownerSetupRoutine,ownerWorkspaceSetupRoutine,readOwnerSetupCall,readOwnerSetupReply,type SetupCall} from './owner-setup-contract';
 import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate';
 
-const ownerSetupBound=(env:UsersEnv)=>env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
+const ownerSetupBound=(env:UsersEnv)=>!productSelected(env)&&env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
   typeof env.USERS_OWNER_SITE_SETUP_RPC?.fetch==='function';
 export const ownerWorkspaceSetupEnabled=(env:UsersEnv)=>!!v5Worker(env)||!!stagingCandidate(env)||(ownerSetupBound(env)&&
   env.USERS_OWNER_SITE_SETUP_MODE==='owner-workspace-v1');

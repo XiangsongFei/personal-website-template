@@ -35,7 +35,7 @@ async function readJson(message,limit,invalid){
 }
 
 export function callPostgrest(route,socketPath,authorization,body,signal,open,responseLimit,profile='site_api'){
-  if(profile!=='site_api'&&profile!=='goal_c_r3_api')return deny('NOT_CONFIGURED',503);
+  if(profile!=='site_api'&&profile!=='goal_c_r3_api'&&profile!=='cv_product_api')return deny('NOT_CONFIGURED',503);
   return new Promise((resolve,reject)=>{
     const request=open({socketPath,path:route,method:'POST',agent:false,signal,
       headers:{authorization,'Content-Type':'application/json','Content-Profile':profile,
@@ -98,7 +98,7 @@ export function createOwnerRpc({origin,routine,readCall,readReply,requestLimit=2
       const result=await callPostgrest(route,scope.socketPath,authorization,raw,signal,openUnixRequest,policy.responseLimit??1024,profile);
       signal.throwIfAborted();
       if(result.status===200)return {status:200,json:policy.readReply(result.json,call)};
-      if(profile==='goal_c_r3_api'&&result.status===401&&result.json?.code==='42501')return {status:403,json:{code:'42501'}};
+      if((profile==='goal_c_r3_api'||profile==='cv_product_api')&&result.status===401&&result.json?.code==='42501')return {status:403,json:{code:'42501'}};
       if(result.json&&refusals.get(result.json.code)===result.status)return {status:result.status,json:{code:result.json.code}};
     }catch(error){
       if(!issued&&error instanceof BusinessError){
