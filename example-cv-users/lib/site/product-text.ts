@@ -1,3 +1,4 @@
+import {managedMode,managedOrigin,managedTransport} from './managed-product.ts';
 import {TARGET,type UsersEnv} from '../config.ts';
 import {uuid,exact} from '../business/protocol.mjs';
 
@@ -7,19 +8,30 @@ export const productOrigin='https://cv-private-text.internal';
 export const productMode='account-text-v1';
 export function productSelected(env:UsersEnv){
   return env.USERS_MODE==='production' &&
-    (env.USERS_PRODUCT_TEXT_MODE!==undefined||env.USERS_PRODUCT_TEXT_RPC!==undefined);
+    (env.USERS_PRODUCT_TEXT_MODE!==undefined||env.USERS_PRODUCT_TEXT_RPC!==undefined||env.USERS_PRODUCT_RPC_SECRET!==undefined);
 }
 
 export function productText(env:UsersEnv){
-  if(!productSelected(env)||env.USERS_PRODUCT_TEXT_MODE!==productMode||
+  if(!productSelected(env)||
     env.USERS_PROJECT_REF!==TARGET||env.USERS_APP_ORIGIN!=='https://admin.example-cv.com'||
-    env.USERS_SUPABASE_URL!=='https://'+TARGET+'.supabase.co'||env.USERS_CURRENT_PASSWORD_POLICY!=='ON'||
-    typeof env.USERS_PRODUCT_TEXT_RPC?.fetch!=='function')return;
+    env.USERS_SUPABASE_URL!=='https://'+TARGET+'.supabase.co'||env.USERS_CURRENT_PASSWORD_POLICY!=='ON')return;
   if([env.USERS_OWNER_TEXT_AUDIENCE,env.USERS_OWNER_QUALIFICATION_HANDOFF_MODE,
     env.USERS_OWNER_QUALIFICATION_HANDOFF,env.USERS_OWNER_QUALIFICATION_ACTIVITY_MODE,
     env.USERS_OWNER_SITE_SETUP_MODE,env.USERS_OWNER_SITE_SETUP_RPC,env.USERS_OWNER_DRAFT_TEXT_RPC,
     env.USERS_INTRODUCTION_MODE,env.USERS_RESUME_TEXT_MODE,env.USERS_TEXT_RECOVERY_KEY,
     env.USERS_RESUME_TEXT_PREVIEW_MODE].some(v=>v!==undefined))return;
+  if(env.USERS_PRODUCT_TEXT_MODE===managedMode){
+    const secret=env.USERS_PRODUCT_RPC_SECRET,publishable=env.USERS_PUBLISHABLE_KEY;
+    if(env.USERS_PRODUCT_TEXT_RPC!==undefined||typeof secret!=='string'||!/^[a-f0-9]{64}$/.test(secret)||
+      !publishable?.startsWith('sb_publishable_')||env.USERS_INTRODUCTION_RPC!==undefined||
+      env.USERS_RESUME_TEXT_RPC!==undefined||Object.keys(env).some(k=>
+        /^USERS_(V5_|STAGING_|CONTROLLED_)/.test(k)&&env[k as keyof UsersEnv]!==undefined))return;
+    // The shared repository calls this fetch-only interface "mtls". The managed
+    // implementation uses HTTPS plus a signed request, never a client certificate.
+    return {endpoint:managedOrigin,mtls:managedTransport(publishable,secret)};
+  }
+  if(env.USERS_PRODUCT_TEXT_MODE!==productMode||env.USERS_PRODUCT_RPC_SECRET!==undefined||
+    typeof env.USERS_PRODUCT_TEXT_RPC?.fetch!=='function')return;
   return {endpoint:productOrigin,mtls:env.USERS_PRODUCT_TEXT_RPC};
 }
 

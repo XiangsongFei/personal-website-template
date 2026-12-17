@@ -18,7 +18,7 @@ export const env={USERS_MODE:'production',USERS_PROJECT_REF:TARGET,USERS_APP_ORI
 
 // In-process Auth, PostgREST and data are synthetic. Worker bundle, admission
 // request, identity adapter, receiver parsing, response matching are real.
-export async function setup(t,now=Date.now){
+export async function setup(t,now=Date.now,managed){
   const auth=await realAuthority({url,now}),sites=new Map(),allowed=new Set(),errors=[],calls=[];
   const gate=productService(),pin=Array(32).fill('AD').join(':');
   const {identity}=createOwnerAuth({publishableKey:TEST_KEY,fetcher:auth.fetch});
@@ -29,11 +29,14 @@ export async function setup(t,now=Date.now){
     assert.equal(opts.headers['Content-Profile'],'cv_product_api');
     const request=new Request('https://users.resume.example.invalid'+opts.path,
       {method:'POST',headers:opts.headers,body});
+    return operation(request,opts.path);
+  }
+  async function operation(request,path){
     const actor=auth.principal(request);
     assert.ok(actor);
-    calls.push(opts.path);
+    calls.push(path);
     const {id,sid}=actor;
-    if(opts.path==='/rpc/prepare_private_workspace'){
+    if(path==='/rpc/prepare_private_workspace'){
       assert.deepEqual(await request.json(),{});
       if(unavailable)return Response.json({code:'PT503'},{status:503});
       if(!sites.has(id))sites.set(id,randomUUID());
@@ -41,9 +44,9 @@ export async function setup(t,now=Date.now){
       return Response.json({siteId:sites.get(id)});
     }
     if(!allowed.has(sid))return Response.json({code:'42501'},{status:403});
-    if(opts.path==='/rpc/get_my_site')return Response.json({schema_version:1,site:{id:sites.get(id),draft_revision:0},
+    if(path==='/rpc/get_my_site')return Response.json({schema_version:1,site:{id:sites.get(id),draft_revision:0},
       capabilities:{read:true,edit:false,publish:false}});
-    if(opts.path==='/rpc/read_introduction')return Response.json({schema_version:1,site_id:sites.get(id),draft_revision:0,section_revision:0,entries:[]});
+    if(path==='/rpc/read_introduction')return Response.json({schema_version:1,site_id:sites.get(id),draft_revision:0,section_revision:0,entries:[]});
     return db.rpc(request);
   }
   function openUnixRequest(opts,receive){
@@ -54,8 +57,12 @@ export async function setup(t,now=Date.now){
     }).catch(e=>{errors.push(e.message);wire.emit('error',e);});
     return wire;
   }
-  const mf=runtime({compatibilityFlags:['nodejs_compat','enable_request_signal'],bindings:env,
-    outboundService:r=>auth.fetch(r),serviceBindings:{async USERS_PRODUCT_TEXT_RPC(request){
+  const mf=runtime({compatibilityFlags:['nodejs_compat','enable_request_signal'],bindings:managed?.bindings??env,
+    outboundService:async r=>{
+      if(!managed||!new URL(r.url).pathname.startsWith('/rest/'))return auth.fetch(r);
+      try{return await managed.invoke(r,auth,operation);}
+      catch(error){errors.push(error.message);throw error;}
+    },serviceBindings:managed?{}:{async USERS_PRODUCT_TEXT_RPC(request){
       const u=new URL(request.url);
       assert.equal(u.origin,productOrigin);
       assert.ok(!request.headers.has('cookie'));
