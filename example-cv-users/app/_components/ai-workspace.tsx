@@ -11,6 +11,8 @@ import type {AiDraftSnapshot} from '../../lib/ai/draft';
 import {useAiMode,useWorkspaceScope} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import {TranslationSettings} from './translation-settings';
+import {useAiBrowserScope} from './ai-browser-scope';
+import {acceptAiNotice,hasAiNotice} from '../../lib/ai/browser-preferences';
 import {MediaMenu} from './media-menu';
 import {translationField,type TranslationSection} from '../../lib/ai/translation-fields';
 import './ai-workspace.css';
@@ -63,6 +65,8 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   const [mode,setMode]=useState(initialMode),[section,setSection]=useState(initialSection),[source,setSource]=useState(initialSource);
   const [text,setText]=useState(''),[facts,setFacts]=useState(emptyFacts);
   const [confirmed,setConfirmed]=useState(false),[checking,setChecking]=useState(false);
+  const {account,acknowledged}=useAiBrowserScope();
+  const canSubmit=isExample||(ai==='owner'?acknowledged:confirmed);
   const [pending,setPending]=useState<PendingAiRequest>();
   const requestInProgress=useRef(false);
   const [problem,setProblem]=useState<AiFailure>();
@@ -117,7 +121,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   function clearResult(){setSuggestion(undefined);setConfirmed(false);setProblem(undefined);setCopied(false);setAdopted(false);setConflict(false);}
   async function submit(){
     const signal=live.current?.signal;
-    if(!signal||signal.aborted||locked||requestInProgress.current||!scope||ai==='closed'||!isExample&&!confirmed)return;
+    if(!signal||signal.aborted||locked||requestInProgress.current||!scope||ai==='closed'||!(ai==='owner'?hasAiNotice(account):canSubmit))return;
     clearResult();
     if(isExample){
       if(scenario!=='ready'){setProblem(scenario);return;}
@@ -163,7 +167,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   if(problem==='workspace-changed')return <p role="status">{t(...symbol['workspace-changed'])}</p>;
   const submitActions=<div className="s412-ai-actions">
     {pending?<button type="button" className="media-button" disabled={checking} onClick={()=>void reconcile()}>{t('核对原请求','Check original request')}</button>:
-      <button type="button" className="media-button media-button-primary" disabled={checking||!isExample&&(!confirmed||size>maxInputBytes)}
+      <button type="button" className="media-button media-button-primary" disabled={checking||!canSubmit||!isExample&&size>maxInputBytes}
         data-dialog-focus={editor&&mode==='translate'?'':undefined} onClick={()=>void submit()}>
         {!editor&&suggestion?t('重新生成','Regenerate'):t('查看建议','Review suggestion')}
       </button>}
@@ -268,8 +272,11 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     {editor&&!suggestion&&<div className="s412-ai-original"><strong>{t('当前目标字段','Current target field')} · {languageLabel[target]}</strong>
       <p>{editor.before[target]||t('（空白）','(Empty)')}</p></div>}
     {!isExample&&<><p className="s412-ai-note">{size} / {maxInputBytes} {t('字节','bytes')}</p>
-      <label className="s412-ai-check"><input type="checkbox" checked={confirmed} disabled={locked}
-        onChange={event=>setConfirmed(event.target.checked)}/>{t('确认只提交上方选定内容和已核实的事实。','Submit only the selected content and confirmed facts above.')}</label></>}
+      {ai==='owner'?(!acknowledged&&<div className="s412-ai-check">
+        <p>{t('仅提交选定文字或已核实事实给 OpenAI，不要提交敏感资料。请求计入额度；采用建议不会自动保存或发布。自动翻译须另行开启。','Send only selected text or verified facts to OpenAI. Do not include sensitive information. Requests count toward usage. Applying a suggestion does not save or publish. Automatic translation is a separate opt-in.')}</p>
+        <button type="button" className="media-button" disabled={locked||!account} onClick={()=>acceptAiNotice(account)}>{t('我已知悉','I understand')}</button>
+      </div>):<label className="s412-ai-check"><input type="checkbox" checked={confirmed} disabled={locked}
+        onChange={event=>setConfirmed(event.target.checked)}/>{t('确认只提交上方选定内容和已核实的事实。','Submit only the selected content and confirmed facts above.')}</label>}</>}
     {pending&&!checking&&<p className="s412-ai-note">{t('关闭页面不会确认上游已停止，也不会自动重发。','Closing the page does not confirm that processing stopped. Requests are never automatically resent.')}</p>}
     {problem&&<p role="alert" className="s412-ai-error">{label(symbol[problem])}</p>}
     </div>

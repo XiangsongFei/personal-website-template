@@ -13,6 +13,8 @@ import {translationPromptVersion} from '../../lib/ai/contract';
 import {translationField} from '../../lib/ai/translation-fields';
 import {readTranslation,subscribeTranslation} from '../../lib/ai/translation-preference';
 import {WorkspaceLink} from './workspace-link';
+import {useAiBrowserScope} from './ai-browser-scope';
+import {hasSmartTranslation} from '../../lib/ai/browser-preferences';
 import {AiEditorContext} from './ai-editor';
 import {FileDialog} from './local-file-dialog';
 import {useUiLocale} from './ui-locale';
@@ -26,7 +28,8 @@ const other=(locale:AiLanguage):AiLanguage=>locale==='zh'?'en':'zh';
 
 const InlineContext=createContext<{
   requests:ReturnType<typeof createInlineRequests>;enabled:boolean;scope?:string;mode:AiAccessMode;
-  report:(state:AiFailure)=>void;
+  report:(state:AiFailure|undefined)=>void;
+  autoAllowed:()=>boolean;
 }|null>(null);
 
 export function InlineTranslation({module,children}:{module:string;children:ReactNode}){
@@ -37,7 +40,9 @@ function ScopedInline({module,scope,mode,children}:{
   module:string;scope?:string;mode:AiAccessMode;children:ReactNode;
 }){
   const {locale}=useUiLocale(),t=(zh:string,en:string)=>locale==='zh'?zh:en;
-  const enabled=useSyncExternalStore(subscribeTranslation,()=>readTranslation(scope,mode==='owner'),()=>false);
+  const {account,automatic}=useAiBrowserScope();
+  const sessionEnabled=useSyncExternalStore(subscribeTranslation,()=>readTranslation(scope),()=>false);
+  const enabled=mode==='owner'?automatic:sessionEnabled;
   const [status,setStatus]=useState<AiFailure>();
   const [requests]=useState(createInlineRequests);
   const [activeChoice,setActiveChoice]=useState(enabled);
@@ -54,7 +59,8 @@ function ScopedInline({module,scope,mode,children}:{
   },[enabled,requests]);
   if(activeChoice!==enabled){setActiveChoice(enabled);setStatus(undefined);}
   const active=enabled&&!!scope&&mode!=='closed';
-  const context=useMemo(()=>({enabled:active&&!paused,mode,scope,requests,report:setStatus}),[active,paused,mode,scope,requests]);
+  const context=useMemo(()=>({enabled:active&&!paused,mode,scope,requests,report:setStatus,
+    autoAllowed:()=>mode!=='owner'||hasSmartTranslation(account)}),[active,paused,mode,scope,requests,account]);
   return <InlineContext.Provider value={context}>
     {children}
     {active&&status&&<p className="inline-translation-notice" role="status">
@@ -109,10 +115,10 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
     if(sendsAiRequest(inline.mode)&&!binding)return;
     if(inline.mode==='example'&&next!==inlineExample(section,source,rule.format))return;
     const input={mode:'translate' as const,section,source,target,text:next,...(rule.format?{format:rule.format,limit:rule.maxLength}:{})};
-    const key=inline.mode==='example'?JSON.stringify([location,binding,source,next,translationPromptVersion(input.format)]):undefined;
+    const key=JSON.stringify([location,binding,source,next,values[target],translationPromptVersion(input.format)]);
     const version=job.current.version;
     job.current.timer=setTimeout(async()=>{
-      const isCurrent=()=>version===job.current.version&&editor.baseline(section)===basis&&editor.editSequence()===editSequence;
+      const isCurrent=()=>inline.autoAllowed()&&version===job.current.version&&editor.baseline(section)===basis&&editor.editSequence()===editSequence;
       if(!isCurrent())return;
       const cached=key?inline.requests.get(key):undefined;
       let output:InlineOutcome=cached??{text:''};
@@ -124,6 +130,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
           }
           if(!inline.scope)return {state:'denied'};
           if(readAiRequest(inline.scope))return {state:'pending'};
+          if(!inline.autoAllowed())return {text:''};
           const targetDigest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(values[target]))),
             byte=>byte.toString(16).padStart(2,'0')).join('');
           if(signal.aborted||!isCurrent())return {text:''};
@@ -135,12 +142,15 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
       }
       if(version!==job.current.version)return;
       if('state' in output){inline.report(output.state);return;}
-      if(output.text&&isCurrent())
+      if(output.text&&isCurrent()){
+        inline.report(undefined);
         setCandidate({before:values,source,text:output.text,notes:output.notes,basis,editSequence});
+      }
     },debounceMs);
   }
 
-  const valid=enabled&&candidate?.before.zh===zh&&candidate.before.en===en;
+  const valid=enabled&&!!candidate&&candidate.before.zh===zh&&candidate.before.en===en&&!!section&&
+    editor?.baseline(section)===candidate.basis&&editor?.editSequence()===candidate.editSequence;
   const suggestion=valid?candidate:undefined;
   function dismiss(){
     if(suggestion)dismissed.current={source:suggestion.source,text:suggestion.before[suggestion.source]};
@@ -177,8 +187,8 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
     if(!suggestion||composing.current||event.nativeEvent.isComposing||event.keyCode===229||
       event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
     if(event.key==='Escape'){event.preventDefault();dismiss();return;}
-    if(event.key!=='Tab'||suggestion.source!==source)return;
-    if(needsTranslationReview(suggestion.before[other(source)],suggestion.text,suggestion.notes))event.preventDefault();
+    if(event.key!=='Tab'||suggestion.source===source)return;
+    if(needsTranslationReview(suggestion.before[source],suggestion.text,suggestion.notes))event.preventDefault();
     review(event.currentTarget);
   }
   return {
