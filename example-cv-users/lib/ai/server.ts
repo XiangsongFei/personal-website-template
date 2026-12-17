@@ -2,32 +2,53 @@ import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
 import {BusinessError,uuid} from '../business/protocol.mjs';
-import {TARGET,type UsersEnv} from '../config';
+import {digest,TARGET,type UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {aiFailures,aiPath,parseAiCommand,reservationTokens,type AiAccessMode,type AiFailure,type AiReceipt} from './contract';
 import {suggest,type Admission,type Reservation} from './service';
 import {mockProvider,responsesProvider,type AiProvider} from './provider';
-import {ownerAiMeter,ownerAiOrigin,ownerAiRoutine,readOwnerAiCall} from './owner-wire';
+import {ownerAiMeter,ownerAiOrigin,ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from './owner-wire';
+import {productSelected,productText} from '../site/product-text.ts';
+import {managedMode} from '../site/managed-product.ts';
 
 const privateHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'};
 const isProjectKey=(key:unknown):key is string=>typeof key==='string'&&/^sk-proj-[A-Za-z0-9_-]{20,512}$/.test(key);
 
-function ownerAiLedgerAvailable(env:UsersEnv){
-  return env.USERS_MODE==='production'&&env.USERS_AI_MODE==='owner-meter-v1'&&env.USERS_PROJECT_REF===TARGET&&
-    typeof env.USERS_OWNER_AI_ADMISSION?.fetch==='function';
+function aiAudience(value:unknown){
+  return typeof value==='string'&&(value==='all'||value.length===77&&/^pilot-sha256:[a-f0-9]{64}$/.test(value))?value:undefined;
 }
 
-export function aiMode(env:UsersEnv):AiAccessMode{
+// The only identifier used is read from a verified server-side account.
+async function aiAudienceAllows(env:UsersEnv,verifiedId:unknown){
+  if(env.USERS_AI_MODE!=='account-text-meter-v1')return true;
+  const audience=aiAudience(env.USERS_AI_AUDIENCE);
+  if(!audience||!uuid(verifiedId))return false;
+  return audience==='all'||audience==='pilot-sha256:'+await digest(TARGET+'\0account-text-meter-v1\0'+verifiedId);
+}
+
+export function ownerAiLedger(env:UsersEnv){
+  if(env.USERS_AI_MODE==='account-text-meter-v1'&&env.USERS_PRODUCT_TEXT_MODE===managedMode&&aiAudience(env.USERS_AI_AUDIENCE)&&
+      env.USERS_OWNER_AI_ADMISSION===undefined&&env.USERS_AI_ADMISSION===undefined&&env.USERS_AI_PROVIDER_REHEARSAL===undefined)
+    return productText(env,{ownerAi:true});
+  if(productSelected(env))return;
+  return env.USERS_MODE==='production'&&env.USERS_AI_MODE==='owner-meter-v1'&&env.USERS_PROJECT_REF===TARGET&&
+    typeof env.USERS_OWNER_AI_ADMISSION?.fetch==='function'?
+    {endpoint:ownerAiOrigin,mtls:env.USERS_OWNER_AI_ADMISSION}:undefined;
+}
+
+function mockAiEnabled(env:UsersEnv){
+  return env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&
+    (env.USERS_AI_MODE==='mock'||(env.USERS_AI_MODE==='mock-wire'&&typeof env.USERS_AI_PROVIDER_REHEARSAL?.fetch==='function'))&&
+    typeof env.USERS_AI_ADMISSION?.fetch==='function';
+}
+export async function aiMode(env:UsersEnv,verifiedId?:string):Promise<AiAccessMode>{
   if(env.USERS_MODE==='production'){
-    if(ownerAiLedgerAvailable(env)&&isProjectKey(env.USERS_OWNER_AI_OPENAI_KEY))return 'owner';
+    if(ownerAiLedger(env)&&isProjectKey(env.USERS_OWNER_AI_OPENAI_KEY)&&await aiAudienceAllows(env,verifiedId))return 'owner';
     return 'example';
   }
-  if(env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&(env.USERS_AI_MODE==='mock'||(env.USERS_AI_MODE==='mock-wire'&&
-      typeof env.USERS_AI_PROVIDER_REHEARSAL?.fetch==='function'))&&typeof env.USERS_AI_ADMISSION?.fetch==='function')
-    return 'mock';
-  return 'closed';
+  return mockAiEnabled(env)?'mock':'closed';
 }
 function isolatedProvider(env:UsersEnv):AiProvider{
   if(env.USERS_AI_MODE!=='mock-wire')return mockProvider;
@@ -56,29 +77,35 @@ export async function aiAPI(request:Request,env:UsersEnv){
   const headers=new Headers(privateHeaders);
   const fail=(state:AiFailure,code=status[state]??503)=>Response.json({state},{status:code,headers});
   const checking=url.pathname===aiPath+'/receipt';
-  const mode=aiMode(env),owner=mode==='owner'||checking&&ownerAiLedgerAvailable(env);
-  if((!owner&&mode!=='mock')||request.method!=='POST'||url.origin!==env.USERS_APP_ORIGIN||url.search||
+  const ledger=ownerAiLedger(env);
+  const owner=!!ledger&&(checking||isProjectKey(env.USERS_OWNER_AI_OPENAI_KEY));
+  if((!owner&&!mockAiEnabled(env))||request.method!=='POST'||url.origin!==env.USERS_APP_ORIGIN||url.search||
     !checking&&url.pathname!==aiPath)return fail('closed');
   if(request.headers.get('origin')!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'||
     request.headers.get('content-type')!=='application/json')return fail('denied');
   try{
     const session=createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false});
     const auth=await authorizeDraft(env,session);
+    if(owner&&!await aiAudienceAllows(env,auth.uid))return fail('closed');
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return fail('workspace-changed');
     headers.set(workspaceScopeHeader,auth.scope);
-    const endpoint=owner?ownerAiOrigin:'https://users.ai-admission.example.invalid';
+    const endpoint=owner?ledger!.endpoint:'https://users.ai-admission.example.invalid';
     const routine=owner?ownerAiRoutine:'s412_ai_admission';
     const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:endpoint,registrarHost:new URL(endpoint).hostname,testOnly:!owner};
     const binding=createBusinessBinding(settings);
     const rpc=createS36RpcTransport({scope:businessBinding(binding),enabled:true,project:auth.project,
-      endpoint,mtls:owner?env.USERS_OWNER_AI_ADMISSION!:env.USERS_AI_ADMISSION!,identity:auth.identity,timeoutMs:5000,rpcResponseLimit:()=>1024,
+      endpoint,mtls:owner?ledger!.mtls:env.USERS_AI_ADMISSION!,identity:auth.identity,timeoutMs:5000,rpcResponseLimit:()=>1024,
       checkRpc(name:string,input:unknown){
         if(name!==routine)throw Error('AI_ADMISSION_INVALID');
         if(owner)readOwnerAiCall(input);
       },
     });
-    const wire=(action:string,args:unknown)=>rpc(auth.handle,routine,{action,args}) as
-      Promise<{state?:unknown;permit?:unknown;requestId?:unknown;meter?:unknown}>;
+    const wire=async(action:string,args:unknown)=>{
+      const call={action,args};
+      const response=await rpc(auth.handle,routine,call);
+      return (owner?readOwnerAiReply(response,readOwnerAiCall(call)):response) as
+        {state?:unknown;permit?:unknown;requestId?:unknown;meter?:unknown};
+    };
     const admission:Admission={
       async reserve(input):Promise<Reservation>{
         const outcome=await wire('reserve',owner?{...input,meter:ownerAiMeter}:input);

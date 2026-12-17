@@ -3,6 +3,7 @@
 import {decodeJwt} from 'jose';
 import {TARGET} from '../config.ts';
 import {exact,uuid} from '../business/protocol.mjs';
+import {ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from '../ai/owner-wire.ts';
 import {ownerTextPolicies} from './owner-text-contract.ts';
 
 export const managedMode='account-text-managed-v1';
@@ -21,6 +22,11 @@ const prepare={
 const allowed=new Set(['get_my_site','read_introduction','save_text_draft','read_text_publication_operation',
   'read_resume_text','save_resume_text','read_resume_text_operation','read_introduction_receipt']);
 const policies=[prepare,...ownerTextPolicies.filter(p=>allowed.has(p.routine))];
+const ownerAiPolicy={
+  routine:ownerAiRoutine,requestLimit:1024,responseLimit:1024,
+  readCall:readOwnerAiCall,
+  readReply:readOwnerAiReply,
+};
 const unknown=()=>Response.json({code:'RESULT_UNKNOWN'},{status:503});
 
 async function readResult(response:Response,limit:number){
@@ -42,11 +48,12 @@ async function readResult(response:Response,limit:number){
   }finally{await reader.cancel();}
 }
 
-export function managedTransport(publishable:string,secret:string):Pick<Fetcher,'fetch'>{
+export function managedTransport(publishable:string,secret:string,{ownerAi=false}:{ownerAi?:boolean}={}):Pick<Fetcher,'fetch'>{
   let key:Promise<CryptoKey>|undefined;
   return {async fetch(input,init){
     try{
-      const policy=policies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
+      const ai=ownerAi&&input===managedOrigin+'/rpc/'+ownerAiPolicy.routine;
+      const policy=ai?ownerAiPolicy:policies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
       const headers=new Headers(init?.headers),auth=headers.get('authorization');
       if(!policy||init?.method!=='POST'||init.redirect!=='manual'||!init.signal||init.signal.aborted||
         headers.get('content-type')!=='application/json'||!auth||auth.length>16384||
@@ -71,7 +78,8 @@ export function managedTransport(publishable:string,secret:string):Pick<Fetcher,
           'Content-Profile':'public','Accept-Profile':'public'},body:JSON.stringify({payload,proof})});
       const data=await readResult(response,response.status===200?policy.responseLimit:4096);
       init.signal.throwIfAborted();
-      if(response.status===200)return Response.json(policy.readReply(data,call));
+      if(response.status===200)return Response.json(ai?ownerAiPolicy.readReply(data,readOwnerAiCall(args)):
+        (policy as typeof policies[number]).readReply(data,call));
       if(response.status===401&&data?.code==='42501')return Response.json({code:'42501'},{status:403});
       if(known.get(data?.code)===response.status)
         return Response.json({code:data.code},{status:response.status});
