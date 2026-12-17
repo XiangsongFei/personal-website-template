@@ -7,7 +7,7 @@ import {bytes,maxInputBytes,parseAiCommand,parseSuggestion,sendsAiRequest,type A
 import {createInlineRequests,pausesInline,type InlineOutcome} from '../../lib/ai/inline-requests';
 import {adoptAiDraft,aiDraftTarget,aiField,type AiBaseline,type AiDraftSnapshot,type DraftLocation} from '../../lib/ai/draft';
 import {inlineExample,mockSuggestion} from '../../lib/ai/mock';
-import {needsTranslationReview} from '../../lib/ai/review-gate';
+import {needsTranslationReview,translationSuggestionLabel} from '../../lib/ai/review-gate';
 import {readAiRequest} from '../../lib/ai/pending';
 import {translationPromptVersion} from '../../lib/ai/contract';
 import {translationField} from '../../lib/ai/translation-fields';
@@ -182,7 +182,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
     review(event.currentTarget);
   }
   return {
-    suggestion,confirming,problem,apply,review,close,key,edited,synthetic:inline?.mode!=='closed',
+    suggestion,confirming,problem,apply,review,close,key,edited,mode:inline?.mode??'closed' as const,
     start(source:AiLanguage){composing.current={source,original:before[source]};invalidate();},
     end(source:AiLanguage,next:string){
       const composition=composing.current;
@@ -200,9 +200,9 @@ export function TranslationSuggestion({control,language}:{
   if(!suggestion||suggestion.source===language)return null;
   const filled=Boolean(suggestion.before[language]);
   const needsReview=needsTranslationReview(suggestion.before[language],suggestion.text,suggestion.notes);
-  const label=needsReview?t('查看译文建议','Review translation'):t('采用译文建议','Apply translation');
+  const label=translationSuggestionLabel(control.mode,locale,needsReview);
   return <>
-    <button type="button" className="inline-translation-chip" aria-label={label+(control.synthetic?' · '+t('合成示例','Synthetic example'):'')}
+    <button type="button" className="inline-translation-chip" aria-label={label}
       aria-haspopup={needsReview?'dialog':undefined}
       onClick={event=>control.review(event.currentTarget)}>
       <span>{filled?t('译文','View'):'Tab'}</span>
