@@ -223,7 +223,12 @@ export function invalidateRestoredWorkspaceDraft(scope:string,before:SiteVersion
       if(marker.siteId===before.siteId&&marker.expectedRevision===expected)sessionStorage.removeItem(key);
     } catch { /* Keep an original that cannot be identified. */ }
   }
-  // Keep local edits made since dispatch while replacing all saved baselines.
+  resetRestoredWorkspaceBaselines(scope);
+}
+
+export function resetRestoredWorkspaceBaselines(scope:string){
+  if(scope!==currentScope)return;
+  // Keep local edits made since dispatch while replacing saved baselines.
   const previous=entry?.scope===scope?entry:undefined;
   editsAwaitingRestoredBaseline.clear();
   for(const module of previous?.dirtyModules??[])editsAwaitingRestoredBaseline.add(module);

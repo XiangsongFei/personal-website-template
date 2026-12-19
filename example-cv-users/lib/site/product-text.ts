@@ -1,6 +1,7 @@
 import {managedMode,managedOrigin,managedTransport} from './managed-product.ts';
 import {TARGET,type UsersEnv} from '../config.ts';
 import {uuid,exact} from '../business/protocol.mjs';
+import {privateTextHistoryMode} from '../history/v41-contract.ts';
 
 // One dedicated private service. This name is an mTLS authority, never a
 // public fetch destination. A mixed deployment must not fall back to a pilot.
@@ -11,7 +12,7 @@ export function productSelected(env:UsersEnv){
     (env.USERS_PRODUCT_TEXT_MODE!==undefined||env.USERS_PRODUCT_TEXT_RPC!==undefined||env.USERS_PRODUCT_RPC_SECRET!==undefined);
 }
 
-export function productText(env:UsersEnv,{ownerAi=false}:{ownerAi?:boolean}={}){
+export function productText(env:UsersEnv,{ownerAi=false,history=false}:{ownerAi?:boolean;history?:boolean}={}){
   if(!productSelected(env)||
     env.USERS_PROJECT_REF!==TARGET||env.USERS_APP_ORIGIN!=='https://admin.example-cv.com'||
     env.USERS_SUPABASE_URL!=='https://'+TARGET+'.supabase.co'||env.USERS_CURRENT_PASSWORD_POLICY!=='ON')return;
@@ -28,9 +29,9 @@ export function productText(env:UsersEnv,{ownerAi=false}:{ownerAi?:boolean}={}){
         /^USERS_(V5_|STAGING_|CONTROLLED_)/.test(k)&&env[k as keyof UsersEnv]!==undefined))return;
     // The shared repository calls this fetch-only interface "mtls". The managed
     // implementation uses HTTPS plus a signed request, never a client certificate.
-    return {endpoint:managedOrigin,mtls:managedTransport(publishable,secret,{ownerAi})};
+    return {endpoint:managedOrigin,mtls:managedTransport(publishable,secret,{ownerAi,history:history&&env.USERS_PRIVATE_TEXT_HISTORY===privateTextHistoryMode})};
   }
-  if(ownerAi||env.USERS_PRODUCT_TEXT_MODE!==productMode||env.USERS_PRODUCT_RPC_SECRET!==undefined||
+  if(ownerAi||history||env.USERS_PRODUCT_TEXT_MODE!==productMode||env.USERS_PRODUCT_RPC_SECRET!==undefined||
     typeof env.USERS_PRODUCT_TEXT_RPC?.fetch!=='function')return;
   return {endpoint:productOrigin,mtls:env.USERS_PRODUCT_TEXT_RPC};
 }

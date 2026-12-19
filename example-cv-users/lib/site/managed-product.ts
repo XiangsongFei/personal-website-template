@@ -4,6 +4,7 @@ import {decodeJwt} from 'jose';
 import {TARGET} from '../config.ts';
 import {exact,uuid} from '../business/protocol.mjs';
 import {ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from '../ai/owner-wire.ts';
+import {privateTextHistoryPolicy} from '../history/v41-contract.ts';
 import {ownerTextPolicies} from './owner-text-contract.ts';
 
 export const managedMode='account-text-managed-v1';
@@ -48,12 +49,13 @@ async function readResult(response:Response,limit:number){
   }finally{await reader.cancel();}
 }
 
-export function managedTransport(publishable:string,secret:string,{ownerAi=false}:{ownerAi?:boolean}={}):Pick<Fetcher,'fetch'>{
+export function managedTransport(publishable:string,secret:string,{ownerAi=false,history=false}:{ownerAi?:boolean;history?:boolean}={}):Pick<Fetcher,'fetch'>{
   let key:Promise<CryptoKey>|undefined;
   return {async fetch(input,init){
     try{
       const ai=ownerAi&&input===managedOrigin+'/rpc/'+ownerAiPolicy.routine;
-      const policy=ai?ownerAiPolicy:policies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
+      const isHistory=history&&input===managedOrigin+'/rpc/'+privateTextHistoryPolicy.routine;
+      const policy=ai?ownerAiPolicy:isHistory?privateTextHistoryPolicy:policies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
       const headers=new Headers(init?.headers),auth=headers.get('authorization');
       if(!policy||init?.method!=='POST'||init.redirect!=='manual'||!init.signal||init.signal.aborted||
         headers.get('content-type')!=='application/json'||!auth||auth.length>16384||
@@ -79,6 +81,7 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
       const data=await readResult(response,response.status===200?policy.responseLimit:4096);
       init.signal.throwIfAborted();
       if(response.status===200)return Response.json(ai?ownerAiPolicy.readReply(data,readOwnerAiCall(args)):
+        isHistory?privateTextHistoryPolicy.readReply(data,privateTextHistoryPolicy.readCall(args)):
         (policy as typeof policies[number]).readReply(data,call));
       if(response.status===401&&data?.code==='42501')return Response.json({code:'42501'},{status:403});
       if(known.get(data?.code)===response.status)
