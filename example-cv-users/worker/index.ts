@@ -25,6 +25,8 @@ import {assetsEnabled,ownerCatalogAPI,ownerCatalogEnabled,ownerReferenceAPI,owne
 import {filesPath} from '../lib/assets/contract';
 import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
 import {historyPath} from '../lib/history/model';
+import {privateTextHistoryPath} from '../lib/history/v41-contract';
+import {privateTextHistoryAPI,privateTextHistoryEnabled} from '../lib/history/v41-server';
 import {publicationEnabled,ownerPublicationAPI} from '../lib/publication/server';
 import {publicationPath} from '../lib/publication/model';
 import {publicPublication} from '../lib/publication/public-server';
@@ -148,6 +150,8 @@ export default {
         if(publicationCandidate&&pagePath===url.pathname&&namespace===pagePath&&
             (pagePath===publicationPath||pagePath===publicationPath+'/receipt'))
             return ownerPublicationAPI(request,env);
+        if(namespace===privateTextHistoryPath||namespace.startsWith(privateTextHistoryPath+'/'))
+            return namespace===url.pathname&&namespace===pagePath?privateTextHistoryAPI(request,env):closedFileRoute();
         const historyRead=historyEnabled(env);
         if(historyRead&&url.pathname.startsWith(historyPath+'/')&&pagePath===url.pathname&&namespace===pagePath)
             return historyAPI(request,env);
@@ -209,8 +213,9 @@ export default {
         }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
+        const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         const readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
-            (pagePath === '/dashboard/website' || (pagePath === '/dashboard' && (product||ownerWorkspaceSetupEnabled(env)))) &&
+            (privateTextHistory || pagePath === '/dashboard/website' || (pagePath === '/dashboard' && (product||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
@@ -219,7 +224,7 @@ export default {
         const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
-            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

@@ -259,7 +259,7 @@ function ComparePicker({scope,detail,example,options,comparison,onCompare,epoch}
   </>;
 }
 
-function Comparison({before,after,sources,activity=false}:{before:Content;after:Content;sources:readonly [string,string];activity?:boolean}){
+export function Comparison({before,after,sources,activity=false}:{before:Content;after:Content;sources:readonly [string,string];activity?:boolean}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const sides=activity?[t('修改前','Before'),t('修改后','After')]:sources;

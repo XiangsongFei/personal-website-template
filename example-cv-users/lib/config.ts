@@ -30,6 +30,7 @@ export interface UsersEnv {
     USERS_CONTROLLED_EXPIRES_AT?: string;
     USERS_CONTROLLED_EGRESS?: Fetcher;
     USERS_PRODUCT_TEXT_MODE?: string;
+    USERS_PRIVATE_TEXT_HISTORY?: string;
     USERS_PRODUCT_TEXT_RPC?: Fetcher;
     USERS_PRODUCT_RPC_SECRET?: string;
     USERS_OWNER_TEXT_AUDIENCE?: string;

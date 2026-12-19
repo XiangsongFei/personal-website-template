@@ -1,5 +1,6 @@
 import {DashboardShell} from '../../_components/dashboard';
 import {HistoryWorkspace} from '../../_components/history-workspace';
+import {V41PrivateHistory} from '../../_components/v41-private-history';
 import {VerifiedWorkspace} from '../../_components/verified-workspace';
 import {publicationHistoryTab} from '../../../lib/history/publication-location';
 import {requestContext} from '../../../lib/context';
@@ -10,8 +11,12 @@ export default async function HistoryPage({searchParams}:{searchParams:Promise<R
     <section className="dashboard-unavailable"><h1>Example CV</h1></section>
   </VerifiedWorkspace>;
   const tab=publicationHistoryTab(await searchParams);
+  const site=!tab&&context.privateTextHistory&&context.readSite
+    ? await context.readSite() : undefined;
   return <VerifiedWorkspace><DashboardShell section="history" fileNavigation={context.privateAssets||context.fileExperience}>
+    {!tab&&context.privateTextHistory ? <V41PrivateHistory key={context.workspaceDraftScope}
+      siteId={site?.state==='private'?site.siteId:undefined} scope={context.workspaceDraftScope}/> :
     <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope} publishing={context.historyPublication} publicationTab={tab} siteVersions={context.draftMetadata}
-      source={context.historyRead?'account':context.historyExample?'example':'unopened'}/>
+      source={context.historyRead?'account':context.historyExample?'example':'unopened'}/>}
   </DashboardShell></VerifiedWorkspace>;
 }
