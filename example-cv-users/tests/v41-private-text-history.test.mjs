@@ -75,3 +75,27 @@ test('SQL fragment uses V41 actor, owner-bound immutable rows, and shared optimi
   assert.match(sql,/cv_product_private.save\(target,k,request_id,basis,v/);
   assert.doesNotMatch(sql,/\b(?:CREATE TABLE|INSERT INTO|UPDATE cv_|DELETE FROM|publications|site_data)\b/i);
 });
+
+test('ambiguous V41 conflict keeps original restore binding; comparison alone never writes',async()=>{
+  const attempts=[];
+  const client=createPrivateTextHistoryClient(scope,target,section,async(_path,init)=>{
+    const command=JSON.parse(init.body);
+    attempts.push(command);
+    if(command.operation==='compare')return response(comparison);
+    if(attempts.length<4)return response({code:'REQUEST_CONFLICT'},409);
+    return response(receipt);
+  });
+  const prepared=client.prepareRestore(comparison,request);
+  await assert.rejects(()=>client.restore(prepared),{code:'REQUEST_CONFLICT',status:409});
+  await assert.rejects(()=>client.restore(prepared),{code:'REQUEST_CONFLICT',status:409});
+  await client.compare(prepared.source_revision);
+  assert.deepEqual(attempts,[restore,restore,cmd('compare',{source_revision:1})]);
+  assert.deepEqual(await client.restore(prepared),receipt);
+  assert.deepEqual(attempts.at(-1),restore);
+  const panel=readFileSync(new URL('../app/_components/v41-private-history.tsx',import.meta.url),'utf8');
+  const restorePanel=panel.split('async function restore(retry=false)')[1].split('const status:')[0];
+  assert.match(restorePanel,/catch\{\s*if\(q\.signal\.aborted\)return;[\s\S]*setNotice\('unknown'\);\s*\}finally/);
+  assert.equal(restorePanel.match(/forget\(\)/g)?.length,1);
+  assert.match(panel,/compare\(pending\.source_revision,true\)/);
+  assert.match(panel,/view\?\.raw\.revision!==pending\.source_revision\)return/);
+});

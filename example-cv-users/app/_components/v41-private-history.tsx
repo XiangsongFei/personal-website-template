@@ -3,7 +3,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {watchAccountSession} from '../../lib/account/session-change.ts';
 import {readPendingText} from '../../lib/editor/pending-text.ts';
 import {textSections} from '../../lib/editor/resume-text.ts';
-import {createPrivateTextHistoryClient,PrivateTextHistoryError,type PrivateTextPage,
+import {createPrivateTextHistoryClient,type PrivateTextPage,
   type PrivateTextRestoreCommand,type PrivateTextSection}
   from '../../lib/history/v41-client.ts';
 import {historyCommand} from '../../lib/history/v41-contract.ts';
@@ -18,7 +18,7 @@ const labels:Record<PrivateTextSection,[string,string]>={
   experience:['经历','Experience'],projects:['项目','Projects'],skills:['技能','Skills'],awards:['奖项','Awards']
 };
 type View=Awaited<ReturnType<ReturnType<typeof createPrivateTextHistoryClient>['compare']>>;
-type Notice='loading'|'read-error'|'blocked'|'unknown'|'conflict'|'restored'|'unchanged';
+type Notice='loading'|'read-error'|'blocked'|'unknown'|'restored'|'unchanged'|'kept';
 
 export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
   const {locale}=useUiLocale();
@@ -70,12 +70,21 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
     catch{if(!q.signal.aborted){setPage(undefined);setNotice('read-error');}}
     finally{if(active.current===q)active.current=null;if(!q.signal.aborted)setBusy(false);}
   }
-  async function compare(revision:number){
-    if(!client||closed||active.current||pending)return;
+  async function compare(revision:number,reconcile=false){
+    if(!client||closed||active.current||
+      (reconcile?pending?.source_revision!==revision:!!pending))return;
     const q=begin();setBusy(true);setNotice('loading');setView(undefined);setConfirmation(false);
-    try{const data=await client.compare(revision,q.signal);if(!q.signal.aborted){setView(data);setNotice(undefined);}}
+    try{const data=await client.compare(revision,q.signal);if(!q.signal.aborted){setView(data);setNotice(reconcile?'unknown':undefined);}}
     catch{if(!q.signal.aborted)setNotice('read-error');}
     finally{if(active.current===q)active.current=null;if(!q.signal.aborted)setBusy(false);}
+  }
+  function keepCurrentDraft(){
+    if(closed||active.current||!pending||view?.raw.revision!==pending.source_revision)return;
+    // A read-back plus an explicit choice abandons recovery; it does not prove
+    // whether the original write committed, and it performs no write itself.
+    try{sessionStorage.removeItem(pendingKey);}catch{setNotice('unknown');return;}
+    setPending(undefined);setView(undefined);setPage(undefined);setNotice('kept');
+    resetRestoredWorkspaceBaselines(scope);
   }
   async function restore(retry=false){
     if(!client||closed||active.current)return;
@@ -89,7 +98,7 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
       command=retry?pending!:client.prepareRestore(view!.raw);
       sessionStorage.setItem(pendingKey,JSON.stringify(command));
     }catch{setNotice('blocked');return;}
-    setBusy(true);setPending(command);setConfirmation(false);setNotice('loading');
+    setBusy(true);setPending(command);setView(undefined);setConfirmation(false);setNotice('loading');
     const q=begin();
     const forget=()=>{
       try{sessionStorage.removeItem(pendingKey);}catch{/* Same UUID remains safe to reconcile. */}
@@ -100,20 +109,18 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
       if(q.signal.aborted)return;
       forget();setView(undefined);setPage(undefined);setNotice(result.state);
       if(result.state==='restored')resetRestoredWorkspaceBaselines(scope);
-    }catch(error){
+    }catch{
       if(q.signal.aborted)return;
-      // A same-session retry may see revoked identity after an earlier commit.
-      // Only the native optimistic-lock conflict proves this command did not apply.
-      if(error instanceof PrivateTextHistoryError&&error.code==='REQUEST_CONFLICT'){
-        forget();setView(undefined);setPage(undefined);setNotice('conflict');
-      }else setNotice('unknown');
+      // V41's 409 can mean a stale draft or a mismatched existing receipt.
+      // Neither the shared status code nor a failed retry proves non-commit.
+      setNotice('unknown');
     }finally{if(active.current===q)active.current=null;if(!q.signal.aborted)setBusy(false);}
   }
   const status:Record<Notice,[string,string]>={
     loading:['正在核对…','Checking…'], 'read-error':['暂时无法读取，请重试。','Could not read history. Try again.'],
     blocked:['请先保留或核对当前编辑，再恢复。','Save or reconcile your current edits before restoring.'],
-    unknown:['恢复结果未确认。请使用同一请求复核，不要重新发起。','Restore outcome is unknown. Check the original request; do not start a new restore.'],
-    conflict:['草稿已更新。请重新查看差异。','The draft changed. Review the latest differences.'],
+    unknown:['恢复结果未确认。可复核原请求，或只读比对当前草稿，不要重新发起。','Restore outcome is unknown. Check the original request or compare the current draft without writing.'],
+    kept:['已结束核对，未发起新的恢复。','Review ended. No new restore was submitted.'],
     restored:['已复制到新的私人草稿版本，未发布。','Restored as a new private draft revision. Nothing was published.'],
     unchanged:['内容与当前私人草稿相同，未生成新版本。','The current private draft already matches. No version was added.']
   };
@@ -151,9 +158,20 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
           </button>
         </section>}
       </section>}
-      {!!pending&&<button className="dashboard-action" type="button" disabled={busy||dirty} onClick={()=>void restore(true)}>
-        {t('复核原恢复请求','Check original restore request')}
-      </button>}
+      {pending&&<>
+        <button className="dashboard-action" type="button" disabled={busy||dirty} onClick={()=>void restore(true)}>
+          {t('复核原恢复请求','Check original restore request')}
+        </button>
+        <button className="dashboard-action" type="button" disabled={busy} onClick={()=>{
+          if(pending.source_revision!==null)void compare(pending.source_revision,true);
+        }}>
+          {t('只读比对当前草稿','Compare current draft without writing')}
+        </button>
+        {view?.raw.revision===pending.source_revision&&
+          <button className="dashboard-action" type="button" disabled={busy} onClick={keepCurrentDraft}>
+            {t('结束核对，保留当前草稿','End review and keep current draft')}
+          </button>}
+      </>}
       {notice&&<p role="status">{status[notice][locale==='zh'?0:1]}</p>}
     </>}
   </section>;
