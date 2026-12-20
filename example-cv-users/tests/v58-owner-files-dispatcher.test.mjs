@@ -23,7 +23,7 @@ test('production file dispatcher retains the verified V58 definition around exac
   assert.equal(withoutFiles.slice(withoutFiles.indexOf('CREATE OR REPLACE FUNCTION')),
     prior.slice(prior.indexOf('CREATE OR REPLACE FUNCTION')));
   assert.equal(digest(functionBody(installed, '$function$')),
-    '62cd9c217333aa7a9c672076dbd9ca9c03ef1e257e70434636f715b39ac544df');
+    '73f6efd7a7168c0aa277c1966d5d5c51d7f056061bd3d781512d524b8cf41744');
 });
 
 test('isolated file definitions retain the reviewed Hosted R2 receipt and closed initial runtime', () => {

@@ -177,6 +177,20 @@ BEGIN
   IF NOT FOUND THEN RETURN jsonb_build_object('requestId',request_key,'state','unknown'); END IF;
   RETURN jsonb_build_object('requestId',request_key,'assetId',a.id,
     'state',CASE WHEN a.native_version IS NULL THEN 'pending' ELSE 'ready' END);
+ ELSIF operation='reconcile' AND args ? 'requestId' AND (SELECT count(*) FROM jsonb_object_keys(args))=1 THEN
+  request_key:=(args->>'requestId')::uuid;
+  IF request_key IS NULL THEN RAISE invalid_parameter_value; END IF;
+  SELECT * INTO a FROM cv_v41_files.assets
+   WHERE owner_id=u AND site_id=w AND sid=s AND request_id=request_key;
+  IF NOT FOUND THEN
+   RETURN jsonb_build_object('receipt',jsonb_build_object('requestId',request_key,'state','unknown'));
+  END IF;
+  IF a.native_version IS NOT NULL OR NOT a.r2_claimed THEN
+   RETURN jsonb_build_object('receipt',jsonb_build_object('requestId',request_key,'assetId',a.id,
+     'state',CASE WHEN a.native_version IS NULL THEN 'pending' ELSE 'ready' END));
+  END IF;
+  RETURN jsonb_build_object('claim',jsonb_build_object('id',a.id,'requestId',a.request_id,
+    'siteId',a.site_id,'objectVersion',a.object_version,'kind',a.kind,'size',a.size,'sha256',a.digest));
  ELSIF operation='prepare' AND args ?& ARRAY['requestId','kind','name','size','digest','fingerprint']
        AND (SELECT count(*) FROM jsonb_object_keys(args))=6 THEN
   request_key:=(args->>'requestId')::uuid; k:=args->>'kind'; label:=args->>'name';

@@ -1,4 +1,5 @@
 export const filesPath='/api/files';
+export const assetReconcileHeader='x-asset-reconcile';
 export const expectedAssetSha256Header='x-asset-expected-sha256';
 export const assetSha256=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 export const expectedAssetNativeVersionHeader='x-asset-expected-native-version';

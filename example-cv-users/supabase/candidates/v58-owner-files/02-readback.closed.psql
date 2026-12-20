@@ -3,8 +3,8 @@ BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL search_path=pg_catalog;
 SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='15s';
-\set dispatcher_sha256 62cd9c217333aa7a9c672076dbd9ca9c03ef1e257e70434636f715b39ac544df
-\set dispatcher_definition_sha256 eae5b9c504485ddb83246d8cbbfbb5a2598c7646757a91f3900cfa9a3496b97c
+\set dispatcher_sha256 73f6efd7a7168c0aa277c1966d5d5c51d7f056061bd3d781512d524b8cf41744
+\set dispatcher_definition_sha256 ec402f10e5cdaf6979b92b05838ce0a4e58c46335c9b30ecd2c8b012e4964332
 \ir assert-v58.sql
 \ir assert-dispatcher.sql
 \ir assert-files-closed.sql

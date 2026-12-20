@@ -11,7 +11,7 @@ import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {productText} from '../site/product-text.ts';
 import {
-  assetId,assetKind,assetLimit,assetMime,assetSha256,expectedAssetSha256Header,filename,filesPath,
+  assetId,assetKind,assetLimit,assetMime,assetReconcileHeader,assetSha256,expectedAssetSha256Header,filename,filesPath,
   expectedAssetNativeVersionHeader,expectedAssetObjectVersionHeader,confirmedAssetNativeVersionHeader,confirmedAssetObjectVersionHeader,
   parseCatalog,parseReceipt,pdfLimit,referenceCommand,
 } from './contract';
@@ -224,12 +224,16 @@ export function privateAssetAdapter(env:UsersEnv,path:string,method:string){
 export function nativeFileRoute(env:UsersEnv,path:string,method:string){
   return nativeOwnerFilesEnabled(env)&&ownerCatalogEnabled(env)&&
     (isContentRead(path,method)||(path===filesPath+'/upload'&&method==='POST')||
-     ownerReferenceRoute(path,method)?.action==='receipt');
+     ownerReferenceRoute(path,method)?.action==='receipt'||!!reconcileRequestId(path,method));
 }
-async function nativeUpload(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,signal:AbortSignal){
-  const handle=await bindV41R2Upload({auth,signal,publishable:env.USERS_PUBLISHABLE_KEY!,
+function reconcileRequestId(path:string,method:string){
+  if(method!=='POST'||!path.startsWith(filesPath+'/operations/'))return;
+  const [id,action,...extra]=path.slice((filesPath+'/operations/').length).split('/');
+  if(assetId(id)&&action==='reconcile'&&!extra.length)return id;
+}
+function nativeUpload(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,signal:AbortSignal){
+  return bindV41R2Upload({auth,signal,publishable:env.USERS_PUBLISHABLE_KEY!,
    signingSecret:env.USERS_PRODUCT_RPC_SECRET!,bucket:env.USERS_PRIVATE_FILE_R2!});
-  return {fetch:(input:string,init:RequestInit)=>handle(new Request(input,init))};
 }
 async function nativeRead(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,id:string,digest:string,
                        nativeVersion:string|null,objectVersion:string|null,signal:AbortSignal){
@@ -263,14 +267,16 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
   const list=request.method==='GET'&&suffix==='';
   const upload=request.method==='POST'&&suffix==='/upload';
   const reference=request.method==='POST'&&suffix==='/reference';
+  const reconcile=reconcileRequestId(url.pathname,request.method);
   let writing=false;
   let requestId:string|undefined;
   try{
     const adapter=privateAssetAdapter(env,url.pathname,request.method);
     const native=nativeFileRoute(env,url.pathname,request.method);
-    if((!adapter&&!native)||url.origin!==env.USERS_APP_ORIGIN||url.search||!(list||content||lookup||upload||reference))
+    if((!adapter&&!native)||url.origin!==env.USERS_APP_ORIGIN||url.search||
+      !(list||content||lookup||upload||reference||reconcile&&native))
       return deny('NOT_FOUND',404);
-    if(request.headers.get('sec-fetch-site')==='cross-site'||((upload||reference)&&request.headers.get('origin')!==url.origin))
+    if(request.headers.get('sec-fetch-site')==='cross-site'||((upload||reference||reconcile)&&request.headers.get('origin')!==url.origin))
       return deny('BUSINESS_DENIED',403);
     const expected=content?request.headers.get(expectedAssetSha256Header):null;
     if(content&&(expected!==null||native||env.USERS_MODE==='production')&&!assetSha256(expected))
@@ -282,6 +288,16 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
+    if(reconcile){
+      // All authority and identifiers come from the verified session and URL.
+      // A caller cannot supply storage metadata in a request body.
+      void request.body?.cancel().catch(()=>{});
+      writing=true;
+      requestId=reconcile;
+      const signal=AbortSignal.any([request.signal,AbortSignal.timeout(15_000)]);
+      const bound=await nativeUpload(env,auth,signal);
+      return Response.json(await bound.reconcile(reconcile,signal),{headers});
+    }
     const forwarded=new Headers({'Cache-Control':'no-store'});
     if(expected)forwarded.set(expectedAssetSha256Header,expected);
     if(nativeVersion&&objectVersion){
@@ -367,6 +383,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
     const reply:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await boundedBytes(upstream.body,96*1024)));
     const value=list?parseCatalog(reply):requestId?parseReceipt(reply,requestId):undefined;
     if(!value)return deny(writing?'COMMIT_UNKNOWN':'ASSET_UNAVAILABLE',503);
+    if(native&&lookup&&'state' in value&&value.state==='pending')headers.set(assetReconcileHeader,'v1');
     return Response.json(value,{headers});
   }catch(error){
     const status=error instanceof BusinessError?error.status:503;

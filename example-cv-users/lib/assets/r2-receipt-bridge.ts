@@ -1,6 +1,6 @@
 import {assetId,parseReceipt} from './contract.ts';
 import {deny} from '../business/protocol.mjs';
-import {putAndVerifyR2} from './r2-fixed-transport.ts';
+import {putAndVerifyR2,verifyExistingR2} from './r2-fixed-transport.ts';
 
 type Actor={uid:string,sid:string,siteId:string};
 type StorageScope=Parameters<typeof putAndVerifyR2>[1];
@@ -23,6 +23,15 @@ export function createR2ReceiptBridge({bucket,confirmCurrent,reserve,seal}:Bridg
   const {id:assetId_,requestId,siteId,objectVersion,kind,size,sha256}=claim;
   return Object.freeze({uid:actor.uid,sid:actor.sid,requestId,siteId,objectVersion,kind,size,sha256,assetId:assetId_});
  }
+ async function sealVerified(actor:Actor,command:Command,observed:Verification,signal:AbortSignal){
+   signal.throwIfAborted();
+   if(await confirmCurrent(actor,signal)!==true)return deny('BUSINESS_DENIED',403);
+   if(observed.size!==command.size||observed.sha256!==command.sha256)return closed();
+   const value=await seal({...command,nativeVersion:observed.nativeVersion},signal);
+   const receipt=parseReceipt(value,command.requestId);
+   if(receipt?.state!=='ready'||receipt.assetId!==command.assetId)return closed();
+   return receipt;
+ }
  return {
   transport:{async writeAndVerify(actor:Actor,claim:Claim,input:{bytes:Uint8Array},signal:AbortSignal){
    const command=scope(actor,claim);
@@ -39,13 +48,15 @@ export function createR2ReceiptBridge({bucket,confirmCurrent,reserve,seal}:Bridg
    const evidence=pending.get(handle);
    if(!evidence||evidence.actor!==actor||evidence.claim!==claim)return closed();
    pending.delete(handle);
+   return sealVerified(actor,evidence.command,evidence.observed,signal);
+  },
+  async reconcileExisting(actor:Actor,claim:Claim,signal:AbortSignal){
+   const command=scope(actor,claim);
    signal.throwIfAborted();
    if(await confirmCurrent(actor,signal)!==true)return deny('BUSINESS_DENIED',403);
-   if(evidence.observed.size!==evidence.command.size||evidence.observed.sha256!==evidence.command.sha256)return closed();
-   const value=await seal({...evidence.command,nativeVersion:evidence.observed.nativeVersion},signal);
-   const receipt=parseReceipt(value,evidence.command.requestId);
-   if(receipt?.state!=='ready'||receipt.assetId!==evidence.command.assetId)return closed();
-   return receipt;
+   const observed=await verifyExistingR2(bucket,command,signal);
+   if(!observed)return {state:'pending',requestId:command.requestId,assetId:command.assetId} as const;
+   return sealVerified(actor,command,observed,signal);
   },
  };
 }

@@ -10,7 +10,8 @@ type Options=Authority & {
 };
 export function createV41R2OwnerUpload({authority,callAdmission,...receipt}:Options){
  const bridge=createR2ReceiptBridge(receipt);
- // Recover via signed V41 receipt read only. A pending/unknown result must
- // never call put again or use native completion for an R2 reservation.
- return createV41NativeUpload({authority,callAdmission,transport:bridge.transport,sealReady:bridge.sealReady});
+ return {
+  upload:createV41NativeUpload({authority,callAdmission,transport:bridge.transport,sealReady:bridge.sealReady}),
+  reconcileExisting:bridge.reconcileExisting,
+ };
 }

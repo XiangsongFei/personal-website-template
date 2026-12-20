@@ -42,7 +42,7 @@ export async function bindV41R2Upload({auth,publishable,signingSecret,bucket,sig
  const {siteId}=await status(signal);
  const actor=Object.freeze({uid,sid,siteId});
  const receipts=privateR2ReceiptCommands(publishable,signingSecret,{accessToken,...actor});
- return createV41R2OwnerUpload({
+ const adapter=createV41R2OwnerUpload({
   bucket,
   async authority(request){
    if(request.headers.get('authorization')!=='Bearer '+accessToken)return denied();
@@ -60,4 +60,15 @@ export async function bindV41R2Upload({auth,publishable,signingSecret,bucket,sig
   },
   ...receipts,
  });
+ return {
+  fetch:(input:string,init:RequestInit)=>adapter.upload(new Request(input,init)),
+  async reconcile(requestId:string,requestSignal:AbortSignal){
+   const result=await admission({action:'reconcile',args:{requestId}},requestSignal);
+   if(!('claim' in result)){
+    if('receipt' in result)return result.receipt;
+    return deny('RESULT_UNKNOWN',503);
+   }
+   return adapter.reconcileExisting(actor,result.claim,requestSignal);
+  },
+ };
 }

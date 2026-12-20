@@ -45,9 +45,29 @@ export async function putAndVerifyR2(bucket:Pick<R2Bucket,'get'|'put'>,scope:Sco
   });
   if(!created||created.key!==key)return unavailable();
   const nativeVersion=await pin(key,created.version);
-  const check=await getPinnedR2(bucket,{...scope,nativeVersion},signal);
-  if(!check.ok)return unavailable();
-  const reader=check.body?.getReader();
+  return await verifyExistingR2(bucket,scope,signal,nativeVersion)??unavailable();
+}
+
+// Reconciliation can attest an existing immutable object, but never creates one.
+export async function verifyExistingR2(bucket:Pick<R2Bucket,'get'>,scope:Scope,signal:AbortSignal,expectedVersion?:string){
+  const key=storageKey(scope);
+  signal.throwIfAborted();
+  const object=await bucket.get(key);
+  if(!object){
+    signal.throwIfAborted();
+    return null;
+  }
+  let nativeVersion:string;
+  try{
+    nativeVersion=await pin(key,object.version);
+    if(object.key!==key||object.size!==scope.size||object.httpMetadata?.contentType!==assetMime(scope.kind)||
+      expectedVersion!==undefined&&nativeVersion!==expectedVersion)return unavailable();
+    signal.throwIfAborted();
+  }catch(error){
+    await object.body?.cancel().catch(()=>{});
+    throw error;
+  }
+  const reader=object.body?.getReader();
   if(!reader)return unavailable();
   const copy=new Uint8Array(scope.size);
   let total=0;

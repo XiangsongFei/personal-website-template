@@ -41,7 +41,12 @@ const generate=(section,source,facts)=>({mode:'generate',section,source,target:s
 test('AI Lab prompts retain their exact bytes and each task has a versioned independent contract',()=>{
   assert.equal(sha(historicPromptText.ai1),'28d3345916bb7ccf95b8304caccd61fabf3757b0bba5ee264bd09a938cec0aeb');
   assert.equal(sha(historicPromptText.ai2),'611bb2bfa5fee5c28827ac538644b15d624981d87745b2542407749cc3e472c5');
-  assert.deepEqual(aiModes.map(mode=>promptFor(mode).version),['ai1-v2.s412-2','ai2-v3.s412-3','translate-v2']);
+  assert.deepEqual(aiModes.map(mode=>promptFor(mode).version),['ai1-v2.s412-2','ai2-v4.s412-3','translate-v2']);
+  assert.deepEqual(aiModes.map(mode=>sha(promptFor(mode).instructions)),[
+    '12ace3903b1a52a4c608f1fdde3b4321a1fbbb728cd32a2252c695270e7c1895',
+    'b87258f79d1e18e1b0dc6e7cdc42568422349825647e6bd29e15e3241d14c129',
+    'ba2f877c87ccae29fe5cb827a7ed1070cdf0eae33d2e5296e353f4546d2cc5e7',
+  ]);
   assert.equal(new Set(aiModes.map(mode=>sha(promptFor(mode).instructions))).size,3);
 });
 

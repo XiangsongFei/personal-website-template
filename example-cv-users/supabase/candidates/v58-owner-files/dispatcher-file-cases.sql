@@ -67,7 +67,7 @@ BEGIN
     RETURN cv_v41_files.owner_slots(args->>'action',args->'args');
    WHEN 'owner_upload_admission' THEN
     IF NOT (args ?& ARRAY['action','args']) OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(args))<>2
-       OR args->>'action' IS NULL OR args->>'action' NOT IN ('status','prepare','receipt')
+       OR args->>'action' IS NULL OR args->>'action' NOT IN ('status','prepare','receipt','reconcile')
     THEN RAISE invalid_parameter_value; END IF;
     RETURN cv_v41_files.owner_files(args->>'action',args->'args');
    WHEN 'owner_fixed_asset' THEN RETURN cv_v41_files.owner_files('resolve',args);

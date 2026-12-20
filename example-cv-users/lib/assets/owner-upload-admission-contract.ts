@@ -8,7 +8,7 @@ export const uploadAdmissionRoutine='owner_upload_admission';
 export function readUploadAdmissionCall(value:unknown){
   const {action,args}=exact(value,['action','args']);
   if(action==='status')return {action,args:exact(args,[])};
-  if(action==='receipt'){
+  if(action==='receipt'||action==='reconcile'){
     const input=exact(args,['requestId']);
     if(assetId(input.requestId))return {action,args:input};
   }
@@ -31,12 +31,19 @@ export function readUploadAdmissionReply(value:unknown,{action,args}:ReturnType<
   if(value&&typeof value==='object'&&Object.hasOwn(value,'receipt')){
     const {receipt}=exact(value,['receipt']);
     const row=parseReceipt(receipt,args.requestId);
-    if(row&&row.state!=='unknown'&&row.assetId)return {receipt:row};
+    if(action==='reconcile'){
+      if(row&&row.revision===undefined&&(
+        row.state==='unknown'&&row.assetId===undefined&&Object.keys(receipt).length===2||
+        (row.state==='pending'||row.state==='ready')&&row.assetId&&Object.keys(receipt).length===3
+      ))return {receipt:row};
+    }else if(row&&row.state!=='unknown'&&row.assetId)return {receipt:row};
     return deny('RESULT_UNKNOWN',503);
   }
   const {claim}=exact(value,['claim']);
   const row=exact(claim,['id','requestId','siteId','objectVersion','kind','size','sha256']);
   if(!assetId(row.id)||!assetId(row.siteId)||!assetId(row.objectVersion)||row.requestId!==args.requestId||
-      row.kind!==args.kind||row.size!==args.size||row.sha256!==args.digest)return deny('RESULT_UNKNOWN',503);
+    !assetKind(row.kind)||!assetSha256(row.sha256)||!Number.isSafeInteger(row.size)||row.size<1||
+    row.size>assetLimit(row.kind)||
+    (action!=='reconcile'&&(row.kind!==args.kind||row.size!==args.size||row.sha256!==args.digest)))return deny('RESULT_UNKNOWN',503);
   return {claim:row};
 }

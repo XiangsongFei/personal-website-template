@@ -16,7 +16,7 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
  const sites=new Map(Object.values(auth.ids).map(uid=>[uid,randomUUID()]));
  const rows=new Map(),snapshots=new Map(),operations=[],uploads=new Map();
  let enabled=false;
- let rejectSealFor;
+ let rejectSealFor,lostReserveFor;
  const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:project,USERS_SUPABASE_URL:host,
    USERS_APP_ORIGIN:app,USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_PUBLISHABLE_KEY:TEST_KEY,
    USERS_PRODUCT_TEXT_MODE:'account-text-managed-v1',USERS_PRODUCT_RPC_SECRET:secret,
@@ -47,15 +47,19 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
     }
     if(op==='owner_upload_admission'){
       if(args.action==='status')return Response.json({siteId,png:true,pdf:true});
-      const requestId=args.args.requestId,prior=uploads.get(requestId);
-      if(prior)assert.equal(prior.owner,uid);
+      const requestId=args.args.requestId,original=uploads.get(requestId);
+      const prior=original?.owner===uid&&original.sid===sid?original:undefined;
       const receipt=prior&&{requestId,assetId:prior.claim.id,state:prior.state};
       if(args.action==='receipt')return Response.json(receipt??{requestId,state:'unknown'});
+      if(args.action==='reconcile'){
+        return Response.json(prior?.claimed&&prior.state==='pending'?{claim:prior.claim}:
+          {receipt:receipt??{requestId,state:'unknown'}});
+      }
       assert.equal(args.action,'prepare');
       if(receipt)return Response.json({receipt});
       const {kind,name,size,digest:sha256}=args.args;
       const claim={requestId,id:randomUUID(),siteId,kind,size,sha256,objectVersion:randomUUID()};
-      uploads.set(requestId,{owner:uid,claim,name,state:'pending',claimed:false});
+      uploads.set(requestId,{owner:uid,sid,claim,name,state:'pending',claimed:false});
       return Response.json({claim});
     }
     if(op==='owner_internal_r2_receipt'){
@@ -68,6 +72,7 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
       if(args.action==='reserve'){
         assert.equal(row.claimed,false);
         row.claimed=true;
+        if(args.requestId===lostReserveFor)return no('PT503',503);
       }else {
         assert.equal(args.action,'seal');
         assert.equal(row.claimed,true);
@@ -164,12 +169,35 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
  assert.equal(incomplete.status,503);
  assert.equal((await incomplete.json()).state,'unknown');
  const pending=await send(a)('/api/files/operations/'+rejectSealFor,{headers:{[scopeKey]:a.scope}});
+ assert.equal(pending.headers.get('x-asset-reconcile'),'v1');
  assert.equal((await pending.json()).state,'pending');
  const replay=await upload(rejectSealFor,'pdf-en',pdf1);
  assert.equal((await replay.json()).state,'pending');
  assert.deepEqual(operations.filter(row=>row.args?.requestId===rejectSealFor&&row.op==='owner_internal_r2_receipt')
    .map(row=>row.args.action),['reserve','seal'],'pending receipt must never write a second object');
+ const recover=(who,id,origin=app)=>send(who)('/api/files/operations/'+id+'/reconcile',{method:'POST',
+   headers:{Origin:origin,[scopeKey]:who.scope}});
+ const failedKey=rejectSealFor;
+ assert.equal((await recover(a,failedKey,'https://wrong-origin.example.invalid')).status,403);
+ assert.equal((await (await recover(b,failedKey)).json()).state,'unknown');
+ rejectSealFor=undefined;
+ const concurrent=await Promise.all([recover(a,failedKey),recover(a,failedKey)]);
+ for(const reply of concurrent){
+   assert.equal(reply.status,200);
+   assert.deepEqual(await reply.json(),{state:'ready',requestId:failedKey,assetId:uploads.get(failedKey).claim.id});
+ }
+ const counts=operations.filter(row=>row.args?.requestId===failedKey&&row.op==='owner_internal_r2_receipt');
+ assert.equal(counts.filter(row=>row.args.action==='reserve').length,1);
+ assert.ok(counts.length===3||counts.length===4);
+ assert.equal(new Set(counts.filter(row=>row.args.action==='seal').map(row=>row.args.nativeVersion)).size,1);
+ const absentKey=randomUUID();
+ lostReserveFor=absentKey;
+ assert.equal((await upload(absentKey,'pdf-en',pdf1)).status,503);
+ assert.equal((await (await recover(a,absentKey)).json()).state,'pending');
+ assert.deepEqual(operations.filter(row=>row.args?.requestId===absentKey&&row.op==='owner_internal_r2_receipt')
+   .map(row=>row.args.action),['reserve']);
  await send(a)('/api/account/logout',{method:'POST',headers:{Origin:app,'Content-Type':'application/json'},body:'{}'});
+ assert.equal((await recover(a,absentKey)).status,401);
  const after=await send(a)('/api/files/history/1',{headers:{[scopeKey]:a.scope}});
  assert.equal(after.status,401);
  assert.equal(operations.filter(row=>row.op==='owner_file_reference'&&row.args.action==='history').length,2);
