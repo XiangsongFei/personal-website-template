@@ -8,6 +8,8 @@ export const privateTextHistoryRoutine='private_text_history';
 export const privateTextHistoryResponseLimit=400_000;
 const maxRevision=Number.MAX_SAFE_INTEGER;
 const isRevision=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
+const listOperations=['list','list_activity','list_saves','list_restores'] as const;
+const isList=(op:unknown)=>listOperations.some(value=>value===op);
 const invalid=()=>deny('INVALID_INPUT',400) as never;
 const unknown=()=>deny('RESULT_UNKNOWN',503) as never;
 
@@ -18,8 +20,8 @@ export function historyCommand(value:unknown){
   if(operation==='restore'){
     if(!isRevision(source_revision)||!isRevision(basis)||source_revision>=basis||basis>=maxRevision||
       typeof request_id!=='string'||!uuid(request_id))return invalid();
-  }else if(!['list','detail','compare'].includes(operation)||basis!==null||request_id!==null||
-    !(isRevision(source_revision)||(operation==='list'&&source_revision===null)))return invalid();
+  }else if(!(isList(operation)||operation==='detail'||operation==='compare')||basis!==null||request_id!==null||
+    !(isRevision(source_revision)||(isList(operation)&&source_revision===null)))return invalid();
   return {target,section,operation,source_revision,basis,request_id};
 }
 
@@ -43,12 +45,17 @@ export const privateTextHistoryPolicy={
         (r.state==='restored'?r.revision!==cmd.basis+1:r.state!=='unchanged'||section!=='introduction'||r.revision!==cmd.basis))return unknown();
       return value;
     }
-    if(operation==='list'){
+    if(isList(operation)){
       const {siteId,section:resultSection,items,next}=exact(value,['siteId','section','items','next']);
       if(siteId!==target||resultSection!==section||!Array.isArray(items)||items.length>20)return unknown();
       let previous=cmd.source_revision as number|null;
       for(const item of items){
-        const {revision,savedAt}=exact(item,['revision','savedAt']);
+        const {revision,savedAt,action,sourceRevision}=exact(item,operation==='list'?
+          ['revision','savedAt']:['revision','savedAt','action','sourceRevision']);
+        if(operation!=='list'&&(
+          (action==='restore'?(!isRevision(sourceRevision)||sourceRevision>=revision):
+            ((action!=='save'&&action!=='unknown')||sourceRevision!==null))||
+          (operation==='list_restores'&&action!=='restore')||(operation==='list_saves'&&action!=='save')))return unknown();
         if(!isRevision(revision)||(previous!==null&&revision>=previous)||typeof savedAt!=='string'||
           savedAt.length>48||!Number.isFinite(Date.parse(savedAt)))return unknown();
         previous=revision;

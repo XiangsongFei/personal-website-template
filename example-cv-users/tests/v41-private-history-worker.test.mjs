@@ -79,9 +79,10 @@ test('history page uses verified native site and leaves old UI when disabled',as
   await a.login(account);await b.login(account);
   const page=await a.visit('/dashboard/history');
   assert.equal(page.status,200);
-  assert.match(await page.text(),/仅显示本账户保存的栏目文字|Your saved section text only/);
+  const scopedHistory=/显示本账户的栏目保存版本|Search section versions by date or title/;
+  assert.match(await page.text(),scopedHistory);
   const original=await b.visit('/dashboard/history');
   assert.equal(original.status,200);
-  assert.doesNotMatch(await original.text(),/仅显示本账户保存的栏目文字|Your saved section text only/);
+  assert.doesNotMatch(await original.text(),scopedHistory);
   assert.equal(enabled.historyCount(),0);
 });

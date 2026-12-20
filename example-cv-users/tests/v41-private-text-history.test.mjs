@@ -96,6 +96,6 @@ test('ambiguous V41 conflict keeps original restore binding; comparison alone ne
   const restorePanel=panel.split('async function restore(retry=false)')[1].split('const status:')[0];
   assert.match(restorePanel,/catch\{\s*if\(q\.signal\.aborted\)return;[\s\S]*setNotice\('unknown'\);\s*\}finally/);
   assert.equal(restorePanel.match(/forget\(\)/g)?.length,1);
-  assert.match(panel,/compare\(pending\.source_revision,true\)/);
-  assert.match(panel,/view\?\.raw\.revision!==pending\.source_revision\)return/);
+  assert.match(panel,/compare\(pending\.section,pending\.source_revision,true\)/);
+  assert.match(panel,/view\?\.raw\.section!==pending\.section\|\|view\?\.raw\.revision!==pending\.source_revision\)return/);
 });

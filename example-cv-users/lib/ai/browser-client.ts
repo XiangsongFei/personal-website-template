@@ -9,16 +9,16 @@ const active=new Set<string>();
 export function forgetAiRequest(scope:string,item:PendingAiRequest){
   if(readAiRequest(scope)?.requestId===item.requestId)rememberAiRequest(scope);
 }
-function post(scope:string,signal:AbortSignal,body:unknown,path=aiPath){
+function post(scope:string,signal:AbortSignal,body:unknown,path=aiPath,inline=false){
   return fetch(path,{method:'POST',signal,credentials:'same-origin',redirect:'error',cache:'no-store',
-    headers:{'Content-Type':'application/json',[workspaceScopeHeader]:scope},body:JSON.stringify(body)});
+    headers:{'Content-Type':'application/json',[workspaceScopeHeader]:scope,...(inline?{'x-ecv-ai-interaction':'inline-v1'}:{})},body:JSON.stringify(body)});
 }
 export async function verifyAiWorkspace(scope:string,signal:AbortSignal){
   const check=await fetch('/dashboard/ai',{method:'HEAD',signal,cache:'no-store',redirect:'manual'});
   signal.throwIfAborted();
   return check.ok&&check.headers.get(workspaceScopeHeader)===scope;
 }
-export async function submitAi(scope:string,signal:AbortSignal,command:AiCommand,synthetic=true):Promise<BrowserResult>{
+export async function submitAi(scope:string,signal:AbortSignal,command:AiCommand,synthetic=true,inline=false):Promise<BrowserResult>{
   if(readAiRequest(scope))return {state:'pending'};
   if(active.has(scope))return {state:'concurrent'};
   active.add(scope);
@@ -28,7 +28,7 @@ export async function submitAi(scope:string,signal:AbortSignal,command:AiCommand
     signal.throwIfAborted();
     item={requestId:command.requestId,fingerprint};
     rememberAiRequest(scope,item);
-    const reply=await post(scope,signal,command);
+    const reply=await post(scope,signal,command,aiPath,inline);
     const body=await reply.json() as {state?:unknown;requestId?:unknown;synthetic?:unknown;data?:unknown}|null;
     signal.throwIfAborted();
     if(reply.headers.get(workspaceScopeHeader)!==scope){

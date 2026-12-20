@@ -92,14 +92,32 @@ test('relay refuses drift before dispatch and freezes if authorization is lost b
       return response(url,calls.length===1?{id:plan.model}:{object:'response.input_tokens',input_tokens:512});
     }});
   await relay.verifyModel();
-  assert.equal((await relay.fetch(request(plan.cases[1]))).status,503);
+  const original=bodyFor(plan.cases[0]);
+  const altered=original.replace('"store":false','"store":true ');
+  assert.notEqual(altered,original);
+  assert.equal(Buffer.byteLength(altered),Buffer.byteLength(original));
+  assert.equal((await relay.fetch(request(plan.cases[0],altered))).status,503);
   assert.equal(calls.length,1);
+  assert.equal(relay.usage().frozen,false);
   assert.equal((await relay.fetch(request(plan.cases[0]))).status,503);
   authorized=false;
   assert.equal((await relay.fetch(request(plan.cases[0]))).status,503);
   assert.deepEqual(relay.usage().counts,{modelLookup:1,inputCount:1,generation:0});
   assert.ok(relay.usage().frozen);
   assert.deepEqual(journal.map(row=>row.state),['dispatching','verified','dispatching','verified']);
+});
+
+test('oversized out-of-order body freezes the relay before input counting or generation',async()=>{
+  const calls=[];
+  const relay=createJ7ProviderRelay({...bound,project,authorizeDispatch:()=>true,record:()=>{},
+    async exchange(url){calls.push(url.href);return response(url,{id:plan.model});}});
+  await relay.verifyModel();
+  assert.ok(Buffer.byteLength(bodyFor(plan.cases[1]))>plan.cases[0].offlineEstimateWithFraming);
+  assert.equal((await relay.fetch(request(plan.cases[1]))).status,503);
+  assert.equal(relay.usage().frozen,true);
+  assert.equal((await relay.fetch(request(plan.cases[0]))).status,503);
+  assert.deepEqual(relay.usage().counts,{modelLookup:1,inputCount:0,generation:0});
+  assert.equal(calls.length,1);
 });
 
 test('relay requires the bound source, project and complete Worker artifact digest',()=>{

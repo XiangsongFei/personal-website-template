@@ -6,7 +6,7 @@ import {compareHistory} from './model.ts';
 
 export type PrivateTextHistoryCommand=ReturnType<typeof historyCommand>;
 export type PrivateTextSection=PrivateTextHistoryCommand['section'];
-export type PrivateTextRevision={revision:number;savedAt:string};
+export type PrivateTextRevision={revision:number;savedAt:string;action?:'save'|'restore'|'unknown';sourceRevision?:number|null};
 export type PrivateTextPage={siteId:string;section:PrivateTextSection;items:PrivateTextRevision[];next:number|null};
 export type PrivateTextRecord={siteId:string;section:PrivateTextSection;revision:number;content:unknown};
 export type PrivateTextComparison=PrivateTextRecord&{currentRevision:number;currentContent:unknown};
@@ -14,7 +14,7 @@ export type PrivateTextRestoreReceipt={
   siteId:string;section:PrivateTextSection;requestId:string;sourceRevision:number;revision:number;state:'restored'|'unchanged'
 };
 type Outcomes={
-  list:PrivateTextPage;detail:PrivateTextRecord;compare:PrivateTextComparison;restore:PrivateTextRestoreReceipt
+  list:PrivateTextPage;list_activity:PrivateTextPage;list_saves:PrivateTextPage;list_restores:PrivateTextPage;detail:PrivateTextRecord;compare:PrivateTextComparison;restore:PrivateTextRestoreReceipt
 };
 export type PrivateTextRestoreCommand=PrivateTextHistoryCommand&{operation:'restore'};
 function comparison(raw:PrivateTextComparison){
@@ -44,6 +44,8 @@ export function createPrivateTextHistoryClient(scope:string,target:string,sectio
   }
   return {
     list:(before:number|null=null,signal?:AbortSignal)=>run(command('list',before),signal),
+    listActivity:(action:'all'|'save'|'restore',before:number|null,signal?:AbortSignal)=>
+      run(command(action==='restore'?'list_restores':action==='save'?'list_saves':'list_activity',before),signal),
     detail:async(revision:number,signal?:AbortSignal)=>{
       const row=await run(command('detail',revision),signal);
       return {raw:row,content:contentFromRevision(section,row.content)};

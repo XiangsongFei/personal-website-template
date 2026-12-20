@@ -1,0 +1,24 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL lock_timeout='2s';
+SET LOCAL statement_timeout='15s';
+SELECT pg_advisory_xact_lock(3303,5);
+DO $stop$
+BEGIN
+  IF session_user <> 'postgres' OR current_user <> session_user
+     OR current_database() <> 'postgres'
+     OR NOT EXISTS (
+       SELECT FROM cv_product_private.runtime WHERE singleton AND project_ref='makwjnbubmrmopjhzror'
+     )
+     OR NOT EXISTS (
+       SELECT FROM pg_class c WHERE c.oid=to_regclass('cv_v41_files.runtime') AND c.relkind='r'
+     )
+  THEN RAISE EXCEPTION 'File runtime stop target differs';
+  END IF;
+  UPDATE cv_v41_files.runtime SET enabled=false WHERE singleton AND enabled;
+  IF NOT EXISTS (SELECT FROM cv_v41_files.runtime WHERE singleton AND NOT enabled)
+  THEN RAISE EXCEPTION 'File runtime did not close';
+  END IF;
+END $stop$;
+COMMIT;

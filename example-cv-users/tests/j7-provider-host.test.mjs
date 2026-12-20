@@ -238,6 +238,7 @@ test('frozen Worker uses HTTPS host with four fixed application originals and ni
   assert.equal(proof.transport.length,9);
   assert.ok(proof.transport.every(row=>row.finish.outcome==='accepted'&&row.finish.httpStatus===200));
   assert.equal(proof.unresolved.length,0);
-  assert.equal(host.usage().reservedNanoUsd,263089750);
+  assert.equal(plan.costs.totalReserveNanoUsd,264294250);
+  assert.equal(host.usage().reservedNanoUsd,plan.costs.totalReserveNanoUsd);
   assert.equal(ambient.mock.callCount(),0);
 });

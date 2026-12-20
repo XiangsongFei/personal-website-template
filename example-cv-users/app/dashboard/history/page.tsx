@@ -1,3 +1,4 @@
+import {OwnerFileHistory} from '../../_components/owner-file-history';
 import {DashboardShell} from '../../_components/dashboard';
 import {HistoryWorkspace} from '../../_components/history-workspace';
 import {V41PrivateHistory} from '../../_components/v41-private-history';
@@ -14,9 +15,11 @@ export default async function HistoryPage({searchParams}:{searchParams:Promise<R
   const site=!tab&&context.privateTextHistory&&context.readSite
     ? await context.readSite() : undefined;
   return <VerifiedWorkspace><DashboardShell section="history" fileNavigation={context.privateAssets||context.fileExperience}>
-    {!tab&&context.privateTextHistory ? <V41PrivateHistory key={context.workspaceDraftScope}
-      siteId={site?.state==='private'?site.siteId:undefined} scope={context.workspaceDraftScope}/> :
-    <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope} publishing={context.historyPublication} publicationTab={tab} siteVersions={context.draftMetadata}
-      source={context.historyRead?'account':context.historyExample?'example':'unopened'}/>}
+    <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope}
+      publishing={context.historyPublication} publicationTab={tab} siteVersions={context.draftMetadata}
+      privateFileVersions={!tab&&context.draftMetadata&&context.ownerFileHistory?<OwnerFileHistory scope={context.workspaceDraftScope}/>:undefined}
+      source={context.historyRead?'account':context.historyExample&&(tab||!context.privateTextHistory)?'example':'unopened'}
+      privateVersions={!tab&&context.privateTextHistory?<V41PrivateHistory
+        siteId={site?.state==='private'?site.siteId:undefined} scope={context.workspaceDraftScope}/>:undefined}/>
   </DashboardShell></VerifiedWorkspace>;
 }

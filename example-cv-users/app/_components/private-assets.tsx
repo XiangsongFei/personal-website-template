@@ -2,7 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore,type KeyboardEvent,type ReactNode} from 'react';
 import {
-  assetId,assetLimit,assetMime,expectedAssetSha256Header,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
+  assetId,assetLimit,assetMime,assetReconcileHeader,expectedAssetSha256Header,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
   type Asset,type AssetKind,type Catalog,
 } from '../../lib/assets/contract';
 import {announceSavedPreviewChange} from '../../lib/editor/saved-preview-change';
@@ -96,7 +96,11 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
     setState(current=>({...current,scope,notice:checking?'pending':'uploading',pending:key}));
     let notice:Notice='unknown', keep=true, reference=path==='/reference';
     try{
-      const response=await requestAssets(scope,path,{...init,signal});
+      let response=await requestAssets(scope,path,{...init,signal});
+      if(checking&&response.ok&&response.headers.get(assetReconcileHeader)==='v1'){
+        await response.body?.cancel();
+        response=await requestAssets(scope,path+'/reconcile',{method:'POST',signal});
+      }
       if(rejected(response)){notice='denied';keep=true;}
       else if(response.status===409){notice='conflict';keep=checking;}
       else if(response.status<500&&!response.ok){notice='failed';keep=checking;}

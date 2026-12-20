@@ -51,6 +51,7 @@ export interface UsersEnv {
     USERS_OWNER_DRAFT_METADATA_RPC?: Fetcher;
     USERS_AI_MODE?: string;
     USERS_AI_AUDIENCE?: string;
+    USERS_AI_INLINE_FAST?: string;
     USERS_AI_ADMISSION?: Fetcher;
     USERS_AI_PROVIDER_REHEARSAL?: Fetcher;
     USERS_OWNER_AI_ADMISSION?: Fetcher;
@@ -74,6 +75,8 @@ export interface UsersEnv {
     USERS_PRIVATE_ASSETS?: Fetcher;
     USERS_PRIVATE_ASSET_CONTENT_MODE?: string;
     USERS_PRIVATE_ASSET_CONTENT?: Fetcher;
+    USERS_OWNER_FILE_MANAGED_MODE?: string;
+    USERS_PRIVATE_FILE_R2?: R2Bucket;
     USERS_OWNER_FILE_CATALOG_MODE?: string;
     USERS_OWNER_FILE_CATALOG_RPC?: Fetcher;
     USERS_OWNER_FILE_UPLOAD_MODE?: string;

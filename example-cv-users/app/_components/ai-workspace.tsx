@@ -6,6 +6,7 @@ import {reconcileAi,submitAi} from '../../lib/ai/browser-client';
 import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,
   type AiFailure,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type AiTarget} from '../../lib/ai/contract';
 import {emptyFacts,exampleInput,inlineExample,mockSuggestion} from '../../lib/ai/mock';
+import {visibleCharacterCount} from '../../lib/ai/input-length';
 import {readAiRequest,rememberAiRequest,type PendingAiRequest} from '../../lib/ai/pending';
 import type {AiDraftSnapshot} from '../../lib/ai/draft';
 import {useAiMode,useWorkspaceScope} from './workspace-draft';
@@ -83,7 +84,11 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   const presentedFacts=isExample&&example.mode==='generate'?example.facts:facts;
   const input=mode==='generate'?{mode,section,source,target,facts:presentedFacts}:{mode,section,source,target,text:sourceText};
   const locked=checking||!!pending;
+  // The server limit is independent of the number of displayed characters.
   const size=bytes(mode==='generate'?JSON.stringify(presentedFacts):sourceText);
+  const characterCount=mode==='generate'?visibleCharacterCount(...factKeys.map(key=>presentedFacts[key])):
+    visibleCharacterCount(sourceText);
+  const sizeWarning=size>maxInputBytes?'over':size>=Math.ceil(maxInputBytes*0.9)?'near':undefined;
   const filledFacts=optionalFactKeys.filter(key=>presentedFacts[key].trim());
   const task=useRef<HTMLDivElement>(null);
   const activityNote=useId();
@@ -271,7 +276,15 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     </label>}
     {editor&&!suggestion&&<div className="s412-ai-original"><strong>{t('当前目标字段','Current target field')} · {languageLabel[target]}</strong>
       <p>{editor.before[target]||t('（空白）','(Empty)')}</p></div>}
-    {!isExample&&<><p className="s412-ai-note">{size} / {maxInputBytes} {t('字节','bytes')}</p>
+    {!isExample&&<><p className="s412-ai-note">
+        {characterCount!==undefined&&t(`正文 ${characterCount} 字`,`Entered text: ${characterCount} ${characterCount===1?'character':'characters'}`)}
+        <span role="status" aria-atomic="true">{sizeWarning==='over'?
+          t(`${characterCount===undefined?'':'。'}已超过输入大小上限，请缩短内容后再提交。`,
+            `${characterCount===undefined?'':' · '}Input is over the size limit. Shorten the text before submitting.`):
+          sizeWarning==='near'?t(`${characterCount===undefined?'':'。'}接近输入大小上限。`,
+            `${characterCount===undefined?'':' · '}Approaching the input size limit.`):null}</span>
+        {sizeWarning&&t(`（${size} / ${maxInputBytes} 字节）`,` (${size} / ${maxInputBytes} bytes)`)}
+      </p>
       {ai==='owner'?(!acknowledged&&<div className="s412-ai-check">
         <p>{t('仅提交选定文字或已核实事实给 OpenAI，不要提交敏感资料。请求计入额度；采用建议不会自动保存或发布。自动翻译须另行开启。','Send only selected text or verified facts to OpenAI. Do not include sensitive information. Requests count toward usage. Applying a suggestion does not save or publish. Automatic translation is a separate opt-in.')}</p>
         <button type="button" className="media-button" disabled={locked||!account} onClick={()=>acceptAiNotice(account)}>{t('我已知悉','I understand')}</button>

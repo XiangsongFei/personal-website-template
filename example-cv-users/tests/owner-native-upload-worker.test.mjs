@@ -6,6 +6,8 @@ import {uploadAdmissionRoutine} from '../lib/assets/owner-upload-admission-contr
 import {ownerCatalogOrigin} from '../lib/assets/owner-catalog-contract.ts';
 import {ownerReferenceOrigin} from '../lib/assets/owner-reference-contract.ts';
 import {ownerUploadCapabilitiesPath,ownerUploadOrigin} from '../lib/assets/owner-upload-contract.ts';
+import {ownerFixedAsset} from '../worker/owner-fixed-assets.ts';
+import {expectedAssetSha256Header} from '../lib/assets/contract.ts';
 import {BusinessError} from '../lib/business/protocol.mjs';
 import {TARGET} from '../lib/config.ts';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
@@ -20,7 +22,7 @@ const files='/api/files';
 async function setup(t,enabled=true){
   const auth=await realAuthority({url:authOrigin});
   const sites=new Map([[auth.ids.A,randomUUID()],[auth.ids.B,randomUUID()]]);
-  const records=new Map(),calls=[];
+  const records=new Map(),objects=new Map(),calls=[];
   let writeCount=0,pdfAdmitted=true,loseAfterCommit=false,mismatchCapabilities=false;
   const pdf=Buffer.from(await fixturePdf());
   const adapter=createOrdinaryNativeUpload({
@@ -51,6 +53,8 @@ async function setup(t,enabled=true){
       const key=actor.sid+claim.requestId;
       const receipt={requestId:claim.requestId,state:'ready',assetId:claim.id};
       records.get(key).receipt=receipt;
+      objects.set(claim.id,{version:1,uid:actor.uid,sessionId:actor.sid,siteId:actor.siteId,assetId:claim.id,
+        kind:claim.kind,size:claim.size,sha256:claim.sha256,objectVersion:claim.objectVersion,nativeVersion:randomUUID()});
       return receipt;
     },
     transport:{writeAndVerify(actor,claim,{bytes,png}){
@@ -67,7 +71,24 @@ async function setup(t,enabled=true){
       USERS_PRIVATE_ASSET_CONTENT_MODE:'owner-version',...(enabled?{USERS_OWNER_FILE_UPLOAD_MODE:'native-v1'}:{})},
     outboundService:request=>auth.fetch(request),
     serviceBindings:{
-      USERS_PRIVATE_ASSET_CONTENT(){assert.fail('Upload may not use the fixed-read binding');},
+      USERS_PRIVATE_ASSET_CONTENT(request){
+        const id=new URL(request.url).pathname.split('/')[3];
+        return ownerFixedAsset(request,{USERS_PROJECT_REF:TARGET,USERS_SUPABASE_URL:authOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,
+          USERS_OWNER_FIXED_ASSET_REPOSITORY:{async fetch(_url,init){
+            const actor=auth.principal(new Request(app,{headers:init.headers}));
+            const row=objects.get(id),args=JSON.parse(init.body);
+            if(!actor||!row||row.uid!==actor.id||row.sessionId!==actor.sid)return new Response(null,{status:403});
+            assert.equal(args.asset_key,row.assetId);
+            assert.equal(args.expected_sha256,row.sha256);
+            return Response.json(row);
+          }}},async url=>{
+          const row=objects.get(id),target=new URL(url);
+          assert.equal(target.searchParams.get('versionId'),row.nativeVersion);
+          assert(target.pathname.includes(row.objectVersion));
+          return row.kind==='avatar'?new Response(fixturePng,{headers:{'Content-Type':'image/png'}}):
+            new Response(pdf,{headers:{'Content-Type':'application/pdf'}});
+        });
+      },
       async USERS_OWNER_FILE_CATALOG_RPC(request){
         assert.equal(request.url,ownerCatalogOrigin+'/rpc/owner_file_catalog');
         const actor=auth.principal(request);
@@ -97,7 +118,7 @@ async function setup(t,enabled=true){
     }});
   const referenceId=randomUUID();
   t.after(()=>mf.dispose());
-  return {mf,pdf,calls,referenceId,writes:()=>writeCount,setPdf:value=>{pdfAdmitted=value;},
+  return {mf,pdf,calls,objects,referenceId,writes:()=>writeCount,setPdf:value=>{pdfAdmitted=value;},
     loseOne:()=>{loseAfterCommit=true;},makeCapabilitiesMismatched:()=>{mismatchCapabilities=true;}};
 }
 
@@ -166,4 +187,33 @@ test('upload gates and receipts use the same account and no replacement write on
   assert.equal(f.writes(),2);
   f.makeCapabilitiesMismatched();
   assert.deepEqual((await (await fetchFiles(f.mf,alice)).json()).capabilities,{png:false,pdf:false,reference:true});
+});
+
+
+test('ordinary accounts use the exact Owner route for PNG/PDF across upload, catalog admission and pinned read',async t=>{
+  const f=await setup(t),alice=await login(f.mf,'a'),bob=await login(f.mf,'b');
+  for(const [kind,mime,body,name] of [['avatar','image/png',fixturePng,'test.png'],['pdf-en','application/pdf',f.pdf,'test.pdf']]){
+    const submitted=await fetchFiles(f.mf,alice,'/upload',{key:randomUUID(),kind,mime,body,name});
+    assert.equal(submitted.status,200,await submitted.clone().text());
+    const receipt=await submitted.json(),row=f.objects.get(receipt.assetId);
+    const read=actor=>f.mf.dispatchFetch(app+files+'/'+receipt.assetId+'/content',{headers:{Cookie:actor.cookie,
+      [workspaceScopeHeader]:actor.scope,[expectedAssetSha256Header]:row.sha256,
+      'x-asset-expected-native-version':row.nativeVersion,'x-asset-expected-object-version':row.objectVersion}});
+    const result=await read(alice);
+    assert.equal(result.status,200,await result.clone().text());
+    assert.equal(result.headers.get('content-type'),mime);
+    assert.equal(result.headers.get('x-asset-native-version'),row.nativeVersion);
+    assert.equal(result.headers.get('x-asset-object-version'),row.objectVersion);
+    assert.deepEqual(Buffer.from(await result.arrayBuffer()),body);
+    if(kind==='pdf-en')assert.match(result.headers.get('Content-Disposition'),/^attachment/);
+    assert.equal((await read(bob)).status,403);
+  }
+  assert.equal(f.writes(),2);
+  const rejected=body=>fetchFiles(f.mf,alice,'/upload',{key:randomUUID(),...body});
+  assert.equal((await rejected({kind:'attachment',mime:'text/plain',body:'data',name:'arbitrary.txt'})).status,400);
+  f.makeCapabilitiesMismatched();
+  const count=f.calls.filter(call=>call.method==='POST').length;
+  assert.equal((await rejected({body:fixturePng})).status,503);
+  assert.equal(f.calls.filter(call=>call.method==='POST').length,count,'mismatched Owner scope never dispatches a write');
+  assert.equal(f.writes(),2);
 });

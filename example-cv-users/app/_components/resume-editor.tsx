@@ -21,6 +21,7 @@ import {RecordField} from './repeatable-editor';
 import {FieldMatrix, PairedField} from './paired-field';
 import {AiEditorContext} from './ai-editor';
 import {InlineTranslation} from './inline-translation';
+import {TranslationSettings} from './translation-settings';
 import type {EditFeedback} from '../../lib/editor/bilingual-review';
 import {DashboardShell, UnsavedDot} from './dashboard';
 import {FullSitePreview} from './full-site-preview';
@@ -367,9 +368,12 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
     <div className="resume-editor" ref={workspace} hidden={publicationOpen}>
       <header className="editor-heading">
         <h1 className={custom ? 'dashboard-custom-label' : undefined} title={custom}>{custom ?? (contactArea ? text('联系与链接', 'Contact & links') : titles[module])}</h1>
-        <div className="editor-view-switch"><EditorModeSwitcher options={[[ 'edit', text('编辑', 'Edit') ], [ 'preview', text('预览', 'Preview') ]]}
+        <div className="editor-header-tools">
+          <TranslationSettings placement="editor"/>
+          <div className="editor-view-switch"><EditorModeSwitcher options={[[ 'edit', text('编辑', 'Edit') ], [ 'preview', text('预览', 'Preview') ]]}
             selected={choice} select={value => {setFocused(undefined);setMode(value === 'preview' ? 'preview' : 'edit');}}
             label={text('工作区视图', 'Workspace view')}/></div>
+        </div>
       </header>
       <InlineTranslation module={module}>
       <div className="editor-columns" data-mode={mode}>

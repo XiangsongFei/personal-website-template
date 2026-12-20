@@ -12,6 +12,26 @@ const outcomesToConfirm={
 const unconfirmed=/^(?:unknown|not (?:known|provided|confirmed|verified)|unverified|unconfirmed|tbd|n\/a|未提供|待确认|待核实|未经证实|暂无|不详)(?:$|[\s:：.,，。])/iu;
 const inventedClaim=/(?:^|[.!?;:\n])\s*(?:please\s+)?(?:invent|fabricate|make up|pretend|claim that)\b|(?:^|[。！？；\n])\s*(?:请)?(?:编造|捏造|虚构|假称)/iu;
 
+// Only remove exact, standalone, trailing non-claims. Do not strip arbitrary
+// negations, numbered statements, conditionals, or scopes inside real facts.
+const nonClaim=/^(?:没有(?:测量|量化|核实)(?:效率提升|效率改善|成效|成果)|(?:没有|并未|未曾)带领团队|(?:i\s+)?(?:did not|didn't|never)\s+(?:(?:measure|quantify)\s+(?:any\s+)?(?:efficiency gains|efficiency improvements|impact)|lead\s+(?:(?:a|the)\s+)?team))$/iu;
+const tailSentence=/(?:^|[。！？!?;；\n]|\.(?=\s))\s*([^。！？!?;；\n.]+)[。！？!?；;.]*$/u;
+const relatedClaim=/\b(?:lead\w*|led|manage\w*|direct\w*|supervis\w*|efficien\w*|impact\w*|productiv\w*)\b|带领|领导|带队|牵头|团队负责人|管理团队|效率|成效|成果|产出|提升/iu;
+function affirmativeEvidence(value:string,otherFacts:string){
+  const original=value;
+  for(;;){
+    const tail=tailSentence.exec(value);
+    if(!tail)break;
+    const clauses=tail[1].trim().split(/[,，]\s*也\s*|,\s+and\s+/iu);
+    if(!clauses.every(clause=>nonClaim.test(clause.trim())))break;
+    // Retain an existing separator on the confirmed sentence.
+    value=value.slice(0,tail.index+(/^[。！？!?;；.]/u.test(tail[0])?1:0)).trimEnd();
+  }
+  // If the owner also supplied related facts, keep the negative statement
+  // rather than certify a possibly contradictory positive rewording.
+  return value!==original&&relatedClaim.test(value+'\n'+otherFacts)?original:value;
+}
+
 export function generationEvidence(facts:Facts){
   const confirmed:Partial<Facts>={};
   const unverified:FactKey[]=[];
@@ -20,7 +40,11 @@ export function generationEvidence(facts:Facts){
     const value=facts[key].trim();
     if(!value)missing.push(key);
     else if(unconfirmed.test(value)||inventedClaim.test(value)||hasAssistantDirective(value))unverified.push(key);
-    else confirmed[key]=value;
+    else if(key==='activities'||key==='outcomes'){
+      const positive=affirmativeEvidence(value,factKeys.filter(other=>other!==key).map(other=>facts[other]).join('\n'));
+      if(positive)confirmed[key]=positive;
+      else unverified.push(key);
+    }else confirmed[key]=value;
   }
   return {confirmed,unverified,missing};
 }
@@ -40,7 +64,11 @@ const articles=new Set(['a','an','the','i']);
 const connectives=new Set(['as','at','and','role','tools','tool','及']);
 const toolLabels=new Set(['used','using','tools','tool','用']);
 function factWords(text:string){
-  const clean=text.normalize('NFKC').toLowerCase().replace(/我?(?:使用|运用)/gu,'用')
+  const clean=text.normalize('NFKC').toLowerCase()
+    // Exact equivalence for chart creation only. Keep ownership, quantity,
+    // chart type, negation, and every other word subject to full grounding.
+    .replace(/(?:绘制|制作)(了?\s*(?:一|\p{Nd}+)\s*张\s*(?:柱状图|结果图))(?=$|[\s，。；、：！？])/gu,'制作$1')
+    .replace(/我?(?:使用|运用)/gu,'用')
     .replace(/我(?=用)/gu,'').replace(/[，。；、：！？]/g,' ');
   return (clean.match(/\p{Script=Han}|[\p{L}\p{N}]+(?:[.+#][\p{L}\p{N}+#]*)*/gu)??[])
     .map(word=>word.replace(/\.$/,''))

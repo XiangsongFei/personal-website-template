@@ -15,6 +15,7 @@ export const requestContext = new AsyncLocalStorage<{
     pdfShareRecipient?: boolean;
     ai?: AiAccessMode;
     historyRead?: boolean;
+    ownerFileHistory?: boolean;
     privateTextHistory?: boolean;
     historyPublication?: boolean;
     publicationCandidate?: boolean;

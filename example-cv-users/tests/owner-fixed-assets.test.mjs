@@ -217,3 +217,22 @@ test('the separate private gateway connects the Worker to the exact authenticate
   assert.equal((await f.run()).status,403);
   assert.deepEqual(f.calls,['private-rpc','fixed-version','private-rpc','private-rpc','private-rpc']);
 });
+
+test('pinned read confirms both exact repository versions, never matching on digest alone',async()=>{
+  const f=await fixture();
+  const headers={'x-asset-expected-native-version':f.row.nativeVersion,'x-asset-expected-object-version':f.row.objectVersion};
+  const ok=await f.run({headers});
+  assert.equal(ok.status,200);
+  assert.equal(ok.headers.get('x-asset-native-version'),f.row.nativeVersion);
+  assert.equal(ok.headers.get('x-asset-object-version'),f.row.objectVersion);
+  for(const field of Object.keys(headers)){
+    f.calls.length=0;
+    const wrong=await f.run({headers:{...headers,[field]:crypto.randomUUID()}});
+    assert.equal(wrong.status,404);
+    assert.equal(wrong.headers.get('x-asset-native-version'),null);
+    assert.deepEqual(f.calls,['qualify']);
+  }
+  f.calls.length=0;
+  assert.equal((await f.run({headers:{'x-asset-expected-native-version':f.row.nativeVersion}})).status,400);
+  assert.deepEqual(f.calls,[]);
+});
