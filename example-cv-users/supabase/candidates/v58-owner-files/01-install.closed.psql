@@ -1,0 +1,34 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL lock_timeout='2s';
+SET LOCAL statement_timeout='20s';
+SELECT pg_advisory_xact_lock(3303,5);
+\set dispatcher_sha256 42dca737376b8494fa3a8d4e49d98aae1538eb31520e649ea6c0a6077c365267
+\set dispatcher_definition_sha256 860f5bcef24a5dcf0c16bd928805eb2e3b1018f818e3921e0f69806e34e88d45
+\ir assert-v58.sql
+\ir assert-dispatcher.sql
+DO $empty$
+BEGIN
+  IF to_regnamespace('cv_v41_files') IS NOT NULL OR to_regrole('ecv_product_r2_receipt') IS NOT NULL
+  THEN RAISE EXCEPTION 'V58 file objects already exist; reconcile before installing';
+  END IF;
+END $empty$;
+
+GRANT ecv_product_writer TO postgres WITH ADMIN FALSE,INHERIT FALSE,SET TRUE GRANTED BY postgres;
+\ir file-objects.closed.sql
+REVOKE ecv_product_writer FROM postgres GRANTED BY postgres RESTRICT;
+GRANT CREATE ON SCHEMA cv_product_gate TO ecv_product_request;
+GRANT ecv_product_request TO postgres WITH ADMIN FALSE,INHERIT FALSE,SET TRUE GRANTED BY postgres;
+SET LOCAL ROLE ecv_product_request;
+\ir dispatcher-file-cases.sql
+RESET ROLE;
+REVOKE ecv_product_request FROM postgres GRANTED BY postgres RESTRICT;
+REVOKE CREATE ON SCHEMA cv_product_gate FROM ecv_product_request;
+
+\set dispatcher_sha256 62cd9c217333aa7a9c672076dbd9ca9c03ef1e257e70434636f715b39ac544df
+\set dispatcher_definition_sha256 eae5b9c504485ddb83246d8cbbfbb5a2598c7646757a91f3900cfa9a3496b97c
+\ir assert-dispatcher.sql
+\ir assert-v58.sql
+\ir assert-files-closed.sql
+COMMIT;

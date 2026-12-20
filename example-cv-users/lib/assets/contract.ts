@@ -1,6 +1,10 @@
 export const filesPath='/api/files';
 export const expectedAssetSha256Header='x-asset-expected-sha256';
 export const assetSha256=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+export const expectedAssetNativeVersionHeader='x-asset-expected-native-version';
+export const expectedAssetObjectVersionHeader='x-asset-expected-object-version';
+export const confirmedAssetNativeVersionHeader='x-asset-native-version';
+export const confirmedAssetObjectVersionHeader='x-asset-object-version';
 export const pngLimit=65_536;
 export const pdfLimit=5*1024*1024;
 export const maxFiles=64;

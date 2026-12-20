@@ -67,7 +67,14 @@ export function createOwnerUploadAdapter({authority,repository,transport,uploadC
   return assetAdapter({authority,repository,transport,observeWrite},ownerUploadOrigin,uploadCapabilities);
 }
 
-function assetAdapter({authority,repository,transport,observeWrite},endpoint,uploadCapabilities) {
+// V41 checks the actual password session and site in the signed SQL.
+export function createV41OwnerUploadAdapter({authority,repository,transport,uploadCapabilities}) {
+  if(![authority,repository?.admitUpload,repository?.sealReady,repository?.lookupUpload,
+     transport?.writeAndVerify,uploadCapabilities].every(value=>typeof value==='function'))
+    return deny('NATIVE_STORAGE_UNPROVEN',503);
+  return assetAdapter({authority,repository,transport},ownerUploadOrigin,uploadCapabilities,true);
+}
+function assetAdapter({authority,repository,transport,observeWrite},endpoint,uploadCapabilities,v41Session=false) {
   const ordinary=typeof uploadCapabilities==='function';
   return async function handle(request) {
     const target = new URL(request.url);
@@ -92,7 +99,7 @@ function assetAdapter({authority,repository,transport,observeWrite},endpoint,upl
     }
     try {
       const actor = await authority(request);
-      if (!actor || ![actor.uid, actor.sid, actor.siteId, actor.grantId].every(assetId)) deny();
+      if (!actor || (![actor.uid, actor.sid, actor.siteId].every(assetId) || (!v41Session&&!assetId(actor.grantId)))) deny();
       const {method} = request;
       if(ordinary&&status){
         const caps=readOwnerUploadCapabilities(await uploadCapabilities(actor,request.signal));

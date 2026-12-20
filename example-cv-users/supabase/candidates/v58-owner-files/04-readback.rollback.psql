@@ -1,0 +1,12 @@
+\set ON_ERROR_STOP on
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL lock_timeout='2s';
+SET LOCAL statement_timeout='15s';
+\set dispatcher_sha256 42dca737376b8494fa3a8d4e49d98aae1538eb31520e649ea6c0a6077c365267
+\set dispatcher_definition_sha256 860f5bcef24a5dcf0c16bd928805eb2e3b1018f818e3921e0f69806e34e88d45
+\ir assert-v58.sql
+\ir assert-dispatcher.sql
+\ir assert-files-closed.sql
+SELECT 'V58_DISPATCHER_RESTORED_FILES_CLOSED' AS result;
+ROLLBACK;

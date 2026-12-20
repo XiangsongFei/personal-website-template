@@ -1,7 +1,7 @@
 import {createOwnerRpc} from '../business/owner-rpc.node.mjs';
 import {deny} from '../business/protocol.mjs';
 import {assetId,parseReceipt} from './contract.ts';
-import {createOwnerUploadAdapter} from './adapter.node.mjs';
+import {createOwnerUploadAdapter,createV41OwnerUploadAdapter} from './adapter.node.mjs';
 import {readUploadAdmissionCall,readUploadAdmissionReply,uploadAdmissionOrigin,uploadAdmissionRoutine}
   from './owner-upload-admission-contract.ts';
 
@@ -11,6 +11,12 @@ export const {handle:handleOwnerUploadAdmissionRpc,start:startOwnerUploadAdmissi
 });
 
 export function createOrdinaryNativeUpload({authority,callAdmission,transport,sealReady,recoverUpload,observeWrite}){
+  return compose(createOwnerUploadAdapter,{authority,callAdmission,transport,sealReady,recoverUpload,observeWrite});
+}
+export function createV41NativeUpload({authority,callAdmission,transport,sealReady}){
+  return compose(createV41OwnerUploadAdapter,{authority,callAdmission,transport,sealReady});
+}
+function compose(createAdapter,{authority,callAdmission,transport,sealReady,recoverUpload,observeWrite}){
   if(typeof callAdmission!=='function'||typeof sealReady!=='function')return deny('NATIVE_STORAGE_UNPROVEN',503);
   async function admitted(actor,action,args,signal){
     const call=readUploadAdmissionCall({action,args});
@@ -22,7 +28,7 @@ export function createOrdinaryNativeUpload({authority,callAdmission,transport,se
     if(!result||result.assetId!==receipt.assetId)return deny('NATIVE_STORAGE_UNPROVEN',503);
     return result;
   }
-  return createOwnerUploadAdapter({
+  return createAdapter({
     authority,transport,observeWrite,
     async uploadCapabilities(actor,signal){
       return admitted(actor,'status',{},signal);

@@ -1,0 +1,12 @@
+\set ON_ERROR_STOP on
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL lock_timeout='2s';
+SET LOCAL statement_timeout='15s';
+\set dispatcher_sha256 62cd9c217333aa7a9c672076dbd9ca9c03ef1e257e70434636f715b39ac544df
+\set dispatcher_definition_sha256 eae5b9c504485ddb83246d8cbbfbb5a2598c7646757a91f3900cfa9a3496b97c
+\ir assert-v58.sql
+\ir assert-dispatcher.sql
+\ir assert-files-closed.sql
+SELECT 'V58_FILE_INCREMENT_CLOSED' AS result;
+ROLLBACK;

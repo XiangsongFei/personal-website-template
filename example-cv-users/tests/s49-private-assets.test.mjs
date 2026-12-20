@@ -268,7 +268,9 @@ test('the production-shaped owner content binding requires a current workspace a
   const supabase='https://'+project+'.supabase.co';
   const auth=await realAuthority({url:supabase});
   const pdf=await fixturePdf(),digest=await sha256(pdf),asset=id(),events=[];
-  let readAllowed=true;
+  let readAllowed=true, pinConfirmation={};
+  const nativeVersion=id(),objectVersion=id();
+  const pin={'x-asset-expected-native-version':nativeVersion,'x-asset-expected-object-version':objectVersion};
   const fixture=runtime({
     bindings:{USERS_MODE:'production',USERS_APP_ORIGIN:origin,USERS_PROJECT_REF:project,
       USERS_SUPABASE_URL:supabase,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_PRIVATE_ASSET_CONTENT_MODE:'owner-version',
@@ -282,10 +284,14 @@ test('the production-shaped owner content binding requires a current workspace a
         assert.equal(request.headers.get('cookie'),null);
         assert.equal(request.headers.get(workspaceScopeHeader),null);
         assert.equal(request.headers.get(expectedAssetSha256Header),digest);
+        if(request.headers.has('x-asset-expected-native-version')){
+          assert.equal(request.headers.get('x-asset-expected-native-version'),nativeVersion);
+          assert.equal(request.headers.get('x-asset-expected-object-version'),objectVersion);
+        }
         const actor=auth.principal(request);
         events.push(actor?.id);
         if(!readAllowed||actor?.id!==auth.ids.A)return new Response(null,{status:403});
-        return new Response(pdf,{headers:{'Content-Type':'application/pdf','x-asset-sha256':digest}});
+        return new Response(pdf,{headers:{'Content-Type':'application/pdf','x-asset-sha256':digest,...pinConfirmation}});
       },
     },
   });
@@ -337,9 +343,21 @@ test('the production-shaped owner content binding requires a current workspace a
   assert.equal(response.status,200);
   assert.match(response.headers.get('Cache-Control'),/private, no-store/);
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()),pdf);
+  for(const confirmation of [{},{'x-asset-native-version':nativeVersion,'x-asset-object-version':id()}]){
+    pinConfirmation=confirmation;
+    const unconfirmed=await fixture.dispatchFetch(origin+path,{headers:{...alice,...pin}});
+    assert.equal(unconfirmed.status,404);
+    assert.equal(unconfirmed.headers.get('x-asset-native-version'),null);
+  }
+  pinConfirmation={'x-asset-native-version':nativeVersion,'x-asset-object-version':objectVersion};
+  const pinned=await fixture.dispatchFetch(origin+path,{headers:{...alice,...pin}});
+  assert.equal(pinned.status,200);
+  assert.equal(pinned.headers.get('x-asset-native-version'),nativeVersion);
+  assert.equal(pinned.headers.get('x-asset-object-version'),objectVersion);
+  assert.deepEqual(new Uint8Array(await pinned.arrayBuffer()),pdf);
   readAllowed=false;
   assert.equal((await fixture.dispatchFetch(origin+path,{headers:alice})).status,403);
-  assert.deepEqual(events,[auth.ids.B,auth.ids.A,auth.ids.A]);
+  assert.deepEqual(events,[auth.ids.B,...Array(5).fill(auth.ids.A)]);
 });
 
 test('native request adapter requires create-only write, version-qualified independent read, current owner and witnesses',async()=>{

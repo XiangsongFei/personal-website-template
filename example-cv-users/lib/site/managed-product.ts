@@ -6,6 +6,30 @@ import {exact,uuid} from '../business/protocol.mjs';
 import {ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from '../ai/owner-wire.ts';
 import {privateTextHistoryPolicy} from '../history/v41-contract.ts';
 import {ownerTextPolicies} from './owner-text-contract.ts';
+import {ownerCatalogRoutine,ownerCatalogResponseLimit,readOwnerCatalogCall,readOwnerCatalogReply} from '../assets/owner-catalog-contract.ts';
+import {ownerReferenceRoutine,readOwnerReferenceCall,readOwnerReferenceReply} from '../assets/owner-reference-contract.ts';
+
+import {readUploadAdmissionCall,readUploadAdmissionReply,uploadAdmissionRoutine} from '../assets/owner-upload-admission-contract.ts';
+import {assetId,assetSha256} from '../assets/contract.ts';
+import {fileHistoryResponseLimit} from '../assets/owner-file-history.ts';
+import {readFixedAssetMetadata} from '../assets/fixed-metadata.ts';
+
+import {r2ReceiptRoutine,readR2ReceiptCall,readR2ReceiptReply} from '../assets/owner-r2-receipt-contract.ts';
+const r2Policy={routine:r2ReceiptRoutine,requestLimit:2048,responseLimit:256,readCall:readR2ReceiptCall};
+
+const fixedFileRoutine='owner_fixed_asset';
+function readFixedFileCall(input:unknown){
+  const row=exact(input,['assetId','sha256']);
+  if(!assetId(row.assetId)||!assetSha256(row.sha256))throw Error('INVALID_FILE_PIN');
+  return row;
+}
+function readFixedFileReply(input:unknown,args:ReturnType<typeof readFixedFileCall>,uid:string,sid:string){
+  const row=readFixedAssetMetadata(input,args.assetId,args.sha256);
+  if(row.uid!==uid||row.sessionId!==sid)throw Error('INVALID_FILE_PIN');
+  return input;
+}
+const uploadAdmissionPolicy={routine:uploadAdmissionRoutine,requestLimit:3072,responseLimit:2048,readCall:readUploadAdmissionCall};
+const fixedFilePolicy={routine:fixedFileRoutine,requestLimit:256,responseLimit:2048,readCall:readFixedFileCall};
 
 export const managedMode='account-text-managed-v1';
 export const managedOrigin='https://'+TARGET+'.supabase.co';
@@ -28,6 +52,8 @@ const ownerAiPolicy={
   readCall:readOwnerAiCall,
   readReply:readOwnerAiReply,
 };
+const fileCatalogPolicy={routine:ownerCatalogRoutine,requestLimit:2,responseLimit:ownerCatalogResponseLimit,readCall:readOwnerCatalogCall};
+const fileReferencePolicy={routine:ownerReferenceRoutine,requestLimit:3072,responseLimit:1024,readCall:readOwnerReferenceCall};
 const unknown=()=>Response.json({code:'RESULT_UNKNOWN'},{status:503});
 
 async function readResult(response:Response,limit:number){
@@ -49,13 +75,19 @@ async function readResult(response:Response,limit:number){
   }finally{await reader.cancel();}
 }
 
-export function managedTransport(publishable:string,secret:string,{ownerAi=false,history=false}:{ownerAi?:boolean;history?:boolean}={}):Pick<Fetcher,'fetch'>{
+export function managedTransport(publishable:string,secret:string,{ownerAi=false,history=false,ownerFiles=false,ownerFileHistory=false,fileIngress=false,privateR2Receipt=false}:{privateR2Receipt?:boolean;ownerAi?:boolean;history?:boolean;ownerFiles?:boolean;ownerFileHistory?:boolean;fileIngress?:boolean}={}):Pick<Fetcher,'fetch'>{
   let key:Promise<CryptoKey>|undefined;
   return {async fetch(input,init){
     try{
       const ai=ownerAi&&input===managedOrigin+'/rpc/'+ownerAiPolicy.routine;
       const isHistory=history&&input===managedOrigin+'/rpc/'+privateTextHistoryPolicy.routine;
-      const policy=ai?ownerAiPolicy:isHistory?privateTextHistoryPolicy:policies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
+      const isFileCatalog=ownerFiles&&input===managedOrigin+'/rpc/'+ownerCatalogRoutine;
+      const isFileReference=ownerFiles&&input===managedOrigin+'/rpc/'+ownerReferenceRoutine;
+      const isAdmission=fileIngress&&input===managedOrigin+'/rpc/'+uploadAdmissionRoutine;
+      const isFixed=fileIngress&&input===managedOrigin+'/rpc/'+fixedFileRoutine;
+      const isR2=ownerFiles&&fileIngress&&privateR2Receipt&&input===managedOrigin+'/rpc/'+r2ReceiptRoutine;
+      const policy=isR2?r2Policy:isAdmission?uploadAdmissionPolicy:isFixed?fixedFilePolicy:ai?ownerAiPolicy:isHistory?privateTextHistoryPolicy:
+        isFileCatalog?fileCatalogPolicy:isFileReference?fileReferencePolicy:policies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
       const headers=new Headers(init?.headers),auth=headers.get('authorization');
       if(!policy||init?.method!=='POST'||init.redirect!=='manual'||!init.signal||init.signal.aborted||
         headers.get('content-type')!=='application/json'||!auth||auth.length>16384||
@@ -64,11 +96,14 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
       const args=JSON.parse(init.body);
       if(JSON.stringify(args)!==init.body)return unknown();
       const call=policy.readCall(args);
+      const fileHistory=isFileReference&&readOwnerReferenceCall(args).action==='history';
+      if(fileHistory&&!ownerFileHistory)return unknown();
       // Extract binding fields only. Auth has already checked the login/account.
       // Supabase verifies this same JWT and SQL compares the verified claims.
       const {sub,session_id,iat,iss,aud,role}=decodeJwt(auth.slice(7));
       if(!uuid(sub)||!uuid(session_id)||!Number.isSafeInteger(iat)||iss!==managedOrigin+'/auth/v1'||
         aud!=='authenticated'||role!=='authenticated')return unknown();
+      if(isR2){const receipt=readR2ReceiptCall(args);if(receipt.uid!==sub||receipt.sid!==session_id)return unknown();}
       const payload=JSON.stringify({v:1,project:TARGET,uid:sub,sid:session_id,iat,
         at:Math.floor(Date.now()/1000),nonce:crypto.randomUUID(),op:policy.routine,args});
       key??=crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
@@ -78,10 +113,13 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
       const response=await globalThis.fetch(url,{method:'POST',redirect:'manual',signal:init.signal,
         headers:{apikey:publishable,Authorization:auth,'Content-Type':'application/json',
           'Content-Profile':'public','Accept-Profile':'public'},body:JSON.stringify({payload,proof})});
-      const data=await readResult(response,response.status===200?policy.responseLimit:4096);
+      const data=await readResult(response,response.status===200?(fileHistory?fileHistoryResponseLimit:policy.responseLimit):4096);
       init.signal.throwIfAborted();
-      if(response.status===200)return Response.json(ai?ownerAiPolicy.readReply(data,readOwnerAiCall(args)):
+      if(response.status===200)return Response.json(isR2?readR2ReceiptReply(data,readR2ReceiptCall(args)):isAdmission?readUploadAdmissionReply(data,readUploadAdmissionCall(args)):
+        isFixed?readFixedFileReply(data,readFixedFileCall(args),String(sub),String(session_id)):ai?ownerAiPolicy.readReply(data,readOwnerAiCall(args)):
         isHistory?privateTextHistoryPolicy.readReply(data,privateTextHistoryPolicy.readCall(args)):
+        isFileCatalog?readOwnerCatalogReply(data):
+        isFileReference?readOwnerReferenceReply(data,readOwnerReferenceCall(args)):
         (policy as typeof policies[number]).readReply(data,call));
       if(response.status===401&&data?.code==='42501')return Response.json({code:'42501'},{status:403});
       if(known.get(data?.code)===response.status)

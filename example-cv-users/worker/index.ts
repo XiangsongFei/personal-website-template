@@ -1,3 +1,4 @@
+import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
 import {approval as v5Approval} from '../lib/v5-approval';
@@ -21,7 +22,7 @@ import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-
 import {appearancePath} from '../lib/editor/appearance-persistence';
 import {methodPairsPath} from '../lib/editor/method-pair-persistence';
 import {assetsEnabled,ownerCatalogAPI,ownerCatalogEnabled,ownerReferenceAPI,ownerReferenceEnabled,ownerReferenceRoute,
-    privateAssetAdapter,privateAssetsAPI} from '../lib/assets/server';
+    ownerFileHistoryAPI,ownerFileHistoryEnabled,nativeFileRoute,privateAssetAdapter,privateAssetsAPI} from '../lib/assets/server';
 import {filesPath} from '../lib/assets/contract';
 import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
 import {historyPath} from '../lib/history/model';
@@ -106,7 +107,10 @@ export default {
         if(ownerCatalog&&url.pathname===filesPath&&request.method==='GET')return ownerCatalogAPI(request,env);
         if(ownerReferenceEnabled(env)&&pagePath===url.pathname&&namespace===pagePath&&ownerReferenceRoute(url.pathname,request.method))
             return ownerReferenceAPI(request,env);
-        if(pagePath===url.pathname&&namespace===pagePath&&privateAssetAdapter(env,pagePath,request.method))
+        if(namespace===ownerFileHistoryPath||namespace.startsWith(ownerFileHistoryPath+'/'))
+            return pagePath===url.pathname&&namespace===pagePath?ownerFileHistoryAPI(request,env):closedFileRoute();
+        if(pagePath===url.pathname&&namespace===pagePath&&
+            (privateAssetAdapter(env,pagePath,request.method)||nativeFileRoute(env,pagePath,request.method)))
             return privateAssetsAPI(request,env);
         if (namespace.replace(/\/+$/, '') === '/dashboard/files' &&
             (!(privateAssets || fileExperience || pdfShareOwner) || url.pathname !== '/dashboard/files'))
@@ -213,6 +217,7 @@ export default {
         }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
+        const ownerFileHistory=pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         const readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
             (privateTextHistory || pagePath === '/dashboard/website' || (pagePath === '/dashboard' && (product||ownerWorkspaceSetupEnabled(env)))) &&
@@ -224,7 +229,7 @@ export default {
         const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
-            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

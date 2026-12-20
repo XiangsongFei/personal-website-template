@@ -346,12 +346,12 @@ export const usePrivateHistoryView=()=>useContext(PrivateHistoryView);
 const OpenPrivateVersions=createContext<(()=>void)|null>(null);
 export const useOpenPrivateVersions=()=>useContext(OpenPrivateVersions);
 
-type HistoryWorkspaceProps={siteVersions?:boolean;source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab;privateVersions?:ReactNode};
+type HistoryWorkspaceProps={siteVersions?:boolean;source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab;privateVersions?:ReactNode;privateFileVersions?:ReactNode};
 export function HistoryWorkspace(props:HistoryWorkspaceProps){
   return <ScopedHistory key={JSON.stringify([props.scope,props.source,props.publishing,props.publicationTab])} {...props}/>;
 }
 
-function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersions=false,privateVersions}:HistoryWorkspaceProps){
+function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersions=false,privateVersions,privateFileVersions}:HistoryWorkspaceProps){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const router=useRouter();
@@ -591,6 +591,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
       {usePrivateVersions&&<div className="history-private-versions" hidden={privateView==='hidden'}>
         <PrivateHistoryView.Provider value={privateView}><OpenPrivateVersions.Provider value={()=>switchTab('versions')}>{privateVersions}</OpenPrivateVersions.Provider></PrivateHistoryView.Provider>
       </div>}
+      {tab==='versions'&&!publicationOnly&&!accountEnded&&privateFileVersions}
       {legacyTab&&state&&!(usePrivateVersions&&privateView==='section-timeline')&&<p role="status" className="history-status">{statuses[state]}{['failed','unavailable'].includes(state)&&
         <button className="dashboard-action" onClick={()=>refresh(epoch+1)}>{t('重试','Retry')}</button>}</p>}
       {legacyTab&&privateView!=='section-timeline'&&tab==='activity'&&!state&&!items.length&&<p className="history-status">{publicationOnly?t('暂无符合条件的发布记录。','No matching publication activity.'):t('暂无符合条件的修改。','No matching changes.')}</p>}
