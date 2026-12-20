@@ -17,11 +17,13 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
  const rows=new Map(),snapshots=new Map(),operations=[],uploads=new Map();
  let enabled=false;
  let rejectSealFor,lostReserveFor;
- const mf=runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:project,USERS_SUPABASE_URL:host,
+ const makeWorker=({j5,files})=>runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:project,USERS_SUPABASE_URL:host,
    USERS_APP_ORIGIN:app,USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_PUBLISHABLE_KEY:TEST_KEY,
    USERS_PRODUCT_TEXT_MODE:'account-text-managed-v1',USERS_PRODUCT_RPC_SECRET:secret,
-   USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'},
-   r2Buckets:{[key]:'offline-synthetic-only'},outboundService:async req=>{
+   ...(files?{USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'}:{}),
+   ...(j5?{USERS_J5_METADATA_MODE:'owner-v1'}:{})},
+   ...(j5?{serviceBindings:{USERS_OWNER_DRAFT_METADATA_RPC:()=>assert.fail('J5 history gate should not call the J5 provider')}}:{}),
+   ...(files?{r2Buckets:{[key]:'offline-synthetic-only'}}:{}),outboundService:async req=>{
     const target=new URL(req.url);assert.equal(target.origin,host);
     if(target.pathname.startsWith('/auth/'))return auth.fetch(req);
     assert.equal(target.pathname,'/rest/v1/rpc/ecv_account_text_v1');
@@ -90,6 +92,7 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
     }
     assert.fail(op);
    }});
+ const mf=makeWorker({j5:true,files:true});
  t.after(()=>mf.dispose());
  async function login(which){
   const reply=await mf.dispatchFetch(app+'/api/account/login',{method:'POST',headers:{Origin:app,'Content-Type':'application/json'},
@@ -100,7 +103,7 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
   assert.equal(page.status,200);const scope=page.headers.get(scopeKey);assert.match(scope,/^[a-f0-9]{64}$/);
   return {cookie,scope};
  }
- function send(who){return (path,init={})=>mf.dispatchFetch(app+path,{...init,headers:{...init.headers,Cookie:who.cookie}});}
+ function send(who,worker=mf){return (path,init={})=>worker.dispatchFetch(app+path,{...init,headers:{...init.headers,Cookie:who.cookie}});}
  const a=await login('a'),b=await login('b'), dead=()=>new AbortController().signal;
  const historyUI=await send(a)('/dashboard/history');
  assert.equal(historyUI.status,200);
@@ -138,6 +141,41 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
    await assert.rejects(readPinnedHistoryFile(pin,{scope:b.scope,fetch:send(b)}));
  }
  assert.equal((await send(b)('/api/files/history/1',{headers:{[scopeKey]:b.scope}})).status,404);
+ const pinned=historical.content.files[0];
+ for(const [j5,files] of [[false,false],[false,true],[true,false]]){
+   await t.test(`J5 ${j5} / files ${files} rejects history metadata and cached pins without RPC`, async sub=>{
+     const worker=makeWorker({j5,files});
+     sub.after(()=>worker.dispose());
+     const before=operations.length;
+     assert.equal((await send(a,worker)('/api/files/history/1',{headers:{[scopeKey]:a.scope}})).status,404);
+     await assert.rejects(readPinnedHistoryFile(pinned,{scope:a.scope,fetch:async(path,init)=>{
+       const reply=await send(a,worker)(path,init);
+       assert.equal(reply.status,404);
+       return reply;
+     }}),/HISTORY_FILE_UNAVAILABLE/);
+     assert.equal(operations.length,before);
+     if(files){
+       // An unpinned file in the independently authorized catalog keeps its existing download permission.
+       const asset={siteId:sites.get(auth.ids.A),assetId:randomUUID(),objectVersion:randomUUID(),kind:'avatar',
+         size:fixturePng.length,sha256:createHash('sha256').update(fixturePng).digest('hex')};
+       const ordinaryBucket=await worker.getR2Bucket(key);
+       const {nativeVersion}=await putAndVerifyR2(ordinaryBucket,asset,fixturePng,dead());
+       rows.set(asset.assetId,{...asset,nativeVersion,uid:auth.ids.A,displayName:'ordinary.png'});
+       const catalog=await send(a,worker)('/api/files',{headers:{[scopeKey]:a.scope}});
+       assert.equal(catalog.status,200);
+       assert.ok((await catalog.json()).files.some(row=>row.id===asset.assetId));
+       const downloaded=await send(a,worker)('/api/files/'+asset.assetId+'/content',{headers:{
+         [scopeKey]:a.scope,'x-asset-expected-sha256':asset.sha256,
+       }});
+       assert.equal(downloaded.status,200);
+       assert.deepEqual(new Uint8Array(await downloaded.arrayBuffer()),new Uint8Array(fixturePng));
+     }
+   });
+ }
+ enabled=false;
+ assert.equal((await send(a)('/api/files/history/1',{headers:{[scopeKey]:a.scope}})).status,503);
+ await assert.rejects(readPinnedHistoryFile(pinned,{scope:a.scope,fetch:send(a)}),/HISTORY_FILE_UNAVAILABLE/);
+ enabled=true;
  function upload(requestId,kind,bytes){
    const png=kind==='avatar';
    return send(a)('/api/files/upload',{method:'POST',body:bytes,headers:{
@@ -200,5 +238,10 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
  assert.equal((await recover(a,absentKey)).status,401);
  const after=await send(a)('/api/files/history/1',{headers:{[scopeKey]:a.scope}});
  assert.equal(after.status,401);
+ await assert.rejects(readPinnedHistoryFile(pinned,{scope:a.scope,fetch:async(path,init)=>{
+   const reply=await send(a)(path,init);
+   assert.equal(reply.status,401);
+   return reply;
+ }}),/HISTORY_FILE_UNAVAILABLE/);
  assert.equal(operations.filter(row=>row.op==='owner_file_reference'&&row.args.action==='history').length,2);
 });

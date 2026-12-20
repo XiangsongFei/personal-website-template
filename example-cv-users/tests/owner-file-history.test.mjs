@@ -104,7 +104,7 @@ test('actual history page keeps J5/production gate and uses established file vie
   'app/_components/history-workspace.tsx','app/_components/owner-file-history.tsx','worker/index.ts',
   'lib/site/draft-metadata-server.ts'].map(p=>readFile(new URL('../'+p,import.meta.url),'utf8')));
  assert.match(page,/siteVersions=\{context.draftMetadata\}/);
- assert.match(page,/privateFileVersions=\{!tab&&context.ownerFileHistory\?<OwnerFileHistory/);
+ assert.match(page,/privateFileVersions=\{!tab&&context.draftMetadata&&context.ownerFileHistory\?<OwnerFileHistory/);
  assert.match(workspace,/tab==='versions'&&!publicationOnly&&!accountEnded&&privateFileVersions/);
  assert.match(component,/NamedHistoryFileScope.Provider value=\{scope\}/);
  assert.match(component,/<ContentView key=\{result.revision\} content=\{result.content\}/);

@@ -9,6 +9,7 @@ import {BusinessError,deny,sha256} from '../business/protocol.mjs';
 import {TARGET,type UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
+import {draftMetadataEnabled} from '../site/draft-metadata-server';
 import {productText} from '../site/product-text.ts';
 import {
   assetId,assetKind,assetLimit,assetMime,assetReconcileHeader,assetSha256,expectedAssetSha256Header,filename,filesPath,
@@ -181,13 +182,15 @@ export async function ownerReferenceAPI(request:Request,env:UsersEnv){
   }
 }
 
-export const ownerFileHistoryEnabled=nativeOwnerFilesEnabled;
+export function ownerFileHistoryEnabled(env:UsersEnv){
+  return nativeOwnerFilesEnabled(env)&&draftMetadataEnabled(env);
+}
 
 export async function ownerFileHistoryAPI(request:Request,env:UsersEnv){
   const headers=new Headers(assetHeaders);
   try{
     const url=new URL(request.url),revision=fileHistoryRequest(url.pathname);
-    if(!nativeOwnerFilesEnabled(env)||!ownerReferenceEnabled(env)||revision===undefined||url.search||
+    if(!ownerFileHistoryEnabled(env)||!ownerReferenceEnabled(env)||revision===undefined||url.search||
       request.method!=='GET'||url.origin!==env.USERS_APP_ORIGIN)return deny('NOT_FOUND',404);
     if(request.headers.get('sec-fetch-site')==='cross-site')return deny('BUSINESS_DENIED',403);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
@@ -285,6 +288,8 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
     const objectVersion=content?request.headers.get(expectedAssetObjectVersionHeader):null;
     const pinned=nativeVersion!==null||objectVersion!==null;
     if(pinned&&(!assetId(nativeVersion)||!assetId(objectVersion)||!assetSha256(expected)))return deny('INVALID_CONTENT',400);
+    // A cached history pin still needs J5. Standard Owner reads carry no version pin.
+    if(native&&pinned&&!ownerFileHistoryEnabled(env))return deny('NOT_FOUND',404);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
