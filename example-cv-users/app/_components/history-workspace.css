@@ -202,3 +202,61 @@ nav.history-pagination > button:nth-of-type(3) { grid-column: 1; }
   color: var(--dashboard-muted);
 }
 .history-publication-scope p { margin: 0; }
+
+.history-private-versions:not([hidden]) { display: grid; gap: 14px; }
+
+
+.history-workspace .history-private-filters select,
+.history-private-fixed {
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: var(--history-control);
+  padding-inline: 10px; border: 1px solid var(--dashboard-control-line,#d3dfd6);
+  border-radius: 6px; background: #fff; color: inherit; font: inherit;
+}
+.history-private-action { display: grid; gap: 4px; font-size: .82rem; }
+.history-private-fixed { display: flex; align-items: center; color: var(--history-muted); background: #f7faf7; }
+.history-private-refresh { justify-self: start; }
+.history-private-versions .history-timeline .history-day { color: var(--dashboard-text); }
+
+/* S4.10 filter proportions, scoped to the regular-account history. */
+.history-workspace .history-private-filters .history-search { max-inline-size: 280px; }
+.history-workspace .history-private-filters .history-filter-menu { flex: 0 0 auto; }
+.history-workspace .history-private-filters .history-filter-actions { margin-inline-start: 0; }
+.history-workspace .history-private-filters .history-filter-actions .dashboard-action {
+  box-sizing: border-box; min-block-size: var(--history-control); margin: 0;
+}
+.history-workspace .history-private-filters :is(.media-menu-trigger,.media-action-panel .media-button):disabled {
+  cursor: not-allowed; opacity: .65;
+}
+
+/* Real-history footer: stable positions even when a direction is unavailable. */
+.history-workspace nav.history-private-pagination {
+  grid-template-areas: "previous index next";
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  align-items: center; inline-size: 100%;
+  /* The last history row already draws the only separator. */
+  padding-block-start: 2px; box-sizing: border-box;
+}
+.history-private-pagination .history-page-prev { grid-area: previous; justify-self: start; }
+.history-private-pagination .history-page-index { grid-area: index; }
+.history-private-pagination .history-page-next { grid-area: next; justify-self: end; }
+.history-private-pagination .dashboard-action {
+  --action-height: var(--history-control);
+  min-block-size: var(--history-control);
+  white-space: normal; overflow-wrap: anywhere;
+}
+/* A pointer gets a ring while held, not a sticky focus ring after release.
+   Leave native :focus-visible available to Tab and forced-colors users. */
+@media (forced-colors: none) {
+  .dashboard[data-input-modality=pointer] .history-workspace .history-private-pagination button:focus:not(:active) {
+    outline: none;
+  }
+  .history-workspace .history-private-pagination button:active:not(:disabled) {
+    outline: 2px solid var(--history-accent);
+    outline-offset: 2px;
+  }
+}
+@media(max-width: 600px) {
+  .history-workspace .history-private-filters .history-search { flex-basis: 100%; max-inline-size: none; }
+  .history-workspace nav.history-private-pagination { gap: 6px; }
+  .history-private-pagination .history-page-index { min-inline-size: 0; }
+}

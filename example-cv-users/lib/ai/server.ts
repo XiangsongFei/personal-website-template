@@ -8,7 +8,7 @@ import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {aiFailures,aiPath,parseAiCommand,reservationTokens,type AiAccessMode,type AiFailure,type AiReceipt} from './contract';
 import {suggest,type Admission,type Reservation} from './service';
 import {mockProvider,responsesProvider,type AiProvider} from './provider';
-import {ownerAiMeter,ownerAiOrigin,ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from './owner-wire';
+import {ownerAiFastMeter,ownerAiMeter,type OwnerAiMeter,ownerAiOrigin,ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from './owner-wire';
 import {productSelected,productText} from '../site/product-text.ts';
 import {managedMode} from '../site/managed-product.ts';
 
@@ -106,17 +106,18 @@ export async function aiAPI(request:Request,env:UsersEnv){
       return (owner?readOwnerAiReply(response,readOwnerAiCall(call)):response) as
         {state?:unknown;permit?:unknown;requestId?:unknown;meter?:unknown};
     };
+    let requestMeter:OwnerAiMeter=ownerAiMeter;
     const admission:Admission={
       async reserve(input):Promise<Reservation>{
-        const outcome=await wire('reserve',owner?{...input,meter:ownerAiMeter}:input);
-        if(outcome.state==='reserved'&&uuid(outcome.permit)&&(!owner||outcome.meter===ownerAiMeter))
+        const outcome=await wire('reserve',owner?{...input,meter:requestMeter}:input);
+        if(outcome.state==='reserved'&&uuid(outcome.permit)&&(!owner||outcome.meter===requestMeter))
           return {state:'reserved',permit:outcome.permit as string};
         if(isFailure(outcome.state))return {state:outcome.state};
         for(const state of receiptStates)if(outcome.state===state)return {state};
         throw Error('AI_ADMISSION_INVALID');
       },
       async finish({usage,...input}){
-        const args=owner?{...input,inputTokens:usage?.input??null,outputTokens:usage?.output??null,meter:ownerAiMeter}:
+        const args=owner?{...input,inputTokens:usage?.input??null,outputTokens:usage?.output??null,meter:requestMeter}:
           {...input,units:usage?usage.input+usage.output:reservationTokens};
         return (await wire('finish',args)).state==='settled';
       },
@@ -136,8 +137,10 @@ export async function aiAPI(request:Request,env:UsersEnv){
     }
     const command=parseAiCommand(value);
     if(!command)return fail('invalid');
+    if(owner&&env.USERS_AI_MODE==='account-text-meter-v1'&&env.USERS_AI_INLINE_FAST==='on'&&
+      command.mode==='translate'&&request.headers.get('x-ecv-ai-interaction')==='inline-v1')requestMeter=ownerAiFastMeter;
     const provider=owner?responsesProvider({model:'gpt-6.2-sol',apiKey:env.USERS_OWNER_AI_OPENAI_KEY!,
-      transport:(resource,init)=>fetch(resource,init),meter:ownerAiMeter}):
+      transport:(resource,init)=>fetch(resource,init),meter:requestMeter}):
       isolatedProvider(env);
     const result=await suggest(admission,owner?provider:async input=>{
       console.log(JSON.stringify({event:'users_ai_mock_dispatch',requestId:command.requestId}));

@@ -1,6 +1,6 @@
 'use client';
 
-import {useCallback,useEffect,useEffectEvent,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {createContext,useContext,useCallback,useEffect,useEffectEvent,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {useRouter} from 'vinext/shims/navigation';
 import {WorkspaceLink} from './workspace-link';
 import {publicationExampleActivities,publicationExampleDetails} from '../../lib/history/publication-examples';
@@ -105,7 +105,7 @@ function useHistoryRequest<T>(scope:string,path:string|null,epoch:number,onFailu
   return state;
 }
 
-function HistoryDialog({title,children,close,view}:{title:string;children:ReactNode;close:()=>void;view:string}){
+export function HistoryDialog({title,children,close,view}:{title:string;children:ReactNode;close:()=>void;view:string}){
   const {locale}=useUiLocale(),dialog=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null);
   const body=useRef<HTMLDivElement>(null);
   const heading=useId();
@@ -138,6 +138,55 @@ function HistoryDialog({title,children,close,view}:{title:string;children:ReactN
   </dialog>;
 }
 
+// S4.10 dialog structure is shared by the sample and the real scoped history.
+export function HistoryActivityLayout({time,result,children,action}:{time?:string;result:string;children:ReactNode;action?:ReactNode}){
+  const {locale}=useUiLocale();
+  return <>
+    <dl className="history-meta">
+      {time&&<div><dt>{locale==='zh'?'时间':'Time'}</dt><dd>{time}</dd></div>}
+      <div><dt>{locale==='zh'?'结果':'Result'}</dt><dd>{result}</dd></div>
+    </dl>
+    {children}
+    {action&&<div className="history-version-actions">{action}</div>}
+  </>;
+}
+
+export function HistoryVersionToolbar({meta,note,compare,onContent,onCompare,restore}:{meta?:ReactNode;note?:string;
+  compare:boolean;onContent:()=>void;onCompare:()=>void;restore?:ReactNode}){
+  const {locale}=useUiLocale();
+  return <>
+    {meta&&<p className="history-note">{meta}</p>}
+    {note&&<LongValue value={note}/>}
+    <div className="history-version-actions">
+      <button className="dashboard-action" aria-pressed={!compare} onClick={onContent}>{locale==='zh'?'版本内容':'Saved content'}</button>
+      <button className="dashboard-action" aria-pressed={compare} onClick={onCompare}>{locale==='zh'?'比较版本':'Compare versions'}</button>
+      {restore}
+    </div>
+  </>;
+}
+
+export function HistoryRestoreLayout({subject,beforeNotice,notice,impactLabel,impact,confirmLabel,cancel,confirm,busy=false,blocked=false,feedback}:{
+  subject:string;beforeNotice?:ReactNode;notice:string;impactLabel:string;impact?:ReactNode;confirmLabel:string;
+  cancel:()=>void;confirm:()=>void;busy?:boolean;blocked?:boolean;feedback?:ReactNode}){
+  const {locale}=useUiLocale();
+  const [expanded,setExpanded]=useState(false);
+  return <section className="history-confirm">
+    <h3>{locale==='zh'?'确认恢复范围':'Review restore scope'}</h3>
+    <p>{subject}</p>
+    {beforeNotice}
+    <p>{notice}</p>
+    {impact&&<details onToggle={event=>setExpanded(event.currentTarget.open)}>
+      <summary>{impactLabel}</summary>
+      {expanded&&impact}
+    </details>}
+    <div className="history-version-actions">
+      <button className="dashboard-action" type="button" disabled={busy} onClick={cancel}>{locale==='zh'?'取消':'Cancel'}</button>
+      <button className="dashboard-action dashboard-action-primary" type="button" disabled={busy||blocked} onClick={confirm}>{confirmLabel}</button>
+    </div>
+    {feedback}
+  </section>;
+}
+
 function LongValue({value}:{value?:string}){
   const {locale}=useUiLocale();
   if(!value)return <span>—</span>;
@@ -166,7 +215,7 @@ function Fields({items}:{items:Content['fields']}){
   </>;
 }
 
-function ContentView({content}:{content:Content}){
+export function ContentView({content}:{content:Content}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const methods=new Map(content.groups.filter(group=>group.key.startsWith('methods:')).map(group=>[group.key,group.items]));
@@ -195,7 +244,7 @@ function ContentView({content}:{content:Content}){
   </div>;
 }
 
-function ActionIcon({action}:{action?:Activity['action']}){
+export function ActionIcon({action}:{action?:Activity['action']}){
   const paths=action==='remove'?'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13':
     action==='assign'||action==='upload'?'m9 15 6-6M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 10a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1':
     action==='save'?'M6 5h9l3 3v12H6zM9 5v5h6V5m-6 15v-6h6v6':'M5 4h11l3 3v13H5zM8 11h8m-8 4h8';
@@ -216,12 +265,12 @@ function activityTitle(item:Activity,locale:Locale){
   return text[item.action][locale==='zh'?0:1];
 }
 
-function FilterMenu({title,value,onChange,options}:{title:string;value:string;onChange:(value:string)=>void;options:readonly (readonly [string,string])[]}){
+export function FilterMenu({title,value,onChange,options,disabled=false}:{title:string;value:string;onChange:(value:string)=>void;options:readonly (readonly [string,string])[];disabled?:boolean}){
   return <div className="history-filter-menu">
     <span>{title}</span>
-    <MediaMenu label={options.find(([key])=>key===value)?.[1]??title} accessibleLabel={title}>
+    <MediaMenu label={options.find(([key])=>key===value)?.[1]??title} accessibleLabel={title} disabled={disabled}>
       {options.map(([key,text])=><button type="button" className="media-button" key={key}
-        aria-pressed={key===value} onClick={()=>onChange(key)}>{text}</button>)}
+        aria-pressed={key===value} disabled={disabled} onClick={()=>onChange(key)}>{text}</button>)}
     </MediaMenu>
   </div>;
 }
@@ -263,7 +312,9 @@ export function Comparison({before,after,sources,activity=false}:{before:Content
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const sides=activity?[t('修改前','Before'),t('修改后','After')]:sources;
-  const changes=compareHistory(before,after);
+  // The S4.10 display puts record field changes before project methods.
+  const methodOrder=(group?:string)=>Number(group?.startsWith('methods:')??false);
+  const changes=compareHistory(before,after).sort((left,right)=>methodOrder(left.group)-methodOrder(right.group));
   return <div className="history-comparison">
     <div className="history-comparison-sources">{sources.map((source,index)=><p key={index}>
       {activity&&<span>{sides[index]}</span>}<strong>{source}</strong>
@@ -290,12 +341,17 @@ export function Comparison({before,after,sources,activity=false}:{before:Content
   </div>;
 }
 
-type HistoryWorkspaceProps={siteVersions?:boolean;source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab};
+const PrivateHistoryView=createContext<'versions'|'section-timeline'|'hidden'>('versions');
+export const usePrivateHistoryView=()=>useContext(PrivateHistoryView);
+const OpenPrivateVersions=createContext<(()=>void)|null>(null);
+export const useOpenPrivateVersions=()=>useContext(OpenPrivateVersions);
+
+type HistoryWorkspaceProps={siteVersions?:boolean;source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab;privateVersions?:ReactNode};
 export function HistoryWorkspace(props:HistoryWorkspaceProps){
   return <ScopedHistory key={JSON.stringify([props.scope,props.source,props.publishing,props.publicationTab])} {...props}/>;
 }
 
-function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersions=false}:HistoryWorkspaceProps){
+function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersions=false,privateVersions}:HistoryWorkspaceProps){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const router=useRouter();
@@ -303,11 +359,12 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
   const defaults=publicationOnly?{...emptyFilters,section:'publication'}:emptyFilters;
   const [selectedTab,setTab]=useState<Tab>('activity');
   const tab=publicationTab??selectedTab;
+  const usePrivateVersions=!publicationOnly&&privateVersions!=null;
+  const legacyTab=tab==='activity'||!usePrivateVersions;
   const [filters,setFilters]=useState(defaults), [applied,setApplied]=useState(defaults);
   const [dateFilter,setDateFilter]=useState<DateFilter>('all');
   const [versionView,setVersionView]=useState<'content'|'compare'|'restore'>('content');
   const [restoreReturn,setRestoreReturn]=useState<'content'|'compare'>('content');
-  const [restoreImpact,setRestoreImpact]=useState(false);
   const [relatedVersion,setRelatedVersion]=useState<Version>();
   const relatedButton=useRef<HTMLButtonElement>(null);
   const [cursors,setCursors]=useState<readonly string[]>([]);
@@ -316,7 +373,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
   const [epoch,refresh]=useState(0);
   const [accessEnded,setAccessEnded]=useState<'denied'|'unopened'>();
   const accountEnded=!!accessEnded;
-  const namedEnabled=siteVersions&&source==='account'&&!publicationOnly&&!accountEnded;
+  const namedEnabled=!usePrivateVersions&&siteVersions&&source==='account'&&!publicationOnly&&!accountEnded;
   const named=useSiteVersionHistory(namedEnabled&&tab==='versions',scope);
   const namedRows=named.items.filter(item=>!applied.section&&
     (!applied.from||utcDay(item.createdAt)>=applied.from)&&(!applied.through||utcDay(item.createdAt)<=applied.through)&&
@@ -345,9 +402,10 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
   },[tab,relatedVersion,modal,accountEnded]);
   const query=new URLSearchParams(Object.entries(applied).filter(([,value])=>value));
   if(cursor)query.set('cursor',cursor);
-  const mode=accountEnded||publicationOnly&&source==='account'&&!publishing?'unopened':source;
+  const mode=accountEnded||publicationOnly&&source==='account'&&!publishing||usePrivateVersions&&source==='example'?'unopened':source;
   const remote=mode==='account';
-  const listing=useHistoryRequest<HistoryPage<Activity|Version>>(scope,remote?'/'+tab+'?'+query:null,epoch,failure=>{
+  const privateView=tab==='versions'?'versions':mode==='unopened'&&!accountEnded?'section-timeline':'hidden';
+  const listing=useHistoryRequest<HistoryPage<Activity|Version>>(scope,remote&&legacyTab?'/'+tab+'?'+query:null,epoch,failure=>{
     if(failure==='denied'||failure==='unopened')endAccess(failure);
     if(failure==='invalid-page'){setCursors([]);setPageReset(true);}
   });
@@ -435,7 +493,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
     </div>
     <section role="tabpanel" id={tabsId+'panel'} aria-labelledby={tabsId+tab}>
       {mode==='example'&&<p className="history-note">{publicationOnly?t('示例发布历史 · 以下记录用于演示，与账号操作无关。','Sample publication history · These examples are separate from your account activity.'):t('示例数据 · 当前工作区可体验界面。真实历史服务尚未开放。','Sample data · Explore the interface in this workspace. Live history is currently closed.')}</p>}
-      {mode!=='unopened'&&<form className="history-filters" onSubmit={event=>{
+      {legacyTab&&mode!=='unopened'&&<form className="history-filters" onSubmit={event=>{
         event.preventDefault();if(dateConflict)return;
         setApplied({...filters,...historyDateRange(dateFilter,{from:filters.from,through:filters.through}),search:filters.search.trim()});
         setCursors([]);setPageReset(false);setRelatedVersion(undefined);
@@ -469,7 +527,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
         </div>
       </form>}
       {dateConflict&&<p role="alert">{t('结束日期必须晚于或等于起始日期。','Choose an end date on or after the start date.')}</p>}
-      {tab==='versions'&&mode!=='unopened'&&<>
+      {tab==='versions'&&!usePrivateVersions&&mode!=='unopened'&&<>
         <section className="history-version-group" aria-label={t('重要版本','Important versions')}>
           <div className="history-version-heading"><h2>{publicationOnly?t('已发布快照','Published snapshots'):t('重要版本','Important versions')}</h2>
             {(mode==='example'&&!publicationOnly||namedEnabled)&&<button className="dashboard-action dashboard-action-secondary" onClick={event=>{
@@ -530,9 +588,12 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
           </li>)}</ol>}
         </section>}
       </>}
-      {state&&<p role="status" className="history-status">{statuses[state]}{['failed','unavailable'].includes(state)&&
+      {usePrivateVersions&&<div className="history-private-versions" hidden={privateView==='hidden'}>
+        <PrivateHistoryView.Provider value={privateView}><OpenPrivateVersions.Provider value={()=>switchTab('versions')}>{privateVersions}</OpenPrivateVersions.Provider></PrivateHistoryView.Provider>
+      </div>}
+      {legacyTab&&state&&!(usePrivateVersions&&privateView==='section-timeline')&&<p role="status" className="history-status">{statuses[state]}{['failed','unavailable'].includes(state)&&
         <button className="dashboard-action" onClick={()=>refresh(epoch+1)}>{t('重试','Retry')}</button>}</p>}
-      {tab==='activity'&&!state&&!items.length&&<p className="history-status">{publicationOnly?t('暂无符合条件的发布记录。','No matching publication activity.'):t('暂无符合条件的修改。','No matching changes.')}</p>}
+      {legacyTab&&privateView!=='section-timeline'&&tab==='activity'&&!state&&!items.length&&<p className="history-status">{publicationOnly?t('暂无符合条件的发布记录。','No matching publication activity.'):t('暂无符合条件的修改。','No matching changes.')}</p>}
       {tab==='activity'&&!!items.length&&<ol className="history-list history-timeline">
         {items.map((item,index)=>{
           if(!('action' in item))return null;
@@ -553,7 +614,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
         })}
       </ol>}
       {pageReset&&<p className="history-note" role="status">{t('分页位置已失效，已返回第一页。','The previous page position expired. Returned to page one.')}</p>}
-      {!accountEnded&&(data||cursor)&&<nav className="history-pagination" aria-label={t('历史分页','History pagination')}>
+      {legacyTab&&!accountEnded&&(data||cursor)&&<nav className="history-pagination" aria-label={t('历史分页','History pagination')}>
         <button type="button" className="dashboard-action" disabled={!cursor}
           onClick={()=>{setPageReset(false);setCursors(cursors.slice(0,-1));}}>{t('上一页','Previous page')}</button>
         <span role="status">{t('第 '+(cursors.length+1)+' 页','Page '+(cursors.length+1))}</span>
@@ -571,11 +632,11 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
           detail?versionName(detail.version,locale):t('查看历史版本','View history version')):
           modal.kind==='named'?modal.name:modal.kind==='create-named'?t('创建整站版本','Create site version'):
             t('创建示例版本','Create sample version')}>
-      {activity&&<>
-        <dl className="history-meta">
-          <div><dt>{t('时间','Time')}</dt><dd>{dateTime(activity.at,locale)} UTC</dd></div>
-          <div><dt>{t('结果','Result')}</dt><dd>{mode==='example'?t('示例修改','Sample change'):t('已提交','Committed')}</dd></div>
-        </dl>
+      {activity&&<HistoryActivityLayout time={dateTime(activity.at,locale)+' UTC'}
+        result={mode==='example'?t('示例修改','Sample change'):t('已提交','Committed')}
+        action={matchingActivityDetail&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>goToVersion(matchingActivityDetail.version)}>
+          {publicationOnly?t('查看相关发布快照','View related publication snapshot'):t('前往相关版本','Go to related version')}
+        </button>}>
         {matchingActivityDetail?
           activityBefore?<><h3>{t('本次变化','Changes in this activity')}</h3>
             <Comparison before={activityBefore.content} after={matchingActivityDetail.content}
@@ -588,50 +649,27 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
             t('此活动没有可查看的关联修订。','This activity has no related revision to view.'):
             detailRead&&'error' in detailRead?statuses[detailRead.error]:
               remote&&!detail?statuses.loading:t('关联修订不可用。','The related revision is unavailable.')}</p>}
-        {matchingActivityDetail&&<div className="history-version-actions">
-          <button className="dashboard-action dashboard-action-secondary" onClick={()=>goToVersion(matchingActivityDetail.version)}>
-            {publicationOnly?t('查看相关发布快照','View related publication snapshot'):t('前往相关版本','Go to related version')}
-          </button>
-        </div>}
-      </>}
+      </HistoryActivityLayout>}
       {modal.kind==='version'&&<>
         {!detail&&<p role="status">{detailRead&&'error' in detailRead?statuses[detailRead.error]:statuses.loading}</p>}
         {detail&&<>
-          {versionView!=='restore'&&<>
-            <p className="history-note">{detail.version.kind==='named'?t('整站示例','Site sample')+' · ':''}
-              {dateTime(detail.version.at,locale)} UTC</p>
-            {detail.version.note&&<LongValue value={detail.version.note}/>}
-            <div className="history-version-actions">
-              <button className="dashboard-action" aria-pressed={versionView==='content'} onClick={()=>{
-                setVersionView('content');setComparison('');
-              }}>{t('版本内容','Saved content')}</button>
-              <button className="dashboard-action" aria-pressed={versionView==='compare'} onClick={()=>setVersionView('compare')}>
-                {t('比较版本','Compare versions')}
-              </button>
-              {mode==='example'&&!publicationOnly&&<button className="dashboard-action" onClick={()=>{
-                setRestoreReturn(versionView);setVersionView('restore');setRestoreNotice(false);setRestoreImpact(false);
-              }}>{t('恢复示例','Restore sample')}</button>}
-            </div>
-          </>}
-          {versionView==='restore'&&<section className="history-confirm">
-            <h3>{t('确认恢复范围','Review restore scope')}</h3>
-            <p>{describe(detail.version)}</p>
-            {!!detail.content.files.length&&<ul>{detail.content.files.map(file=><li key={file.slot}>{slotLabel(file.slot,locale)} · {file.name}</li>)}</ul>}
-            <p>{readWorkspaceSnapshot(scope)?.dirtyModules.length?
+          {versionView!=='restore'&&<HistoryVersionToolbar
+            meta={(detail.version.kind==='named'?t('整站示例','Site sample')+' · ':'')+dateTime(detail.version.at,locale)+' UTC'}
+            note={detail.version.note} compare={versionView==='compare'}
+            onContent={()=>{setVersionView('content');setComparison('');}} onCompare={()=>setVersionView('compare')}
+            restore={mode==='example'&&!publicationOnly&&<button className="dashboard-action" onClick={()=>{
+              setRestoreReturn(versionView);setVersionView('restore');setRestoreNotice(false);
+            }}>{t('恢复示例','Restore sample')}</button>}/>}
+          {versionView==='restore'&&<HistoryRestoreLayout subject={describe(detail.version)}
+            beforeNotice={!!detail.content.files.length&&<ul>{detail.content.files.map(file=><li key={file.slot}>{slotLabel(file.slot,locale)} · {file.name}</li>)}</ul>}
+            notice={readWorkspaceSnapshot(scope)?.dirtyModules.length?
               t('当前有未保存修改。示例确认不会覆盖这些修改。','You have unsaved edits. The sample confirmation leaves them intact.'):
-              t('此操作仅演示恢复确认。','This interaction demonstrates restore confirmation.')}</p>
-            {detail.current&&<details onToggle={event=>setRestoreImpact(event.currentTarget.open)}>
-              <summary>{t('查看示例恢复影响','View sample restore impact')}</summary>
-              {restoreImpact&&<Comparison before={detail.current} after={detail.content}
-                sources={[t('当前示例内容','Current sample'),describe(detail.version)]}/>}
-            </details>}
-            <div className="history-version-actions">
-              <button className="dashboard-action" onClick={()=>setVersionView(restoreReturn)}>{t('取消','Cancel')}</button>
-              <button className="dashboard-action dashboard-action-primary" onClick={()=>{setVersionView(restoreReturn);setRestoreNotice(true);}}>
-                {t('确认示例','Confirm sample')}
-              </button>
-            </div>
-          </section>}
+              t('此操作仅演示恢复确认。','This interaction demonstrates restore confirmation.')}
+            impactLabel={t('查看示例恢复影响','View sample restore impact')}
+            impact={detail.current&&<Comparison before={detail.current} after={detail.content}
+              sources={[t('当前示例内容','Current sample'),describe(detail.version)]}/>}
+            cancel={()=>setVersionView(restoreReturn)} confirm={()=>{setVersionView(restoreReturn);setRestoreNotice(true);}}
+            confirmLabel={t('确认示例','Confirm sample')}/>}
           {restoreNotice&&<p role="status">{t('示例确认完成。当前草稿与历史记录均保持原样。','Sample confirmed. Your current draft and history are intact.')}</p>}
           {versionView==='content'?<ContentView content={detail.content}/>:versionView==='compare'&&<>
             <div className="history-version-actions">

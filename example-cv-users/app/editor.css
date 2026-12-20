@@ -20,6 +20,24 @@
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+.editor-header-tools {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.editor-header-tools .translation-settings {
+  min-inline-size: 0;
+  inline-size: min(21rem, 100%);
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  .editor-header-tools { justify-content: flex-start; }
+}
 .editor-columns { display: grid; }
 .editor-pane, .editor-preview {
   display: flex;

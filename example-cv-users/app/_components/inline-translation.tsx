@@ -20,7 +20,7 @@ import {FileDialog} from './local-file-dialog';
 import {useUiLocale} from './ui-locale';
 import {useAiMode,useWorkspaceScope} from './workspace-draft';
 
-const debounceMs=1500;
+const debounceMs=1000;
 type Field=HTMLInputElement|HTMLTextAreaElement;
 type Request={before:AiDraftSnapshot;source:AiLanguage;editSequence:number;basis:AiBaseline|undefined};
 type Candidate=Request&{text:string;notes?:string[]};
@@ -136,7 +136,7 @@ export function useInlineTranslation(section:DraftLocation['section']|undefined,
           if(signal.aborted||!isCurrent())return {text:''};
           const command=parseAiCommand({mode:'translate',section,source,target,text:next,binding,targetDigest,requestId:crypto.randomUUID()});
           if(!command)return {state:'invalid'};
-          const reply=await submitAi(inline.scope,signal,command,inline.mode!=='owner');
+          const reply=await submitAi(inline.scope,signal,command,inline.mode!=='owner',true);
           return reply.state==='ready'?{text:reply.data.suggestion,notes:reply.data.facts_to_confirm}:reply;
         });
       }
