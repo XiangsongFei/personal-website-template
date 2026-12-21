@@ -15,14 +15,13 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
  const auth=await realAuthority({url:host});
  const sites=new Map(Object.values(auth.ids).map(uid=>[uid,randomUUID()]));
  const rows=new Map(),snapshots=new Map(),operations=[],uploads=new Map();
- let enabled=false;
+ let enabled=false,historyEnabled=true;
  let rejectSealFor,lostReserveFor;
  const makeWorker=({j5,files})=>runtime({bindings:{USERS_MODE:'production',USERS_PROJECT_REF:project,USERS_SUPABASE_URL:host,
    USERS_APP_ORIGIN:app,USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_PUBLISHABLE_KEY:TEST_KEY,
    USERS_PRODUCT_TEXT_MODE:'account-text-managed-v1',USERS_PRODUCT_RPC_SECRET:secret,
    ...(files?{USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'}:{}),
-   ...(j5?{USERS_J5_METADATA_MODE:'owner-v1'}:{})},
-   ...(j5?{serviceBindings:{USERS_OWNER_DRAFT_METADATA_RPC:()=>assert.fail('J5 history gate should not call the J5 provider')}}:{}),
+   ...(j5?{USERS_J5_METADATA_MODE:'managed-history-v1'}:{})},
    ...(files?{r2Buckets:{[key]:'offline-synthetic-only'}}:{}),outboundService:async req=>{
     const target=new URL(req.url);assert.equal(target.origin,host);
     if(target.pathname.startsWith('/auth/'))return auth.fetch(req);
@@ -36,14 +35,18 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
     if(op==='prepare_private_workspace'||op==='get_my_site')return Response.json({siteId});
     if(!enabled)return no('PT503',503);
     const history=snapshots.get(uid)??[];
+    const ordinary=f=>f.uid===uid&&(!history.some(rev=>rev.some(entry=>entry.assetId===f.assetId))||
+      history.at(-1)?.some(entry=>entry.assetId===f.assetId));
+
     if(op==='owner_file_catalog'){
       const references=Object.fromEntries((history.at(-1)??[]).map(f=>[f.slot,f.assetId]));
       return Response.json({siteId,revision:history.length,references,projectIds:[],capabilities:{png:false,pdf:false,reference:false},
-        files:[...rows.values()].filter(f=>f.uid===uid).map(f=>({id:f.assetId,name:f.displayName,kind:f.kind,size:f.size,sha256:f.sha256,state:'ready'}))});
+        files:[...rows.values()].filter(ordinary).map(f=>({id:f.assetId,name:f.displayName,kind:f.kind,size:f.size,sha256:f.sha256,state:'ready'}))});
     }
     if(op==='owner_file_reference'){
       if(args.action==='receipt')return Response.json({requestId:args.args.requestId,state:'unknown'});
       assert.equal(args.action,'history');
+      if(!historyEnabled)return no('PT404',404);
       const revision=args.args.revision,files=history[revision-1];
       return files?Response.json({siteId,revision,files}):no('PT404',404);
     }
@@ -87,6 +90,11 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
     if(op==='owner_fixed_asset'){
       const f=rows.get(args.assetId);
       if(!f||f.uid!==uid||f.sha256!==args.sha256)return no('PT404',404);
+      const eligible=args.nativeVersion&&args.objectVersion
+        ? historyEnabled&&history.some(rev=>rev.some(entry=>entry.assetId===f.assetId&&
+          entry.nativeVersion===args.nativeVersion&&entry.objectVersion===args.objectVersion))
+        : ordinary(f);
+      if(!eligible)return no('PT404',404);
       const {assetId,kind,size,sha256,objectVersion,nativeVersion}=f;
       return Response.json({version:2,backend:'r2',uid,sessionId:sid,siteId,assetId,kind,size,sha256,objectVersion,nativeVersion});
     }
@@ -142,6 +150,13 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
  }
  assert.equal((await send(b)('/api/files/history/1',{headers:{[scopeKey]:b.scope}})).status,404);
  const pinned=historical.content.files[0];
+ await t.test('managed J5 enabled locally still honors the database history gate',async()=>{
+   historyEnabled=false;
+   try{
+     await assert.rejects(readPinnedHistoryFile(pinned,{scope:a.scope,fetch:send(a)}),/HISTORY_FILE_UNAVAILABLE/);
+     assert.equal((await send(a)('/api/files/history/1',{headers:{[scopeKey]:a.scope}})).status,404);
+   }finally{historyEnabled=true;}
+ });
  for(const [j5,files] of [[false,false],[false,true],[true,false]]){
    await t.test(`J5 ${j5} / files ${files} rejects history metadata and cached pins without RPC`, async sub=>{
      const worker=makeWorker({j5,files});
@@ -163,7 +178,12 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
        rows.set(asset.assetId,{...asset,nativeVersion,uid:auth.ids.A,displayName:'ordinary.png'});
        const catalog=await send(a,worker)('/api/files',{headers:{[scopeKey]:a.scope}});
        assert.equal(catalog.status,200);
-       assert.ok((await catalog.json()).files.some(row=>row.id===asset.assetId));
+       const ordinaryFiles=(await catalog.json()).files;
+       assert.ok(ordinaryFiles.some(row=>row.id===asset.assetId));
+       assert.ok(!ordinaryFiles.some(row=>row.id===pinned.pin.assetId));
+       const former=await send(a,worker)('/api/files/'+pinned.pin.assetId+'/content',{headers:{
+         [scopeKey]:a.scope,'x-asset-expected-sha256':pinned.pin.sha256}});
+       assert.equal(former.status,404);
        const downloaded=await send(a,worker)('/api/files/'+asset.assetId+'/content',{headers:{
          [scopeKey]:a.scope,'x-asset-expected-sha256':asset.sha256,
        }});
@@ -243,5 +263,5 @@ test('compiled Worker: signed managed upload, fixed history and off-account reje
    assert.equal(reply.status,401);
    return reply;
  }}),/HISTORY_FILE_UNAVAILABLE/);
- assert.equal(operations.filter(row=>row.op==='owner_file_reference'&&row.args.action==='history').length,2);
+ assert.equal(operations.filter(row=>row.op==='owner_file_reference'&&row.args.action==='history').length,3);
 });

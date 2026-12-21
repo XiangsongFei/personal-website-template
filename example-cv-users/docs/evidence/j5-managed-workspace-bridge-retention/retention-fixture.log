@@ -1,0 +1,5 @@
+PASS PG17.12 isolated verified TLS session
+PASS A unlinked retained library object stays readable and can be reused
+PASS B replacement preserves each grant; legacy and different physical versions stay denied
+PASS C real project restore does not republish history-only material; both gates, Owner and session enforced
+CLEAN isolated container removed

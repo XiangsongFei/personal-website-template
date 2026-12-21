@@ -1,0 +1,29 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '15s';
+SET LOCAL search_path = pg_catalog;
+DO $guard$
+BEGIN
+  IF current_database()<>'postgres' OR session_user<>'ecv_test_boot' OR inet_server_addr() IS NOT NULL
+     OR current_setting('ecv.j5_bridge_fixture',true) IS DISTINCT FROM 'on' THEN
+    RAISE EXCEPTION 'LOCAL_J5_BRIDGE_FIXTURE_REQUIRED';
+  END IF;
+  IF NOT EXISTS(SELECT FROM cv_v41_files.runtime WHERE singleton AND NOT enabled)
+    OR EXISTS(
+      SELECT FROM (VALUES
+        ('cv_v41_files.owner_slots(text,jsonb)','f841dddec57f412454fb1062f10e024a89169da0589cf6e7f0013335345d178b'),
+        ('cv_v41_files.owner_files(text,jsonb)','9a2fe2476667ab2b9693ca2d8ac47e259303f1c9ba5d9e225b22de52801aeb03')
+      ) AS expected(signature,body_sha)
+      LEFT JOIN pg_proc p ON p.oid=to_regprocedure(expected.signature)
+      WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex') IS DISTINCT FROM expected.body_sha
+         OR pg_get_userbyid(p.proowner) IS DISTINCT FROM 'ecv_product_writer'
+         OR p.prosecdef IS DISTINCT FROM true OR p.proconfig IS DISTINCT FROM ARRAY['search_path=""']
+    ) THEN RAISE EXCEPTION 'J5_BRIDGE_PREIMAGE_MISMATCH'; END IF;
+END $guard$;
+
+ALTER TABLE cv_v41_files.runtime ADD COLUMN history_enabled boolean NOT NULL DEFAULT false;
+
+\ir ordinary-retention.sql
+\ir replace-file-reads.sql
+COMMIT;
