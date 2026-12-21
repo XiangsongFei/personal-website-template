@@ -1,0 +1,55 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '15s';
+SET LOCAL search_path = pg_catalog;
+DO $guard$
+BEGIN
+  IF current_database()<>'postgres' OR session_user<>'ecv_test_boot' OR inet_server_addr() IS NOT NULL
+     OR current_setting('ecv.j5_bridge_fixture',true) IS DISTINCT FROM 'on' THEN
+    RAISE EXCEPTION 'LOCAL_J5_BRIDGE_FIXTURE_REQUIRED';
+  END IF;
+  IF NOT EXISTS(SELECT FROM cv_v41_files.runtime WHERE singleton AND NOT enabled)
+    OR EXISTS(
+      SELECT FROM (VALUES
+        ('cv_v41_files.owner_slots(text,jsonb)','f841dddec57f412454fb1062f10e024a89169da0589cf6e7f0013335345d178b'),
+        ('cv_v41_files.owner_files(text,jsonb)','9a2fe2476667ab2b9693ca2d8ac47e259303f1c9ba5d9e225b22de52801aeb03')
+      ) AS expected(signature,body_sha)
+      LEFT JOIN pg_proc p ON p.oid=to_regprocedure(expected.signature)
+      WHERE encode(sha256(convert_to(p.prosrc,'UTF8')),'hex') IS DISTINCT FROM expected.body_sha
+         OR pg_get_userbyid(p.proowner) IS DISTINCT FROM 'ecv_product_writer'
+         OR p.prosecdef IS DISTINCT FROM true OR p.proconfig IS DISTINCT FROM ARRAY['search_path=""']
+    ) THEN RAISE EXCEPTION 'J5_BRIDGE_PREIMAGE_MISMATCH'; END IF;
+END $guard$;
+
+ALTER TABLE cv_v41_files.runtime ADD COLUMN history_enabled boolean NOT NULL DEFAULT false;
+
+-- A ready file that has never been referenced is an ordinary library file.
+-- A previously referenced file remains ordinary only while in a current eligible slot.
+CREATE FUNCTION cv_v41_files.ordinary_asset(owner_uuid uuid,workspace_uuid uuid,asset_uuid uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' AS $fn$
+  SELECT EXISTS(
+    SELECT FROM (
+      SELECT h.files FROM cv_v41_files.slot_versions h
+      WHERE h.owner_id=owner_uuid AND h.site_id=workspace_uuid ORDER BY h.rev DESC LIMIT 1
+    ) latest CROSS JOIN LATERAL jsonb_each(latest.files) f
+    WHERE f.value->>'assetId'=asset_uuid::text
+      AND (left(f.key,8)<>'project:' OR EXISTS(
+        SELECT FROM (
+          SELECT r.content FROM cv_product_private.revisions r
+          WHERE r.owner_id=owner_uuid AND r.site_id=workspace_uuid AND r.section='projects'
+          ORDER BY r.rev DESC LIMIT 1
+        ) projects CROSS JOIN LATERAL jsonb_array_elements(projects.content->'entries') entry
+        WHERE entry->>'id'=substr(f.key,9)
+      ))
+  ) OR NOT EXISTS(
+    SELECT FROM cv_v41_files.slot_versions h CROSS JOIN LATERAL jsonb_each(h.files) f
+    WHERE h.owner_id=owner_uuid AND h.site_id=workspace_uuid AND f.value->>'assetId'=asset_uuid::text
+  );
+$fn$;
+ALTER FUNCTION cv_v41_files.ordinary_asset(uuid,uuid,uuid) OWNER TO ecv_product_writer;
+REVOKE ALL ON FUNCTION cv_v41_files.ordinary_asset(uuid,uuid,uuid)
+  FROM PUBLIC,anon,authenticated,authenticator,service_role,ecv_product_request,ecv_product_api;
+
+\ir replace-file-reads.sql
+COMMIT;

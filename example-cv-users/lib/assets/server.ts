@@ -35,13 +35,19 @@ export function assetsEnabled(env:UsersEnv){
 }
 const nativeOwnerFileMode='v41-native-r2-v1';
 
+function fileHistoryModeEnabled(env:UsersEnv){
+  if(env.USERS_J5_METADATA_MODE==='managed-history-v1')
+    return env.USERS_OWNER_DRAFT_METADATA_RPC===undefined&&env.USERS_J5_METADATA_RPC===undefined;
+  return draftMetadataEnabled(env);
+}
+
 function managedOwnerFileChannel(env:UsersEnv){
   if(env.USERS_OWNER_FILE_MANAGED_MODE!==nativeOwnerFileMode||
     typeof env.USERS_PRIVATE_FILE_R2?.get!=='function'||typeof env.USERS_PRIVATE_FILE_R2?.put!=='function'||
     [env.USERS_PRIVATE_ASSETS,env.USERS_PRIVATE_ASSET_CONTENT,env.USERS_OWNER_FILE_CATALOG_RPC,
      env.USERS_OWNER_FILE_REFERENCE_RPC,env.USERS_OWNER_FILE_UPLOAD,env.USERS_OWNER_FILE_UPLOAD_MODE]
       .some(binding=>binding!==undefined))return;
-  return productText(env,{ownerFiles:true});
+  return productText(env,{ownerFiles:true,ownerFileHistory:fileHistoryModeEnabled(env)});
 }
 
 function nativeOwnerFilesEnabled(env:UsersEnv){
@@ -183,7 +189,7 @@ export async function ownerReferenceAPI(request:Request,env:UsersEnv){
 }
 
 export function ownerFileHistoryEnabled(env:UsersEnv){
-  return nativeOwnerFilesEnabled(env)&&draftMetadataEnabled(env);
+  return nativeOwnerFilesEnabled(env)&&fileHistoryModeEnabled(env);
 }
 
 export async function ownerFileHistoryAPI(request:Request,env:UsersEnv){
@@ -241,7 +247,7 @@ function nativeUpload(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft
 async function nativeRead(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,id:string,digest:string,
                        nativeVersion:string|null,objectVersion:string|null,signal:AbortSignal){
   const publishable=env.USERS_PUBLISHABLE_KEY!;
-  const rpc=managedTransport(publishable,env.USERS_PRODUCT_RPC_SECRET!,{fileIngress:true});
+  const rpc=managedTransport(publishable,env.USERS_PRODUCT_RPC_SECRET!,{fileIngress:true,ownerFileHistory:ownerFileHistoryEnabled(env)});
   return withCredential(auth.handle,(token:string)=>{
     const headers=new Headers({authorization:'Bearer '+token,[expectedAssetSha256Header]:digest});
     if(nativeVersion&&objectVersion){
@@ -253,7 +259,7 @@ async function nativeRead(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeD
       USERS_OWNER_FIXED_ASSET_REPOSITORY:{fetch:(_input,init)=>rpc.fetch(managedOrigin+'/rpc/owner_fixed_asset',{
         method:'POST',redirect:'manual',signal:AbortSignal.any([signal,init?.signal??signal]),
         headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-        body:JSON.stringify({assetId:id,sha256:digest}),
+        body:JSON.stringify({assetId:id,sha256:digest,...(nativeVersion&&objectVersion?{nativeVersion,objectVersion}:{})}),
       })},
       USERS_PRIVATE_FILE_R2:env.USERS_PRIVATE_FILE_R2!,
     },async()=>deny('ASSET_NOT_AVAILABLE',404));

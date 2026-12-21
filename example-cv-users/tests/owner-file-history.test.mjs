@@ -100,11 +100,11 @@ test('two authenticated sessions use existing signed Owner dispatcher, no produc
  assert.throws(()=>readOwnerReferenceReply(version(siteA,2,[]),call));
 });
 test('actual history page keeps J5/production gate and uses established file view, separate from samples',async()=>{
- const [page,workspace,component,worker,prior]=await Promise.all(['app/dashboard/history/page.tsx',
+ const [page,workspace,component,worker,prior,files]=await Promise.all(['app/dashboard/history/page.tsx',
   'app/_components/history-workspace.tsx','app/_components/owner-file-history.tsx','worker/index.ts',
-  'lib/site/draft-metadata-server.ts'].map(p=>readFile(new URL('../'+p,import.meta.url),'utf8')));
+  'lib/site/draft-metadata-server.ts','lib/assets/server.ts'].map(p=>readFile(new URL('../'+p,import.meta.url),'utf8')));
  assert.match(page,/siteVersions=\{context.draftMetadata\}/);
- assert.match(page,/privateFileVersions=\{!tab&&context.draftMetadata&&context.ownerFileHistory\?<OwnerFileHistory/);
+ assert.match(page,/privateFileVersions=\{!tab&&context.ownerFileHistory\?<OwnerFileHistory/);
  assert.match(workspace,/tab==='versions'&&!publicationOnly&&!accountEnded&&privateFileVersions/);
  assert.match(component,/NamedHistoryFileScope.Provider value=\{scope\}/);
  assert.match(component,/<ContentView key=\{result.revision\} content=\{result.content\}/);
@@ -113,4 +113,8 @@ test('actual history page keeps J5/production gate and uses established file vie
  assert.match(worker,/pagePath==='\/dashboard\/history'&&!!user\?\.passwordPurpose&&ownerFileHistoryEnabled/);
  assert.match(prior,/env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&env.USERS_J5_METADATA_MODE==='owner-v1'/);
  assert.doesNotMatch(prior,/ownerFileHistory|USERS_PRIVATE_FILE_R2|USERS_OWNER_FILE_MANAGED_MODE/);
+ assert.match(files,/return nativeOwnerFilesEnabled\(env\)&&fileHistoryModeEnabled\(env\)/);
+ assert.match(files,/USERS_J5_METADATA_MODE==='managed-history-v1'/);
+ assert.match(files,/USERS_OWNER_DRAFT_METADATA_RPC===undefined&&env.USERS_J5_METADATA_RPC===undefined/);
+ assert.match(files,/return draftMetadataEnabled\(env\)/);
 });

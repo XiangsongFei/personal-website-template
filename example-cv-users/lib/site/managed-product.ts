@@ -19,13 +19,16 @@ const r2Policy={routine:r2ReceiptRoutine,requestLimit:2048,responseLimit:256,rea
 
 const fixedFileRoutine='owner_fixed_asset';
 function readFixedFileCall(input:unknown){
-  const row=exact(input,['assetId','sha256']);
-  if(!assetId(row.assetId)||!assetSha256(row.sha256))throw Error('INVALID_FILE_PIN');
+  const pinned=!!input&&typeof input==='object'&&('nativeVersion' in input||'objectVersion' in input);
+  const row=exact(input,pinned?['assetId','sha256','nativeVersion','objectVersion']:['assetId','sha256']);
+  if(!assetId(row.assetId)||!assetSha256(row.sha256)||
+    (pinned&&(!assetId(row.nativeVersion)||!assetId(row.objectVersion))))throw Error('INVALID_FILE_PIN');
   return row;
 }
 function readFixedFileReply(input:unknown,args:ReturnType<typeof readFixedFileCall>,uid:string,sid:string){
   const row=readFixedAssetMetadata(input,args.assetId,args.sha256);
-  if(row.uid!==uid||row.sessionId!==sid)throw Error('INVALID_FILE_PIN');
+  if(row.uid!==uid||row.sessionId!==sid||('nativeVersion' in args&&
+    (row.nativeVersion!==args.nativeVersion||row.objectVersion!==args.objectVersion)))throw Error('INVALID_FILE_PIN');
   return input;
 }
 const uploadAdmissionPolicy={routine:uploadAdmissionRoutine,requestLimit:3072,responseLimit:2048,readCall:readUploadAdmissionCall};
@@ -97,7 +100,7 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
       if(JSON.stringify(args)!==init.body)return unknown();
       const call=policy.readCall(args);
       const fileHistory=isFileReference&&readOwnerReferenceCall(args).action==='history';
-      if(fileHistory&&!ownerFileHistory)return unknown();
+      if((fileHistory||isFixed&&'nativeVersion' in args)&&!ownerFileHistory)return unknown();
       // Extract binding fields only. Auth has already checked the login/account.
       // Supabase verifies this same JWT and SQL compares the verified claims.
       const {sub,session_id,iat,iss,aud,role}=decodeJwt(auth.slice(7));
