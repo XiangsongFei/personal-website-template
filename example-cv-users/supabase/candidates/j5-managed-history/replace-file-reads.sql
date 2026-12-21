@@ -47,7 +47,12 @@ BEGIN
  WHERE left(key,8)<>'project:' OR active_projects ? substr(key,9);
 
  IF operation='catalog' AND args='{}'::jsonb THEN
-   SELECT coalesce(jsonb_object_agg(key,value->>'assetId'),'{}'::jsonb) INTO projected FROM jsonb_each(state);
+   SELECT coalesce(jsonb_object_agg(f.key,f.value->>'assetId'),'{}'::jsonb) INTO projected
+   FROM jsonb_each(state) f
+   JOIN cv_v41_files.assets f_asset ON f_asset.owner_id=u AND f_asset.site_id=w AND f_asset.id::text=f.value->>'assetId'
+     AND f_asset.native_version::text=f.value->>'nativeVersion' AND f_asset.object_version::text=f.value->>'objectVersion'
+     AND f_asset.digest=f.value->>'sha256'
+   WHERE cv_v41_files.ordinary_asset(u,w,f_asset.id);
    IF jsonb_array_length(active_projects)>128 THEN RAISE SQLSTATE 'PT503'; END IF;
    RETURN jsonb_build_object('siteId',w,'revision',current_rev,'references',projected,'projectIds',active_projects,
      'capabilities',jsonb_build_object('png',false,'pdf',false,'reference',false),
@@ -184,8 +189,8 @@ BEGIN
   END IF;
   SELECT count(*) INTO row_count FROM cv_v41_files.assets WHERE owner_id=u AND site_id=w;
   IF row_count>=64 THEN RAISE EXCEPTION 'FILE_LIMIT' USING ERRCODE='PT409'; END IF;
-  INSERT INTO cv_v41_files.assets(owner_id,site_id,sid,request_id,kind,name,size,digest,fingerprint)
-   VALUES(u,w,s,request_key,k,label,bytes,d,fp) RETURNING * INTO a;
+  INSERT INTO cv_v41_files.assets(owner_id,site_id,sid,request_id,kind,name,size,digest,fingerprint,ordinary_source)
+   VALUES(u,w,s,request_key,k,label,bytes,d,fp,'owner-upload') RETURNING * INTO a;
   RETURN jsonb_build_object('claim',jsonb_build_object('requestId',request_key,'id',a.id,'siteId',w,'kind',k,
     'size',bytes,'sha256',d,'objectVersion',a.object_version));
  END IF;
