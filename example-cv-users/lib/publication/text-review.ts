@@ -10,7 +10,7 @@ export function rehearsalOrigin(slug:string){
 }
 export type Visibility={contact:boolean;links:boolean};
 export type TextStatus=FullPublicationStatus&Visibility&{
-  slug:string|null;publishedAt:string|null;pendingChanges:boolean;
+  slug:string|null;publishedAt:string|null;changedAt?:string|null;pendingChanges:boolean;
 };
 export type TextReview=Pick<ReturnType<typeof parseVersionMaterial>,'text'|'appearance'>&{
   versionId:string;revision:number;origin:string;
@@ -23,9 +23,11 @@ export function readReviewInput(raw:unknown,target:string){
     !Number.isSafeInteger(revision)||revision<0)return deny('INVALID_INPUT',400);
   return {slug,contact,links,revision};
 }
-export function readTextStatus(raw:unknown,target:string):TextStatus{
-  const {status,slug,contact,links,publishedAt,pendingChanges}=exact(raw,
-    ['status','slug','contact','links','publishedAt','pendingChanges']);
+export function readTextStatus(raw:unknown,target:string,persistent=false):TextStatus{
+  const {status,slug,contact,links,publishedAt,pendingChanges,changedAt}=exact(raw,
+    ['status','slug','contact','links','publishedAt','pendingChanges',...(persistent?['changedAt']:[])]);
+  if(persistent&&(status?.revision===0?changedAt!==null:
+    typeof changedAt!=='string'||new Date(changedAt).toISOString()!==changedAt))throw Error('INVALID_CHANGE_TIME');
   readReleaseReply(status,{target,view:'status',command:null},false);
   if(typeof pendingChanges!=='boolean'||typeof contact!=='boolean'||typeof links!=='boolean'||
      (slug===null?status.revision!==0||status.verifiedOrigin!==null:
@@ -34,7 +36,7 @@ export function readTextStatus(raw:unknown,target:string):TextStatus{
        !slug||typeof publishedAt!=='string'||new Date(publishedAt).toISOString()!==publishedAt)||
      (!!status.snapshotId!==!!status.sourceVersionId)||(!status.snapshotId&&pendingChanges))
     throw Error('INVALID_TEXT_STATUS');
-  return {...status,slug,contact,links,publishedAt,pendingChanges};
+  return {...status,slug,contact,links,publishedAt,pendingChanges,changedAt};
 }
 export function readTextReview(raw:unknown,target:string,input:ReturnType<typeof readReviewInput>):TextReview{
   const {versionId,revision,origin,snapshot}=exact(raw,['versionId','revision','origin','snapshot']);

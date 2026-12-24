@@ -219,7 +219,8 @@ export default {
         const ownerSetup=ownerSetupEnabled(env);
         const ownerFileHistory=pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
-        const textRehearsal=textRehearsalEnabled(env);
+        const textRehearsal=textRehearsalEnabled(env)
+            ?env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
         const readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
             (privateTextHistory || pagePath === '/dashboard/website' || (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'

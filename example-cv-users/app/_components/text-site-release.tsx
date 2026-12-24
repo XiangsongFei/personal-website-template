@@ -35,7 +35,7 @@ function readPending(scope:string,siteId:string):FullPublicationCommand|undefine
   return value;
 }
 
-export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
+export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:string;persistent:boolean}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const [language,setLanguage]=useState(locale);
@@ -172,6 +172,7 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
     finally{locked.current=false;}
   }
 
+  const mode=persistent?t('本地数据库','Local database'):t('本地模拟','Local simulation');
   const address=state?.verifiedOrigin;
   const review=intent?.review;
   const preview=review&&resumePreviewSource({kind:'saved',snapshot:review.text},language);
@@ -194,12 +195,14 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
     unavailable:t('发布状态暂不可用。','Publication status unavailable.'),
   }[phase];
   return <section className="website-management text-release" aria-labelledby="release-title" data-release-phase={phase}>
-    <h2 id="release-title">{t('个人网址与发布 · 本地模拟','Address & publishing · Local simulation')}</h2>
+    <h2 id="release-title">{t('个人网址与发布','Address & publishing')+' · '+mode}</h2>
     <p>{t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
     <p role="status" className="website-status-value">{status}</p>
     {state&&<>
       {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time>
         {' · '}{t('操作版本','Revision')} {state.revision}</p>}
+      {!state.revision&&<p>{t('先保存姓名和资料，再选择网址。预览并确认后，访客才能看到网站。','Save your name and details, then choose an address. Review and confirm before visitors can see the site.')}</p>}
+      {!live&&state.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale)}</time></p>}
       {live&&address&&phase==='ready'&&<div className="website-status-actions">
         <a target="_blank" rel="noopener noreferrer" href={address}>{address}</a>
         <button className="dashboard-action dashboard-action-secondary" onClick={async()=>{
@@ -211,7 +214,7 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
           <label htmlFor="release-slug">{t('个人网址','Personal address')}</label>
           <input id="release-slug" value={slug} maxLength={48} readOnly={!!state.slug} autoCapitalize="none" spellCheck={false}
             aria-invalid={!!slug&&!origin} aria-describedby="release-address" onChange={e=>{setSlug(e.target.value);setNotice(undefined);}}/>
-          <p id="release-address">{origin??t('3–48 位小写字母、数字或连字符，字母开头，结尾不能是连字符，避开保留名。',
+          <p id="release-address">{origin?(state.slug?origin:t('拟用网址 · 尚未预留 ','Proposed address · Not reserved ')+origin):t('3–48 位小写字母、数字或连字符，字母开头，结尾不能是连字符，避开保留名。',
             'Use 3–48 lowercase letters, numbers or hyphens. Start with a letter. Avoid reserved names and trailing hyphens.')}</p>
         </div>
         <p>{t('仅发布已保存的双语资料和外观。隐藏栏目和文件保持私有。可另选以下内容。','Publish saved bilingual text and appearance only. Hidden sections and files stay private. Optional additions')}</p>
@@ -230,7 +233,7 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
       onClick={()=>void submit(pending,false,true)}>{pending.action==='withdraw'?t('按原编号重试撤回','Retry original withdrawal'):t('按原编号重试发布','Retry original publication')}</button>}
     {['unavailable','ready','unknown'].includes(phase)&&<button className="dashboard-action dashboard-action-text" onClick={()=>void reload()}>{t('刷新状态','Refresh status')}</button>}
     {notice&&<p role="status">{messages[notice]}</p>}
-    {intent&&<PublicationReview title={action+t(' · 本地模拟',' · Local simulation')} action={action} confirmed={confirmed} onConfirmChange={confirm}
+    {intent&&<PublicationReview title={action+' · '+mode} action={action} confirmed={confirmed} onConfirmChange={confirm}
       onCancel={()=>setIntent(undefined)} onSubmit={()=>void submit(intent.command)}>
       {review&&preview?<><p>{review.origin}</p>
         <p>{t('确认后将发布以下已保存版本的中英文内容。','Confirm to publish both languages of this saved version.')}</p>

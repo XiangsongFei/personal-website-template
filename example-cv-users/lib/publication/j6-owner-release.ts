@@ -16,7 +16,8 @@ export {j6OwnerPath};
 
 // No production or staging mode may select the synthetic version service.
 export function textRehearsalEnabled(env:UsersEnv){
-  return env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='text-rehearsal'&&
+  return env.USERS_MODE==='isolated'&&(env.USERS_J6_OWNER_MODE==='text-rehearsal'||
+    env.USERS_J6_OWNER_MODE==='text-postgres'&&env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private')&&
     env.USERS_PUBLICATION_PUBLIC_MODE==='j6-candidate'&&typeof env.USERS_J6_PUBLIC_RELEASE?.fetch==='function'&&
     typeof env.USERS_J6_OWNER_RPC?.fetch==='function'&&resumeTextEnabled(env)&&draftMetadataEnabled(env);
 }
@@ -70,7 +71,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
       const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target):null;
       const reply=await rpc(auth.handle,routine,{target,view_key:view,command:input});
       try{
-        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target),{headers});
+        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target,env.USERS_J6_OWNER_MODE==='text-postgres'),{headers});
       }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
     }
     let command:null|Record<string,unknown>=null;
