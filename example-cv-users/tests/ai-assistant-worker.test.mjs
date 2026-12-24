@@ -344,6 +344,9 @@ test('J7 Worker and browser client rehearse refinement, grounded experience and 
     body:JSON.stringify(explicitSave)});
   assert.equal(save.status,200);
   assert.deepEqual((await save.json()).snapshot,{siteId:site.id,section:'projects',revision:2,content:explicitSave.content});
+  const preview=app.editor.previewSections(site.id).find(row=>row.section==='projects');
+  assert.equal(preview.revision,2);
+  assert.deepEqual(preview.content,explicitSave.content);
   assert.equal(app.editor.writes,1);
   assert.equal(app.editor.receipts.size,1);
   assert.deepEqual(app.editor.previewSections(otherSite.id),otherBefore);

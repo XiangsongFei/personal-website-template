@@ -8,7 +8,7 @@ import {fullPublicationState} from '../../lib/publication/j6-release-contract';
 import {siteStatusTitle, validSiteSlug, type SiteCreationIntent, type SiteViewModel} from '../../lib/site/model';
 import {readSetupReceipt,submitOwnerSetup} from '../../lib/site/owner-setup-client';
 import {validOwnerSiteName} from '../../lib/site/owner-setup-contract';
-import {useWorkspaceScope} from './workspace-draft';
+import {usePreviewCapabilities,useWorkspaceScope} from './workspace-draft';
 
 function WebsitePublication({scope,siteId,fullPublication}:{scope:string;siteId:string;fullPublication:boolean}){
   const {locale}=useUiLocale();
@@ -43,6 +43,7 @@ function WebsitePublication({scope,siteId,fullPublication}:{scope:string;siteId:
 }
 
 export function WebsiteWorkspace({model,publicationScope,fullPublication=false}: {model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
+  const {productText}=usePreviewCapabilities();
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const [guide, setGuide] = useState(false);
@@ -104,10 +105,13 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
     </section>
     <section className="website-management" aria-labelledby="website-management-title">
       <h2 id="website-management-title">{text('网站管理','Website management')}</h2>
+      {productText&&<p>{text('采用 AI 建议后，请先在编辑器保存草稿。已保存预览只显示保存成功的内容，不会公开网站。',
+        'Save your draft after applying AI suggestions. The saved preview only shows confirmed changes and stays private.')}</p>}
       <div className="website-status-actions">
+        {productText&&<WorkspaceLink href="/dashboard/editor?preview=saved" className="dashboard-action dashboard-action-primary">{text('预览已保存网站','Preview saved site')}</WorkspaceLink>}
         <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-secondary">{text('完整网站预览','Full website preview')}</WorkspaceLink>
         <WorkspaceLink href="/dashboard/editor?preview=appearance" className="dashboard-action dashboard-action-secondary">{text('网站设置','Website settings')}</WorkspaceLink>
-        <WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{text('预览与发布','Preview & publish')}</WorkspaceLink>
+        <WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{productText&&!publicationScope?text('发布演示','Publishing demo'):text('预览与发布','Preview & publish')}</WorkspaceLink>
         <WorkspaceLink href="/account" className="dashboard-action dashboard-action-text">{text('账户与安全', 'Account & security')} →</WorkspaceLink>
       </div>
     </section>
