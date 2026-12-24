@@ -55,3 +55,8 @@
 .text-release .publication-review:has(.public-preview) { width: min(70rem, calc(100% - 24px)); }
 .text-release .public-preview { height: min(50dvh, 40rem); overflow: auto; border: 1px solid var(--dashboard-line); }
 .text-release .site-preview-nav { position: sticky; top: 0; z-index: 1; }
+.text-release .website-options { gap: 4px 20px; }
+.text-release .website-status-actions a { min-width: 0; overflow-wrap: anywhere; }
+.text-release .website-field input[readonly] { background: #f7f9f7; }
+.text-release .website-field input[aria-invalid=true] + p { color: #903930; }
+.text-release .website-status-value { margin: 16px 0 4px; font-weight: 600; color: var(--dashboard-brand-dark); }

@@ -15,7 +15,7 @@ import './publication-panel.css';
 
 type Intent={command:FullPublicationCommand;review?:TextReview};
 type Phase='loading'|'ready'|'preparing'|'sending'|'checking'|'unknown'|'denied'|'unavailable';
-type Notice='confirmed'|'conflict'|'invalid'|'storage'|'copied'|'copyFailed'|'failed'|'changed';
+type Notice='confirmed'|'taken'|'conflict'|'invalid'|'storage'|'copied'|'copyFailed'|'failed'|'changed';
 
 async function scoped<T>(path:string,scope:string,body?:object){
   const response=await fetch(path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',
@@ -44,6 +44,7 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
   const [notice,setNotice]=useState<Notice>();
   const [slug,setSlug]=useState('');
   const [contact,setContact]=useState(false);
+  const [email,setEmail]=useState(false);
   const [links,setLinks]=useState(false);
   const [intent,setIntent]=useState<Intent>();
   const [confirmed,confirm]=useState(false);
@@ -71,6 +72,7 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
         setSlug(data.slug);
         setContact(data.contact);
         setLinks(data.links);
+        setEmail(!!data.email);
       }
       loadedRevision.current=data.revision;
       const stored=readPending(scope,siteId);
@@ -102,7 +104,7 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
 
   const origin=rehearsalOrigin(slug);
   const live=!!state?.snapshotId;
-  const changed=state&&(state.pendingChanges||contact!==state.contact||links!==state.links);
+  const changed=state&&(state.pendingChanges||contact!==state.contact||links!==state.links||email!==!!state.email);
   const canPublish=!!state&&!!origin&&(!live||changed);
   const publish=live?t('更新网站','Update website'):state?.revision?t('重新发布','Republish'):t('发布网站','Publish website');
   const withdraw=t('撤回网站','Withdraw website');
@@ -118,12 +120,19 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
     }
     setPhase('preparing');
     try{
-      const {match,status,data}=await scoped<TextReview>(textReviewPath,scope,{siteId,slug,contact,links,revision:state.revision});
+      const {match,status,data}=await scoped<TextReview>(textReviewPath,scope,{siteId,slug,contact,links,...(persistent?{email}:{}),revision:state.revision});
       if(id!==generation.current)return;
       if([401,403].includes(status)){setState(undefined);setPhase('denied');return;}
       if(!match||status!==200||!data||!uuid(data.versionId)||data.revision!==state.revision||
         data.origin!==origin||data.text?.siteId!==siteId||!resumePreviewSource({kind:'saved',snapshot:data.text},language)){
-        setNotice(status===409?'conflict':status===400?'invalid':'failed');
+        if(status===409&&match&&!state.slug){
+          // An available-looking address can be claimed while the dialog is
+          // open. Never infer availability from formatting or a failed read.
+          const current=await scoped<TextStatus>(textReviewPath,scope);
+          if(id!==generation.current)return;
+          setNotice(current.match&&current.status===200&&current.data?.siteId===siteId&&
+            current.data.revision===state.revision&&!current.data.slug?'taken':'conflict');
+        }else setNotice(status===409?'conflict':status===400?'invalid':'failed');
       }else{
         setLanguage(locale);
         setIntent({command:{...base,action:'publish',sourceVersionId:data.versionId},review:data});
@@ -179,7 +188,8 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
   const messages={
     confirmed:t('操作已确认。','Operation confirmed.'),
     changed:t('发布失败，版本或权限已变化。请重新检查。','The version or permission changed. Review again.'),
-    conflict:t('网址已被占用或版本已变化，请检查网址并刷新状态。','Address taken or version changed. Check the address and refresh.'),
+    taken:t('网址已被占用，请换一个网址。','This address is taken. Choose a different one.'),
+    conflict:t('发布版本已变化，请刷新状态并重新预览。','The release changed. Refresh the status and review again.'),
     invalid:t('请先保存至少一种语言的姓名。','Save a name in at least one language first.'),
     storage:t('无法保留操作编号，未提交。','Could not store the operation ID. Nothing was sent.'),
     failed:t('无法准备发布预览，请重试。','Could not prepare the preview. Try again.'),
@@ -199,6 +209,8 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
     <p>{t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
     <p role="status" className="website-status-value">{status}</p>
     {state&&<>
+      {live&&changed&&<p>{t('访客仍在查看上次发布的版本。更新前，请检查双语预览和公开范围。',
+        'Visitors still see the previous version. Review both languages and visibility before updating.')}</p>}
       {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time>
         {' · '}{t('操作版本','Revision')} {state.revision}</p>}
       {!state.revision&&<p>{t('先保存姓名和资料，再选择网址。预览并确认后，访客才能看到网站。','Save your name and details, then choose an address. Review and confirm before visitors can see the site.')}</p>}
@@ -213,14 +225,18 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
         <div className="website-field">
           <label htmlFor="release-slug">{t('个人网址','Personal address')}</label>
           <input id="release-slug" value={slug} maxLength={48} readOnly={!!state.slug} autoCapitalize="none" spellCheck={false}
-            aria-invalid={!!slug&&!origin} aria-describedby="release-address" onChange={e=>{setSlug(e.target.value);setNotice(undefined);}}/>
-          <p id="release-address">{origin?(state.slug?origin:t('拟用网址 · 尚未预留 ','Proposed address · Not reserved ')+origin):t('3–48 位小写字母、数字或连字符，字母开头，结尾不能是连字符，避开保留名。',
+            aria-invalid={!!slug&&!origin||notice==='taken'} aria-describedby="release-address" onChange={e=>{setSlug(e.target.value);setNotice(undefined);}}/>
+          <p id="release-address" aria-live="polite">{notice==='taken'?messages.taken:state.slug?
+            live?t('首次发布后网址固定。','This address is fixed after the first publication.'):
+              t('网址已保留，重新发布后才可访问。','This address is reserved. Republish to make it available.'):
+            origin?t('拟用网址 · 尚未预留 ','Proposed address · Not reserved ')+origin:t('3–48 位小写字母、数字或连字符，字母开头，结尾不能是连字符，避开保留名。',
             'Use 3–48 lowercase letters, numbers or hyphens. Start with a letter. Avoid reserved names and trailing hyphens.')}</p>
         </div>
         <p>{t('仅发布已保存的双语资料和外观。隐藏栏目和文件保持私有。可另选以下内容。','Publish saved bilingual text and appearance only. Hidden sections and files stay private. Optional additions')}</p>
         <div className="website-options">
           <label><input type="checkbox" checked={contact} onChange={e=>setContact(e.target.checked)}/>{t('联系栏目','Contact section')}</label>
-          <label><input type="checkbox" checked={links} onChange={e=>setLinks(e.target.checked)}/>{t('邮箱与社交链接','Email and social links')}</label>
+          {persistent&&<label><input type="checkbox" checked={email} onChange={e=>setEmail(e.target.checked)}/>{t('邮箱','Email')}</label>}
+          <label><input type="checkbox" checked={links} onChange={e=>setLinks(e.target.checked)}/>{persistent?t('社交链接','Social links'):t('邮箱与社交链接','Email and social links')}</label>
         </div>
         <div className="website-status-actions">
           <button className="dashboard-action dashboard-action-primary" disabled={!canPublish} onClick={()=>void prepare(false)}>{publish}</button>
@@ -232,11 +248,14 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
     {phase==='unknown'&&retry&&pending&&<button className="dashboard-action dashboard-action-secondary"
       onClick={()=>void submit(pending,false,true)}>{pending.action==='withdraw'?t('按原编号重试撤回','Retry original withdrawal'):t('按原编号重试发布','Retry original publication')}</button>}
     {['unavailable','ready','unknown'].includes(phase)&&<button className="dashboard-action dashboard-action-text" onClick={()=>void reload()}>{t('刷新状态','Refresh status')}</button>}
-    {notice&&<p role="status">{messages[notice]}</p>}
+    {notice&&notice!=='taken'&&<p role="status">{messages[notice]}</p>}
     {intent&&<PublicationReview title={action+' · '+mode} action={action} confirmed={confirmed} onConfirmChange={confirm}
       onCancel={()=>setIntent(undefined)} onSubmit={()=>void submit(intent.command)}>
       {review&&preview?<><p>{review.origin}</p>
         <p>{t('确认后将发布以下已保存版本的中英文内容。','Confirm to publish both languages of this saved version.')}</p>
+        <p>{t('联系栏目','Contact section')} · {contact?t('公开','Public'):t('私人','Private')}
+          {persistent&&<>　{t('邮箱','Email')} · {email?t('公开','Public'):t('私人','Private')}</>}
+          　{persistent?t('社交链接','Social links'):t('邮箱与社交链接','Email and social links')} · {links?t('公开','Public'):t('私人','Private')}</p>
         <FullSitePreview preview={preview.preview} module="profile" fullSite snapshot locale={language}
           onLocaleChange={setLanguage} appearance={review.appearance??undefined}/></>:
         <p>{t('撤回后访客无法继续访问，已保存的私人草稿不受影响。','Visitors will lose access. Your saved private draft will remain available.')}</p>}

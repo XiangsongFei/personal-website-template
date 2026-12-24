@@ -41,7 +41,7 @@ async function login(app,id){
     data.translations.en.name=name;
     return save('profile',data,revision,code);
   };
-  const prepare=(slug,revision=0,options={},code)=>call(review,{siteId,slug,revision,contact:false,links:false,...options},code);
+  const prepare=(slug,revision=0,options={},code)=>call(review,{siteId,slug,revision,contact:false,links:false,email:false,...options},code);
   const command=(revision,source)=>({siteId,action:source?'publish':'withdraw',requestId:randomUUID(),
     publicationRevision:revision,sourceVersionId:source?.versionId??null});
   return {siteId,scope,call,save,profile,prepare,command,logout:()=>request(ctx,'logout',{})};
@@ -163,7 +163,7 @@ test('PostgreSQL release transactions and isolated compiled Worker',{timeout:150
   });
   await t.test('competing updates have exactly one winner, concurrent original keys return identical receipts',async()=>{
     await a.profile('Next Version',3);
-    const left=a.command(1,await a.prepare(slug,1,{links:true}));
+    const left=a.command(1,await a.prepare(slug,1,{links:true,email:true}));
     const right=a.command(1,await a.prepare(slug,1,{contact:true}));
     const answers=await Promise.all([left,right].map(cmd=>a.call(owner,cmd,null)));
     assert.deepEqual(answers.map(r=>r.code).sort(),[200,409]);
@@ -271,4 +271,58 @@ test('blank names, rollback at first publish and database session revocation',{t
   await db.sql(`UPDATE site_private.local_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE sid='${second}'`);
   await assert.rejects(repository.ownerQuery({uid:auth.ids.B,sid:second},'get_my_site',{}),{code:'42501'});
   await b.call(review,null,403);
+});
+
+test('email and social opt-ins are independent, immutable and private by default',{timeout:45000},async t=>{
+  const app=await persistentApp(t);
+  const a=await login(app,'a');
+  await a.profile('Privacy Check');
+  await a.save('links',sampleText('links'));
+  const slug='privacy-check';
+  for(const [revision,flags] of [{email:true},{links:true},{email:true,links:true},{}].entries()){
+    const proposal=await a.prepare(slug,revision,flags);
+    const repeat=await a.prepare(slug,revision,flags);
+    assert.equal(repeat.versionId,proposal.versionId);
+    const before=await a.call(review);
+    assert.equal(before.revision,revision);
+    await a.call(owner,a.command(revision,proposal));
+    const result=await visit(app,slug);
+    const publicRaw=JSON.stringify(await postgresRepository(app.db).visitorQuery(slug+'.sites.example.test'));
+    for(const body of [JSON.stringify(result),publicRaw]){
+      assert.equal(body.includes('public-resume@example.invalid'),!!flags.email);
+      assert.equal(body.includes('github.com/example-cv-fixture'),!!flags.links);
+      assert.equal(body.includes('linkedin.com/in/synthetic-fixture'),!!flags.links);
+    }
+    const saved=await a.call(review);
+    assert.equal(saved.email,!!flags.email);
+    assert.equal(saved.links,!!flags.links);
+    assert.equal(saved.pendingChanges,false);
+  }
+  assert.equal(await app.db.sql('SELECT count(*) FROM site_private.s5_text_reviews'),'4');
+  assert.match(JSON.stringify(await a.call(savedPreviewPath)),/public-resume/);
+  await a.call(review,{siteId:a.siteId,revision:4,slug,links:true,contact:false},400);
+});
+
+test('a session row stays locked until the authorized transaction ends',{timeout:30000},async t=>{
+  const app=await persistentApp(t);
+  await login(app,'a');
+  const {db}=app,uid=app.auth.ids.A;
+  const sid=await db.sql(`SELECT sid FROM site_private.local_sessions WHERE uid='${uid}'`);
+  const held=db.sql(`BEGIN;
+    SET LOCAL application_name='s5_session_probe';
+    SET LOCAL request.jwt.claims='{"sub":"${uid}","session_id":"${sid}"}';
+    SELECT site_api.s5_draft('get_my_site','{}');
+    SELECT pg_sleep(2);
+    COMMIT;`,'s5_gateway');
+  try{
+    let waiting=false;
+    for(let i=0;i<12&&!waiting;i++){
+      waiting=await db.sql("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='s5_session_probe' AND wait_event='PgSleep')")==='t';
+    }
+    assert.ok(waiting,'database did not reach the post-authorization checkpoint');
+    await assert.rejects(db.sql(`SET lock_timeout='150ms'; DELETE FROM site_private.local_sessions WHERE sid='${sid}'`,
+      's5_identity'),{code:'55P03'});
+  }finally{await held;}
+  await postgresRepository(db).revoke({id:uid,sid});
+  await assert.rejects(postgresRepository(db).ownerQuery({uid,sid},'get_my_site',{}),{code:'42501'});
 });

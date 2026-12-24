@@ -216,7 +216,7 @@ export async function runPersistentBrowser(t,app){
     assert.ok(await button(release(a),'发布网站').isDisabled());
     await a.locator('#release-slug').fill('alice');
     const options=release(a).locator('fieldset input[type=checkbox]');
-    assert.ok(await options.count()>=2);
+    assert.equal(await options.count(),3);
     assert.equal(await release(a).locator('fieldset input:checked').count(),0);
     const confirm=await prepare(a,'发布网站',alice);
     const body=await a.locator(savedCanvas).innerText();
@@ -330,4 +330,171 @@ export async function runPersistentBrowser(t,app){
     }
     throw error;
   }
+}
+
+export async function runPersistentConflicts(t,app){
+  const open=await openBrowser(t,app);
+  const session=await open();
+  const {page,context,login,requests,shot,faults}=session;
+  const visitor=await open(390);
+  await login('a');
+  await editProfile(page,alice.zh,alice.en);
+  await page.goto(editor+'#projects');
+  await page.getByRole('button',{name:/添加项目/}).first().click();
+  const field=lang=>page.locator('.editor-matrix-row[data-field=title] textarea[data-edit-locale="'+lang+'"]').first();
+  const project='社区设计 · '+'Interdisciplinary'.repeat(6);
+  await field('zh').fill(project);
+  await field('en').fill('Designing a neighbourhood atlas');
+  faults.drop='/api/sites/resume-text/save';
+  await page.locator('.editor-save').click();
+  await page.locator('.editor-change-summary').getByText(/保存结果待核对/).first().waitFor();
+  assert.equal(await field('zh').inputValue(),project);
+  await button(page,'核对保存结果').click();
+  await page.locator('.editor-change-summary').getByText(/原保存回执已确认/).first().waitFor();
+  assert.equal(requests.filter(row=>row.path==='/api/project-method-pairs').length,0);
+  await page.goto(editor+'#contact');
+  await page.locator('button[data-view-option="links"]').click();
+  await page.locator('.editor-public-links input[type=email]').fill(mailbox);
+  await save(page);
+  await page.goto(site);
+  await ready(page);
+  await page.locator('#release-slug').fill('atlas');
+  await release(page).getByRole('checkbox',{name:'邮箱',exact:true}).check();
+  await send(page,'发布网站',alice);
+  await visitor.page.goto(address('atlas'));
+  assert.equal(await visitor.page.locator('a[href^="mailto:"]').first().getAttribute('href'),'mailto:'+mailbox);
+  await visitor.page.getByText(project,{exact:true}).waitFor();
+  await noOverflow(visitor.page);
+  await visitor.shot('pg-long-project');
+  const peer=await context.newPage();
+  await peer.goto(site);
+  await ready(peer);
+  for(const tab of [page,peer]){
+    const email=release(tab).getByRole('checkbox',{name:'邮箱',exact:true});
+    await email.uncheck();
+    await button(release(tab),'刷新状态').click();
+    await ready(tab);
+    assert.equal(await email.isChecked(),false);
+  }
+  await release(peer).getByRole('checkbox',{name:'联系栏目'}).check();
+  const one=await prepare(page,'更新网站',alice);
+  const two=await prepare(peer,'更新网站',alice);
+  // Both real tabs reviewed revision 1. Submit the stale intent after the
+  // first response. The independent SQL test also races simultaneous calls.
+  await one.click();
+  await confirmed(page);
+  await two.click();
+  await release(peer).getByText(/发布失败/).waitFor();
+  await ready(peer);
+  assert.equal((await app.inspect('a')).revision,2);
+  await visitor.page.reload();
+  assert.ok(!(await visitor.page.content()).includes(mailbox));
+  await peer.close();
+  await shot('pg-privacy');
+  await page.bringToFront();
+  page.on('requestfailed',req=>t.diagnostic('Failed '+req.method()+' '+new URL(req.url()).pathname+' '+req.failure()?.errorText));
+  const prior=requests.length;
+  const account=await page.goto(origin+'/account');
+  assert.equal(account.status(),200);
+  const [logout]=await Promise.all([
+    page.waitForResponse(r=>r.url()===origin+'/api/account/logout'&&r.request().method()==='POST'),
+    page.waitForURL(origin+'/login'),
+    button(page,'退出登录').click(),
+  ]);
+  assert.equal(logout.status(),200);
+  assert.deepEqual(requests.slice(prior).filter(r=>r.path.startsWith('/api/sites/')||r.path==='/api/appearance'),[]);
+  await page.locator('input[name=email]').waitFor();
+  t.diagnostic('Account switch '+JSON.stringify(requests.slice(-8)));
+  await login('b');
+  await page.goto(site);
+  await ready(page);
+  assert.equal(await page.locator('#release-slug').inputValue(),'');
+  assert.equal(await release(page).locator('a').count(),0);
+  assert.equal((await app.inspect('b')).revision,0);
+  assert.deepEqual(requests.filter(r=>r.status>=400).map(r=>[r.path,r.status]),[[j6OwnerPath,409]]);
+}
+
+// Populate a longer portfolio through authenticated editor requests, never
+// through release fixtures. All subsequent pages come from the live pointer.
+export async function runPortfolio(t,app){
+  const {join}=await import('node:path');
+  const {sampleText}=await import('../../scripts/s47/full-text.mjs');
+  const open=await openBrowser(t,app);
+  const A=await open(),V=await open();
+  const a=A.page,v=V.page;
+  await A.login('a');
+  await editProfile(a,alice.zh,alice.en);
+  await writeIntroduction(a,{zh:'信息设计师，专注于城市步行体验与公共服务。\n我将街区走访、口述历史和地理数据整理成可以随身携带的地图。',
+    en:'Information designer working on walkable cities and public services.\nI turn interviews, field notes and spatial data into pocket maps.'});
+  const data=Object.fromEntries(['education','experience','projects','skills','awards','contact','links','site-text'].map(k=>[k,sampleText(k)]));
+  const rows={
+    education:[['南湾设计学院 · 城市信息与公共空间设计研究中心','South Bay Institute of Design and Urban Communication','信息设计硕士','MA Information Design'],
+      ['东浦艺术学院','Eastbank College of Arts','视觉传达设计学士','BA Visual Communication']],
+    experience:[['街角图志工作室','Corner Atlas Studio','信息设计师','Information Designer'],
+      ['城市步行实验室','Urban Walking Lab','地图设计研究助理','Cartography Research Assistant']],
+    projects:[['树荫里的夏天','A Summer in Shade','为社区学校制作步行路线图，按时段标出遮阴路段。','Mapped shade along school walking routes at different times of day.'],
+      ['街坊记忆地图','Neighbourhood Memory Atlas','将居民口述的旧地名与今天的街道连接起来。','Connected local names from oral histories to streets today.']],
+    skills:[['制图与研究','Mapping and research','QGIS、空间分析、深度访谈、地图制图与实地测绘','QGIS, spatial analysis, interviews, cartography and field mapping'],
+      ['设计与开发','Design and development','Figma、Illustrator、TypeScript、可视化原型','Figma, Illustrator, TypeScript, data visualisation']],
+    awards:[['南湾社区信息设计奖','South Bay Community Design Award','2025','2025']],
+  };
+  for(const [section,values] of Object.entries(rows)){
+    data[section].entries=values.map(([zh,en,extra,more],i)=>{
+      const row=data[section].entries[i];
+      for(const lang of ['zh','en']){
+        const cn=lang==='zh',name=cn?zh:en,detail=cn?extra:more;
+        const period=section==='education'?['2020 – 2022','2016 – 2020'][i]:['2023 – 2026','2021 – 2023'][i];
+        row.translations[lang]=section==='experience'?{organization:name,title:detail,period,
+          description:cn?['与社区图书馆合作，把沿街店铺的故事编成步行手册。','设计步行调查表，记录无障碍设施和过街路线。'][i]:
+            ['Worked with libraries on walking guides to independent shops.','Surveyed accessible crossings and pedestrian facilities.'][i]}:
+          section==='education'?{title:name,program:detail,period}:section==='projects'?{title:name,description:detail,period:i?'2024':'2025'}:
+          section==='skills'?{title:name,items:detail}:{name,year:detail};
+      }
+      if(section==='education'&&!i)row.category='graduate';
+      if(section==='projects')row.methods={zh:[],en:[]};
+      return row;
+    });
+  }
+  data['site-text']={navigation:{},translations:{zh:{projectHeading:'精选地图'},en:{projectHeading:'Selected maps'}}};
+  data.contact={translations:{zh:{availability:'欢迎交流城市观察与地图设计。'},en:{availability:'Open to collaborations in urban mapping.'}},focus:[],status:[]};
+  const codes=await a.evaluate(async data=>{
+    const key='X-Workspace-Draft-Scope';
+    const headers={[key]:(await fetch('/dashboard/editor',{method:'HEAD'})).headers.get(key),'Content-Type':'application/json'};
+    const path='/api/sites/resume-text/';
+    const {siteId}=await (await fetch(path+'profile',{headers})).json();
+    const results=[];
+    for(const [section,content] of Object.entries(data)){
+      const response=await fetch(path+'save',{method:'POST',headers,body:JSON.stringify({
+        section,content,expectedRevision:0,requestId:crypto.randomUUID(),siteId})});
+      results.push([section,response.status]);
+    }
+    return results;
+  },data);
+  assert.deepEqual(codes,Object.keys(data).map(k=>[k,200]));
+  await a.goto(site);
+  await ready(a);
+  await a.locator('#release-slug').fill('corner-atlas');
+  await release(a).getByRole('checkbox',{name:'联系栏目'}).check();
+  await send(a,'发布网站',alice);
+  for(const width of [360,390,768,1440]){
+    await v.setViewportSize({width,height:width<500?844:900});
+    for(const lang of ['zh','en']){
+      const res=await v.goto(address('corner-atlas')+(lang==='en'?'/en':'/'));
+      assert.equal(res.status(),200);
+      assert.match(await v.locator('meta[name=description]').getAttribute('content'),/信息设计师|Information designer/);
+      assert.equal(await v.locator('main img,main a[download],main a[href^="mailto:"]').count(),0);
+      assert.doesNotMatch(await v.content(),/public-resume@example|github.com|linkedin.com/);
+      assert.equal(await v.locator('#education article').count(),2);
+      assert.equal(await v.locator('#experience article').count(),2);
+      await noOverflow(v);
+      assert.deepEqual(await v.locator('main *,nav a').evaluateAll(nodes=>nodes.filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth+1)
+        .map(e=>e.className)),[]);
+      if(width!==360)await v.screenshot({path:join(process.env.S5_EVIDENCE,'pg-portfolio-'+lang+'-'+width+'.png'),fullPage:true});
+      await v.locator('nav a[href="#projects"]').focus();
+      await v.keyboard.press('Enter');
+      await v.locator('nav a[aria-current=location][href="#projects"]').waitFor();
+      assert.equal(await v.locator('#projects h2').innerText(),lang==='zh'?'精选地图':'Selected maps');
+    }
+  }
+  assert.deepEqual([...A.requests,...V.requests].filter(row=>row.status>=400),[]);
 }

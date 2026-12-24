@@ -152,9 +152,12 @@ export function DashboardShell({children,section:originSection='overview',editor
   const {locale, setLocale} = useUiLocale();
   const scope=useWorkspaceScope();
   const workspace = useWorkspaceSnapshot();
-  const workspaceTitles = useWorkspaceTitles(!editorDraft);
+  // Account pages may immediately revoke this session. Fetching editor
+  // metadata here races logout and can reload /account mid-navigation.
+  const accountPage=originSection==='account'||originSection==='password';
+  const workspaceTitles = useWorkspaceTitles(!editorDraft&&!accountPage);
   const settings=useWebsiteSettingsNavigation(scope,initialSettings);
-  const [appearance,setAppearance]=useWorkspaceAppearance();
+  const [appearance,setAppearance]=useWorkspaceAppearance(!accountPage||settings.open);
   const section=settings.open?'site-settings':originSection;
 
   const draft = editorDraft ?? workspaceTitles;

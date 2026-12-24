@@ -23,7 +23,8 @@ function linkExists(link:PersistedMethodPair,projects:readonly ProjectDraft[]) {
 }
 
 export function useProjectMethodPairs(scope:string|undefined,active:boolean,projects:readonly ProjectDraft[],saved:TextSnapshot|undefined) {
-  const enabled=!!usePreviewCapabilities().draftMetadata;
+  const {draftMetadata,textRehearsal}=usePreviewCapabilities();
+  const enabled=!!draftMetadata&&!textRehearsal;
   const scopeRef=useRef(scope);
   useEffect(()=>{scopeRef.current=scope;},[scope]);
   const [storage,setStorage]=useState<State>();

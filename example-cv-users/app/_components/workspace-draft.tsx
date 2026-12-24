@@ -765,7 +765,7 @@ function setAppearancePersistence(next:AppearancePersistence) {
   notify();
 }
 
-export function useWorkspaceAppearance() {
+export function useWorkspaceAppearance(loadSaved=true) {
   const scope=useWorkspaceScope();
   const {draftMetadata}=usePreviewCapabilities();
   const restored=useRestoreSequence();
@@ -803,7 +803,7 @@ export function useWorkspaceAppearance() {
     } catch {setAppearancePersistence({phase:'failure'});}
   }
   const load=useEffectEvent(()=>{if(draftMetadata&&!appearancePersistence)void refresh();});
-  useEffect(()=>{load();},[scope,draftMetadata,restored]);
+  useEffect(()=>{if(loadSaved)load();},[scope,draftMetadata,restored,loadSaved]);
 
   async function save() {
     const previous=appearancePersistence;

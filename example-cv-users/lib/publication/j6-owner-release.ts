@@ -37,6 +37,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     'Cloudflare-CDN-Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'});
   try{
     const url=new URL(request.url);
+    const persistent=env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='text-postgres';
     const review=url.pathname===textReviewPath&&textRehearsalEnabled(env);
     const view=review&&request.method==='GET'?'details':review&&request.method==='POST'?'review':
       request.method==='GET'&&url.pathname===j6OwnerPath?'status':
@@ -65,13 +66,13 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
         if(row.target!==target||row.view_key!==view)return deny('INVALID_INPUT',400);
         if(view==='details'&&row.command===null)return;
         if(view!=='review')return deny('INVALID_INPUT',400);
-        readReviewInput({...row.command,siteId:target},target);
+        readReviewInput({...row.command,siteId:target},target,persistent);
       },rpcResponseLimit:()=>view==='review'?2_000_000:releaseReplyLimit});
     if(view==='details'||view==='review'){
-      const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target):null;
+      const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target,persistent):null;
       const reply=await rpc(auth.handle,routine,{target,view_key:view,command:input});
       try{
-        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target,env.USERS_J6_OWNER_MODE==='text-postgres'),{headers});
+        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target,persistent),{headers});
       }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
     }
     let command:null|Record<string,unknown>=null;

@@ -143,6 +143,10 @@ export default {
             return accountAPI(request, env);
         if(namespace===ownerSetupPath||namespace.startsWith(ownerSetupPath+'/'))
             return pagePath===url.pathname&&namespace===pagePath?ownerSetupAPI(request,env):closedFileRoute();
+        // Isolated text services have appearance persistence only. Reviews
+        // must never become selectable private history or restore targets.
+        if(textRehearsalEnabled(env)&&[methodPairsPath,siteVersionsPath].some(path=>namespace===path||namespace.startsWith(path+'/')))
+            return closedFileRoute();
         if ([appearancePath,methodPairsPath,siteVersionsPath].some(path=>namespace===path||namespace.startsWith(path+'/')))
             return pagePath === url.pathname && namespace === pagePath ? draftMetadataAPI(request,env) : closedFileRoute();
         const introduction = introductionEnabled(env);
