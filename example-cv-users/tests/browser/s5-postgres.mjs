@@ -26,11 +26,20 @@ const third={zh:'第三版 · 城市观察手册',en:'Third edition of the city 
 const independent={zh:'海上观测站 · 低功耗设备设计',en:'Low-power equipment for marine observation.'};
 
 async function save(page,isIntro=false){
-  await page.locator('.editor-save').click();
+  const path=isIntro?'/api/sites/introduction':'/api/sites/resume-text/save';
+  const at=Date.now();
+  const [reply]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='POST'&&r.url()===origin+path),
+    page.locator('.editor-save').click(),
+  ]);
+  assert.equal(reply.status(),200,path+' failed');
+  assert.equal((await reply.json()).state,'saved');
+  console.log('Confirmed save reply',path,Date.now()-at,'ms');
   await page.locator('.editor-change-summary').getByText(isIntro?/已保存个人介绍/:/已保存草稿/).first().waitFor();
 }
 
 async function writeIntroduction(page,pair){
+  await page.bringToFront();
   await page.goto(editor+'#introduction');
   for(const lang of ['zh','en'])await intro(page,lang).fill(pair[lang]);
   await save(page,true);

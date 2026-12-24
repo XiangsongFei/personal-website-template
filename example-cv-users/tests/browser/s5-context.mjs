@@ -10,10 +10,21 @@ export async function openBrowser(t,mf){
   const browser=await chromium.launch({channel:process.env.S5_CHANNEL});
   console.log('Chromium',browser.version());
   const errors=[];
+  let pending='initializing browser';
+  const abort=()=>{
+    console.error('Aborting Chrome during',pending);
+    void browser.close().catch(error=>errors.push(error.message));
+  };
+  t.signal.addEventListener('abort',abort,{once:true});
   const output=process.env.S5_EVIDENCE;
   mkdirSync(output,{recursive:true});
-  t.after(async()=>{await browser.close();assert.deepEqual(errors,[]);});
+  t.after(async()=>{
+    t.signal.removeEventListener('abort',abort);
+    await browser.close();
+    assert.deepEqual(errors,[]);
+  });
   return async (width=1440)=>{
+    pending='new browser context';
     const context=await browser.newContext({viewport:{width,height:width===390?844:900},serviceWorkers:'block',locale:'zh-CN'});
     context.setDefaultTimeout(6000);
     const requests=[];
@@ -24,6 +35,7 @@ export async function openBrowser(t,mf){
         if(message.type()==='error'&&!message.text().startsWith('Failed to load resource:'))errors.push(message.text());
       });
     });
+    pending='route setup';
     await context.route('**/*',async route=>{
       const r=route.request(),url=new URL(r.url()),method=r.method();
       const path=url.pathname;
@@ -35,6 +47,7 @@ export async function openBrowser(t,mf){
         }
         const headers=await r.allHeaders();
         delete headers['accept-encoding'];
+        const start=Date.now();
         const response=await mf.dispatchFetch(url.href,{method,headers,redirect:'manual',body:r.postDataBuffer()??undefined});
         const body=Buffer.from(await response.arrayBuffer());
         const out=Object.fromEntries(response.headers);
@@ -42,6 +55,7 @@ export async function openBrowser(t,mf){
         delete out['content-encoding'];
         delete out['content-length'];
         requests.push({method,path,status:response.status});
+        if(Date.now()-start>1000)console.log('Slow local request',method,path,Date.now()-start,'ms');
         if(faults.hold&&path==='/api/ai/suggest'){
           faults.hold.started.resolve();
           await faults.hold.resume.promise;
@@ -53,7 +67,9 @@ export async function openBrowser(t,mf){
         return route.fulfill({status:response.status,headers:out,body});
       }catch(error){errors.push(error.message);return route.abort();}
     });
+    pending='new page';
     const page=await context.newPage();
+    pending='browser actions';
     const shot=name=>page.screenshot({path:join(output,name+'.png')});
     async function login(id){
       await page.goto(origin+'/login');
