@@ -141,3 +141,27 @@ test('production-shaped managed account cannot reach rehearsal or project public
   assert.equal((await client.visit(j6OwnerPath)).status,404);
   assert.equal((await f.mf.dispatchFetch(rehearsalOrigin('alice'))).status,421);
 });
+
+test('anonymous JSON and HTML withhold headings and navigation belonging to opted-out sections',async t=>{
+  const {a,f}=await users(t);
+  const profile=emptyTextContent('profile');
+  Object.assign(profile.translations.zh,{name:'林知夏',contactFocusHeading:'private-focus',emailActionLabel:'private-email'});
+  profile.translations.en.contactStatusHeading='private-status';
+  await a.save('profile',profile);
+  const labels=emptyTextContent('site-text');
+  labels.navigation.zh={projects:'private-nav',contact:'private-contact'};
+  labels.translations.en={projectHeading:'private-title',kaggleLabel:'private-link'};
+  await a.save('site-text',labels);
+  await a.call('/api/appearance',{siteId:a.siteId,requestId:randomUUID(),expectedRevision:0,
+    appearance:{...defaultPreviewAppearance,hidden:['projects']}});
+  const review=await a.review('alice');
+  await a.call(j6OwnerPath,a.command(0,review.versionId));
+  for(const accept of ['application/json','text/html']){
+    const result=await f.mf.dispatchFetch(rehearsalOrigin('alice'),{headers:{accept}});
+    assert.equal(result.status,200);
+    const body=await result.text();
+    assert.match(body,/林知夏/);
+    assert.doesNotMatch(body,/private-(focus|status|email|nav|contact|title|link)/);
+  }
+  assert.match(JSON.stringify(await a.call(savedPreviewPath)),/private-focus/);
+});

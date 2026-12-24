@@ -1,3 +1,4 @@
+import {sectionTitleField} from '../../lib/editor/site-text.ts';
 import assert from 'node:assert/strict';
 import {parseSavedPreview} from '../../lib/editor/saved-preview.ts';
 import {optionalPreviewSections} from '../../lib/editor/preview-appearance.ts';
@@ -54,6 +55,26 @@ export function projectJ6PublishedText({saved,hidden=[]}){
   }
   for(const {section,content} of snapshot.sections){
     if(!hidden.includes(section))output[section]=sections[section](content);
+  }
+  // Some private section labels are stored outside their own section.
+  // Remove them from both JSON and HTML projections, including old snapshots.
+  const included=section=>snapshot.sections.some(row=>row.section===section&&row.revision>0);
+  for(const locale of locales){
+    const profile=output.profile.translations[locale];
+    const nav=output['site-text'].navigation[locale];
+    const labels=output['site-text'].translations[locale];
+    if(!included('contact')){
+      delete profile.contactFocusHeading;
+      delete profile.contactStatusHeading;
+      delete nav.contact;
+    }
+    if(!included('links'))delete profile.emailActionLabel;
+    for(const section of hidden){
+      const heading=sectionTitleField(section);
+      if(heading)delete labels[heading];
+      if(section==='projects')delete labels.kaggleLabel;
+      delete nav[section];
+    }
   }
   return output;
 }

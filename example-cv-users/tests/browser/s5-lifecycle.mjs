@@ -127,6 +127,12 @@ test('two browser accounts, private AI edits, publication, lost reply, update, w
     await button(a,'复制链接').click();
     await a.getByText('链接已复制。').waitFor();
     await A.shot('published');
+    const contactChoice=a.locator('.text-release .website-options input').first();
+    await contactChoice.check();
+    await button(a,'刷新状态').click();
+    await ready(a);
+    assert.equal(await contactChoice.isChecked(),true);
+    await contactChoice.uncheck();
     step='B duplicate and publish';
     await b.goto(site);await ready(b);
     await b.locator('#release-slug').fill('alice');

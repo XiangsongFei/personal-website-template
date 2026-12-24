@@ -49,6 +49,7 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
   const [confirmed,confirm]=useState(false);
   const [retry,setRetry]=useState(false);
   const [pending,setPending]=useState<FullPublicationCommand>();
+  const loadedRevision=useRef<number|undefined>(undefined);
   const generation=useRef(0),locked=useRef(false),active=useRef(false);
   const reload=useCallback(async()=>{
     if(locked.current||!active.current)return;
@@ -65,11 +66,13 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
         return;
       }
       setState(data);
-      if(data.slug){
+      // Background refresh must not reverse an unpublished privacy change.
+      if(data.slug&&data.revision!==loadedRevision.current){
         setSlug(data.slug);
         setContact(data.contact);
         setLinks(data.links);
       }
+      loadedRevision.current=data.revision;
       const stored=readPending(scope,siteId);
       setPending(stored);
       setPhase(stored?'unknown':'ready');

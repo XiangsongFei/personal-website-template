@@ -204,6 +204,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
   };
   const sectionTitle = (section: PreviewSection) => customSectionTitle(draft, section, locale) ?? labels(section);
   const education = draft.education.flatMap(row => {
+    if(snapshot&&!Object.values(row.translations[locale]??{}).some(value=>value?.trim()))return [];
     const values = educationDisplay(row, locale);
     return Object.values(values).some(value => value.trim()) ? [{...values, clientId: row.clientId, summerSchool: educationCategory(row) === 'summerSchool', custom: educationCategory(row) === 'custom'}] : [];
   });
@@ -235,7 +236,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
 
   // The editor keeps empty targets for field navigation. A snapshot only
   // advertises destinations with content in the selected language.
-  const hasContact=!!(contact.availability.trim()||contact.focus.length||contact.status.length||email||linkedIn);
+  const hasContact=!!(contact.availability.trim()||contact.focus.length||contact.status.length||email||linkedIn||(snapshot&&github));
   const hasFooter=!!(shared.footerName.trim()||shared.copyright.trim());
   const populated={
     profile:true, introduction:!!draft.introduction[locale].trim(), education:!!education.length,
@@ -521,7 +522,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       <div className="public-canvas">
         <div className="public-nav">
           {navButton('profile', 'public-nav-home')}
-          <div className="public-nav-links">{editableNavigationSections.filter(key=>!hidden(key)).map(key => navButton(key))}</div>
+          <div className="public-nav-links">{snapshot&&!hidden('education')&&navButton('education')}{editableNavigationSections.filter(key=>!hidden(key)).map(key => navButton(key))}</div>
           <button type="button" className="public-nav-language" aria-label={text('切换预览语言', 'Switch preview language')}
             onClick={switchLanguage}>{locale === 'zh' ? 'EN' : '中文'}</button>
           <span className="public-nav-divider" ref={navigationDivider} aria-hidden="true"/>
@@ -641,7 +642,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
       <footer className="public-contact" data-site-section="contact" hidden={snapshot&&!hasContact&&!hasFooter}>
         <p hidden={snapshot&&!hasContact} className="public-contact-label" data-preview-value="contactLabel" data-preview-example={example('contact', 'contactLabel')}><PreviewText>{sectionTitle('contact')}</PreviewText></p>
         {contact.availability.trim() && <h2 data-preview-value="availability" data-preview-example={example('contact', 'availability')}><PreviewText>{contact.availability}</PreviewText></h2>}
-        {(email || linkedIn) && <dl className="public-contact-links">
+        {(email || linkedIn || (snapshot&&github)) && <dl className="public-contact-links">
           {email && <div><dt data-preview-value="emailLabel" data-preview-example={example('links', 'emailLabel', 'shared')}><PreviewText>{links.emailLabel.trim() ? links.emailLabel : text('邮箱', 'Email')}</PreviewText></dt>
             <dd data-preview-public-link="email" data-preview-value="email" data-preview-example={example('links', 'email', 'shared')}
               title={emailExampleHint}>
@@ -656,6 +657,11 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
                 <PreviewText example={!useLinkedInName && linkedIn.status === 'example' || undefined}>{linkedInName}</PreviewText>
               </ContactPreviewLink>
             </dd></div>}
+          {snapshot&&github&&<div><dt>GitHub</dt><dd>
+            <ContactPreviewLink href={github.href} unavailable={unavailable(github)}>
+              {links.githubLabel.trim()||'GitHub'}
+            </ContactPreviewLink>
+          </dd></div>}
         </dl>}
         {!snapshot && contactExpanded && !email?.href && <p className="public-contact-guide">{contactHint}</p>}
         <div className="public-footer-meta">

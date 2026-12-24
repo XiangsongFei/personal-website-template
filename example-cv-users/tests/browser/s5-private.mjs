@@ -28,6 +28,23 @@ test('signed-in bilingual saved preview without sample, empty links or downloads
       await preview.locator('[data-preview-nav=profile]').click();
       await page.locator('.site-preview-close').click();
     }
+    const save=await page.evaluate(async()=>{
+      const scope='X-Workspace-Draft-Scope';
+      const headers={[scope]:(await fetch('/dashboard/editor',{method:'HEAD'})).headers.get(scope),'Content-Type':'application/json'};
+      const path='/api/sites/resume-text/';
+      const {siteId,revision}=await (await fetch(path+'education',{headers})).json();
+      const entries=[{id:crypto.randomUUID(),position:0,category:'graduate',translations:{zh:{title:'南湾大学'}}}];
+      return (await fetch(path+'save',{method:'POST',headers,body:JSON.stringify({siteId,section:'education',
+        requestId:crypto.randomUUID(),expectedRevision:revision,content:{entries}})})).status;
+    });
+    assert.equal(save,200);
+    await page.goto(origin+'/dashboard/editor?preview=saved');
+    const education=page.locator('dialog [data-preview-nav=education]');
+    await education.click();
+    await page.locator('dialog .public-education').getByText('南湾大学').waitFor();
+    await page.locator('dialog .public-nav-language').click();
+    await education.waitFor({state:'hidden'});
+    assert.equal(await page.locator('dialog .public-education:visible').count(),0);
     await page.goto(origin+'/dashboard/editor?preview=appearance');
     await page.locator('.site-preview-dialog[open], [data-preview-panel=appearance]').first().waitFor();
     await shot('appearance');
