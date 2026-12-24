@@ -1,4 +1,5 @@
 'use client';
+import {TextSiteRelease} from './text-site-release';
 import {WorkspaceLink} from './workspace-link';
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {useUiLocale} from './ui-locale';
@@ -8,7 +9,7 @@ import {fullPublicationState} from '../../lib/publication/j6-release-contract';
 import {siteStatusTitle, validSiteSlug, type SiteCreationIntent, type SiteViewModel} from '../../lib/site/model';
 import {readSetupReceipt,submitOwnerSetup} from '../../lib/site/owner-setup-client';
 import {validOwnerSiteName} from '../../lib/site/owner-setup-contract';
-import {useWorkspaceScope} from './workspace-draft';
+import {usePreviewCapabilities,useWorkspaceScope} from './workspace-draft';
 
 function WebsitePublication({scope,siteId,fullPublication}:{scope:string;siteId:string;fullPublication:boolean}){
   const {locale}=useUiLocale();
@@ -42,12 +43,14 @@ function WebsitePublication({scope,siteId,fullPublication}:{scope:string;siteId:
   </div>;
 }
 
-export function WebsiteWorkspace({model,publicationScope,fullPublication=false}: {model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
+export function WebsiteWorkspace({model,publicationScope,fullPublication=false,textRehearsal=false}: {textRehearsal?:boolean;model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
+  const {productText}=usePreviewCapabilities();
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const [guide, setGuide] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const scope=useWorkspaceScope();
+  const canPreview=productText||textRehearsal;
   const activation=model.state==='private';
   const expectedSiteId=activation?model.siteId:model.state==='ready'?model.sites[0]?.siteId:undefined;
   const [hasPendingReceipt,setHasPendingReceipt]=useState(false);
@@ -58,7 +61,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
   const guideAvailable = activation||checkPending||model.state==='empty'||model.state==='unavailable';
   return <div className="website-workspace">
     <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
-    <section className="website-status" aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
+    <section className="website-status" hidden={textRehearsal&&model.state==='ready'} aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
       <h2 id="website-status-title">{text('网站状态', 'Website status')}</h2>
       <p className="website-status-value">{siteStatusTitle(model, locale)}</p>
       <div role={['denied','revoked','unavailable'].includes(model.state) ? 'alert' : 'status'}>
@@ -74,7 +77,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
         {model.state === 'denied' && <p>{text('当前账户未获站点读取授权。', 'This account is not authorized to read website information.')}</p>}
         {model.state === 'revoked' && <p>{text('站点业务资格已撤销。站点读取与创建保持关闭；账户与安全仍可使用。', 'Website eligibility has been revoked. Website reads and creation remain closed; account security is still available.')}</p>}
       </div>
-      {model.state === 'ready' && model.sites.map(site => <div className="website-summary" key={site.siteId}>
+      {!textRehearsal && model.state === 'ready' && model.sites.map(site => <div className="website-summary" key={site.siteId}>
         <h3>{site.name ?? text('网站名称暂不可用', 'Website name unavailable')}</h3>
         <dl><div><dt>Slug</dt><dd>{site.slug ?? text('暂不可用', 'Unavailable')}</dd></div><div><dt>{text('内容语言', 'Content language')}</dt><dd>{site.contentLanguage === 'zh' ? '中文' : site.contentLanguage === 'en' ? 'English' : text('暂不可用', 'Unavailable')}</dd></div></dl>
         <details><summary>{text('站点标识', 'Website identifier')}</summary><code>{site.siteId}</code></details>
@@ -89,6 +92,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
     {guide && guideAvailable && <WebsiteGuide key={scope} scope={scope} canCreate={model.creationEnabled} activation={activation}
       expectedSiteId={expectedSiteId}
       onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
+    {textRehearsal&&scope&&expectedSiteId?<TextSiteRelease key={scope+expectedSiteId} scope={scope} siteId={expectedSiteId}/>:
     <section className="website-address" aria-labelledby="website-address-title">
       <h2 id="website-address-title">{text('网站地址', 'Website addresses')}</h2>
       <dl>
@@ -101,13 +105,16 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false}:
             scope={publicationScope} siteId={site.siteId} fullPublication={fullPublication}/>)}
         </dd></div>}
       </dl>
-    </section>
+    </section>}
     <section className="website-management" aria-labelledby="website-management-title">
       <h2 id="website-management-title">{text('网站管理','Website management')}</h2>
+      {canPreview&&<p>{text('采用 AI 建议后，请先在编辑器保存草稿。已保存预览只显示保存成功的内容，不会公开网站。',
+        'Save your draft after applying AI suggestions. The saved preview only shows confirmed changes and stays private.')}</p>}
       <div className="website-status-actions">
+        {canPreview&&<WorkspaceLink href="/dashboard/editor?preview=saved" className="dashboard-action dashboard-action-primary">{text('预览已保存网站','Preview saved site')}</WorkspaceLink>}
         <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-secondary">{text('完整网站预览','Full website preview')}</WorkspaceLink>
         <WorkspaceLink href="/dashboard/editor?preview=appearance" className="dashboard-action dashboard-action-secondary">{text('网站设置','Website settings')}</WorkspaceLink>
-        <WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{text('预览与发布','Preview & publish')}</WorkspaceLink>
+        {!textRehearsal&&<WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{productText&&!publicationScope?text('发布演示','Publishing demo'):text('预览与发布','Preview & publish')}</WorkspaceLink>}
         <WorkspaceLink href="/account" className="dashboard-action dashboard-action-text">{text('账户与安全', 'Account & security')} →</WorkspaceLink>
       </div>
     </section>

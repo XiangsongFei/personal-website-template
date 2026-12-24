@@ -5,7 +5,6 @@ import {filename,pdfLimit} from '../../lib/assets/contract';
 import {pdfDownloadName,recipientPdfPath,shareTokenPattern,utcInstant} from '../../lib/pdf-share/contract';
 import {PdfPreviewDialog} from './local-pdf-preview';
 import {useUiLocale} from './ui-locale';
-import './private-assets.css';
 import './pdf-share.css';
 
 export function formatShareTime(value:string,locale:string,zone?:string){

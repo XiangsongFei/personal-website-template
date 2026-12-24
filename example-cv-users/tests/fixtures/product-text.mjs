@@ -59,6 +59,7 @@ export async function setup(t,now=Date.now,managed){
   }
   const mf=runtime({compatibilityFlags:['nodejs_compat','enable_request_signal'],bindings:managed?.bindings??env,
     outboundService:async r=>{
+      if(managed?.provider&&r.url==='https://api.openai.com/v1/responses')return managed.provider(r);
       if(!managed||!new URL(r.url).pathname.startsWith('/rest/'))return auth.fetch(r);
       try{return await managed.invoke(r,auth,operation);}
       catch(error){errors.push(error.message);throw error;}

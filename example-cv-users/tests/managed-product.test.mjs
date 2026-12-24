@@ -4,6 +4,8 @@ import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {productText} from '../lib/site/product-text.ts';
 import {managedMode,managedOrigin} from '../lib/site/managed-product.ts';
 import {emptyTextContent,textCommand,textCommandDigest,resumeTextPath} from '../lib/editor/resume-text.ts';
+import {ownerAiRoutine,ownerAiMeter,ownerAiFastMeter} from '../lib/ai/owner-wire.ts';
+import {exampleInput} from '../lib/ai/mock.ts';
 import {env,setup} from './fixtures/product-text.mjs';
 
 const secret=randomBytes(32).toString('hex');
@@ -20,9 +22,9 @@ test('managed transport is exclusive to the pinned verified admin configuration'
 });
 
 // Real compiled Worker. The provider, signed envelope verifier and database are synthetic.
-async function fixture(t){
+async function fixture(t,ai){
   const seen=new Set();
-  return setup(t,Date.now,{bindings,async invoke(r,auth,operation){
+  return setup(t,Date.now,{bindings:ai?.bindings??bindings,provider:ai?.provider,async invoke(r,auth,operation){
     assert.equal(r.url,managedOrigin+'/rest/v1/rpc/ecv_account_text_v1');
     assert.equal(r.method,'POST');
     assert.equal(r.headers.get('apikey'),env.USERS_PUBLISHABLE_KEY);
@@ -39,6 +41,7 @@ async function fixture(t){
     assert.ok(Math.abs(Date.now()/1000-at)<30);
     assert.ok(!seen.has(nonce));
     seen.add(nonce);
+    if(ai&&op===ownerAiRoutine)return ai.admission(args);
     const path='/rpc/'+op;
     return operation(new Request('https://users.resume.example.invalid'+path,
       {method:'POST',headers:r.headers,body:JSON.stringify(args)}),path);
@@ -137,4 +140,43 @@ test('managed adapter bounds errors, refuses redirects, aborts and invalid opera
   }
   assert.ok(cancelled);
   assert.equal(calls,5);
+});
+
+test('managed inline translation uses Fast only for inline translation and matches the signed meter',async t=>{
+  const events=[];
+  const permits=new Map();
+  const f=await fixture(t,{
+    bindings:{...bindings,USERS_AI_MODE:'account-text-meter-v1',USERS_AI_AUDIENCE:'all',USERS_AI_INLINE_FAST:'on',
+      USERS_OWNER_AI_OPENAI_KEY:['sk','proj','SYNTHETIC_OFFLINE_FIXTURE'].join('-')},
+    admission({action,args}){
+      events.push([action,args.meter]);
+      if(action==='reserve'){
+        const permit=randomUUID();
+        permits.set(args.requestId,permit);
+        return Response.json({state:'reserved',meter:args.meter,permit});
+      }
+      assert.equal(action,'finish');
+      assert.equal(args.permit,permits.get(args.requestId));
+      assert.equal(args.state,'complete');
+      return Response.json({state:'settled'});
+    },
+    async provider(request){
+      const body=await request.json();
+      events.push(['provider',body.service_tier]);
+      assert.equal(body.store,false);
+      return Response.json({status:'completed',model:body.model,service_tier:body.service_tier,
+        output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
+          suggestion:'I checked 12 routes using QGIS.',change_notes:[],facts_to_confirm:[],
+        })}]}],usage:{input_tokens:88,output_tokens:31}});
+    },
+  });
+  const client=f.client();
+  await client.login(account);
+  for(const [mode,inline] of [['translate',true],['translate',false],['refine',true]]){
+    const cmd={...exampleInput(mode,'projects',mode==='translate'?'zh':'en'),binding:null,requestId:randomUUID()};
+    const result=await client.visit('/api/ai/suggest',cmd,'POST',inline?{'x-ecv-ai-interaction':'inline-v1'}:{});
+    assert.equal(result.status,200);
+    const fast=inline&&mode==='translate',meter=fast?ownerAiFastMeter:ownerAiMeter;
+    assert.deepEqual(events.splice(0),[['reserve',meter],['provider',fast?'fast':'default'],['finish',meter]]);
+  }
 });

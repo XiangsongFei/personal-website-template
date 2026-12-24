@@ -10,7 +10,17 @@ import {draftMetadataEnabled} from '../site/draft-metadata-server';
 import {j6OwnerPath} from './j6-release-contract';
 import {ownerReleaseProjectionEnabled,ownerReleaseRpcOrigin,ownerReleaseRoutine,readReleaseCall,
   readReleaseCommand,readReleaseReply,releaseReplyLimit} from './owner-site-release-contract';
+import {readReviewInput,readTextReview,readTextStatus,textReviewPath} from './text-review';
+import {resumeTextEnabled} from '../site/resume-text-server';
 export {j6OwnerPath};
+
+// No production or staging mode may select the synthetic version service.
+export function textRehearsalEnabled(env:UsersEnv){
+  return env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='text-rehearsal'&&
+    env.USERS_PUBLICATION_PUBLIC_MODE==='j6-candidate'&&typeof env.USERS_J6_PUBLIC_RELEASE?.fetch==='function'&&
+    typeof env.USERS_J6_OWNER_RPC?.fetch==='function'&&resumeTextEnabled(env)&&draftMetadataEnabled(env);
+}
+
 const testEndpoint='https://users.j6-owner-release.example.invalid';
 const testRoutine='j6_owner_release';
 
@@ -18,7 +28,7 @@ export function j6OwnerEnabled(env:UsersEnv){
   if(!introductionEnabled(env))return false;
   if(env.USERS_MODE==='production')return env.USERS_J6_OWNER_MODE==='owner-v1'&&
     draftMetadataEnabled(env)&&ownerReleaseProjectionEnabled(env)&&typeof env.USERS_OWNER_RELEASE_RPC?.fetch==='function';
-  return env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='candidate'&&typeof env.USERS_J6_OWNER_RPC?.fetch==='function';
+  return textRehearsalEnabled(env)||env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='candidate'&&typeof env.USERS_J6_OWNER_RPC?.fetch==='function';
 }
 
 export async function j6OwnerRelease(request:Request,env:UsersEnv){
@@ -26,11 +36,13 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     'Cloudflare-CDN-Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'});
   try{
     const url=new URL(request.url);
-    const view=request.method==='GET'&&url.pathname===j6OwnerPath?'status':
+    const review=url.pathname===textReviewPath&&textRehearsalEnabled(env);
+    const view=review&&request.method==='GET'?'details':review&&request.method==='POST'?'review':
+      request.method==='GET'&&url.pathname===j6OwnerPath?'status':
       request.method==='POST'&&url.pathname===j6OwnerPath?'submit':
       request.method==='POST'&&url.pathname===j6OwnerPath+'/receipt'?'receipt':null;
     if(!j6OwnerEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||url.search||!view)return deny('NOT_FOUND',404);
-    if(request.headers.get('sec-fetch-site')==='cross-site'||(view!=='status'&&
+    if(request.headers.get('sec-fetch-site')==='cross-site'||(request.method!=='GET'&&
       (request.headers.get('origin')!==url.origin||request.headers.get('content-type')!=='application/json')))return deny();
     const session=createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false});
     const auth=await authorizeDraft(env,session);
@@ -47,8 +59,20 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint,identity:auth.identity,
       mtls:production?env.USERS_OWNER_RELEASE_RPC:env.USERS_J6_OWNER_RPC,enabled:true,checkRpc(name:string,payload:unknown){
         if(name!==routine)return deny('INVALID_INPUT',400);
-        readReleaseCall(payload);
-      },rpcResponseLimit:()=>releaseReplyLimit});
+        if(!review)return readReleaseCall(payload);
+        const row=exact(payload,['target','view_key','command']);
+        if(row.target!==target||row.view_key!==view)return deny('INVALID_INPUT',400);
+        if(view==='details'&&row.command===null)return;
+        if(view!=='review')return deny('INVALID_INPUT',400);
+        readReviewInput({...row.command,siteId:target},target);
+      },rpcResponseLimit:()=>view==='review'?2_000_000:releaseReplyLimit});
+    if(view==='details'||view==='review'){
+      const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target):null;
+      const reply=await rpc(auth.handle,routine,{target,view_key:view,command:input});
+      try{
+        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target),{headers});
+      }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
+    }
     let command:null|Record<string,unknown>=null;
     if(view!=='status'){
       const {siteId,...input}=exact(await readDraftCommand(request,4096),

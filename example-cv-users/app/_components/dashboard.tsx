@@ -1,7 +1,7 @@
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {WorkspaceLink} from './workspace-link';
-import {useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot,useWorkspaceTitles} from './workspace-draft';
+import {usePreviewCapabilities,useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot,useWorkspaceTitles} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
 import {WebsiteSettingsPreview,type SettingsPreview} from './website-settings-preview';
 import {useWebsiteSettingsNavigation} from './website-settings-navigation';
@@ -100,6 +100,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
 }) {
   const {locale} = useUiLocale();
   const shares=useShareNavigation();
+  const {textRehearsal}=usePreviewCapabilities();
   const ai=useAiMode();
   const inEditor = section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
 
@@ -108,7 +109,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
       <summary><DashboardIcon kind={group.id}/><span>{locale === 'zh' ? group.zh : group.en}</span><DashboardIcon kind="chevron"/></summary>
       <ul>{group.items.map(item => {
         if(item.id==='shares'&&!shares)return null;
-        const href=item.id==='files'&&fileNavigation?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
+        const href=item.id==='publish'&&textRehearsal?'/dashboard/website#release-title':item.id==='files'&&fileNavigation?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
         const childActive = item.children?.some(child => child.id === section);
         const custom = customSectionTitle(draft, item.id, locale);
         const unsaved = dirtyModules.some(module => module === item.id ||
@@ -124,14 +125,14 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
                 onEditorNavigate?.();
               }
             }
-            if((item.id==='publish'&&onPreview||item.id==='site-settings'&&onSettings)&&!event.defaultPrevented&&event.button===0&&
+            if((item.id==='publish'&&!textRehearsal&&onPreview||item.id==='site-settings'&&onSettings)&&!event.defaultPrevented&&event.button===0&&
               !event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey){
               event.preventDefault();
               if(item.id==='publish')onPreview?.('publication');
               else {event.currentTarget.focus();onSettings?.();}
             }
             onNavigate?.();
-          }}>{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
+          }}>{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item.id==='publish'&&textRehearsal?(locale==='zh'?'发布模拟':'Simulate publishing'):item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
             : <span className="dashboard-nav-item dashboard-nav-disabled" aria-disabled="true">{item.id === 'ai' && <DashboardIcon kind="ai"/>}{item[locale]}</span>}
           {item.children && (item.id === section || childActive) && <ul className="dashboard-nav-children">
             {item.children.map(child => <li key={child.id}><WorkspaceLink className={`dashboard-nav-item${child.id === section ? ' dashboard-nav-current' : ''}`}
@@ -255,6 +256,7 @@ export function Dashboard({site,fileNavigation,savedPreview,productText}: {site:
   const {locale} = useUiLocale();
   const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
+  const {textRehearsal}=usePreviewCapabilities();
   const ai = useAiMode();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const tools = [
@@ -266,7 +268,7 @@ export function Dashboard({site,fileNavigation,savedPreview,productText}: {site:
     {icon:'preview', label:text('预览已保存的简历', 'Preview saved résumé'),
       href:savedPreview && site.source==='trusted-service' && (site.state==='private'||site.state==='ready')
         ? '/dashboard/editor?preview=saved' : undefined},
-    {icon:'website', label:text('预览与发布', 'Preview & publish'), href:'/dashboard/editor?preview=publication'},
+    {icon:'website', label:textRehearsal?text('发布模拟','Simulate publishing'):text('预览与发布', 'Preview & publish'), href:textRehearsal?'/dashboard/website#release-title':'/dashboard/editor?preview=publication'},
   ];
   return <DashboardShell fileNavigation={fileNavigation}>
     <section className="dashboard-intro dashboard-overview-intro" id="overview">

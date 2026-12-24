@@ -12,5 +12,5 @@ export default async function WebsitePage() {
   const model = await (ctx.readSite?.() ?? readCurrentSiteStatus(ctx.user.id));
   const publicationScope=ctx.fullPublication||ctx.publicationCandidate?ctx.workspaceDraftScope:undefined;
   return <VerifiedWorkspace><DashboardShell section="website" fileNavigation={ctx.privateAssets||ctx.fileExperience}><WebsiteWorkspace
-    model={model} publicationScope={publicationScope} fullPublication={ctx.fullPublication}/></DashboardShell></VerifiedWorkspace>;
+    model={model} textRehearsal={ctx.textRehearsal} publicationScope={publicationScope} fullPublication={ctx.fullPublication}/></DashboardShell></VerifiedWorkspace>;
 }

@@ -46,7 +46,7 @@ const noReviews: Reviews = new Map();
 const noGuideOverrides: GuideOverrides = {};
 const DraftRecoveryEnabled = createContext(false);
 const DraftScope = createContext<string | undefined>(undefined);
-type PreviewCapabilities={productText?:boolean;introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
+type PreviewCapabilities={textRehearsal?:boolean;productText?:boolean;introduction?:boolean;text?:boolean;draftMetadata?:boolean;privateAssets?:boolean;fileExperience?:boolean};
 const PreviewCapabilitiesContext=createContext<PreviewCapabilities>({});
 const ShareNavigationContext=createContext(false);
 const AiModeContext=createContext<AiAccessMode>('closed');
@@ -437,6 +437,7 @@ function acceptSavedIntroduction(scope: string, initial: LocalDraft, previous: I
     scope, draft: next, dirtyModules, reviews: {...reviews, introduction: introductionReviews}, guideOverrides: overrides,
   } : undefined;
   const pending=recoveryEnabled?readMarker(scope,'introduction'):undefined;
+  announceSavedPreviewChange(scope,'text');
   setIntroduction({scope,state:'ready',baseline:saved,outcome:pending?'unknown':checked?'confirmed':'saved',pending});
 }
 
@@ -719,6 +720,7 @@ function useTextPersistence(scope: string | undefined, section: TextSection | un
     const next=parseTextSnapshot(value?.snapshot,section);
     if(value?.state==='saved'&&value.requestId===pending.requestId&&value.digest===pending.digest&&
        next?.siteId===pending.siteId&&next.revision===pending.expectedRevision+1){
+      if(next.revision>snapshot.revision)announceSavedPreviewChange(scope,'text');
       // A recovered historical receipt must never replace newer content fetched after reload.
       return apply(section,next.revision<snapshot.revision?snapshot:next,pending,submitted);
     }
