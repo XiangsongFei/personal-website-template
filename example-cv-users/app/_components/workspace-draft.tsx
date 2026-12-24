@@ -767,12 +767,13 @@ function setAppearancePersistence(next:AppearancePersistence) {
 
 export function useWorkspaceAppearance(loadSaved=true) {
   const scope=useWorkspaceScope();
-  const {draftMetadata}=usePreviewCapabilities();
+  const capabilities=usePreviewCapabilities();
+  const canSaveAppearance=!!(capabilities.draftMetadata||capabilities.textRehearsal);
   const restored=useRestoreSequence();
   const appearance=useSyncExternalStore(subscribe,
     ()=>scope&&scope===currentScope?previewAppearance:defaultPreviewAppearance,()=>defaultPreviewAppearance);
   const state=useSyncExternalStore(subscribe,
-    ()=>scope&&scope===currentScope&&draftMetadata?appearancePersistence:undefined,()=>undefined);
+    ()=>scope&&scope===currentScope&&canSaveAppearance?appearancePersistence:undefined,()=>undefined);
   const setAppearance=(next:PreviewAppearance)=>{
     if(!scope||scope!==currentScope||next===previewAppearance)return;
     previewAppearance=next;
@@ -780,7 +781,7 @@ export function useWorkspaceAppearance(loadSaved=true) {
     notify();
   };
   async function refresh() {
-    if(!draftMetadata||!scope||scope!==currentScope||appearancePersistence?.phase==='loading'||
+    if(!canSaveAppearance||!scope||scope!==currentScope||appearancePersistence?.phase==='loading'||
       appearancePersistence?.phase==='saving'||appearancePersistence?.attempt)return;
     const generation=operationSequence, previous=previewAppearance;
     setAppearancePersistence({phase:'loading'});
@@ -802,13 +803,13 @@ export function useWorkspaceAppearance(loadSaved=true) {
         attempt:attempt?.siteId===snapshot.siteId?attempt:undefined});
     } catch {setAppearancePersistence({phase:'failure'});}
   }
-  const load=useEffectEvent(()=>{if(draftMetadata&&!appearancePersistence)void refresh();});
-  useEffect(()=>{if(loadSaved)load();},[scope,draftMetadata,restored,loadSaved]);
+  const load=useEffectEvent(()=>{if(canSaveAppearance&&!appearancePersistence)void refresh();});
+  useEffect(()=>{if(loadSaved)load();},[scope,canSaveAppearance,restored,loadSaved]);
 
   async function save() {
     const previous=appearancePersistence;
     const snapshot=previous?.snapshot;
-    if(!draftMetadata||!scope||scope!==currentScope||!snapshot||previous.phase==='saving'||previous.phase==='conflict')return;
+    if(!canSaveAppearance||!scope||scope!==currentScope||!snapshot||previous.phase==='saving'||previous.phase==='conflict')return;
     const generation=operationSequence;
     const submitted=previewAppearance;
     let command=previous.attempt;
@@ -846,7 +847,7 @@ export function useWorkspaceAppearance(loadSaved=true) {
     setAppearancePersistence({phase:'unknown',snapshot,attempt:command});
   }
   const dirty=!!state?.snapshot&&JSON.stringify(appearance)!==JSON.stringify(state.snapshot.appearance??defaultPreviewAppearance);
-  const persistence=draftMetadata?{phase:state?.phase??'loading',dirty,save,refresh,hasAttempt:!!state?.attempt}:undefined;
+  const persistence=canSaveAppearance?{phase:state?.phase??'loading',dirty,save,refresh,hasAttempt:!!state?.attempt}:undefined;
   return [appearance,setAppearance,persistence] as const;
 }
 

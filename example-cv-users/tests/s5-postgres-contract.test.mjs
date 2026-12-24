@@ -85,3 +85,26 @@ test('production mode refuses isolated PG owner and public routes even with cand
   assert.equal((await worker.dispatchFetch(rehearsalOrigin('test-owner'))).status,421);
   assert.equal(attempts,0);
 });
+
+test('the isolated appearance binding does not enable restore or method-pair APIs',async t=>{
+  const {TEST_ORIGIN,TEST_KEY}=await import('./auth-fixture.mjs');
+  let calls=0;
+  const never=()=>{calls++;throw Error('unsupported operation reached the binding');};
+  const worker=runtime({
+    bindings:{USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
+      USERS_SUPABASE_URL:'https://users.auth.example.invalid',USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_APP_ORIGIN:TEST_ORIGIN,
+      USERS_INTRODUCTION_MODE:'synthetic',USERS_RESUME_TEXT_MODE:'synthetic',USERS_J5_METADATA_MODE:'candidate',
+      USERS_J6_OWNER_MODE:'text-postgres',USERS_RESUME_TEXT_PREVIEW_MODE:'batched-private',USERS_PUBLICATION_PUBLIC_MODE:'j6-candidate'},
+    serviceBindings:{USERS_INTRODUCTION_RPC:never,USERS_RESUME_TEXT_RPC:never,USERS_J5_METADATA_RPC:never,
+      USERS_J6_OWNER_RPC:never,USERS_J6_PUBLIC_RELEASE:never},
+  });
+  t.after(()=>worker.dispose());
+  for(const path of ['/api/site-versions','/api/site-versions/receipt','/api/project-method-pairs']){
+    const response=await worker.dispatchFetch(TEST_ORIGIN+path);
+    assert.equal(response.status,404);
+    assert.match(response.headers.get('cache-control'),/no-store/);
+    assert.equal(await response.text(),'');
+  }
+  assert.equal((await worker.dispatchFetch(TEST_ORIGIN+'/api/appearance')).status,401);
+  assert.equal(calls,0);
+});
