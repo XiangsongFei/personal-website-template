@@ -19,7 +19,7 @@ assert.ok(['chromium','webkit','firefox'].includes(engine));
 async function openSites(t,prefix=''){
   const {alice,bob,mf}=publicSites();
   t.after(()=>mf.dispose());
-  const browser=await pw[engine].launch();
+  const browser=await pw[engine].launch(engine==='chromium'?{channel:process.env.S5_CHANNEL}:{});
   t.after(()=>browser.close());
   const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block',
     ...(process.env.S5_VIDEO?{recordVideo:{dir:output,size:{width:1280,height:900}}}:{})});
@@ -86,9 +86,9 @@ async function openSites(t,prefix=''){
     await img.scrollIntoViewIfNeeded();
     await img.evaluate(image=>image.decode());
     await page.evaluate(()=>scrollTo(0,0));
-    for(const width of [320,390,640,641,768,1024,1280]){
+    for(const width of [320,390,640,641,768,1024,1280,1440]){
       await layout(page,width);
-      if([390,768,1280].includes(width))await shot(page,new URL(site.origin).hostname.split('.')[0]+'-'+locale+'-'+width);
+      if([390,768,1280,1440].includes(width))await shot(page,new URL(site.origin).hostname.split('.')[0]+'-'+locale+'-'+width);
     }
   }
   // Generate two synthetic charts before publication. The browser must fetch them back via /media/.
@@ -410,13 +410,17 @@ test('S5 multiple entries, localized contact, media replacement and unavailable 
       for(const [i,row] of sections.projects.entries.entries())assert.ok(labels[i].includes(row.translations[locale].title));
       assert.equal(await page.locator('.public-contact-links a').getAttribute('href'),
         'mailto:'+sections.links.shared.email.replace('+','%2B'));
-      for(const width of [320,390,640,641,768,1024,1280]){
+      for(const width of [320,390,640,641,768,1024,1280,1440]){
         await layout(page,width);
         const course=page.locator('#education article').last();
-        const category=await course.locator('.public-secondary').boundingBox();
-        const title=await course.locator('.public-course').boundingBox();
-        assert.ok(category.y+category.height<=title.y+1);
-        if([390,768,1280].includes(width))await shot(page,slug+'-'+locale+'-'+width);
+        // Read both boxes in one layout frame; resizing can move the page between protocol calls.
+        const [category,title]=await course.evaluate(node=>['.public-secondary','.public-course'].map(selector=>{
+          const {y,height}=node.querySelector(selector).getBoundingClientRect();
+          return {y,height};
+        }));
+        assert.ok(category.height>0&&title.height>0);
+        assert.ok(category.y+category.height<=title.y+1,JSON.stringify({slug,locale,width,category,title}));
+        if([390,768,1280,1440].includes(width))await shot(page,slug+'-'+locale+'-'+width);
       }
       await page.locator('a[href="#projects"]').focus();
       await page.keyboard.press('Enter');

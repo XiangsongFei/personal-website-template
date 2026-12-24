@@ -61,7 +61,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
   const guideAvailable = activation||checkPending||model.state==='empty'||model.state==='unavailable';
   return <div className="website-workspace">
     <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
-    <section className="website-status" aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
+    <section className="website-status" hidden={textRehearsal&&model.state==='ready'} aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
       <h2 id="website-status-title">{text('网站状态', 'Website status')}</h2>
       <p className="website-status-value">{siteStatusTitle(model, locale)}</p>
       <div role={['denied','revoked','unavailable'].includes(model.state) ? 'alert' : 'status'}>

@@ -47,12 +47,13 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
   const [links,setLinks]=useState(false);
   const [intent,setIntent]=useState<Intent>();
   const [confirmed,confirm]=useState(false);
+  const [retry,setRetry]=useState(false);
   const [pending,setPending]=useState<FullPublicationCommand>();
   const generation=useRef(0),locked=useRef(false),active=useRef(false);
   const reload=useCallback(async()=>{
     if(locked.current||!active.current)return;
     const id=++generation.current;
-    setIntent(undefined);
+    setIntent(undefined);setRetry(false);
     setPhase('loading');
     try{
       const {status,match,data}=await scoped<TextStatus>(textReviewPath,scope);
@@ -128,34 +129,42 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
     finally{if(id===generation.current)setPhase(previous=>previous==='preparing'?'ready':previous);}
   }
 
-  async function submit(command:FullPublicationCommand,lookup=false){
-    if(!active.current||locked.current||(!lookup&&(!confirmed||phase!=='ready')))return;
+  async function submit(command:FullPublicationCommand,lookup=false,resend=false){
+    if(!active.current||locked.current)return;
+    if(resend||lookup){
+      if(phase!=='unknown'||(resend&&!retry))return;
+    }else if(!confirmed||phase!=='ready')return;
     locked.current=true;
     ++generation.current;
-    setNotice(undefined);setIntent(undefined);
+    setNotice(undefined);setIntent(undefined);setRetry(false);
     try{
       const previous=readPending(scope,siteId);
-      if(lookup?previous?.requestId!==command.requestId:!!previous){
+      if(lookup||resend?JSON.stringify(previous)!==JSON.stringify(command):!!previous){
         locked.current=false;
         await reload();
         return;
       }
-      if(!lookup)sessionStorage.setItem(fullPublicationMarker(scope),JSON.stringify(command));
+      if(!lookup&&!resend)sessionStorage.setItem(fullPublicationMarker(scope),JSON.stringify(command));
     }catch{locked.current=false;setNotice('storage');return;}
     setPending(command);
     setPhase(lookup?'checking':'sending');
     try{
-      const {status,match,data}=await scoped<{state:string;receipt?:{site_id:string;requestId:string}}>(j6OwnerPath+(lookup?'/receipt':''),scope,command);
+      const {status,match,data}=await scoped<{state:string;code?:string;receipt?:{site_id:string;requestId:string}}>(j6OwnerPath+(lookup?'/receipt':''),scope,command);
       if(!active.current)return;
       const success=match&&status===200&&data?.state==='confirmed'&&data.receipt?.site_id===siteId&&
         data.receipt.requestId===command.requestId;
-      if(success||(!lookup&&match&&[400,403,409].includes(status))){
+      const rejected=match&&!lookup&&((status===409&&data?.code==='REQUEST_CONFLICT')||
+        (status===403&&data?.code==='BUSINESS_DENIED')||(status===400&&data?.code==='INVALID_INPUT'));
+      if(success||rejected){
         sessionStorage.removeItem(fullPublicationMarker(scope));
         setPending(undefined);
         setNotice(success?'confirmed':'changed');
         locked.current=false;
         await reload();
-      }else setPhase('unknown');
+      }else{
+        setRetry(lookup&&match&&status===200&&data?.state==='unknown');
+        setPhase('unknown');
+      }
     }catch{if(active.current)setPhase('unknown');}
     finally{locked.current=false;}
   }
@@ -214,6 +223,8 @@ export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
       </fieldset>
     </>}
     {phase==='unknown'&&pending&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>void submit(pending,true)}>{t('核对原操作','Check original operation')}</button>}
+    {phase==='unknown'&&retry&&pending&&<button className="dashboard-action dashboard-action-secondary"
+      onClick={()=>void submit(pending,false,true)}>{pending.action==='withdraw'?t('按原编号重试撤回','Retry original withdrawal'):t('按原编号重试发布','Retry original publication')}</button>}
     {['unavailable','ready','unknown'].includes(phase)&&<button className="dashboard-action dashboard-action-text" onClick={()=>void reload()}>{t('刷新状态','Refresh status')}</button>}
     {notice&&<p role="status">{messages[notice]}</p>}
     {intent&&<PublicationReview title={action+t(' · 本地模拟',' · Local simulation')} action={action} confirmed={confirmed} onConfirmChange={confirm}

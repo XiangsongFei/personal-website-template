@@ -133,7 +133,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
-  const product=usePreviewCapabilities().productText;
+  const {productText:product,textRehearsal}=usePreviewCapabilities();
   const sessionNotice=product
     ? text('暂时无法核对登录状态。请保留本页，检查网络后重试。','Could not verify your session. Keep this page open, check your connection and try again.')
     : text('请在另一个标签页打开工作台以续期，然后返回本页重试。','Open the dashboard in another tab to renew your session, then return here to retry.');
@@ -465,7 +465,7 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
         </AiEditorContext.Provider>
         <section className="editor-preview" data-mode={mode} data-preview-source={showExamples ? 'mixed' : 'draft'} aria-label={text('网站预览', 'Website preview')}>
           <div className="editor-preview-guide">
-            {product&&scope&&introductionEnabled&&resumeTextEnabled&&<button type="button" className="dashboard-action dashboard-action-text"
+            {(product||textRehearsal)&&scope&&introductionEnabled&&resumeTextEnabled&&<button type="button" className="dashboard-action dashboard-action-text"
               onClick={()=>openPreview('saved')}>{text('预览已保存网站','Preview saved site')}</button>}
             {showExamples && <span>{text('灰色为填写示例，不会保存', 'Gray text is an example and won’t be saved')}</span>}
             <button type="button" className="dashboard-action dashboard-action-text"

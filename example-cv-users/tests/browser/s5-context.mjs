@@ -29,6 +29,10 @@ export async function openBrowser(t,mf){
       const path=url.pathname;
       try{
         assert.ok(url.origin===origin||/^https:\/\/[a-z0-9-]+\.sites\.example\.test$/.test(url.origin),url.origin);
+        if(faults.before===path&&method==='POST'){
+          delete faults.before;
+          return route.abort('connectionfailed');
+        }
         const headers=await r.allHeaders();
         delete headers['accept-encoding'];
         const response=await mf.dispatchFetch(url.href,{method,headers,redirect:'manual',body:r.postDataBuffer()??undefined});
@@ -38,6 +42,10 @@ export async function openBrowser(t,mf){
         delete out['content-encoding'];
         delete out['content-length'];
         requests.push({method,path,status:response.status});
+        if(faults.hold&&path==='/api/ai/suggest'){
+          faults.hold.started.resolve();
+          await faults.hold.resume.promise;
+        }
         if(faults.drop===path&&method==='POST'){
           delete faults.drop;
           return route.abort('connectionfailed');

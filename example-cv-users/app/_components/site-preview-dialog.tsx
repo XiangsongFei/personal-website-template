@@ -169,9 +169,12 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
     const controller=new AbortController();
     const deadline=AbortSignal.timeout(30_000);
     const signal=AbortSignal.any([controller.signal,deadline]);
-    const stop=watchSavedPreviewChanges(scope,includeAssets,()=>{
+    const stop=watchSavedPreviewChanges(scope,includeAssets,kind=>{
       controller.abort();
-      setSaved({state:'changed'});
+      if(kind==='text'){
+        setSaved({state:'loading'});
+        setRequest(value=>value+1);
+      }else setSaved({state:'changed'});
     });
     void fetchSaved(scope,signal,includeAssets,product).then(value=>{
       if(controller.signal.aborted)return;
