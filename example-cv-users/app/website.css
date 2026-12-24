@@ -47,3 +47,11 @@
 .website-guide-actions{display:flex;flex-wrap:wrap;gap:16px;margin-top:24px}
 .website-guide-actions button{margin:0!important}
 @media(max-width:600px){.website-guide-heading{align-items:flex-start;flex-wrap:wrap}.website-steps{flex-direction:column;gap:8px;margin:24px 0}.website-review>div,.website-summary dl>div,.website-address dl>div{grid-template-columns:minmax(0,1fr);gap:4px}.website-guide-form{margin-top:24px}.website-status-actions .dashboard-action{--action-height:44px}}
+
+.text-release { overflow-wrap: anywhere; }
+.text-release fieldset { min-width: 0; margin: 1rem 0; padding: 0; border: 0; }
+.text-release .website-field { max-width: 28rem; }
+.text-release .website-options input { width: 1rem; height: 1rem; accent-color: var(--dashboard-brand-dark); }
+.text-release .publication-review:has(.public-preview) { width: min(70rem, calc(100% - 24px)); }
+.text-release .public-preview { height: min(50dvh, 40rem); overflow: auto; border: 1px solid var(--dashboard-line); }
+.text-release .site-preview-nav { position: sticky; top: 0; z-index: 1; }

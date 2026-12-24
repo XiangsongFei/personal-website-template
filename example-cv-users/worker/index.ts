@@ -16,7 +16,7 @@ import {introductionAPI, introductionEnabled, introductionPath, readIntroduction
 import {ownerSetupPath} from '../lib/site/owner-setup-contract';
 import {ownerSetupAPI,ownerSetupEnabled,ownerWorkspaceSetupEnabled,readOwnerSite} from '../lib/site/owner-setup-server';
 import {resumeTextAPI, resumeTextEnabled, resumeTextPath} from '../lib/site/resume-text-server';
-import {j6OwnerEnabled,j6OwnerPath,j6OwnerRelease} from '../lib/publication/j6-owner-release';
+import {textRehearsalEnabled,j6OwnerEnabled,j6OwnerPath,j6OwnerRelease} from '../lib/publication/j6-owner-release';
 import {siteVersionsPath} from '../lib/editor/site-version-persistence';
 import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-server';
 import {appearancePath} from '../lib/editor/appearance-persistence';
@@ -229,7 +229,8 @@ export default {
         const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
-            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, fullPublication:j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:draftMetadataEnabled(env), privateAssets, fileExperience, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, textRehearsal:textRehearsalEnabled(env),
+            fullPublication:!textRehearsalEnabled(env)&&j6OwnerEnabled(env)&&draftMetadataEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

@@ -1,0 +1,228 @@
+'use client';
+
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {watchAccountSession} from '../../lib/account/session-change';
+import {uuid} from '../../lib/business/protocol.mjs';
+import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
+import {resumePreviewSource} from '../../lib/editor/resume-preview-source';
+import {watchSavedPreviewChanges} from '../../lib/editor/saved-preview-change';
+import {fullPublicationMarker,j6OwnerPath,type FullPublicationCommand} from '../../lib/publication/j6-release-contract';
+import {rehearsalOrigin,textReviewPath,type TextReview,type TextStatus} from '../../lib/publication/text-review';
+import {FullSitePreview} from './full-site-preview';
+import {PublicationReview} from './publication-review';
+import {useUiLocale} from './ui-locale';
+import './publication-panel.css';
+
+type Intent={command:FullPublicationCommand;review?:TextReview};
+type Phase='loading'|'ready'|'preparing'|'sending'|'checking'|'unknown'|'denied'|'unavailable';
+type Notice='confirmed'|'conflict'|'invalid'|'storage'|'copied'|'copyFailed'|'failed'|'changed';
+
+async function scoped<T>(path:string,scope:string,body?:object){
+  const response=await fetch(path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',
+    redirect:'error',signal:AbortSignal.timeout(15000),headers:{[workspaceScopeHeader]:scope,
+      ...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+  const match=response.headers.get(workspaceScopeHeader)===scope;
+  return {status:response.status,match,data:match?await response.json() as T:null};
+}
+
+function readPending(scope:string,siteId:string):FullPublicationCommand|undefined{
+  const raw=sessionStorage.getItem(fullPublicationMarker(scope));
+  if(raw===null)return;
+  const value=JSON.parse(raw);
+  if(value?.siteId!==siteId||!uuid(value.requestId)||!Number.isSafeInteger(value.publicationRevision)||
+    value.publicationRevision<0||(value.action==='publish'?!uuid(value.sourceVersionId):
+      value.action!=='withdraw'||value.sourceVersionId!==null))throw Error('Invalid release marker');
+  return value;
+}
+
+export function TextSiteRelease({scope,siteId}:{scope:string;siteId:string}){
+  const {locale}=useUiLocale();
+  const t=(zh:string,en:string)=>locale==='zh'?zh:en;
+  const [language,setLanguage]=useState(locale);
+  const [state,setState]=useState<TextStatus>();
+  const [phase,setPhase]=useState<Phase>('loading');
+  const [notice,setNotice]=useState<Notice>();
+  const [slug,setSlug]=useState('');
+  const [contact,setContact]=useState(false);
+  const [links,setLinks]=useState(false);
+  const [intent,setIntent]=useState<Intent>();
+  const [confirmed,confirm]=useState(false);
+  const [pending,setPending]=useState<FullPublicationCommand>();
+  const generation=useRef(0),locked=useRef(false),active=useRef(false);
+  const reload=useCallback(async()=>{
+    if(locked.current||!active.current)return;
+    const id=++generation.current;
+    setIntent(undefined);
+    setPhase('loading');
+    try{
+      const {status,match,data}=await scoped<TextStatus>(textReviewPath,scope);
+      if(id!==generation.current)return;
+      if(!match||status!==200||data?.siteId!==siteId||
+        (data.verifiedOrigin!==null&&(!data.slug||data.verifiedOrigin!==rehearsalOrigin(data.slug)))){
+        setState(undefined);
+        setPhase([401,403,409].includes(status)?'denied':'unavailable');
+        return;
+      }
+      setState(data);
+      if(data.slug){
+        setSlug(data.slug);
+        setContact(data.contact);
+        setLinks(data.links);
+      }
+      const stored=readPending(scope,siteId);
+      setPending(stored);
+      setPhase(stored?'unknown':'ready');
+    }catch{
+      if(id===generation.current){setState(undefined);setPhase('unavailable');}
+    }
+  },[scope,siteId]);
+  useEffect(()=>{
+    active.current=true;
+    void reload();
+    const stop=watchAccountSession(()=>{
+      active.current=false;
+      generation.current++;
+      setState(undefined);setIntent(undefined);setPending(undefined);setSlug('');setPhase('denied');
+    },true);
+    const refresh=()=>{if(!document.hidden&&!locked.current)void reload();};
+    const saved=watchSavedPreviewChanges(scope,false,refresh);
+    window.addEventListener('pageshow',refresh);
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{
+      active.current=false;generation.current++;
+      stop();saved();
+      window.removeEventListener('pageshow',refresh);
+      document.removeEventListener('visibilitychange',refresh);
+    };
+  },[reload,scope]);
+
+  const origin=rehearsalOrigin(slug);
+  const live=!!state?.snapshotId;
+  const changed=state&&(state.pendingChanges||contact!==state.contact||links!==state.links);
+  const canPublish=!!state&&!!origin&&(!live||changed);
+  const publish=live?t('更新网站','Update website'):state?.revision?t('重新发布','Republish'):t('发布网站','Publish website');
+  const withdraw=t('撤回网站','Withdraw website');
+  const action=intent?.command.action==='withdraw'?withdraw:publish;
+  async function prepare(withdrawing:boolean){
+    if(phase!=='ready'||!state||locked.current||(!withdrawing&&!canPublish))return;
+    const id=++generation.current;
+    confirm(false);setNotice(undefined);
+    const base={siteId,requestId:crypto.randomUUID(),publicationRevision:state.revision};
+    if(withdrawing){
+      setIntent({command:{...base,action:'withdraw',sourceVersionId:null}});
+      return;
+    }
+    setPhase('preparing');
+    try{
+      const {match,status,data}=await scoped<TextReview>(textReviewPath,scope,{siteId,slug,contact,links,revision:state.revision});
+      if(id!==generation.current)return;
+      if([401,403].includes(status)){setState(undefined);setPhase('denied');return;}
+      if(!match||status!==200||!data||!uuid(data.versionId)||data.revision!==state.revision||
+        data.origin!==origin||data.text?.siteId!==siteId||!resumePreviewSource({kind:'saved',snapshot:data.text},language)){
+        setNotice(status===409?'conflict':status===400?'invalid':'failed');
+      }else{
+        setLanguage(locale);
+        setIntent({command:{...base,action:'publish',sourceVersionId:data.versionId},review:data});
+      }
+    }catch{if(id===generation.current)setNotice('failed');}
+    finally{if(id===generation.current)setPhase(previous=>previous==='preparing'?'ready':previous);}
+  }
+
+  async function submit(command:FullPublicationCommand,lookup=false){
+    if(!active.current||locked.current||(!lookup&&(!confirmed||phase!=='ready')))return;
+    locked.current=true;
+    ++generation.current;
+    setNotice(undefined);setIntent(undefined);
+    try{
+      const previous=readPending(scope,siteId);
+      if(lookup?previous?.requestId!==command.requestId:!!previous){
+        locked.current=false;
+        await reload();
+        return;
+      }
+      if(!lookup)sessionStorage.setItem(fullPublicationMarker(scope),JSON.stringify(command));
+    }catch{locked.current=false;setNotice('storage');return;}
+    setPending(command);
+    setPhase(lookup?'checking':'sending');
+    try{
+      const {status,match,data}=await scoped<{state:string;receipt?:{site_id:string;requestId:string}}>(j6OwnerPath+(lookup?'/receipt':''),scope,command);
+      if(!active.current)return;
+      const success=match&&status===200&&data?.state==='confirmed'&&data.receipt?.site_id===siteId&&
+        data.receipt.requestId===command.requestId;
+      if(success||(!lookup&&match&&[400,403,409].includes(status))){
+        sessionStorage.removeItem(fullPublicationMarker(scope));
+        setPending(undefined);
+        setNotice(success?'confirmed':'changed');
+        locked.current=false;
+        await reload();
+      }else setPhase('unknown');
+    }catch{if(active.current)setPhase('unknown');}
+    finally{locked.current=false;}
+  }
+
+  const address=state?.verifiedOrigin;
+  const review=intent?.review;
+  const preview=review&&resumePreviewSource({kind:'saved',snapshot:review.text},language);
+  const messages={
+    confirmed:t('操作已确认。','Operation confirmed.'),
+    changed:t('发布失败，版本或权限已变化。请重新检查。','The version or permission changed. Review again.'),
+    conflict:t('网址已被占用或版本已变化，请检查网址并刷新状态。','Address taken or version changed. Check the address and refresh.'),
+    invalid:t('请先保存至少一种语言的姓名。','Save a name in at least one language first.'),
+    storage:t('无法保留操作编号，未提交。','Could not store the operation ID. Nothing was sent.'),
+    failed:t('无法准备发布预览，请重试。','Could not prepare the preview. Try again.'),
+    copied:t('链接已复制。','Link copied.'),copyFailed:t('请手动复制上方链接。','Copy the link above manually.'),
+  };
+  const status={
+    ready:live?changed?t('已发布 · 有待发布修改','Published · Changes pending'):t('已发布','Published'):
+      state?.revision?t('已撤回','Withdrawn'):t('未发布','Unpublished'),
+    loading:t('读取状态中','Checking status'),preparing:t('生成发布预览中','Preparing preview'),
+    sending:pending?.action==='withdraw'?t('撤回中','Withdrawing'):live?t('更新中','Updating'):t('发布中','Publishing'),
+    checking:t('核对回执中','Checking receipt'),unknown:t('结果待确认，请核对原操作。','Result unknown. Check the original operation.'),
+    denied:t('会话已变化，请重新登录。','Session changed. Sign in again.'),
+    unavailable:t('发布状态暂不可用。','Publication status unavailable.'),
+  }[phase];
+  return <section className="website-management text-release" aria-labelledby="release-title" data-release-phase={phase}>
+    <h2 id="release-title">{t('个人网址与发布 · 本地模拟','Address & publishing · Local simulation')}</h2>
+    <p>{t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
+    <p role="status" className="website-status-value">{status}</p>
+    {state&&<>
+      {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time>
+        {' · '}{t('操作版本','Revision')} {state.revision}</p>}
+      {live&&address&&phase==='ready'&&<div className="website-status-actions">
+        <a target="_blank" rel="noopener noreferrer" href={address}>{address}</a>
+        <button className="dashboard-action dashboard-action-secondary" onClick={async()=>{
+          try{await navigator.clipboard.writeText(address);setNotice('copied');}catch{setNotice('copyFailed');}
+        }}>{t('复制链接','Copy link')}</button>
+      </div>}
+      <fieldset disabled={phase!=='ready'}>
+        <div className="website-field">
+          <label htmlFor="release-slug">{t('个人网址','Personal address')}</label>
+          <input id="release-slug" value={slug} maxLength={48} readOnly={!!state.slug} autoCapitalize="none" spellCheck={false}
+            aria-invalid={!!slug&&!origin} aria-describedby="release-address" onChange={e=>{setSlug(e.target.value);setNotice(undefined);}}/>
+          <p id="release-address">{origin??t('3–48 位小写字母、数字或连字符，字母开头，结尾不能是连字符，避开保留名。',
+            'Use 3–48 lowercase letters, numbers or hyphens. Start with a letter. Avoid reserved names and trailing hyphens.')}</p>
+        </div>
+        <p>{t('仅发布已保存的双语资料和外观。隐藏栏目和文件保持私有。可另选以下内容。','Publish saved bilingual text and appearance only. Hidden sections and files stay private. Optional additions')}</p>
+        <div className="website-options">
+          <label><input type="checkbox" checked={contact} onChange={e=>setContact(e.target.checked)}/>{t('联系栏目','Contact section')}</label>
+          <label><input type="checkbox" checked={links} onChange={e=>setLinks(e.target.checked)}/>{t('邮箱与社交链接','Email and social links')}</label>
+        </div>
+        <div className="website-status-actions">
+          <button className="dashboard-action dashboard-action-primary" disabled={!canPublish} onClick={()=>void prepare(false)}>{publish}</button>
+          {live&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>void prepare(true)}>{withdraw}</button>}
+        </div>
+      </fieldset>
+    </>}
+    {phase==='unknown'&&pending&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>void submit(pending,true)}>{t('核对原操作','Check original operation')}</button>}
+    {['unavailable','ready','unknown'].includes(phase)&&<button className="dashboard-action dashboard-action-text" onClick={()=>void reload()}>{t('刷新状态','Refresh status')}</button>}
+    {notice&&<p role="status">{messages[notice]}</p>}
+    {intent&&<PublicationReview title={action+t(' · 本地模拟',' · Local simulation')} action={action} confirmed={confirmed} onConfirmChange={confirm}
+      onCancel={()=>setIntent(undefined)} onSubmit={()=>void submit(intent.command)}>
+      {review&&preview?<><p>{review.origin}</p>
+        <p>{t('确认后将发布以下已保存版本的中英文内容。','Confirm to publish both languages of this saved version.')}</p>
+        <FullSitePreview preview={preview.preview} module="profile" fullSite snapshot locale={language}
+          onLocaleChange={setLanguage} appearance={review.appearance??undefined}/></>:
+        <p>{t('撤回后访客无法继续访问，已保存的私人草稿不受影响。','Visitors will lose access. Your saved private draft will remain available.')}</p>}
+    </PublicationReview>}
+  </section>;
+}
