@@ -149,10 +149,10 @@ function fitTimelineDates(owner: HTMLElement) {
 }
 
 export function FullSitePreview({preview, locale, module, onLocaleChange, modified, focused, showExamples,
-  fullSite=false,appearance=defaultPreviewAppearance,assets}: {
+  fullSite=false,snapshot=false,appearance=defaultPreviewAppearance,assets}: {
   preview: SitePreview; locale: ContentLocale; module: PreviewSection; onLocaleChange: (locale: ContentLocale) => void;
   modified?: readonly EditFeedback[]; focused?: EditFeedback; showExamples?: boolean;
-  fullSite?:boolean;appearance?:PreviewAppearance;assets?:AssetProjection;
+  fullSite?:boolean;snapshot?:boolean;appearance?:PreviewAppearance;assets?:AssetProjection;
 }) {
   const previewId=useId();
   const heroName=fullSite?previewId:'site-preview-name';
@@ -167,7 +167,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     }),
     ...(fonts&&{'--preview-body-font':fonts.body,'--preview-heading-font':fonts.heading}),
   } as CSSProperties;
-  const hidden=(section:PreviewSection)=>(appearance.hidden as readonly PreviewSection[]).includes(section);
+
   const draft = preview.content;
   const [contactOverride,setContactOverride]=useState({module,expanded:module==='contact'});
   if(contactOverride.module!==module)setContactOverride({module,expanded:module==='contact'});
@@ -232,6 +232,18 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     const {name = '', year = ''} = row.translations[locale] ?? {};
     return name.trim() || year.trim() ? [{clientId: row.clientId, name, year}] : [];
   });
+
+  // The editor keeps empty targets for field navigation. A snapshot only
+  // advertises destinations with content in the selected language.
+  const hasContact=!!(contact.availability.trim()||contact.focus.length||contact.status.length||email||linkedIn);
+  const hasFooter=!!(shared.footerName.trim()||shared.copyright.trim());
+  const populated={
+    profile:true, introduction:!!draft.introduction[locale].trim(), education:!!education.length,
+    experience:!!experience.length, projects:!!projects.length, skills:!!skills.length,
+    awards:!!awards.length, contact:hasContact,
+  };
+  const hidden=(section:PreviewSection)=>(appearance.hidden as readonly PreviewSection[]).includes(section)
+    ||(snapshot&&!populated[section]);
 
   const align=useCallback((owner:HTMLElement,target:HTMLElement,offset=0,divider=false)=>{
     cancelAnimationFrame(correction.current);
@@ -462,7 +474,7 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     return () => {for (const node of marked) delete node.dataset.previewEditFeedback;};
   }, [preview, focused, locale, modified, contactExpanded]);
 
-  const emptyContent = <p className="public-placeholder">{text('暂无本地内容', 'No local content')}</p>;
+  const emptyContent = snapshot?null:<p className="public-placeholder">{text('暂无本地内容', 'No local content')}</p>;
   const introduction = draft.introduction[locale].split(/\r?\n/).filter(line => line.trim());
   const pdfLabel = siteText?.portfolioLabel;
   const avatar=referencedAsset(assets,'avatar');
@@ -519,22 +531,22 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
     <div className="public-canvas-frame"><article className="site-preview-page public-canvas">
       <header className="public-hero" data-site-section="profile" aria-labelledby={heroName}>
         <div className="public-hero-copy">
-          <h1 id={heroName}><PreviewText field="name" example={example('profile', 'name')}>{profile.name.trim() ? profile.name : text('你的名字', 'Your name')}</PreviewText></h1>
+          <h1 id={heroName}><PreviewText field="name" example={example('profile', 'name')}>{profile.name.trim() ? profile.name : snapshot?text('个人简历','Résumé'):text('你的名字', 'Your name')}</PreviewText></h1>
           <div className="public-intro" data-site-section="introduction" hidden={hidden('introduction')} data-preview-example={example('introduction', 'introduction')}>
             {introduction.length ? introduction.map((line, index) => <p key={index}><PreviewText field="introduction">{line}</PreviewText></p>) : emptyContent}
           </div>
           <div className="public-actions">
-            <Action kind="mail" marker="contact-cta" valueKey="emailActionLabel" href={email?.href}
+            {(!snapshot||email?.href)&&<Action kind="mail" marker="contact-cta" valueKey="emailActionLabel" href={email?.href}
               example={email?.status === 'example' || undefined} exampleLabel={example('profile', 'emailActionLabel')}
               unavailable={email?.href ? emailExampleHint : contactHint}>
-              {profile.emailActionLabel.trim() ? profile.emailActionLabel : text('联系我', 'Get in touch')}</Action>
+              {profile.emailActionLabel.trim() ? profile.emailActionLabel : text('联系我', 'Get in touch')}</Action>}
             {pdf&&assets&&(assets.scope||assets.mode==='experience')?<PrivatePdfDownload scope={assets.scope} lifetime={experienceLifetime(assets)} asset={pdf}
               buttonClass="public-action" label={<>
                 <PreviewIcon kind="file"/><span><PreviewText field="portfolioLabel" example={example('site-text','portfolioLabel')}>
                   {pdfLabel?.trim()||text('下载简历 PDF','Download résumé PDF')}
                 </PreviewText></span><PreviewIcon kind="external"/>
               </>}/>:
-              pdfLabel?.trim() && <span data-preview-pdf-label>
+              !snapshot && pdfLabel?.trim() && <span data-preview-pdf-label>
               <Action kind="file" valueKey="portfolioLabel" unavailable={pdfUnavailable} exampleLabel={example('site-text', 'portfolioLabel')}
                 status={text('未开放', 'Unavailable')}>
                 {pdfLabel}
@@ -549,15 +561,15 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
               exampleLabel={example('links', 'githubLabel', 'shared')}>
               {links.githubLabel.trim() ? links.githubLabel : 'GitHub'}</Action>}
           </div>
-          {(shared.graduationValue.trim() || profile.graduationLabel.trim()) && <div className="public-graduation">
+          {(shared.graduationValue.trim() || (!snapshot&&profile.graduationLabel.trim())) && <div className="public-graduation">
             <PreviewText field="graduationLabel" example={example('profile', 'graduationLabel')}>{profile.graduationLabel.trim() ? profile.graduationLabel : text('毕业时间', 'Graduation')}</PreviewText>
             {shared.graduationValue.trim() && <b data-preview-value="graduationValue"><PreviewText example={example('profile', 'graduationValue', 'shared')}>{shared.graduationValue}</PreviewText></b>}
           </div>}
         </div>
-        <div className="public-portrait" data-preview-value="avatarInitials" data-preview-example={example('profile', 'avatarInitials', 'shared')}
-          role="img" aria-label={profile.avatarLabel.trim() || (avatar?text('个人头像','Portrait'):text('头像占位，上传尚未开放', 'Portrait placeholder, upload unavailable'))}>
+        {(!snapshot||avatar||shared.avatarInitials.trim())&&<div className="public-portrait" data-preview-value="avatarInitials" data-preview-example={example('profile', 'avatarInitials', 'shared')}
+          role="img" aria-label={profile.avatarLabel.trim() || (avatar||snapshot?text('个人头像','Portrait'):text('头像占位，上传尚未开放', 'Portrait placeholder, upload unavailable'))}>
           {avatar?<PrivateAssetImage key={avatar.id} scope={assets?.scope} lifetime={experienceLifetime(assets)} asset={avatar} alt="" fallback={portraitPlaceholder} showUntilLoaded/>:portraitPlaceholder}
-        </div>
+        </div>}
       </header>
 
       <section className="public-section public-education public-timeline" data-site-section="education" hidden={hidden('education')} data-empty={!education.length}>
@@ -626,8 +638,8 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
             <div className="public-date">{year.trim() && <b data-preview-value="year">{recordText('awards', clientId, 'year', year)}</b>}</div>
           </article>)}
       </section>
-      <footer className="public-contact" data-site-section="contact">
-        <p className="public-contact-label" data-preview-value="contactLabel" data-preview-example={example('contact', 'contactLabel')}><PreviewText>{sectionTitle('contact')}</PreviewText></p>
+      <footer className="public-contact" data-site-section="contact" hidden={snapshot&&!hasContact&&!hasFooter}>
+        <p hidden={snapshot&&!hasContact} className="public-contact-label" data-preview-value="contactLabel" data-preview-example={example('contact', 'contactLabel')}><PreviewText>{sectionTitle('contact')}</PreviewText></p>
         {contact.availability.trim() && <h2 data-preview-value="availability" data-preview-example={example('contact', 'availability')}><PreviewText>{contact.availability}</PreviewText></h2>}
         {(email || linkedIn) && <dl className="public-contact-links">
           {email && <div><dt data-preview-value="emailLabel" data-preview-example={example('links', 'emailLabel', 'shared')}><PreviewText>{links.emailLabel.trim() ? links.emailLabel : text('邮箱', 'Email')}</PreviewText></dt>
@@ -645,11 +657,11 @@ export function FullSitePreview({preview, locale, module, onLocaleChange, modifi
               </ContactPreviewLink>
             </dd></div>}
         </dl>}
-        {contactExpanded && !email?.href && <p className="public-contact-guide">{contactHint}</p>}
+        {!snapshot && contactExpanded && !email?.href && <p className="public-contact-guide">{contactHint}</p>}
         <div className="public-footer-meta">
           <PreviewText field="footerName" example={example('profile', 'footerName', 'shared')}>{shared.footerName}</PreviewText>
           <span data-preview-value="updatedAtLabel" data-preview-example={example('site-text', 'updatedAtLabel')} data-preview-updated-label={siteText?.updatedAtLabel?.trim() ? '' : undefined}>
-            {siteText?.updatedAtLabel?.trim() && <PreviewText>{siteText.updatedAtLabel} · —</PreviewText>}
+            {!snapshot && siteText?.updatedAtLabel?.trim() && <PreviewText>{siteText.updatedAtLabel} · —</PreviewText>}
           </span>
           <PreviewText field="copyright" example={example('profile', 'copyright', 'shared')}>{shared.copyright}</PreviewText>
         </div>

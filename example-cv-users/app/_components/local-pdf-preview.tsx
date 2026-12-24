@@ -6,6 +6,9 @@ import type {openLocalPdf} from '../../lib/assets/local-pdf-renderer';
 import {captureScrollAnchor,restoreScrollAnchor,useViewerArea,useViewerGestures,ViewerDialog} from './media-viewer';
 import {useUiLocale} from './ui-locale';
 import './local-pdf-preview.css';
+// Both asset management and recipient views import this component. Keep the
+// shared styles here so RSC does not preload a removed CSS-only JS chunk.
+import './private-assets.css';
 
 type Reader=Awaited<ReturnType<typeof openLocalPdf>>;
 type Size={width:number;height:number};

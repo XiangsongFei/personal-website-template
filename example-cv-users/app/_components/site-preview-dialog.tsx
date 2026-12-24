@@ -106,6 +106,12 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   const [language,setLanguage]=useState<ContentLocale>(ui);
   const [preset,setPreset]=useState<PreviewPreset>('desktop');
   const [size,setSize]=useState<PreviewSize>(viewportPresets.desktop);
+  useLayoutEffect(()=>{
+    if(initialSource!=='saved')return;
+    const initial=window.innerWidth<640?'mobile':window.innerWidth<1024?'tablet':'desktop';
+    setPreset(initial);
+    setSize(viewportPresets[initial]);
+  },[initialSource]);
   const [zoom,setZoom]=useState<PreviewZoom>('fit');
   function selectPreset(next:PreviewPreset){
     setPreset(next);
@@ -264,7 +270,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
         published={source==='published'} text={text} showNotice={!settings}/>}
       <PreviewCanvas size={size} zoom={zoom} text={text}>
         {mapped&&<FullSitePreview key={source} preview={mapped.preview} module="profile" locale={language} onLocaleChange={setLanguage}
-          fullSite assets={previewAssets} appearance={source==='published'?defaultPreviewAppearance:appearance}
+          fullSite snapshot={!local} assets={previewAssets} appearance={source==='published'?defaultPreviewAppearance:appearance}
           modified={local?modified:undefined} showExamples={local&&guidance}/>}
       </PreviewCanvas>
     </div>

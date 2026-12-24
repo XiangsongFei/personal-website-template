@@ -392,3 +392,11 @@
   width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain;
 }
 .public-preview .public-portrait > img[hidden] { display: none; }
+
+.public-preview[data-full-site] .public-hero:not(:has(.public-portrait)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.public-preview[data-full-site] .public-hero-copy { min-width: 0; }
+.public-preview[data-full-site] .public-intro { max-inline-size: 72ch; }
+.public-preview[data-full-site] .public-actions:empty,
+.public-preview[data-full-site] [data-site-section][hidden] { display: none; }

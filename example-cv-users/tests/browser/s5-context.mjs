@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import {mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {TEST_PASSWORD} from '../auth-fixture.mjs';
+
+export const origin='https://localhost:8795';
+export async function openBrowser(t,mf){
+  const {chromium}=await import(pathToFileURL(process.env.S5_PLAYWRIGHT_MODULE).href);
+  const browser=await chromium.launch({channel:process.env.S5_CHANNEL});
+  console.log('Chromium',browser.version());
+  const errors=[];
+  const output=process.env.S5_EVIDENCE;
+  mkdirSync(output,{recursive:true});
+  t.after(async()=>{await browser.close();assert.deepEqual(errors,[]);});
+  return async (width=1440)=>{
+    const context=await browser.newContext({viewport:{width,height:width===390?844:900},serviceWorkers:'block',locale:'zh-CN'});
+    context.setDefaultTimeout(6000);
+    const requests=[];
+    const faults={};
+    context.on('page',page=>{
+      page.on('pageerror',error=>errors.push(error.message));
+      page.on('console',message=>{
+        if(message.type()==='error'&&!message.text().startsWith('Failed to load resource:'))errors.push(message.text());
+      });
+    });
+    await context.route('**/*',async route=>{
+      const r=route.request(),url=new URL(r.url()),method=r.method();
+      const path=url.pathname;
+      try{
+        assert.ok(url.origin===origin||/^https:\/\/[a-z0-9-]+\.sites\.example\.test$/.test(url.origin),url.origin);
+        const headers=await r.allHeaders();
+        delete headers['accept-encoding'];
+        const response=await mf.dispatchFetch(url.href,{method,headers,redirect:'manual',body:r.postDataBuffer()??undefined});
+        const body=Buffer.from(await response.arrayBuffer());
+        const out=Object.fromEntries(response.headers);
+        if(response.headers.has('set-cookie'))out['set-cookie']=response.headers.getSetCookie().join('\n');
+        delete out['content-encoding'];
+        delete out['content-length'];
+        requests.push({method,path,status:response.status});
+        if(faults.drop===path&&method==='POST'){
+          delete faults.drop;
+          return route.abort('connectionfailed');
+        }
+        return route.fulfill({status:response.status,headers:out,body});
+      }catch(error){errors.push(error.message);return route.abort();}
+    });
+    const page=await context.newPage();
+    const shot=name=>page.screenshot({path:join(output,name+'.png')});
+    async function login(id){
+      await page.goto(origin+'/login');
+      await page.locator('input[name=email]').fill('user-'+id+'@example.invalid');
+      await page.locator('input[name=password]').fill(TEST_PASSWORD);
+      await page.locator('.account-form button[type=submit]').click();
+      await page.waitForURL('**/dashboard');
+    }
+    return {context,page,login,requests,faults,shot};
+  };
+}
+
+export async function editProfile(page,zh,en){
+  await page.goto(origin+'/dashboard/editor#profile');
+  for(const [locale,value] of Object.entries({zh,en})){
+    await page.locator('[data-edit-field="name"][data-edit-locale="'+locale+'"]').fill(value);
+  }
+  await page.locator('.editor-save').click();
+  await page.locator('.editor-change-summary').getByText(/已保存草稿|Draft saved/).first().waitFor();
+}

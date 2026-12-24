@@ -21,7 +21,6 @@ import decoderNotices from '../../lib/assets/heif-decoder/THIRD-PARTY-NOTICES.tx
 import {useUiLocale} from './ui-locale';
 import {PreviewIcon} from './preview-icons';
 import type {ProjectDraft} from '../../lib/editor/records';
-import './private-assets.css';
 
 type Notice='loading'|'uploading'|'pending'|'unknown'|'ready'|'failed'|'denied'|'conflict';
 const pendingPrefix='ecv-private-file-operation:';
