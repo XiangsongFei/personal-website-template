@@ -31,7 +31,7 @@ BEGIN
    -- Only the independently verified non-production target may be considered.
    IF current_database()<>'postgres' OR current_setting('ecv.s5_target',true) IS DISTINCT FROM 'isolated-managed-release-closed'
       OR NOT EXISTS(SELECT FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl IS TRUE)
-      OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton
+      OR NOT EXISTS(SELECT FROM cv_product_private.runtime WHERE singleton AND NOT enabled
           AND project_ref=current_setting('ecv.s5_project',true)
           AND encode(sha256(convert_to(project_ref,'UTF8')),'hex')='d9d0b83f96ee87a9c178a19489dab2276944294ffa552857be51caba53836450'
           AND auth_issuer='https://'||project_ref||'.supabase.co/auth/v1')
@@ -63,7 +63,26 @@ BEGIN
 END $reader$;
 CREATE TABLE cv_product_private.s5_runtime(
  singleton boolean PRIMARY KEY CHECK(singleton), enabled boolean NOT NULL DEFAULT false,
- closes_at timestamptz, CHECK(enabled=(closes_at IS NOT NULL))
+ closes_at timestamptz, CHECK(enabled=(closes_at IS NOT NULL)),
+ -- Only the legacy socket-only fixture may run without a host allowlist.
+ -- V4 activation always sets opened_at and pins both accounts to two sites.
+ opened_at timestamptz,
+ hard_deadline timestamptz,
+ site_a uuid, site_b uuid,
+ seal_a bytea, seal_b bytea,
+ CHECK (
+  (opened_at IS NULL AND hard_deadline IS NULL AND site_a IS NULL AND site_b IS NULL
+   AND seal_a IS NULL AND seal_b IS NULL
+   AND (NOT enabled OR (current_database()='ecv_s49_r02' AND inet_server_addr() IS NULL
+     AND current_setting('listen_addresses')='' AND to_regclass('cv_product_private.s5_test_sessions') IS NOT NULL)))
+  OR
+  (opened_at IS NOT NULL AND hard_deadline IS NOT NULL AND isfinite(opened_at) AND isfinite(hard_deadline)
+   AND hard_deadline>opened_at AND hard_deadline<=opened_at+interval '12 hours'
+   AND site_a IS NOT NULL AND site_b IS NOT NULL AND site_a<>site_b
+   AND seal_a IS NOT NULL AND seal_b IS NOT NULL AND octet_length(seal_a)=32 AND octet_length(seal_b)=32
+   AND seal_a<>seal_b AND
+   (NOT enabled OR (closes_at>opened_at AND closes_at<=opened_at+interval '90 minutes' AND closes_at<=hard_deadline)))
+ )
 );
 INSERT INTO cv_product_private.s5_runtime(singleton) VALUES(true);
 CREATE TABLE cv_product_private.s5_appearances(
@@ -118,14 +137,16 @@ BEGIN
  END LOOP;
 END $acl$;
 GRANT UPDATE(publication_revision) ON cv_product_private.s5_addresses TO ecv_product_writer;
-GRANT SELECT ON cv_product_private.s5_runtime TO ecv_product_writer,ecv_s5_public_reader;
+GRANT SELECT ON cv_product_private.s5_runtime TO ecv_product_writer;
+GRANT SELECT(singleton,enabled,opened_at,closes_at,site_a,site_b) ON cv_product_private.s5_runtime TO ecv_s5_public_reader;
 CREATE POLICY s5_gate ON cv_product_private.s5_runtime FOR SELECT TO ecv_product_writer,ecv_s5_public_reader USING(singleton);
 CREATE POLICY s5_stop ON cv_product_private.s5_runtime TO postgres USING(singleton) WITH CHECK(singleton);
 GRANT USAGE ON SCHEMA cv_product_private,cv_product_api TO ecv_s5_public_reader;
 GRANT SELECT(site_id,slug,publication_revision) ON cv_product_private.s5_addresses TO ecv_s5_public_reader;
 GRANT SELECT(site_id,publication_revision,snapshot_id,snapshot) ON cv_product_private.s5_events TO ecv_s5_public_reader;
 CREATE POLICY s5_address ON cv_product_private.s5_addresses FOR SELECT TO ecv_s5_public_reader
- USING(EXISTS(SELECT FROM cv_product_private.s5_runtime WHERE enabled AND closes_at>clock_timestamp()));
+ USING(EXISTS(SELECT FROM cv_product_private.s5_runtime w WHERE w.enabled AND w.closes_at>clock_timestamp()
+   AND (w.opened_at IS NULL OR (w.opened_at<=clock_timestamp() AND site_id IN (w.site_a,w.site_b)))));
 CREATE POLICY s5_current ON cv_product_private.s5_events FOR SELECT TO ecv_s5_public_reader
  USING(snapshot_id IS NOT NULL AND EXISTS(SELECT FROM cv_product_private.s5_addresses a
     WHERE (a.site_id,a.publication_revision)=(s5_events.site_id,s5_events.publication_revision)));
@@ -155,6 +176,8 @@ BEGIN
  FROM cv_product_private.s5_addresses a JOIN cv_product_private.s5_events e USING(site_id,publication_revision)
  WHERE a.slug=split_part(hostname,'.',1) AND e.snapshot_id IS NOT NULL;
  IF NOT FOUND THEN RAISE SQLSTATE 'PT404'; END IF;
+ IF NOT EXISTS(SELECT FROM cv_product_private.s5_runtime WHERE enabled AND closes_at>clock_timestamp())
+ THEN RAISE SQLSTATE 'PT503'; END IF;
  RETURN result;
 END $$;
 REVOKE ALL ON FUNCTION cv_product_api.s5_public(text) FROM PUBLIC,anon,authenticated,authenticator,service_role;
@@ -170,6 +193,24 @@ BEGIN
  PERFORM pg_advisory_xact_lock(3304,hashtext(u::text));
  IF NOT EXISTS(SELECT FROM cv_product_private.s5_runtime WHERE enabled AND closes_at>clock_timestamp())
  THEN RAISE SQLSTATE 'PT503'; END IF;
+ -- Existing actor() has already verified the live session. A refreshed
+ -- token from a password login before this window cannot acquire a new PIN.
+ IF NOT EXISTS(
+   SELECT FROM cv_product_private.s5_runtime w
+   WHERE w.enabled AND w.closes_at>clock_timestamp()
+     AND (w.opened_at IS NULL OR (
+       w.opened_at<=clock_timestamp()
+       AND ((target=w.site_a AND w.seal_a=sha256(uuid_send(u)||uuid_send(target)))
+          OR (target=w.site_b AND w.seal_b=sha256(uuid_send(u)||uuid_send(target))))
+       AND EXISTS(
+         SELECT FROM jsonb_array_elements(nullif(current_setting('request.jwt.claims',true),'')::jsonb->'amr') a
+         WHERE a->>'method'='password' AND jsonb_typeof(a->'timestamp')='number'
+          AND a->>'timestamp' ~ '^[0-9]{1,12}$'
+          AND (a->>'timestamp')::bigint>=ceil(extract(epoch FROM w.opened_at))
+          AND (a->>'timestamp')::bigint<=extract(epoch FROM clock_timestamp())
+       )
+     )))
+ THEN RAISE insufficient_privilege; END IF;
  IF u IS NULL OR u IS DISTINCT FROM cv_product_private.actor() OR NOT EXISTS(
    SELECT FROM cv_product_private.workspaces WHERE owner_id=u AND site_id=target)
  THEN RAISE insufficient_privilege; END IF;
@@ -225,6 +266,7 @@ BEGIN
   INSERT INTO cv_product_private.s5_appearances(owner_id,site_id,rev,actor_sid,request_id,appearance)
     VALUES(u,target,current_rev+1,sid,request_key,style) RETURNING * INTO prior;
  END IF;
+ PERFORM cv_product_private.s5_lock(target);
  RETURN jsonb_build_object('state','saved','requestId',request_key,'snapshot',
    jsonb_build_object('siteId',target,'revision',prior.rev,'appearance',prior.appearance));
 END $$;
@@ -386,6 +428,7 @@ BEGIN
     VALUES(u,target,sid,revision,desired,(command->>'contact')::boolean,(command->>'links')::boolean,
       (command->>'email')::boolean,command->'basis',fresh_snapshot) RETURNING version_id INTO source;
   END IF;
+  PERFORM cv_product_private.s5_lock(target);
   RETURN jsonb_build_object('versionId',source,'revision',revision,'origin','https://'||desired||'.sites.example.test','snapshot',fresh_snapshot);
  END IF;
 

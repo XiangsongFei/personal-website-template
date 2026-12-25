@@ -17,12 +17,10 @@ BEGIN
 END
 $local$;
 
-CREATE SCHEMA site_private;
-REVOKE ALL ON SCHEMA site_private FROM PUBLIC,anon,authenticated,authenticator,service_role;
-CREATE TABLE site_private.business_runtime(
- singleton boolean PRIMARY KEY CHECK(singleton),project_ref text NOT NULL,auth_issuer text NOT NULL
+CREATE TABLE cv_product_private.runtime(
+ singleton boolean PRIMARY KEY CHECK(singleton),enabled boolean NOT NULL DEFAULT false,project_ref text NOT NULL,auth_issuer text NOT NULL
 );
-INSERT INTO site_private.business_runtime VALUES(true,'isolated-users','https://users.auth.example.invalid/auth/v1');
+INSERT INTO cv_product_private.runtime VALUES(true,false,'isolated-users','https://users.auth.example.invalid/auth/v1');
 CREATE SCHEMA extensions;
 CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
 GRANT USAGE ON SCHEMA extensions TO ecv_product_request;

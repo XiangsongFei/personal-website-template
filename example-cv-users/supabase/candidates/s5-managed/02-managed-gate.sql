@@ -10,7 +10,7 @@ SELECT pg_advisory_xact_lock(3303,5);
 DO $guard$
 DECLARE project text; issuer text; local_fixture boolean;
 BEGIN
- SELECT project_ref,auth_issuer INTO STRICT project,issuer FROM site_private.business_runtime WHERE singleton;
+ SELECT project_ref,auth_issuer INTO STRICT project,issuer FROM cv_product_private.runtime WHERE singleton;
  local_fixture:=current_database()='ecv_s49_r02' AND current_setting('listen_addresses')=''
    AND inet_server_addr() IS NULL AND project='isolated-users'
    AND issuer='https://users.auth.example.invalid/auth/v1'
@@ -71,7 +71,7 @@ REVOKE ALL ON SCHEMA cv_s5_gate FROM PUBLIC,anon,authenticated,authenticator,ser
 CREATE TABLE cv_s5_gate.binding(
  singleton boolean PRIMARY KEY CHECK(singleton),project_ref text NOT NULL,auth_issuer text NOT NULL
 );
-INSERT INTO cv_s5_gate.binding SELECT singleton,project_ref,auth_issuer FROM site_private.business_runtime WHERE singleton;
+INSERT INTO cv_s5_gate.binding SELECT singleton,project_ref,auth_issuer FROM cv_product_private.runtime WHERE singleton;
 ALTER TABLE cv_s5_gate.binding ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cv_s5_gate.binding FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON cv_s5_gate.binding FROM PUBLIC,anon,authenticated,authenticator,service_role;
