@@ -41,7 +41,7 @@ function readPending(scope:string,siteId:string):TextCommand|undefined{
   return value;
 }
 
-export function TextSiteRelease({scope,siteId,persistent,managed=false,privateReview=false,publicationView=false}:{publicationView?:boolean;privateReview?:boolean;managed?:boolean;scope:string;siteId:string;persistent:boolean}){
+export function TextSiteRelease({scope,siteId,persistent,managed=false,privateReview=false,publicationView=false,websiteView=false}:{publicationView?:boolean;websiteView?:boolean;privateReview?:boolean;managed?:boolean;scope:string;siteId:string;persistent:boolean}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const [language,setLanguage]=useState(locale);
@@ -306,39 +306,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
     denied:t('会话已变化，请重新登录。','Session changed. Sign in again.'),
     unavailable:t('发布状态暂不可用。','Publication status unavailable.'),
   }[phase];
-  return <section className={publicationView?'publication-panel text-release':'website-management text-release'} aria-labelledby="release-title" data-release-phase={phase}>
-    <h2 id="release-title">{publicationView?t('实际发布状态','Live publication status'):t('个人网址与发布','Address & publishing')+' · '+mode}</h2>
-    <p>{self||general&&!reviewOnly?t('保存只更新私人资料。请在公开前核对中英文内容及展示范围。','Saving changes only your private draft. Review both languages and visibility before publishing.'):privateReview?t('保存只会更新私人资料。你可以检查中英文内容和公开范围，网站目前不会对外开放。','Saving updates your private draft. Review both languages and visibility here. Your site stays private.'):t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
-    <p role="status" className="website-status-value">{status}</p>
-    {state&&<>
-      {self&&<>
-        <p>{unsaved?t('你有尚未保存的更改。本次审核仅使用上次保存的资料和外观。','Unsaved edits are excluded. Review uses the last saved details and appearance.'):
-          t('请先保存资料和外观。审核会显示中英文页面，空栏目自动隐藏。','Save your details and appearance first. Review includes both languages and omits empty sections.')}</p>
-        {reviewOnly&&reserved&&state.address&&<p>{t('当前暂停发布和更新，你仍可查看私人审核或撤回已发布的网站。','Publishing and updates are paused. You can still review privately or withdraw an existing site.')}</p>}
-      </>}
-      {live&&changed&&<p>{t('访客仍在查看上次发布的版本。更新前，请检查双语预览和公开范围。',
-        'Visitors still see the previous version. Review both languages and visibility before updating.')}</p>}
-      {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time>
-        {' · '}{self?t('当前版本','Current version'):t('操作版本','Revision')} {state.revision}</p>}
-      {!privateReview&&!state.revision&&<p>{t('先保存姓名和资料，再选择网址。预览并确认后，访客才能看到网站。','Save your name and details, then choose an address. Review and confirm before visitors can see the site.')}</p>}
-      {!live&&state.revision>0&&<p>{t('网站已停止公开访问。你可以继续编辑并保存，再用原网址重新发布。','Visitors can no longer open the site. Save your edits and republish at the same address.')}</p>}
-      {!live&&state.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale)}</time></p>}
-      {live&&address&&phase==='ready'&&<div className="website-status-actions">
-        <a target="_blank" rel="noopener noreferrer" href={address} aria-label={t('查看网站','View website')+' · '+address}>{self&&t('查看网站 · ','View website · ')}{address} ↗</a>
-        <button className="dashboard-action dashboard-action-secondary" onClick={async()=>{
-          try{await navigator.clipboard.writeText(address);setNotice('copied');}catch{setNotice('copyFailed');}
-        }}>{t('复制链接','Copy link')}</button>
-      </div>}
-      <fieldset disabled={phase!=='ready'||busyAddress}>
-        {publicationView&&general?<div className="publication-details">
-          <section><h3>{t('个人网址','Personal address')}</h3>
-            <p>{reserved?reservedAddress??t('网址尚未就绪','Address not ready'):t('尚未预留网址','No reserved address')}</p>
-            <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{t('在我的网站管理网址','Manage address in My website')}</WorkspaceLink>
-          </section>
-          <section><h3>{t('访客可以看到的内容','What visitors can see')}</h3>
-            <p>{t('仅发布已保存的中英文资料和外观。隐藏栏目和文件保持私有。','Only saved bilingual content and appearance are published. Hidden sections and files stay private.')}</p>
-          </section>
-        </div>:<div className="website-field">
+  const addressFields=state&&<div className="website-field">
           <label htmlFor="release-slug">{t('个人网址','Personal address')}</label>
           <input id="release-slug" value={slug} maxLength={48} readOnly={legacy||!!reserved||!!state.slug} autoCapitalize="none" spellCheck={false}
             aria-invalid={!!slug&&!(general?label:origin)||notice==='taken'||availability==='taken'} aria-describedby="release-address" onChange={e=>{setSlug(general?e.target.value.toLowerCase():e.target.value);setAvailability(undefined);setNotice(undefined);}}/>
@@ -365,25 +333,20 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
           })[state.reservation!.state]:availability==='available'?t('可以申请。每站仅可预留一个网址，确认后不能自行更换。预留不会公开网站。','Available. Each site can reserve one address. It cannot be changed here. Reservation does not publish your site.'):
             availability==='taken'?messages.taken:availability==='error'?t('未能确认结果，请刷新状态。','Refresh to confirm the result.'):
             busyAddress?t('正在核对网址…','Checking the address…'):t('请先检查并预留网址，再查看审核。','Check and reserve an address before review.')}</p>}
-        </div>}
-        <p>{t('仅发布已保存的双语资料和外观。隐藏栏目和文件保持私有。可另选以下内容。','Publish saved bilingual text and appearance only. Hidden sections and files stay private. Optional additions')}</p>
-        <div className="website-options">
+        </div>;
+  const privacyChoices=<div className="website-options">
           <label><input type="checkbox" checked={contact} onChange={e=>setContact(e.target.checked)}/>{t('联系栏目','Contact section')}</label>
           {persistent&&<label><input type="checkbox" checked={email} onChange={e=>setEmail(e.target.checked)}/>{t('邮箱','Email')}</label>}
           <label><input type="checkbox" checked={links} onChange={e=>setLinks(e.target.checked)}/>{persistent?t('社交链接','Social links'):t('邮箱与社交链接','Email and social links')}</label>
-        </div>
-        <div className="website-status-actions">
-          <button className="dashboard-action dashboard-action-primary" disabled={!canPublish} onClick={()=>void prepare(false)}>{reviewOnly?t('查看发布前审核','Review before publishing'):publish}</button>
-          {live&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>void prepare(true)}>{withdraw}</button>}
-        </div>
-      </fieldset>
-    </>}
+        </div>;
+  const receiptControls=<>
     {phase==='unknown'&&pending&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>void submit(pending,true)}>{t('核对原操作','Check original operation')}</button>}
     {phase==='unknown'&&retry&&pending&&<button className="dashboard-action dashboard-action-secondary"
       onClick={()=>void submit(pending,false,true)}>{pending.action==='withdraw'?t('按原编号重试撤回','Retry original withdrawal'):t('按原编号重试发布','Retry original publication')}</button>}
     {['unavailable','ready','unknown'].includes(phase)&&<button className="dashboard-action dashboard-action-text" onClick={()=>void reload()}>{t('刷新状态','Refresh status')}</button>}
     {notice&&notice!=='taken'&&<p role="status">{messages[notice]}</p>}
-    {intent&&<PublicationReview disabled={self&&expired}
+  </>;
+  const reviewDialog=intent&&<PublicationReview disabled={self&&expired}
       consentLabel={self&&review&&!reviewOnly?t('我已检查中英文内容及公开范围，同意按此版本公开。','I reviewed both languages and agree to publish this version with the visibility shown.'):undefined}
       readOnly={reviewOnly&&intent.command.action==='publish'} title={reviewOnly&&intent.command.action==='publish'?t('发布前审核 · 仅本人可见','Private review'):action+' · '+mode} action={confirmationAction} confirmed={confirmed} onConfirmChange={confirm}
       onCancel={()=>setIntent(undefined)} onSubmit={()=>void submit(intent.command)}>
@@ -421,6 +384,122 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
         <p>{self?t('确认撤回后，访客将无法打开中英文网站。网址仍为你保留，私人资料和历史不受影响，你可以再次发布。',
           'Withdrawal removes visitor access in both languages. Your address, private draft and history stay intact. You can republish later.'):
           t('撤回后访客无法继续访问，已保存的私人草稿不受影响。','Visitors will lose access. Your saved private draft will remain available.')}</p>}
-    </PublicationReview>}
+    </PublicationReview>;
+  const statusDescription=state?(live?
+    state.pendingChanges?t('已保存的内容有变化。访客仍看到上一次发布的版本。','Saved content has changed. Visitors still see the last published version.'):
+      t('访客看到的是当前发布版本。','Visitors see the current published version.'):
+    state.revision?t('网站已停止公开访问。私人草稿和历史仍然保留。','Public access has ended. Your private drafts and history remain.'):
+      t('网站内容目前仅供你自己查看。','Your website is currently visible only to you.')):null;
+  const publicWebsite=live&&address&&phase==='ready'?<a target="_blank" rel="noopener noreferrer"
+    className="dashboard-action dashboard-action-secondary" href={address} aria-label={t('查看当前公开版本','View current published version')+' · '+address}>
+    {t('查看当前公开版本','View current published version')} ↗</a>:null;
+  const currentAddress=state?(self?reservedAddress:state.verifiedOrigin):null;
+  const savedContent=state?(live?(state.pendingChanges?t('有待发布的已保存修改','Saved changes pending'):
+    t('与当前公开版本一致','Matches current public version')):t('待发布前审核确认','Review saved content before publishing')):t('暂无法确认','Cannot confirm');
+  const publicRevision=state?(live?t('发布版本 ','Published version ')+state.revision:t('当前无公开版本','None')):t('暂无法确认','Cannot confirm');
+
+  // Historical My website layout: status, address, management. Address
+  // reservation stays here; all release review and confirmation is linked
+  // to the dedicated publication workspace, using the same owner contract.
+  if(websiteView&&(!state||self))return <div className="text-release" data-release-phase={phase}>
+    <section className="website-status" aria-labelledby="release-title">
+      <h2 id="release-title">{t('网站状态','Website status')}</h2>
+      <p className="website-status-value" role="status">{status}</p>
+      {statusDescription&&<p>{statusDescription}</p>}
+      {state?.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time></p>}
+      <div className="website-status-actions">{publicWebsite}<WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-primary">{t('预览与发布','Preview & publish')}</WorkspaceLink></div>
+      {receiptControls}
+    </section>
+    <section className="website-address" aria-labelledby="website-address-title">
+      <h2 id="website-address-title">{t('网站地址','Website addresses')}</h2>
+      <dl>
+        <div><dt>{t('平台默认地址','Platform address')}</dt><dd>{currentAddress??(state?t('尚未确认可用网址','No confirmed address yet'):t('当前无法确认平台地址状态。','Platform address status cannot currently be verified.'))}</dd></div>
+        <div><dt>{t('自定义域名','Custom domain')}</dt><dd>{t('自定义域名配置暂未开放。','Custom domain setup is not available yet.')}</dd></div>
+        <div><dt>{t('平台域名服务','Domain service')}</dt><dd>{t('域名购买与配置服务待开放。','Domain purchases and setup are not available yet.')}</dd></div>
+      </dl>
+      {state&&<fieldset disabled={phase!=='ready'||busyAddress}>{addressFields}</fieldset>}
+    </section>
+  </div>;
+
+  // Restore S4.11's publication-state / publication-summary / publication-actions
+  // and two-column details layout; real P7.4 reads and consent remain unchanged.
+  if(publicationView)return <section className="publication-panel text-release" data-release-phase={phase}>
+    <section className="publication-state" aria-labelledby="release-title">
+      <p className="publication-section-label">{t('发布状态','Publication status')}</p>
+      <h2 id="release-title" role="status" className="website-status-value">{status}</h2>
+      {statusDescription&&<p className="publication-state-copy">{statusDescription}</p>}
+      {unsaved&&<p className="publication-notice">{t('尚未保存的修改不参与本次发布。','Unsaved edits are excluded from this publication.')}</p>}
+      {state&&reviewOnly&&reserved&&state.address&&<p className="publication-notice">{t('当前暂停发布和更新，你仍可查看私人审核或撤回已发布的网站。','Publishing and updates are paused. You can still review privately or withdraw an existing site.')}</p>}
+      <dl className="publication-summary">
+        <div><dt>{t('当前公开版本','Current public version')}</dt><dd>{publicRevision}</dd></div>
+        <div><dt>{t('已保存内容','Saved content')}</dt><dd>{savedContent}</dd></div>
+      </dl>
+      <div className="publication-actions">
+        {publicWebsite}
+        {state&&<button type="button" className="dashboard-action dashboard-action-primary" disabled={phase!=='ready'||busyAddress||!canPublish} onClick={()=>void prepare(false)}>{reviewOnly?t('查看发布前审核','Review before publishing'):publish}</button>}
+        {live&&<button type="button" className="dashboard-action dashboard-action-text" disabled={phase!=='ready'||busyAddress} onClick={()=>void prepare(true)}>{withdraw}</button>}
+      </div>
+      {state?.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time></p>}
+      {!live&&state?.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale)}</time></p>}
+      {receiptControls}
+    </section>
+    <div className="publication-details">
+      <section aria-label={t('网站地址','Website address')}>
+        <h3>{t('网站地址','Website address')}</h3>
+        {currentAddress?<div className="publication-address"><code>{currentAddress}</code>
+          <button type="button" className="dashboard-action dashboard-action-text" onClick={async()=>{try{await navigator.clipboard.writeText(currentAddress);setNotice('copied');}catch{setNotice('copyFailed');}}}>{t('复制地址','Copy address')}</button></div>:
+          <p>{t('暂无已确认的网站地址','No confirmed website address')}</p>}
+        <details className="publication-domain-options"><summary>{t('地址选项','Address options')}</summary>
+          <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{t('在我的网站管理网址','Manage address in My website')}</WorkspaceLink>
+        </details>
+        {!currentAddress&&<WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{t('先在我的网站预留网址','Reserve an address in My website')}</WorkspaceLink>}
+      </section>
+      <section aria-label={t('访客可以看到的内容','What visitors can see')}>
+        <h3>{t('访客可以看到的内容','What visitors can see')}</h3>
+        <p>{t('仅发布已保存的中英文资料和外观。隐藏栏目和文件保持私有。','Only saved bilingual content and appearance are published. Hidden sections and files stay private.')}</p>
+        {state&&<fieldset disabled={phase!=='ready'||busyAddress}>
+          <p>{t('选择公开范围，确认发布或更新后生效：','Choose visibility; changes take effect after confirmed publication or update:')}</p>
+          {privacyChoices}
+        </fieldset>}
+      </section>
+    </div>
+    {reviewDialog}
+  </section>;
+
+  return <section className="website-management text-release" aria-labelledby="release-title" data-release-phase={phase}>
+    <h2 id="release-title">{t('个人网址与发布','Address & publishing')+' · '+mode}</h2>
+    <p>{self||general&&!reviewOnly?t('保存只更新私人资料。请在公开前核对中英文内容及展示范围。','Saving changes only your private draft. Review both languages and visibility before publishing.'):privateReview?t('保存只会更新私人资料。你可以检查中英文内容和公开范围，网站目前不会对外开放。','Saving updates your private draft. Review both languages and visibility here. Your site stays private.'):t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
+    <p role="status" className="website-status-value">{status}</p>
+    {state&&<>
+      {self&&<>
+        <p>{unsaved?t('你有尚未保存的更改。本次审核仅使用上次保存的资料和外观。','Unsaved edits are excluded. Review uses the last saved details and appearance.'):
+          t('请先保存资料和外观。审核会显示中英文页面，空栏目自动隐藏。','Save your details and appearance first. Review includes both languages and omits empty sections.')}</p>
+        {reviewOnly&&reserved&&state.address&&<p>{t('当前暂停发布和更新，你仍可查看私人审核或撤回已发布的网站。','Publishing and updates are paused. You can still review privately or withdraw an existing site.')}</p>}
+      </>}
+      {live&&changed&&<p>{t('访客仍在查看上次发布的版本。更新前，请检查双语预览和公开范围。',
+        'Visitors still see the previous version. Review both languages and visibility before updating.')}</p>}
+      {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time>
+        {' · '}{self?t('当前版本','Current version'):t('操作版本','Revision')} {state.revision}</p>}
+      {!privateReview&&!state.revision&&<p>{t('先保存姓名和资料，再选择网址。预览并确认后，访客才能看到网站。','Save your name and details, then choose an address. Review and confirm before visitors can see the site.')}</p>}
+      {!live&&state.revision>0&&<p>{t('网站已停止公开访问。你可以继续编辑并保存，再用原网址重新发布。','Visitors can no longer open the site. Save your edits and republish at the same address.')}</p>}
+      {!live&&state.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale)}</time></p>}
+      {live&&address&&phase==='ready'&&<div className="website-status-actions">
+        <a target="_blank" rel="noopener noreferrer" href={address} aria-label={t('查看网站','View website')+' · '+address}>{self&&t('查看网站 · ','View website · ')}{address} ↗</a>
+        <button className="dashboard-action dashboard-action-secondary" onClick={async()=>{
+          try{await navigator.clipboard.writeText(address);setNotice('copied');}catch{setNotice('copyFailed');}
+        }}>{t('复制链接','Copy link')}</button>
+      </div>}
+      <fieldset disabled={phase!=='ready'||busyAddress}>
+        {addressFields}
+        <p>{t('仅发布已保存的双语资料和外观。隐藏栏目和文件保持私有。可另选以下内容。','Publish saved bilingual text and appearance only. Hidden sections and files stay private. Optional additions')}</p>
+        {privacyChoices}
+        <div className="website-status-actions">
+          <button className="dashboard-action dashboard-action-primary" disabled={!canPublish} onClick={()=>void prepare(false)}>{reviewOnly?t('查看发布前审核','Review before publishing'):publish}</button>
+          {live&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>void prepare(true)}>{withdraw}</button>}
+        </div>
+      </fieldset>
+    </>}
+{receiptControls}
+    {reviewDialog}
   </section>;
 }

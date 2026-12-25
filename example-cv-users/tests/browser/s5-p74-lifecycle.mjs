@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {request as httpRequest} from 'node:http';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
-import {generalFixture,button,website} from '../fixtures/s5-general.mjs';
+import {generalFixture,button,website,editor} from '../fixtures/s5-general.mjs';
 import {fill,reserve,profile,names} from './s5-general.mjs';
 import {projection} from '../fixtures/s5-visitor.mjs';
 import {protectSyntheticSessions,localSignedReader} from '../fixtures/s5-p74-reader.mjs';
@@ -15,9 +15,11 @@ import {TARGET} from '../../lib/config.ts';
 
 const shared='https://sites.example-cv.com';
 const options={host:'127.0.0.1',port:0,modules:true,cf:false,compatibilityDate:'2026-08-15',compatibilityFlags:['nodejs_compat']};
-const panel=p=>p.locator('.text-release[data-release-phase=ready]');
+const panel=p=>p.locator('.publication-workspace .text-release[data-release-phase=ready]');
 async function submit(c,begin,confirm,checkName){
  const p=c.p;
+ if(p.url()!==editor+'?preview=publication')await p.goto(editor+'?preview=publication');
+ await panel(p).waitFor();
  await button(panel(p),begin).click();
  const dialog=p.locator('dialog.publication-review[open]');
  await dialog.waitFor();

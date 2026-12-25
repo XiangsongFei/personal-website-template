@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {generalFixture,button,website,editor} from '../fixtures/s5-general.mjs';
-import {fill,reserve,names} from './s5-general.mjs';
+import {fill,reserve,profile,names} from './s5-general.mjs';
 import {projection} from '../fixtures/s5-visitor.mjs';
 import {protectSyntheticSessions,localSignedReader} from '../fixtures/s5-p74-reader.mjs';
 import {p74Install,p74Control} from '../../scripts/s5/p74-install.mjs';
@@ -20,6 +20,11 @@ test('restored independent owner publication workspace, live release and closed 
  const a=await g.login('a'),b=await g.login('b',390);
  await fill(a,false);await fill(b,false);
  await reserve(a,'coastal-dot');await reserve(b,'snow-dot');
+ for(const {p} of [a,b]){
+   for(const name of ['网站状态','网站地址','网站管理'])await p.getByRole('heading',{name,exact:true}).waitFor();
+   assert.equal(await p.getByRole('button',{name:'发布网站',exact:true}).count(),0);
+ }
+ if(process.env.S5_EVIDENCE)await a.p.screenshot({path:join(process.env.S5_EVIDENCE,'restored-my-website-desktop.png'),fullPage:true});
  const checkPrivacyLayout=async p=>{
    const geometry=await panel(p).locator('.website-options input[type=checkbox]').evaluateAll(inputs=>inputs.map(input=>{
      const r=input.getBoundingClientRect(),label=input.closest('label');
@@ -43,6 +48,9 @@ test('restored independent owner publication workspace, live release and closed 
    assert.equal(await panel(p).getByRole('checkbox',{checked:true}).count(),0);
    await checkPrivacyLayout(p);
    assert.equal(await p.locator('.publication-history').count(),1);
+   await p.getByText('当前公开版本',{exact:true}).waitFor();
+   await p.getByText('已保存内容',{exact:true}).waitFor();
+   assert.equal(await p.locator('[data-publication-scenario]').count(),0);
    await button(p,'完整预览').click();
    const dialog=p.locator('dialog.site-preview-dialog[open]');
    await dialog.waitFor();
@@ -76,6 +84,12 @@ test('restored independent owner publication workspace, live release and closed 
  };
  await confirm(a.p,'发布网站','确认发布');
  await panel(a.p).getByText('已发布',{exact:true}).waitFor();
+ await panel(a.p).getByText('发布版本 1',{exact:true}).waitFor();
+ await panel(a.p).getByText('与当前公开版本一致',{exact:true}).waitFor();
+ if(process.env.S5_EVIDENCE)await a.p.screenshot({path:join(process.env.S5_EVIDENCE,'restored-publication-published-desktop.png'),fullPage:true});
+ await profile(a,'保存未发布的变更');await a.p.reload();await panel(a.p).waitFor();
+ await panel(a.p).getByText('发布版本 1',{exact:true}).waitFor();
+ await panel(a.p).getByText('有待发布的已保存修改',{exact:true}).waitFor();
  assert.doesNotMatch(await panel(b.p).innerText(),/coastal-dot/);
  for(const [label,tab] of [['发布记录','activity'],['已发布版本','versions']]){
    await a.p.getByRole('link',{name:label,exact:true}).click();
