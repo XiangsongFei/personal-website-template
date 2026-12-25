@@ -66,4 +66,31 @@ test('Publication history compact layout, two distinct tabs without a decorative
  assert.equal(await nav.locator('[aria-current=page]').evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(el).getPropertyValue('--dashboard-brand-dark').trim()||getComputedStyle(el).getPropertyValue('--action-background').trim()===getComputedStyle(el).getPropertyValue('--dashboard-brand-dark').trim()),true);
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
  await p.waitForLoadState('networkidle');
+ // Default History page: on desktop the two buttons align with the right
+ // edge of the same heading/description row, not under the copy.
+ await p.setViewportSize({width:1440,height:900});
+ await section.getByRole('link',{name:'全部历史记录',exact:true}).click();
+ await p.waitForURL('**/dashboard/history');
+ const launcher=p.locator('.history-workspace > .publication-history');
+ await launcher.waitFor();
+ const alignment=()=>launcher.evaluate(el=>{
+   const row=el.getBoundingClientRect(),left=el.firstElementChild.getBoundingClientRect();
+   const links=el.querySelector('.publication-history-links'),right=links.getBoundingClientRect();
+   const [a,b]=[...links.querySelectorAll('a')].map(x=>x.getBoundingClientRect());
+   return {rightAligned:Math.abs(row.right-right.right)<=2,
+     sameRow:Math.abs((left.top+left.bottom)/2-(right.top+right.bottom)/2)<=2,
+     sameButtonRow:Math.abs(a.top-b.top)<=2, gap:b.left-a.right,
+     noOverflow:el.scrollWidth<=el.clientWidth+1};
+ });
+ assert.deepEqual(await alignment(),{rightAligned:true,sameRow:true,sameButtonRow:true,gap:6,noOverflow:true});
+ if(process.env.S5_EVIDENCE)await p.locator('.history-workspace').screenshot({path:join(process.env.S5_EVIDENCE,'all-history-desktop.png')});
+ await p.setViewportSize({width:390,height:844});
+ assert.equal(await launcher.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+ if(process.env.S5_EVIDENCE)await launcher.screenshot({path:join(process.env.S5_EVIDENCE,'all-history-mobile.png')});
+ await launcher.getByRole('link',{name:'已发布版本',exact:true}).click();
+ await p.waitForURL('**'+publicationHistoryHref('versions'));
+ await rows.nth(1).waitFor();
+ assert.equal(await rows.first().locator('strong').innerText(),'发布版本 2');
+ await p.waitForLoadState('networkidle');
 });
