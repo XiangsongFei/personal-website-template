@@ -63,6 +63,19 @@ BEGIN
  start_at:=clock_timestamp();
  IF start_at+make_interval(mins=>minutes)>cutoff OR cutoff>start_at+interval '12 hours'
  THEN RAISE invalid_parameter_value; END IF;
+ IF local_fixture IS NOT TRUE THEN
+   IF NOT EXISTS(SELECT FROM cv_s5_gate.pilot p
+       JOIN cv_product_private.runtime r ON r.singleton AND r.enabled AND r.enabled_since=p.starts_at AND r.xmin=p.xmin
+       JOIN cv_product_gate.signing_key k ON k.singleton AND k.xmin=p.xmin
+       WHERE p.singleton AND p.enabled AND p.uid_a=user_a AND p.uid_b=user_b
+         AND p.starts_at<=start_at AND start_at+make_interval(mins=>minutes)<=p.ends_at)
+      OR EXISTS(SELECT FROM auth.sessions WHERE user_id IN (user_a,user_b))
+      OR NOT EXISTS(SELECT FROM cv_v41_files.runtime WHERE singleton AND NOT enabled)
+      OR has_schema_privilege('authenticated','cv_product_gate','USAGE')
+      OR has_function_privilege('authenticated','cv_product_gate.dispatch(text,text)','EXECUTE')
+      OR has_function_privilege('authenticated','public.ecv_account_text_v1(text,text)','EXECUTE')
+   THEN RAISE insufficient_privilege; END IF;
+ END IF;
  UPDATE cv_product_private.s5_runtime SET
    opened_at=start_at,closes_at=start_at+make_interval(mins=>minutes),hard_deadline=cutoff,
    site_a=target_a,site_b=target_b,seal_a=sha256(uuid_send(user_a)||uuid_send(target_a)),

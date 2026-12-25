@@ -175,6 +175,21 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
       await assert.rejects(sql(close.replace(b,randomUUID())),{code:'42501'});
       assert.equal(await ready(),bound);
     });
+    await t.test('publication must fit the exact draft binding and follow preparation logout',async()=>{
+      const site=uid=>sql(`SELECT cv_product_private.s5_test_session('${uid}','${randomUUID()}',true)`,'s5_identity');
+      const one=await site(a),two=await site(b);
+      const start=(minutes,flip=false)=>prefix+`SET ecv.s5_target='isolated-managed-window';
+        SET ecv.s5_deadline='${new Date(Date.now()+7200000).toISOString()}'; SET ecv.s5_minutes='${minutes}';
+        SET ecv.s5_uid_a='${flip?b:a}'; SET ecv.s5_site_a='${flip?two:one}';
+        SET ecv.s5_uid_b='${flip?a:b}'; SET ecv.s5_site_b='${flip?one:two}';`+candidate('s5-managed/04-window');
+      await assert.rejects(sql(start(81)),{code:'42501'});
+      await assert.rejects(sql(start(60,true)),{code:'42501'});
+      await sql(`INSERT INTO auth.sessions(id,user_id) VALUES(gen_random_uuid(),'${a}')`);
+      await assert.rejects(sql(start(60)),{code:'42501'});
+      await sql(`DELETE FROM auth.sessions WHERE user_id='${a}'`);
+      assert.match(await sql(start(60)),/^t[|].*[|]t$/);
+      await assert.rejects(sql(close),{code:'42501'});
+    });
     await t.test('03 then 09 revokes only these two owners and the exact trial epoch, including preparation sessions',async()=>{
       await sql(`INSERT INTO cv_product_private.sessions(sid,uid,started,global_epoch)
         SELECT gen_random_uuid(),x.id,p.starts_at+x.age,(extract(epoch FROM p.starts_at)*1000000)::bigint
