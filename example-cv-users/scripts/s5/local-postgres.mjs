@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 const database='ecv_s49_r02';
 const socket='/var/run/postgresql';
 const image='postgres:17.12';
-const roles=new Set(['postgres','s5_gateway','s5_visitor','s5_identity']);
+const roles=new Set(['postgres','s5_gateway','s5_visitor','s5_identity','authenticator']);
 
 function run(args,input=''){
   return new Promise((resolve,reject)=>{
