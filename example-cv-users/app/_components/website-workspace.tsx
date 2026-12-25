@@ -118,7 +118,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
         {canPreview&&<WorkspaceLink href="/dashboard/editor?preview=saved" className="dashboard-action dashboard-action-primary">{text('预览已保存网站','Preview saved site')}</WorkspaceLink>}
         <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-secondary">{text('完整网站预览','Full website preview')}</WorkspaceLink>
         <WorkspaceLink href="/dashboard/editor?preview=appearance" className="dashboard-action dashboard-action-secondary">{text('网站设置','Website settings')}</WorkspaceLink>
-        {!textRehearsal&&<WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{productText&&!publicationScope?text('发布演示','Publishing demo'):text('预览与发布','Preview & publish')}</WorkspaceLink>}
+        {(!textRehearsal||textRehearsal==='owner')&&<WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{productText&&!publicationScope&&!textRehearsal?text('发布演示','Publishing demo'):text('预览与发布','Preview & publish')}</WorkspaceLink>}
         <WorkspaceLink href="/account" className="dashboard-action dashboard-action-text">{text('账户与安全', 'Account & security')} →</WorkspaceLink>
       </div>
     </section>

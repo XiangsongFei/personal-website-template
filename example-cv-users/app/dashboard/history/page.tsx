@@ -18,7 +18,8 @@ export default async function HistoryPage({searchParams}:{searchParams:Promise<R
     <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope}
       publishing={context.historyPublication} publicationTab={tab} siteVersions={context.draftMetadata}
       privateFileVersions={!tab&&context.ownerFileHistory?<OwnerFileHistory scope={context.workspaceDraftScope}/>:undefined}
-      source={context.historyRead?'account':context.historyExample&&(tab||!context.privateTextHistory)?'example':'unopened'}
+      source={tab&&context.textRehearsal==='owner'&&(!context.historyRead||!context.historyPublication)?'unopened':
+        context.historyRead?'account':context.historyExample&&(tab||!context.privateTextHistory)?'example':'unopened'}
       privateVersions={!tab&&context.privateTextHistory?<V41PrivateHistory
         siteId={site?.state==='private'?site.siteId:undefined} scope={context.workspaceDraftScope}/>:undefined}/>
   </DashboardShell></VerifiedWorkspace>;

@@ -109,12 +109,12 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
       <summary><DashboardIcon kind={group.id}/><span>{locale === 'zh' ? group.zh : group.en}</span><DashboardIcon kind="chevron"/></summary>
       <ul>{group.items.map(item => {
         if(item.id==='shares'&&!shares||item.id==='files'&&textRehearsal==='owner')return null;
-        const href=item.id==='publish'&&textRehearsal?'/dashboard/website#release-title':item.id==='files'&&fileNavigation?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
+        const href=item.id==='publish'&&textRehearsal&&textRehearsal!=='owner'?'/dashboard/website#release-title':item.id==='files'&&fileNavigation?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
         const childActive = item.children?.some(child => child.id === section);
         const custom = customSectionTitle(draft, item.id, locale);
         const unsaved = dirtyModules.some(module => module === item.id ||
           (item.id === 'contact' && (module === 'links' || module === 'site-text')));
-        const sameEditor = inEditor && href?.startsWith('/dashboard/editor#');
+        const sameEditor = inEditor && !(textRehearsal==='owner'&&section==='publish') && href?.startsWith('/dashboard/editor#');
         const NavigationLink = sameEditor ? 'a' : WorkspaceLink;
         return <li key={item.id}>
           {href ? <NavigationLink className={`dashboard-nav-item${item.id === section ? ' dashboard-nav-current' : childActive ? ' dashboard-nav-parent' : ''}`} href={sameEditor ? href.slice('/dashboard/editor'.length) : href} aria-current={item.id === section ? 'page' : undefined} onClick={event => {
@@ -271,7 +271,7 @@ export function Dashboard({site,fileNavigation,savedPreview,productText}: {site:
     {icon:'preview', label:text('预览已保存的简历', 'Preview saved résumé'),
       href:savedPreview && site.source==='trusted-service' && (site.state==='private'||site.state==='ready')
         ? '/dashboard/editor?preview=saved' : undefined},
-    {icon:'website', label:textRehearsal==='memory'?text('发布模拟','Simulate publishing'):text('预览与发布', 'Preview & publish'), href:textRehearsal?'/dashboard/website#release-title':'/dashboard/editor?preview=publication'},
+    {icon:'website', label:textRehearsal==='memory'?text('发布模拟','Simulate publishing'):text('预览与发布', 'Preview & publish'), href:textRehearsal&&textRehearsal!=='owner'?'/dashboard/website#release-title':'/dashboard/editor?preview=publication'},
   ];
   return <DashboardShell fileNavigation={fileNavigation}>
     <section className="dashboard-intro dashboard-overview-intro" id="overview">

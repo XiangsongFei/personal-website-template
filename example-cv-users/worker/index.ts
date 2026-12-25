@@ -242,13 +242,14 @@ export default {
         // The text-only binding implements appearance, not restorable J5
         // versions or project method pair persistence.
         const fullMetadata=!textRehearsal&&draftMetadataEnabled(env);
-        const readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
-            (privateTextHistory || pagePath === '/dashboard/website' || (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
-            request.method === 'GET'
-            ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='saved'||previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
+        const readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
+            (privateTextHistory || pagePath === '/dashboard/website' || (ownerReview&&previewPanel==='publication') ||
+              (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
+            request.method === 'GET'
+            ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
         const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),

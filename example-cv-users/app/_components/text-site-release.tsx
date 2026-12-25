@@ -14,6 +14,7 @@ import {previewSections} from '../../lib/editor/site-text';
 import {FullSitePreview} from './full-site-preview';
 import {PublicationReview} from './publication-review';
 import {useUiLocale} from './ui-locale';
+import {WorkspaceLink} from './workspace-link';
 import './publication-panel.css';
 
 type Intent={command:TextCommand;review?:TextReview};
@@ -39,7 +40,7 @@ function readPending(scope:string,siteId:string):TextCommand|undefined{
   return value;
 }
 
-export function TextSiteRelease({scope,siteId,persistent,managed=false,privateReview=false}:{privateReview?:boolean;managed?:boolean;scope:string;siteId:string;persistent:boolean}){
+export function TextSiteRelease({scope,siteId,persistent,managed=false,privateReview=false,publicationView=false}:{publicationView?:boolean;privateReview?:boolean;managed?:boolean;scope:string;siteId:string;persistent:boolean}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const [language,setLanguage]=useState(locale);
@@ -304,8 +305,8 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
     denied:t('会话已变化，请重新登录。','Session changed. Sign in again.'),
     unavailable:t('发布状态暂不可用。','Publication status unavailable.'),
   }[phase];
-  return <section className="website-management text-release" aria-labelledby="release-title" data-release-phase={phase}>
-    <h2 id="release-title">{t('个人网址与发布','Address & publishing')+' · '+mode}</h2>
+  return <section className={publicationView?'publication-panel text-release':'website-management text-release'} aria-labelledby="release-title" data-release-phase={phase}>
+    <h2 id="release-title">{publicationView?t('实际发布状态','Live publication status'):t('个人网址与发布','Address & publishing')+' · '+mode}</h2>
     <p>{self||general&&!reviewOnly?t('保存只更新私人资料。请在公开前核对中英文内容及展示范围。','Saving changes only your private draft. Review both languages and visibility before publishing.'):privateReview?t('保存只会更新私人资料。你可以检查中英文内容和公开范围，网站目前不会对外开放。','Saving updates your private draft. Review both languages and visibility here. Your site stays private.'):t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
     <p role="status" className="website-status-value">{status}</p>
     {state&&<>
@@ -328,7 +329,15 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
         }}>{t('复制链接','Copy link')}</button>
       </div>}
       <fieldset disabled={phase!=='ready'||busyAddress}>
-        <div className="website-field">
+        {publicationView&&general?<div className="publication-details">
+          <section><h3>{t('个人网址','Personal address')}</h3>
+            <p>{reserved?reservedAddress??t('网址尚未就绪','Address not ready'):t('尚未预留网址','No reserved address')}</p>
+            <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{t('在我的网站管理网址','Manage address in My website')}</WorkspaceLink>
+          </section>
+          <section><h3>{t('访客可以看到的内容','What visitors can see')}</h3>
+            <p>{t('仅发布已保存的中英文资料和外观。隐藏栏目和文件保持私有。','Only saved bilingual content and appearance are published. Hidden sections and files stay private.')}</p>
+          </section>
+        </div>:<div className="website-field">
           <label htmlFor="release-slug">{t('个人网址','Personal address')}</label>
           <input id="release-slug" value={slug} maxLength={48} readOnly={legacy||!!reserved||!!state.slug} autoCapitalize="none" spellCheck={false}
             aria-invalid={!!slug&&!(general?label:origin)||notice==='taken'||availability==='taken'} aria-describedby="release-address" onChange={e=>{setSlug(general?e.target.value.toLowerCase():e.target.value);setAvailability(undefined);setNotice(undefined);}}/>
@@ -355,7 +364,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
           })[state.reservation!.state]:availability==='available'?t('可以申请。每站仅可预留一个网址，确认后不能自行更换。预留不会公开网站。','Available. Each site can reserve one address. It cannot be changed here. Reservation does not publish your site.'):
             availability==='taken'?messages.taken:availability==='error'?t('未能确认结果，请刷新状态。','Refresh to confirm the result.'):
             busyAddress?t('正在核对网址…','Checking the address…'):t('请先检查并预留网址，再查看审核。','Check and reserve an address before review.')}</p>}
-        </div>
+        </div>}
         <p>{t('仅发布已保存的双语资料和外观。隐藏栏目和文件保持私有。可另选以下内容。','Publish saved bilingual text and appearance only. Hidden sections and files stay private. Optional additions')}</p>
         <div className="website-options">
           <label><input type="checkbox" checked={contact} onChange={e=>setContact(e.target.checked)}/>{t('联系栏目','Contact section')}</label>
