@@ -1,3 +1,4 @@
+import {privateOwner} from './private-owner';
 import {managedPublishing} from './managed-publishing.ts';
 import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
@@ -139,7 +140,8 @@ export async function draftMetadataAPI(request:Request,env:UsersEnv) {
     const action=request.method==='GET'&&url.pathname===resource?'read':
       request.method==='POST'&&url.pathname===resource?'save':
       request.method==='POST'&&resource&&url.pathname===resource+'/receipt'?'receipt':null;
-    if(!draftMetadataEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||url.search||(!action&&!version))return deny('NOT_FOUND',404);
+    const pilot=privateOwner(env);
+    if(!(draftMetadataEnabled(env)||pilot&&resource===appearancePath)||url.origin!==env.USERS_APP_ORIGIN||url.search||(!action&&!version))return deny('NOT_FOUND',404);
     const isAppearance=resource===appearancePath;
     const snapshot=isAppearance?appearanceSnapshot:pairsSnapshot;
     const rpcName=version?(version.restore?'j5_owner_private_restore':'j5_owner_site_version'):isAppearance?'j5_owner_appearance':'j5_owner_method_pairs';
@@ -152,12 +154,13 @@ export async function draftMetadataAPI(request:Request,env:UsersEnv) {
     headers.set(workspaceScopeHeader,auth.scope);
     const siteId=await introductionService(env,auth).mine(auth.handle);
     if(siteId===null)return deny('BUSINESS_DENIED',403);
-    const managed=managedPublishing(env);
+    if(pilot&&!await pilot.eligible(auth.uid))return deny('BUSINESS_DENIED',403);
+    const managed=pilot??managedPublishing(env);
     if(managed&&!isAppearance)return deny('NOT_FOUND',404);
     const owner=ownerMetadataEnabled(env),privateOrigin=managed?.endpoint??(owner?ownerMetadataOrigin:endpoint);
     const routine=managed?'s5_appearance':rpcName;
     const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin,
-      registrarHost:new URL(privateOrigin).hostname,testOnly:!owner};
+      registrarHost:new URL(privateOrigin).hostname,testOnly:!owner&&!pilot};
     const binding=createBusinessBinding(settings);
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint:privateOrigin,identity:auth.identity,
       mtls:managed?.mtls??(owner?env.USERS_OWNER_DRAFT_METADATA_RPC!:env.USERS_J5_METADATA_RPC!),enabled:true,checkRpc(name:string,input:unknown){

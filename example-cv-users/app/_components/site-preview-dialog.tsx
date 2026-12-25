@@ -29,8 +29,8 @@ export type PreviewSource='local'|'saved'|'published';
 type SavedState={state:'loading'|'unavailable'|'denied'|'no-site'|'changed'|'incomplete'}|{state:'ready';snapshot:SavedPreviewSnapshot;catalog?:Catalog};
 const noPublication:PublishedPreview={state:'unavailable'};
 
-async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean,product=false):Promise<SavedState|{state:'session-changed'}>{
-  const options={headers:{[workspaceScopeHeader]:scope},cache:'no-store',credentials:'same-origin',redirect:'error',signal} as const;
+async function fetchSaved(scope:string,signal:AbortSignal,includeAssets:boolean,product=false,owner=false):Promise<SavedState|{state:'session-changed'}>{
+  const options={headers:{[workspaceScopeHeader]:scope,...(owner?{'X-Site-Preview':'private-owner'}:{})},cache:'no-store',credentials:'same-origin',redirect:'error',signal} as const;
   const reportStatus=(response:Response):SavedState|undefined=>{
     if([401,403].includes(response.status))return {state:'denied'};
     if(response.headers.get('X-Workspace-Session-Renewal')==='required')return {state:'denied'};
@@ -134,6 +134,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   const [saved,setSaved]=useState<SavedState>({state:'loading'});
   const includeAssets=assets?.mode==='real';
   const product=usePreviewCapabilities().productText;
+  const owner=usePreviewCapabilities().textRehearsal==='owner';
   useLayoutEffect(()=>{
     const dialog=modal.current;
     const origin=document.activeElement;
@@ -176,7 +177,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
         setRequest(value=>value+1);
       }else setSaved({state:'changed'});
     });
-    void fetchSaved(scope,signal,includeAssets,product).then(value=>{
+    void fetchSaved(scope,signal,includeAssets,product,owner).then(value=>{
       if(controller.signal.aborted)return;
       if(value.state==='session-changed'){
         setSaved({state:'loading'});
@@ -187,7 +188,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       setSaved(value);
     });
     return ()=>{controller.abort();stop();};
-  },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets,exampleSaved,product]);
+  },[source,savedEnabled,covered,sessionChanged,scope,request,includeAssets,exampleSaved,product,owner]);
 
   function select(next:PreviewSource){
     if(publicationCandidate&&next==='published')live.reload();

@@ -1,3 +1,4 @@
+import {privateOwner,ownerHost} from '../site/private-owner';
 import {managedPublishing} from '../site/managed-publishing';
 import {managedTextSource} from './managed-text-source';
 import {createSession} from '../auth/session';
@@ -39,18 +40,21 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     'Cloudflare-CDN-Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'});
   try{
     const url=new URL(request.url);
-    const managed=managedPublishing(env);
+    const pilot=privateOwner(env);
+    const managed=pilot??managedPublishing(env);
     const persistent=!!managed||env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='text-postgres';
-    const review=url.pathname===textReviewPath&&textRehearsalEnabled(env);
+    const review=url.pathname===textReviewPath&&(!!pilot||textRehearsalEnabled(env));
     const view=review&&request.method==='GET'?'details':review&&request.method==='POST'?'review':
       request.method==='GET'&&url.pathname===j6OwnerPath?'status':
       request.method==='POST'&&url.pathname===j6OwnerPath?'submit':
       request.method==='POST'&&url.pathname===j6OwnerPath+'/receipt'?'receipt':null;
-    if(!j6OwnerEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||url.search||!view)return deny('NOT_FOUND',404);
+    if(pilot&&view==='submit')return deny('NOT_FOUND',404);
+    if(!(pilot||j6OwnerEnabled(env))||url.origin!==env.USERS_APP_ORIGIN||url.search||!view)return deny('NOT_FOUND',404);
     if(request.headers.get('sec-fetch-site')==='cross-site'||(request.method!=='GET'&&
       (request.headers.get('origin')!==url.origin||request.headers.get('content-type')!=='application/json')))return deny();
     const session=createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false});
     const auth=await authorizeDraft(env,session);
+    if(pilot&&!await pilot.eligible(auth.uid))return deny('BUSINESS_DENIED',403);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
     const intro=introductionService(env,auth);
@@ -81,6 +85,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
       const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target,persistent):null;
       let command=input;
       if(managed&&input){
+        if(pilot&&input.slug!=='xiangsongfei')return deny('BUSINESS_DENIED',403);
         const source=await managedTextSource(target,()=>rpc(auth.handle,routine,{target,view_key:'source',command:null}));
         // Only the server may attach the basis. The DB re-reads the material
         // and checks every revision at review and again at commit.
@@ -90,7 +95,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
       }
       const reply=await rpc(auth.handle,routine,{target,view_key:view,command});
       try{
-        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target,persistent),{headers});
+        return Response.json(input?readTextReview(reply,target,input,pilot?ownerHost:undefined):readTextStatus(reply,target,persistent,pilot?ownerHost:undefined),{headers});
       }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
     }
     let command:null|Record<string,unknown>=null;

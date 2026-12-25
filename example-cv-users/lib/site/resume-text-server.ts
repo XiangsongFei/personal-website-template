@@ -1,3 +1,4 @@
+import {privateOwner} from './private-owner';
 import {managedPublishing} from './managed-publishing.ts';
 import {createBusinessBinding} from '../business/binding.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
@@ -64,14 +65,17 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
         await intro.mine(auth.handle);
         return new Response(null,{headers});
       }
-      const managed=managedPublishing(env);
+      const selected=env.USERS_MODE==='production'&&request.headers.get('X-Site-Preview')==='private-owner';
+      const pilot=selected?privateOwner(env):undefined;
+      if(selected&&(!pilot||!await pilot.eligible(auth.uid)))return deny('BUSINESS_DENIED',403);
+      const managed=pilot??managedPublishing(env);
       if(managed){
         // Reuse the owner-only source used by the publication review. Keep
         // two independent reads, the same session and a fixed site on both.
         const target=await intro.mine(auth.handle);
         if(!target)return deny('BUSINESS_DENIED',403);
         const settings={project:auth.project,authIssuer:auth.authIssuer,
-          privateOrigin:managed.endpoint,registrarHost:new URL(managed.endpoint).hostname,testOnly:true};
+          privateOrigin:managed.endpoint,registrarHost:new URL(managed.endpoint).hostname,testOnly:!pilot};
         const scope=createBusinessBinding(settings);
         const rpc=createS36RpcTransport({scope,project:auth.project,identity:auth.identity,
           endpoint:managed.endpoint,mtls:managed.mtls,enabled:true,rpcResponseLimit:()=>2_000_000,
