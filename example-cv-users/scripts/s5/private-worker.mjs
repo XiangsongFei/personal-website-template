@@ -19,7 +19,7 @@ export async function privateWorker({project,key,secret,until,accounts,directory
       /^s5pilot-[0-9a-f]{24}@example\.invalid$/.test(a.email)),'pilot pair');
   const endpoint='https://'+project+'.supabase.co';
   const pins=accounts.map(a=>hash(project+'\0s5-owner\0'+a.id)).join(',');
-  const admissions=new Map(),sessions=new Map(),stats=new Map();
+  const admissions=new Map(),sessions=new Map(),stats=new Map(),calls=[],controls={};
   const bindings={USERS_MODE:'s5-private',USERS_PROJECT_REF:project,USERS_APP_ORIGIN:origin,
     USERS_SUPABASE_URL:endpoint,USERS_PUBLISHABLE_KEY:key,USERS_CURRENT_PASSWORD_POLICY:'ON',
     USERS_S5_OWNER_PINS:pins,USERS_AI_MODE:'mock',USERS_S5_MANAGED_MODE:'signed-v1',
@@ -53,12 +53,20 @@ export async function privateWorker({project,key,secret,until,accounts,directory
       if(publicRpc)assert(!auth,'anonymous');
       const h=new Headers(req.headers);
       for(const k of ['host','connection','content-length','accept-encoding','transfer-encoding','cf-connecting-ip','x-forwarded-for'])h.delete(k);
+      let trace;
+      if(rpc){
+        const {op,args}=JSON.parse(JSON.parse(body).payload);
+        trace={op,view:args.view_key};
+        calls.push(trace);
+        if(controls.before)await controls.before({op,args:{view_key:args.view_key}});
+      }
       const start=Date.now();
       const r=await fetch(req.url,{method:req.method,headers:h,redirect:'error',body,signal:timed()});
       const data=r.status===204?null:await r.text();
       const tag=route+' '+r.status;
       const metric=stats.get(tag)??{count:0,ms:0,max:0};
       const elapsed=Date.now()-start;
+      if(trace)Object.assign(trace,{status:r.status,elapsed});
       metric.count++;metric.ms+=elapsed;metric.max=Math.max(metric.max,elapsed);stats.set(tag,metric);
       if(r.ok&&(password||refresh)){
         const value=JSON.parse(data);
@@ -125,6 +133,29 @@ export async function privateWorker({project,key,secret,until,accounts,directory
       serviceBindings:{USERS_AI_ADMISSION:admission},outboundService},directory);
     await worker.ready;
   }
+  // Exercise the server's session check on a credential just logged out by
+  // this harness. No token is returned to the test caller or recorded.
+  async function verifyLogout(account){
+    guard();
+    assert(accounts.includes(account)&&!sessions.size,'pilot pair');
+    const r=await outboundService(new Request(endpoint+'/auth/v1/token?grant_type=password',{headers,
+      body:JSON.stringify({email:account.email,password:account.password}),method:'POST'}));
+    assert(r.ok,'password '+r.status);
+    const token=sessions.get(account.id).access;
+    try{
+      await draft(token,'prepare_private_workspace');
+      const mine=await draft(token,'get_my_site');
+      assert(mine.site?.id,'workspace confirmation');
+    }finally{await logoutAll();}
+    const {sub:uid,session_id:sid,iat}=decodeJwt(token);
+    const payload=JSON.stringify({v:1,project,uid,sid,iat,at:Math.floor(Date.now()/1000),
+      nonce:randomUUID(),op:'get_my_site',args:{}});
+    const proof=createHmac('sha256',secret).update(payload).digest('hex');
+    const result=await fetch(endpoint+'/rest/v1/rpc/ecv_s5_draft_v1',{method:'POST',redirect:'error',
+      headers:{...headers,authorization:'Bearer '+token},body:JSON.stringify({payload,proof}),signal:timed()});
+    report(['old-session',result.status]);
+    assert([401,403].includes(result.status),'previous session accepted');
+  }
   async function logoutAll(){
     let errors=0;
     for(const [id,s] of sessions){
@@ -149,7 +180,7 @@ export async function privateWorker({project,key,secret,until,accounts,directory
         assert(siteId&&site.id===siteId&&site.draft_revision===0,'workspace confirmation');
       }finally{await logoutAll();}
     },
-    boot,dispatchFetch:(...args)=>worker.dispatchFetch(...args),
+    calls,controls,boot,verifyLogout,dispatchFetch:(...args)=>worker.dispatchFetch(...args),
     async restart(database){assert(database===false&&!sessions.size,'restart');await worker.dispose();worker=undefined;await boot();},
     async close(){
       try{await logoutAll();}finally{

@@ -62,13 +62,13 @@ export async function setupPilot(t){
       WITH CHECK(session_user='s5_identity');
     CREATE POLICY local_slot ON cv_product_gate.signing_key TO postgres USING(singleton) WITH CHECK(singleton);
     CREATE SCHEMA auth;
-    CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CREATE TABLE auth.users(id uuid PRIMARY KEY,encrypted_password text,email text,created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
       email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean DEFAULT false,
       role text DEFAULT 'authenticated');
     CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,created_at timestamptz DEFAULT clock_timestamp());
     CREATE FUNCTION cv_product_private.record_credential_change() RETURNS trigger LANGUAGE plpgsql SET search_path=''
       AS $$ BEGIN RAISE insufficient_privilege; END $$;
-    CREATE TRIGGER ecv_owner_credential_changed AFTER UPDATE ON auth.users
+    CREATE TRIGGER ecv_owner_credential_changed AFTER UPDATE OF encrypted_password ON auth.users
       FOR EACH ROW EXECUTE FUNCTION cv_product_private.record_credential_change();
     UPDATE cv_product_private.runtime SET trigger_definition=pg_get_triggerdef(t.oid)
        FROM pg_trigger t WHERE tgrelid='auth.users'::regclass AND tgname='ecv_owner_credential_changed';
@@ -126,7 +126,7 @@ function recipient(t){
   };
 }
 
-async function fixture(t){
+export async function fixture(t){
   const {sql,prefix}=await setupPilot(t);
   await sql(prefix+candidate('s5-managed/07-pilot-draft'));
   const a=randomUUID(),b=randomUUID();
@@ -148,7 +148,7 @@ async function fixture(t){
    has_schema_privilege('authenticated','cv_product_gate','USAGE'),
    has_function_privilege('authenticated','cv_product_gate.dispatch(text,text)','EXECUTE'),
    has_function_privilege('authenticated','public.ecv_account_text_v1(text,text)','EXECUTE')`);
-  return {sql,a,b,bind,close,ready,verify,prefix};
+  return {sql,a,b,bind,close,ready,verify,prefix,armor};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
