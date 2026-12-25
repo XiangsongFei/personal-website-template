@@ -424,3 +424,41 @@ test('AI2 separates confirmed facts from gaps and withholds unsupported outcome 
   const legitimate=generate('projects','en',{activities:'Used git status and reviewed 12 API routes.',outcomes:'Published the team’s approved report.'});
   assert.ok(parseSuggestion(payload('Used git status and reviewed 12 API routes. Published the team’s approved report.'),legitimate));
 });
+
+test('owner provider records categorical diagnostics only; error bodies and secrets never escape',async()=>{
+  const input=exampleInput('translate','projects','zh');
+  const sentinel='PRIVATE-RESUME-SECRET-NEVER-LOG';
+  const completed=wire(payload('I checked 12 routes using QGIS.'),{
+    model:'gpt-6.2-sol',service_tier:'default',usage:{input_tokens:100,output_tokens:20}});
+  const cases=[
+    [()=>Response.json({error:{code:'insufficient_quota',message:sentinel}},{status:429}),'provider-rate',{reason:'http-error',httpStatus:429,providerCode:'insufficient_quota'}],
+    [()=>Response.json({error:{code:'invalid_api_key',message:sentinel}},{status:401}),'provider-error',{reason:'http-error',httpStatus:401,providerCode:'invalid_api_key'}],
+    [()=>Response.json({error:{code:sentinel}},{status:400}),'provider-error',{reason:'http-error',httpStatus:400,providerCode:'unclassified'}],
+    [()=>new Response(sentinel.repeat(500),{status:500}),'unknown',{reason:'http-error',httpStatus:500,providerCode:'unclassified'}],
+    [()=>new Response(new ReadableStream({start(){}}),{status:429}),'provider-rate',{reason:'http-error',httpStatus:429,providerCode:'unclassified'}],
+    [()=>{throw new TypeError(sentinel);},'unknown',{reason:'transport-error'}],
+    [()=>{throw new DOMException(sentinel,'TimeoutError');},'timeout',{reason:'transport-timeout'}],
+    [()=>Response.json({...completed,service_tier:'fast'}),'output-invalid',{reason:'tier-mismatch'}],
+    [()=>Response.json({...completed,usage:null}),'output-invalid',{reason:'usage-missing'}],
+    [()=>Response.json({...completed,usage:{input_tokens:0,output_tokens:20}}),'output-invalid',{reason:'usage-invalid'}],
+    [()=>Response.json({...completed,model:sentinel}),'output-invalid',{reason:'model-mismatch'}],
+    [()=>Response.json({...completed,status:'incomplete'}),'incomplete',{reason:'incomplete'}],
+    [()=>Response.json({...completed,output:[{type:'message',content:[{type:'refusal',text:sentinel}]}]}),'provider-error',{reason:'refusal'}],
+    [()=>new Response('{'), 'output-invalid',{reason:'response-decode'}],
+  ];
+  for(const [outcome,state,event] of cases){
+    let calls=0;const seen=[];
+    const provider=responsesProvider({model:'gpt-6.2-sol',apiKey:sentinel,meter:'gpt-6.2-sol-standard-30m-v1',
+      transport:async()=>{calls++;return outcome();},diagnostic:item=>seen.push(item)});
+    const started=Date.now();
+    assert.deepEqual(await provider(input),{state});
+    assert.equal(calls,1);assert.deepEqual(seen,[event]);assert.ok(!JSON.stringify(seen).includes(sentinel));
+    assert.ok(Date.now()-started<3000);
+  }
+  const ready=responsesProvider({model:'gpt-6.2-sol',apiKey:sentinel,meter:'gpt-6.2-sol-standard-30m-v1',
+    transport:async()=>Response.json(completed),diagnostic:()=>assert.fail('successful output does not log')});
+  assert.equal((await ready(input)).state,'ready');
+  const badSink=responsesProvider({model:'gpt-6.2-sol',apiKey:sentinel,meter:'gpt-6.2-sol-standard-30m-v1',
+    transport:async()=>new Response('',{status:429}),diagnostic:()=>{throw Error('sink failed');}});
+  assert.deepEqual(await badSink(input),{state:'provider-rate'});
+});

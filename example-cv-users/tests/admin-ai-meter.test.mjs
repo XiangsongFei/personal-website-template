@@ -35,7 +35,7 @@ test('V41 AI render pins the baseline signed dispatch and adds only the private 
 test('Worker V41 isolates pilot audience and keeps signed reserve, finish and receipt gates',async t=>{
   const auth=await realAuthority({url:authOrigin}),ids=new Map();
   const ledger=new Map(),events=[];
-  let dbEnabled=false,badReply=false,dispatches=0;
+  let dbEnabled=false,badReply=false,dispatches=0,failProvider=false;
   function app({mode,key,audience}={}){
     const mf=runtime({
       bindings:{USERS_MODE:'production',USERS_PROJECT_REF:projectRef,USERS_SUPABASE_URL:authOrigin,
@@ -68,10 +68,10 @@ test('Worker V41 isolates pilot audience and keeps signed reserve, finish and re
           if(action==='finish'){
             assert.equal(old.permit,args.permit);
             assert.equal(old.fp,args.fingerprint);
-            assert.equal(args.state,'complete');
-            assert.equal(args.inputTokens,550);
-            assert.equal(args.outputTokens,40);
-            old.state='complete';
+            assert.equal(args.state,failProvider?'failed':'complete');
+            assert.equal(args.inputTokens,failProvider?null:550);
+            assert.equal(args.outputTokens,failProvider?null:40);
+            old.state=args.state;
             return Response.json({state:'settled'});
           }
           assert.equal(action,'reserve');
@@ -92,6 +92,7 @@ test('Worker V41 isolates pilot audience and keeps signed reserve, finish and re
           assert.deepEqual(JSON.parse(body.input),exampleInput('translate','projects','zh'));
           assert.equal(body.tools,undefined);
           dispatches++;
+          if(failProvider)return Response.json({error:{code:'insufficient_quota',message:'PRIVATE-SYNTHETIC-DATA'}},{status:429});
           return Response.json({status:'completed',model:'gpt-6.2-sol',service_tier:'default',
             usage:{input_tokens:550,output_tokens:40},output:[{type:'message',content:[{type:'output_text',
               text:JSON.stringify({suggestion:'I checked 12 routes using QGIS.',change_notes:[],facts_to_confirm:[]})}]}]});
@@ -163,4 +164,19 @@ test('Worker V41 isolates pilot audience and keeps signed reserve, finish and re
   assert.equal(ordinary.status,200,await ordinary.clone().text());
   assert.equal(dispatches,2);
   assert.deepEqual(events.slice(-2),['reserve','finish']);
+  assert.equal(ordinary.headers.get('X-ECV-AI-Diagnostic'),null);
+  failProvider=true;
+  const diagnosis={...input,requestId:randomUUID()};
+  const error=await suggest(all,diagnosis,'',bob);
+  assert.equal(error.status,503);
+  assert.equal(error.headers.get('X-ECV-AI-Diagnostic'),'http-error:429:insufficient_quota');
+  assert.deepEqual(await error.json(),{state:'provider-rate'});
+  assert.equal(ledger.get(auth.ids.B+'/'+diagnosis.requestId).state,'failed');
+  assert.deepEqual(events.slice(-2),['reserve','finish']);
+  assert.equal(dispatches,3);
+  assert.equal((await suggest(all,diagnosis,'',bob)).status,409);
+  assert.equal(dispatches,3);
+  const denied=await suggest(live,{...input,requestId:randomUUID()},'',bob);
+  assert.equal(denied.status,404);
+  assert.equal(denied.headers.get('X-ECV-AI-Diagnostic'),null);
 });
