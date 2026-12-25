@@ -16,6 +16,7 @@ import {PublicationReview} from './publication-review';
 import {useUiLocale} from './ui-locale';
 import {WorkspaceLink} from './workspace-link';
 import './publication-panel.css';
+import '../website.css';
 
 type Intent={command:TextCommand;review?:TextReview};
 type Phase='loading'|'ready'|'preparing'|'sending'|'checking'|'unknown'|'denied'|'unavailable';

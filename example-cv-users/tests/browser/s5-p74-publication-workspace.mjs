@@ -20,6 +20,17 @@ test('restored independent owner publication workspace, live release and closed 
  const a=await g.login('a'),b=await g.login('b',390);
  await fill(a,false);await fill(b,false);
  await reserve(a,'coastal-dot');await reserve(b,'snow-dot');
+ const checkPrivacyLayout=async p=>{
+   const geometry=await panel(p).locator('.website-options input[type=checkbox]').evaluateAll(inputs=>inputs.map(input=>{
+     const r=input.getBoundingClientRect(),label=input.closest('label');
+     return {width:r.width,height:r.height,display:getComputedStyle(label).display,labelHeight:label.getBoundingClientRect().height};
+   }));
+   assert.equal(geometry.length,3);
+   for(const size of geometry){
+     assert.ok(size.width>=15&&size.width<=18&&size.height>=15&&size.height<=18,JSON.stringify(size));
+     assert.equal(size.display,'flex');assert.ok(size.labelHeight>=44);
+   }
+ };
  const open=async(p,name,address)=>{
    if(await button(p,'打开导航').isVisible())await button(p,'打开导航').click();
    await p.locator('a.dashboard-nav-item[href="/dashboard/editor?preview=publication"]:visible').click();
@@ -30,6 +41,7 @@ test('restored independent owner publication workspace, live release and closed 
    assert.equal(await panel(p).locator('#release-slug').count(),0);
    assert.match(await panel(p).innerText(),new RegExp(address));
    assert.equal(await panel(p).getByRole('checkbox',{checked:true}).count(),0);
+   await checkPrivacyLayout(p);
    assert.equal(await p.locator('.publication-history').count(),1);
    await button(p,'完整预览').click();
    const dialog=p.locator('dialog.site-preview-dialog[open]');
@@ -48,9 +60,12 @@ test('restored independent owner publication workspace, live release and closed 
  await a.p.waitForURL(editor+'#profile');
  await a.p.getByRole('heading',{name:'个人资料',exact:true}).waitFor();
  await open(a.p,names.a[0],'coastal-dot');
+ // Cold load must not depend on the My website route's CSS.
+ await a.p.reload();await panel(a.p).waitFor();await checkPrivacyLayout(a.p);
  if(process.env.S5_EVIDENCE)await a.p.screenshot({path:join(process.env.S5_EVIDENCE,'restored-publication-desktop.png'),fullPage:true});
  await open(b.p,names.b[0],'snow-dot');
  assert.doesNotMatch(await panel(b.p).innerText(),/coastal-dot/);
+ await b.p.reload();await panel(b.p).waitFor();await checkPrivacyLayout(b.p);
  if(process.env.S5_EVIDENCE)await b.p.screenshot({path:join(process.env.S5_EVIDENCE,'restored-publication-mobile.png'),fullPage:true});
  const confirm=async(p,begin,finish)=>{
    await button(panel(p),begin).click();
