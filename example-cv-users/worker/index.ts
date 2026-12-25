@@ -1,4 +1,5 @@
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
+import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
 import {approval as v5Approval} from '../lib/v5-approval';
@@ -63,6 +64,8 @@ export default {
                 return new Response(null, {status:503,headers:{'Cache-Control':'no-store'}});
             }
         }
+        if((env.USERS_MODE==='s5-private'||env.USERS_MODE==='isolated'&&env.USERS_S5_MANAGED_MODE!==undefined)
+            &&!managedPublishing(env))return closedFileRoute(503);
         const recipientOrigin=shareRecipientOrigin(env);
         if(recipientOrigin&&url.origin===recipientOrigin){
             if(url.pathname===recipientPdfPath)return recipientPdfAPI(request,env);
@@ -224,7 +227,7 @@ export default {
         const ownerFileHistory=pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         const textRehearsal=textRehearsalEnabled(env)
-            ?env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
+            ?env.USERS_S5_MANAGED_MODE==='signed-v1'?'managed':env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
         // The text-only binding implements appearance, not restorable J5
         // versions or project method pair persistence.
         const fullMetadata=!textRehearsal&&draftMetadataEnabled(env);
@@ -243,6 +246,7 @@ export default {
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
+        if(dashboard||accountWorkspace)response.headers.set('X-Robots-Tag','noindex, nofollow, noarchive');
         response.headers.set('Referrer-Policy', 'no-referrer');
         if (request.method === 'HEAD' && response.status === 200 && workspaceDraftScope)
             response.headers.set('X-Workspace-Draft-Scope', workspaceDraftScope);

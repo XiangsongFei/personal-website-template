@@ -73,7 +73,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
     const path = new URL(request.url).pathname, action = path.slice('/api/account/'.length), raw = request.headers.get('cookie') ?? '';
     const respond = (status: number, message: string, extra: Record<string, unknown> = {}) => reply(request, status, message, extra);
     // V5 uses only the two test accounts provisioned by the project owner.
-    if (env.USERS_MODE === 'hosted-staging-v5' && !['session','login','logout','refresh'].includes(action))
+    if ((env.USERS_MODE === 'hosted-staging-v5'||env.USERS_MODE==='s5-private') && !['session','login','logout','refresh'].includes(action))
         return respond(404, messages.endpoint);
     if (env.USERS_MODE === 'staging-candidate' &&
         !['session', 'register', 'resend-confirmation', 'verify-email', 'login', 'logout', 'refresh'].includes(action))
@@ -174,10 +174,10 @@ export async function accountAPI(request: Request, env: UsersEnv) {
                 return identityDenied();
             }
             const product=productText(env);
-            const qualified = who.passwordPurpose && (product
+            const qualified = who.passwordPurpose && (env.USERS_MODE!=='s5-private'||await usesOwnerText(env,who.id)) && (product
                 ? await prepareProductWorkspace(env,data.session.access_token,request.signal)
                 : await usesOwnerText(env,who.id) && await handoffOwnerQualification(env,'login',data.session.access_token,request.signal));
-            if (env.USERS_MODE === 'hosted-staging-v5' && !qualified) {
+            if ((env.USERS_MODE === 'hosted-staging-v5'||env.USERS_MODE==='s5-private') && !qualified) {
                 const closed = await session.logout();
                 if (!closed) return respond(503, messages.logoutUnknown);
                 return respond(403, messages.pilotUnconfirmed);

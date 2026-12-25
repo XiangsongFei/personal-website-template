@@ -1,3 +1,4 @@
+import {managedPublishing} from './managed-publishing.ts';
 import {managedMode,managedOrigin,managedTransport} from './managed-product.ts';
 import {TARGET,type UsersEnv} from '../config.ts';
 import {uuid,exact} from '../business/protocol.mjs';
@@ -8,11 +9,15 @@ import {privateTextHistoryMode} from '../history/v41-contract.ts';
 export const productOrigin='https://cv-private-text.internal';
 export const productMode='account-text-v1';
 export function productSelected(env:UsersEnv){
-  return env.USERS_MODE==='production' &&
+  return env.USERS_MODE==='s5-private'||env.USERS_MODE==='isolated'&&env.USERS_S5_MANAGED_MODE!==undefined||env.USERS_MODE==='production' &&
     (env.USERS_PRODUCT_TEXT_MODE!==undefined||env.USERS_PRODUCT_TEXT_RPC!==undefined||env.USERS_PRODUCT_RPC_SECRET!==undefined);
 }
 
 export function productText(env:UsersEnv,{ownerAi=false,history=false,ownerFiles=false,ownerFileHistory=false}:{ownerAi?:boolean;history?:boolean;ownerFiles?:boolean;ownerFileHistory?:boolean}={}){
+  if(env.USERS_MODE!=='production'){
+    if(ownerAi||history||ownerFiles||ownerFileHistory)return;
+    return managedPublishing(env);
+  }
   if(!productSelected(env)||
     env.USERS_PROJECT_REF!==TARGET||env.USERS_APP_ORIGIN!=='https://admin.example-cv.com'||
     env.USERS_SUPABASE_URL!=='https://'+TARGET+'.supabase.co'||env.USERS_CURRENT_PASSWORD_POLICY!=='ON')return;

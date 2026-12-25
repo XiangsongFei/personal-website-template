@@ -1,11 +1,11 @@
 import {parseSavedPreview,sameSavedPreview} from '../editor/saved-preview.ts';
 import {parseVersionMaterial} from '../editor/site-version-persistence.ts';
-import {readSavedPreview} from '../site/saved-preview-server.ts';
+import {readSavedPreview,readBatchedSavedPreview} from '../site/saved-preview-server.ts';
 
 // Private preflight only. Never return this material to visitors. The release
 // transaction must recheck the basis under the same locks as managed saves.
-export async function managedTextSource(siteId:string, readers:Parameters<typeof readSavedPreview>[0], previous?:unknown){
-  const read=await readSavedPreview(readers);
+export async function managedTextSource(siteId:string, readers:Parameters<typeof readSavedPreview>[0]|Parameters<typeof readBatchedSavedPreview>[0], previous?:unknown){
+  const read=typeof readers==='function'?await readBatchedSavedPreview(readers):await readSavedPreview(readers);
   if(read.state!=='ready'||read.snapshot.siteId!==siteId)throw Error('S5_SITE_UNAVAILABLE');
   const snapshot=read.snapshot;
   if(previous!==undefined){

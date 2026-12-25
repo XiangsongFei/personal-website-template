@@ -43,7 +43,7 @@ function WebsitePublication({scope,siteId,fullPublication}:{scope:string;siteId:
   </div>;
 }
 
-export function WebsiteWorkspace({model,publicationScope,fullPublication=false,textRehearsal=false}: {textRehearsal?:false|'memory'|'postgres';model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
+export function WebsiteWorkspace({model,publicationScope,fullPublication=false,textRehearsal=false}: {textRehearsal?:false|'memory'|'postgres'|'managed';model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
   const {productText}=usePreviewCapabilities();
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -60,8 +60,12 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
   const checkPending=(model.state==='ready'||activation)&&hasPendingReceipt;
   const guideAvailable = activation||checkPending||model.state==='empty'||model.state==='unavailable';
   return <div className="website-workspace">
-    <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
-    <section className="website-status" hidden={textRehearsal&&model.state==='ready'} aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
+    <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{textRehearsal==='managed'?text('保存资料后即可生成私人网站。只有确认发布后，访客才能查看。','Generate a private website from saved details. Visitors only see it after you confirm publication.'):text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
+    {textRehearsal==='managed'&&expectedSiteId&&<div className="website-status-actions">
+      <WorkspaceLink href="/dashboard/editor?preview=saved" className="dashboard-action dashboard-action-primary">{text('生成私人预览','Generate private preview')}</WorkspaceLink>
+      <WorkspaceLink href="/dashboard/editor#profile" className="dashboard-action dashboard-action-secondary">{text('编辑资料','Edit profile')}</WorkspaceLink>
+    </div>}
+    <section className="website-status" hidden={!!textRehearsal&&!!expectedSiteId} aria-labelledby="website-status-title" aria-busy={model.state === 'loading'}>
       <h2 id="website-status-title">{text('网站状态', 'Website status')}</h2>
       <p className="website-status-value">{siteStatusTitle(model, locale)}</p>
       <div role={['denied','revoked','unavailable'].includes(model.state) ? 'alert' : 'status'}>
@@ -92,7 +96,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
     {guide && guideAvailable && <WebsiteGuide key={scope} scope={scope} canCreate={model.creationEnabled} activation={activation}
       expectedSiteId={expectedSiteId}
       onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
-    {textRehearsal&&scope&&expectedSiteId?<TextSiteRelease persistent={textRehearsal==='postgres'} key={scope+expectedSiteId} scope={scope} siteId={expectedSiteId}/>:
+    {textRehearsal&&scope&&expectedSiteId?<TextSiteRelease persistent={textRehearsal!=='memory'} managed={textRehearsal==='managed'} key={scope+expectedSiteId} scope={scope} siteId={expectedSiteId}/>:
     <section className="website-address" aria-labelledby="website-address-title">
       <h2 id="website-address-title">{text('网站地址', 'Website addresses')}</h2>
       <dl>

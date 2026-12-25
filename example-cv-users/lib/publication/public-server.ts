@@ -1,3 +1,4 @@
+import {managedPublishing} from '../site/managed-publishing';
 import {configuration,type UsersEnv} from '../config';
 import {j6PublicRelease} from './j6-public-release';
 import {ownerReleaseHost,ownerReleaseProjectionEnabled} from './owner-site-release-contract';
@@ -11,6 +12,12 @@ const headers={
 };
 
 export async function publicPublication(request:Request,url:URL,env:UsersEnv):Promise<Response|undefined>{
+  if(env.USERS_MODE==='s5-private'||env.USERS_MODE==='isolated'&&env.USERS_S5_MANAGED_MODE!==undefined){
+    if(!host.test(url.hostname))return;
+    if(!managedPublishing(env))return new Response(null,{status:503,headers});
+    try{return await j6PublicRelease(request,url,env);}
+    catch{return new Response(null,{status:503,headers});}
+  }
   if(ownerReleaseProjectionEnabled(env)&&ownerReleaseHost.test(url.hostname)){
     try{configuration(env);return await j6PublicRelease(request,url,env);}
     catch{return new Response(null,{status:503,headers});}
