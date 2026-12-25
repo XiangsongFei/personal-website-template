@@ -30,6 +30,7 @@ export interface UsersEnv {
     USERS_CONTROLLED_APPROVAL?: string;
     USERS_CONTROLLED_EXPIRES_AT?: string;
     USERS_CONTROLLED_EGRESS?: Fetcher;
+    USERS_S5_OWNER_PIN?: string;
     USERS_S5_MANAGED_MODE?: string;
     USERS_S5_PRIVATE_UNTIL?: string;
     USERS_S5_OWNER_PINS?: string;

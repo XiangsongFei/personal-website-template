@@ -19,6 +19,17 @@ const candidate=name=>readFileSync(new URL('../supabase/candidates/'+name+'.sql'
 export async function setupPilot(t){
   const project=process.env.S5_ISOLATED_REF;
   assert.ok(project&&/^[a-z0-9]{20}$/.test(project)&&project!==TARGET);
+  const base=await socketPredecessor(t,project);
+  const {sql,actorHash,dispatchHash}=base;
+  await sql(assembleClosedInstall({project,actorHash}));
+  const prefix=`SET ecv.s5_target='isolated-managed-release-closed';
+    SET ecv.s5_project='${project}'; SET ecv.s5_actor_sha256='${actorHash}'; SET ecv.s5_dispatch_sha256='${dispatchHash}';\n`;
+  return {...base,prefix};
+}
+
+// Can emulate either issuer, but never connects to a remote host.
+export async function socketPredecessor(t,project,extraCases=''){
+  assert.match(project,/^[a-z0-9]{20}$/);
   const db=await startPostgres({roleFixture:true});
   t.after(()=>db.close());
   const {sql}=db;
@@ -37,7 +48,7 @@ export async function setupPilot(t){
   assert.ok(start>0&&end>start);
   const body=managed.slice(start,end);
   assert.equal(body.split(TARGET).length,2);
-  const dispatcher=body.replace(TARGET,project);
+  const dispatcher=body.replace(TARGET,project).replace('   ELSE RAISE insufficient_privilege;',()=>extraCases+'\n   ELSE RAISE insufficient_privilege;');
   await sql(`BEGIN;
     UPDATE cv_product_private.runtime SET project_ref='${project}',auth_issuer='https://${project}.supabase.co/auth/v1';
     ALTER TABLE cv_product_private.runtime ADD COLUMN activated_at timestamptz DEFAULT clock_timestamp(),
@@ -92,10 +103,8 @@ export async function setupPilot(t){
   const hash=signature=>sql(`SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE oid='${signature}'::regprocedure`);
   const actorHash=await hash('cv_product_private.actor(boolean)');
   const dispatchHash=await hash('cv_product_gate.dispatch(text,text)');
-  await sql(assembleClosedInstall({project,actorHash}));
-  const prefix=`SET ecv.s5_target='isolated-managed-release-closed';
-    SET ecv.s5_project='${project}'; SET ecv.s5_actor_sha256='${actorHash}'; SET ecv.s5_dispatch_sha256='${dispatchHash}';\n`;
-  return {db,sql,project,actorHash,dispatchHash,prefix};
+  return {db,sql,project,actorHash,dispatchHash};
+
 }
 
 // Only ephemeral local test keys. Do not reuse a user keyring or log the

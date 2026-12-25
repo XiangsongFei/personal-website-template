@@ -1,3 +1,4 @@
+import {productionBuild} from './production-build.ts';
 import type {UsersEnv} from './config.ts';
 
 // Reserved names for the in-process Staging candidate. There is no Hosted target here.
@@ -7,7 +8,7 @@ export const STAGING_CANDIDATE = Object.freeze({
   origin: 'https://app.staging.example.invalid',
   authOrigin: 'https://auth.staging.example.invalid',
   issuer: 'https://auth.staging.example.invalid/auth/v1',
-  publishableKey: 'sb_publishable_STAGING_CANDIDATE_ONLY',
+  publishableKey: productionBuild?'': 'sb_publishable_STAGING_CANDIDATE_ONLY',
   qualification: 'https://qualification.staging.example.invalid',
   setup: 'https://owner.staging.example.invalid',
   text: 'https://draft.staging.example.invalid',
@@ -17,6 +18,7 @@ export const STAGING_CANDIDATE = Object.freeze({
 
 export function stagingCandidate(env: UsersEnv) {
   const target = STAGING_CANDIDATE;
+  if(productionBuild)return;
   const {USERS_STAGING_AUTH: auth, USERS_STAGING_QUALIFICATION: qualification,
     USERS_STAGING_SITE_SETUP: setup, USERS_STAGING_DRAFT_TEXT: text} = env;
   if (env.USERS_MODE !== target.mode || env.USERS_PROJECT_REF !== target.project ||

@@ -1,4 +1,6 @@
+import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
+import {privateDashboard} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
@@ -54,6 +56,7 @@ function closedFileRoute(status = 404) {
 
 export default {
     async fetch(request: Request, env: UsersEnv, ctx: ExecutionContext) {
+        if(productionBuild&&env.USERS_MODE!=='production')return closedFileRoute(503);
         const url = new URL(request.url);
         if (v5Approval || env.USERS_MODE === 'hosted-staging-v5') {
             try {
@@ -231,7 +234,10 @@ export default {
         const ownerSetup=ownerSetupEnabled(env);
         const ownerFileHistory=pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
-        const textRehearsal=textRehearsalEnabled(env)
+        const ownerReview=!!(dashboard&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
+            &&await privateDashboard(env,session,user.id,workspaceDraftScope));
+        if(ownerReview&&['/dashboard/files','/dashboard/shares'].includes(pagePath))return closedFileRoute();
+        const textRehearsal=ownerReview?'owner':textRehearsalEnabled(env)
             ?env.USERS_S5_MANAGED_MODE==='signed-v1'?'managed':env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
         // The text-only binding implements appearance, not restorable J5
         // versions or project method pair persistence.
@@ -246,8 +252,8 @@ export default {
         const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
-            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, textRehearsal,
-            fullPublication:fullMetadata&&j6OwnerEnabled(env), publicationExample: env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, textRehearsal,
+            fullPublication:fullMetadata&&j6OwnerEnabled(env), publicationExample: !ownerReview&&env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
