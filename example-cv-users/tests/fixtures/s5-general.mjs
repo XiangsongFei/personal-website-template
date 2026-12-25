@@ -20,7 +20,7 @@ export const button=(at,name)=>at.getByRole('button',{name,exact:true});
 export const editor=origin+'/dashboard/editor';
 export const website=origin+'/dashboard/website';
 const clock=()=>Math.round(performance.now());
-export async function generalFixture(t,{previous=false,enablePublish=false,selfPublish=false,root=process.env.S5_OWNER_BUILD??'dist'}={}){
+export async function generalFixture(t,{previous=false,enablePublish=false,selfPublish=false,timezoneId,root=process.env.S5_OWNER_BUILD??'dist'}={}){
  const cleanup=[],errors=[],calls=[],requests=[],controls={};
  t.after(async()=>{
    for(const fn of cleanup)try{await fn();}catch(e){errors.push(e.name);}
@@ -97,7 +97,7 @@ export async function generalFixture(t,{previous=false,enablePublish=false,selfP
  const browser=await chromium.launch({channel:'chrome'});
  cleanup.unshift(()=>browser.close());
  async function context(width=1440){
-   const c=await browser.newContext({viewport:{width,height:width<600?844:960},serviceWorkers:'block',locale:'zh-CN'});
+   const c=await browser.newContext({viewport:{width,height:width<600?844:960},serviceWorkers:'block',locale:'zh-CN',...(timezoneId?{timezoneId}:{})});
    c.setDefaultTimeout(15000);
    await c.route('**/*',async route=>{
      const r=route.request(),u=new URL(r.url());

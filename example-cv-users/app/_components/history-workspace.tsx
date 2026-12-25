@@ -11,7 +11,7 @@ import {readWorkspaceSnapshot} from './workspace-draft';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {actions,compareHistory,historyPath,sections,type Activity,type Content,type HistoryPage,type Version,type VersionDetail} from '../../lib/history/model';
 import {exampleActivities,exampleDetails,exampleVersionName,exampleActivityBefore} from '../../lib/history/examples';
-import {activityRevisionId,historicalOrder,historyDateRange,utcDay,type DateFilter} from '../../lib/history/reading';
+import {activityRevisionId,historicalOrder,BEIJING_TIME_ZONE,beijingDay,beijingZoneLabel,historyDateRange,historyUtcEnvelope,inBeijingDateRange,type DateFilter} from '../../lib/history/reading';
 import {useSiteVersionHistory} from './use-site-version-history';
 import {MediaMenu} from './media-menu';
 import {HistoryFile,HistorySamples} from './history-file';
@@ -55,9 +55,9 @@ const label=(key:string,locale:Locale):string=>{
     key.startsWith('methods:')?['项目方法','Project methods']:undefined);
   return entry?.[locale==='zh'?0:1]??key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/(^|[-_])\w/g,text=>text.replace(/[-_]/,' ').toUpperCase());
 };
-const dateTime=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'}).format(new Date(at));
-const clockTime=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{timeStyle:'short',timeZone:'UTC'}).format(new Date(at));
-const dayLabel=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{dateStyle:'long',timeZone:'UTC'}).format(new Date(at));
+const dateTime=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{dateStyle:'medium',timeStyle:'short',timeZone:BEIJING_TIME_ZONE}).format(new Date(at));
+const clockTime=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{timeStyle:'short',timeZone:BEIJING_TIME_ZONE}).format(new Date(at));
+const dayLabel=(at:string,locale:Locale)=>new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{dateStyle:'long',timeZone:BEIJING_TIME_ZONE}).format(new Date(at));
 const versionName=(version:Version,locale:Locale)=>exampleVersionName(version.id,locale)??version.name??
   (version.kind==='published'?(locale==='zh'?'发布快照 '+version.number:'Publication snapshot '+version.number):
   locale==='zh'?label(version.section,locale)+' · 第 '+version.number+' 次保存':label(version.section,locale)+' · Save '+version.number);
@@ -376,7 +376,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
   const namedEnabled=!usePrivateVersions&&siteVersions&&source==='account'&&!publicationOnly&&!accountEnded;
   const named=useSiteVersionHistory(namedEnabled&&tab==='versions',scope);
   const namedRows=named.items.filter(item=>!applied.section&&
-    (!applied.from||utcDay(item.createdAt)>=applied.from)&&(!applied.through||utcDay(item.createdAt)<=applied.through)&&
+    (!applied.from||beijingDay(item.createdAt)>=applied.from)&&(!applied.through||beijingDay(item.createdAt)<=applied.through)&&
     item.name.toLowerCase().includes(applied.search.trim().toLowerCase()));
   const [modal,setModal]=useState<{kind:'activity';item:Activity}|{kind:'version';id:string}|{kind:'create'}|{kind:'create-named'}|{kind:'named';id:string;name:string}>();
   const [comparison,setComparison]=useState<string>('');
@@ -400,7 +400,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
   useEffect(()=>{
     if(tab==='versions'&&relatedVersion&&!modal&&!accountEnded)relatedButton.current?.focus();
   },[tab,relatedVersion,modal,accountEnded]);
-  const query=new URLSearchParams(Object.entries(applied).filter(([,value])=>value));
+  const query=new URLSearchParams(Object.entries({...applied,...historyUtcEnvelope(applied)}).filter(([,value])=>value));
   if(cursor)query.set('cursor',cursor);
   const mode=accountEnded||publicationOnly&&source==='account'&&!publishing||usePrivateVersions&&source==='example'?'unopened':source;
   const remote=mode==='account';
@@ -424,7 +424,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
   const endDate=applied.through, startDate=applied.from;
   const term=applied.search.trim().toLowerCase();
   const filteredExamples=(tab==='activity'?(publicationOnly?publicationExampleActivities:exampleActivities):examples.filter(entry=>entry.version.kind===(publicationOnly?'published':'revision')).map(entry=>entry.version)).filter(item=>{
-    const date=utcDay(item.at);
+    const date=beijingDay(item.at);
     if((startDate&&date<startDate)||(endDate&&date>endDate)||(applied.section&&item.section!==applied.section))return false;
     if('action' in item)return (!applied.action||item.action===applied.action)&&
       [activityTitle(item,locale),label(item.action,locale),label(item.section,locale),item.slot&&slotLabel(item.slot,locale)].some(value=>value?.toLowerCase().includes(term));
@@ -464,11 +464,11 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
     close();switchTab('versions');setRelatedVersion(version);
   }
   function describe(version:Version){
-    return versionName(version,locale)+' · '+dateTime(version.at,locale)+' UTC';
+    return versionName(version,locale)+' · '+dateTime(version.at,locale)+' '+beijingZoneLabel(locale);
   }
   const setFilter=(key:keyof Filters,value:string)=>setFilters(current=>({...current,[key]:value}));
   const dateConflict=dateFilter==='custom'&&!!filters.from&&!!filters.through&&filters.from>filters.through;
-  const items=accountEnded?[]:(data?.items??[]).filter(item=>!publicationOnly||item.section==='publication'&&('action' in item?publicationActions.some(action=>action===item.action):item.kind==='published'));
+  const items=accountEnded?[]:(data?.items??[]).filter(item=>inBeijingDateRange(item.at,applied)&&(!publicationOnly||item.section==='publication'&&('action' in item?publicationActions.some(action=>action===item.action):item.kind==='published')));
   const important=mode==='example'&&!publicationOnly?examples.filter(entry=>entry.version.kind==='named').map(entry=>entry.version):
     items.filter((item):item is Version=>!('action' in item)&&item.kind==='published');
   if(relatedVersion?.kind==='published'&&!important.some(version=>version.id===relatedVersion.id)&&(!state||state==='loading'))
@@ -508,16 +508,16 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
           options={[[ '',t('全部栏目','All sections')],...sections.filter(section=>publishing||section!=='publication').map(section=>[section,label(section,locale)] as const)]}/>}
         {tab==='activity'&&<FilterMenu title={t('操作','Action')} value={filters.action} onChange={value=>setFilter('action',value)}
           options={[[ '',t('全部操作','All actions')],...(publicationOnly?publicationActions:actions.filter(action=>publishing||!['update-publication','republish'].includes(action))).map(action=>[action,label(action,locale)] as const)]}/>}
-        <FilterMenu title={t('日期 (UTC)','Date (UTC)')} value={dateFilter} onChange={value=>setDateFilter(value as DateFilter)}
+        <FilterMenu title={t('日期 (北京时间)','Date (Beijing time)')} value={dateFilter} onChange={value=>setDateFilter(value as DateFilter)}
           options={[['all',t('全部日期','All dates')],['week',t('最近 7 天','Last 7 days')],['month',t('最近 30 天','Last 30 days')],
             ['custom',t('自定义日期','Custom range')]]}/>
         {dateFilter==='custom'&&<fieldset className="history-date-range">
-          <legend className="dashboard-visually-hidden">{t('自定义日期范围 (UTC)','Custom date range (UTC)')}</legend>
-          <label className="history-date">{t('起始日期 (UTC)','From (UTC)')}
+          <legend className="dashboard-visually-hidden">{t('自定义日期范围 (北京时间)','Custom date range (Beijing time)')}</legend>
+          <label className="history-date">{t('起始日期 (北京时间)','From (Beijing time)')}
             <input type="date" value={filters.from} onChange={event=>setFilter('from',event.target.value)}/>
           </label>
           <span aria-hidden="true">–</span>
-          <label className="history-date">{t('结束日期 (UTC)','Through (UTC)')}
+          <label className="history-date">{t('结束日期 (北京时间)','Through (Beijing time)')}
             <input type="date" value={filters.through} onChange={event=>setFilter('through',event.target.value)}/>
           </label>
         </fieldset>}
@@ -553,7 +553,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
             }}>
               <span className="history-row-icon"><ActionIcon/></span>
               <span className="history-row-copy"><strong>{version.name}</strong><span className="history-note">{t('整站版本','Site version')}</span></span>
-              <time dateTime={version.createdAt}>{dateTime(version.createdAt,locale)} UTC</time>
+              <time dateTime={version.createdAt}>{dateTime(version.createdAt,locale)} {beijingZoneLabel(locale)}</time>
               <span className="history-row-cta">{t('查看版本','View version')}</span>
             </button>
           </li>)}</ol>}
@@ -567,7 +567,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
               <span className="history-row-icon"><ActionIcon/></span>
               <span className="history-row-copy"><strong>{versionName(version,locale)}</strong>
                 <span className="history-note">{version.kind==='published'?t('已发布快照','Published snapshot'):t('整站示例','Site sample')}</span></span>
-              <time dateTime={version.at}>{dateTime(version.at,locale)} UTC</time>
+              <time dateTime={version.at}>{dateTime(version.at,locale)} {beijingZoneLabel(locale)}</time>
               <span className="history-row-cta">{t('查看版本','View version')}</span>
             </button>
           </li>)}</ol>}
@@ -582,7 +582,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
               <span className="history-row-icon"><ActionIcon/></span>
               <span className="history-row-copy"><strong>{versionName(version,locale)}</strong>
                 {relatedVersion?.id===version.id&&<span className="history-note">{t('来自修改记录','Linked from change log')}</span>}</span>
-              <time dateTime={version.at}>{dateTime(version.at,locale)} UTC</time>
+              <time dateTime={version.at}>{dateTime(version.at,locale)} {beijingZoneLabel(locale)}</time>
               <span className="history-row-cta">{t('查看版本','View version')}</span>
             </button>
           </li>)}</ol>}
@@ -594,11 +594,11 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
       {tab==='versions'&&!publicationOnly&&!accountEnded&&privateFileVersions}
       {legacyTab&&state&&!(usePrivateVersions&&privateView==='section-timeline')&&<p role="status" className="history-status">{statuses[state]}{['failed','unavailable'].includes(state)&&
         <button className="dashboard-action" onClick={()=>refresh(epoch+1)}>{t('重试','Retry')}</button>}</p>}
-      {legacyTab&&privateView!=='section-timeline'&&tab==='activity'&&!state&&!items.length&&<p className="history-status">{publicationOnly?t('暂无符合条件的发布记录。','No matching publication activity.'):t('暂无符合条件的修改。','No matching changes.')}</p>}
+      {legacyTab&&privateView!=='section-timeline'&&tab==='activity'&&!state&&!items.length&&<p className="history-status">{data?.next?t('本页暂无符合北京时间范围的记录，可查看下一页。','No matches on this page in the Beijing date range. Continue to the next page.'):publicationOnly?t('暂无符合条件的发布记录。','No matching publication activity.'):t('暂无符合条件的修改。','No matching changes.')}</p>}
       {tab==='activity'&&!!items.length&&<ol className="history-list history-timeline">
         {items.map((item,index)=>{
           if(!('action' in item))return null;
-          const newDay=index===0||utcDay(item.at)!==utcDay(items[index-1].at);
+          const newDay=index===0||beijingDay(item.at)!==beijingDay(items[index-1].at);
           const description=item.section==='publication'?t('发布修订 ','Publication revision ')+item.revision:item.slot?t('文件引用变更','File reference changed'):
             item.revision!==undefined?t('第 '+item.revision+' 次保存','Save '+item.revision):label(item.section,locale);
           return <li key={item.id}>
@@ -608,7 +608,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
               <span className="history-row-copy"><strong>{activityTitle(item,locale)}</strong>
                 <span className="history-note">{description}</span>
               </span>
-              <time dateTime={item.at} title={dateTime(item.at,locale)+' UTC'}>{clockTime(item.at,locale)}</time>
+              <time dateTime={item.at} title={dateTime(item.at,locale)+' '+beijingZoneLabel(locale)}>{clockTime(item.at,locale)}</time>
               <span className="history-row-cta">{t('详情','Details')}</span>
             </button>
           </li>;
@@ -633,7 +633,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
           detail?versionName(detail.version,locale):t('查看历史版本','View history version')):
           modal.kind==='named'?modal.name:modal.kind==='create-named'?t('创建整站版本','Create site version'):
             t('创建示例版本','Create sample version')}>
-      {activity&&<HistoryActivityLayout time={dateTime(activity.at,locale)+' UTC'}
+      {activity&&<HistoryActivityLayout time={dateTime(activity.at,locale)+' '+beijingZoneLabel(locale)}
         result={mode==='example'?t('示例修改','Sample change'):t('已提交','Committed')}
         action={matchingActivityDetail&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>goToVersion(matchingActivityDetail.version)}>
           {publicationOnly?t('查看相关发布快照','View related publication snapshot'):t('前往相关版本','Go to related version')}
@@ -655,7 +655,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
         {!detail&&<p role="status">{detailRead&&'error' in detailRead?statuses[detailRead.error]:statuses.loading}</p>}
         {detail&&<>
           {versionView!=='restore'&&<HistoryVersionToolbar
-            meta={(detail.version.kind==='named'?t('整站示例','Site sample')+' · ':'')+dateTime(detail.version.at,locale)+' UTC'}
+            meta={(detail.version.kind==='named'?t('整站示例','Site sample')+' · ':'')+dateTime(detail.version.at,locale)+' '+beijingZoneLabel(locale)}
             note={detail.version.note} compare={versionView==='compare'}
             onContent={()=>{setVersionView('content');setComparison('');}} onCompare={()=>setVersionView('compare')}
             restore={mode==='example'&&!publicationOnly&&<button className="dashboard-action" onClick={()=>{

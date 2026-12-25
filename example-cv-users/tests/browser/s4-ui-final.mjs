@@ -956,7 +956,7 @@ async function checkTools(){
   await browser.ready('return document.activeElement.matches(".editor-introduction .editor-ai summary");');
   await browser.native.viewport({width:1440,height:900});
   await navigate('/dashboard/history','.history-filters');
-  const dateTrigger='.history-filter-menu .media-menu-trigger[aria-label="Date (UTC)"]';
+  const dateTrigger='.history-filter-menu .media-menu-trigger[aria-label="Date (Beijing time)"]';
   await browser.ready('return !!document.querySelector(arguments[0]);',dateTrigger);
   await browser.native.pointerClick(dateTrigger);
   await buttonText('.media-action-panel button','Custom range');

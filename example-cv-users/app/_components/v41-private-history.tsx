@@ -7,7 +7,7 @@ import {createPrivateTextHistoryClient,
   type PrivateTextRestoreCommand,type PrivateTextSection,type PrivateTextPage}
   from '../../lib/history/v41-client.ts';
 import {readFilteredFeed,readSectionFeed,type FilteredPage,type FeedSection,type FilteredCursor,type FeedRow} from '../../lib/history/section-feed';
-import {historyDateRange,utcDay,type DateFilter} from '../../lib/history/reading.ts';
+import {BEIJING_TIME_ZONE,beijingDay,beijingZoneLabel,historyDateRange,type DateFilter} from '../../lib/history/reading.ts';
 import {isOldHistoryUnavailable,oldActions,oldActionLabel,oldSections,oldSectionLabel,type OldAction,type OldSection} from '../../lib/history/s410-menu';
 import {historyCommand} from '../../lib/history/v41-contract.ts';
 import {readWorkspaceSnapshot,resetRestoredWorkspaceBaselines,useWorkspaceSnapshot} from './workspace-draft';
@@ -198,9 +198,9 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
     unchanged:['内容与当前私人草稿相同，未生成新版本。','The current private draft already matches. No version was added.']
   };
   const language=locale==='zh'?'zh-CN':'en';
-  const dateTime=new Intl.DateTimeFormat(language,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
-  const dateOnly=new Intl.DateTimeFormat(language,{dateStyle:'long',timeZone:'UTC'});
-  const clockTime=new Intl.DateTimeFormat(language,{timeStyle:'short',timeZone:'UTC'});
+  const dateTime=new Intl.DateTimeFormat(language,{dateStyle:'medium',timeStyle:'short',timeZone:BEIJING_TIME_ZONE});
+  const dateOnly=new Intl.DateTimeFormat(language,{dateStyle:'long',timeZone:BEIJING_TIME_ZONE});
+  const clockTime=new Intl.DateTimeFormat(language,{timeStyle:'short',timeZone:BEIJING_TIME_ZONE});
   const closeDetail=()=>{setView(undefined);setConfirmation(false);};
   const sectionLabel=(key:PrivateTextSection)=>oldSectionLabel(key,locale);
   const activityTitle=(row:FeedRow)=>row.action==='restore'
@@ -215,7 +215,7 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
   const versionName=(key:PrivateTextSection,revision:number)=>sectionLabel(key)+' · '+saveName(revision);
   const conflict=filters.date==='custom'&&!!filters.from&&!!filters.through&&filters.from>filters.through;
   function matchesFilters(row:FeedRow){
-    const day=utcDay(row.savedAt);
+    const day=beijingDay(row.savedAt);
     const searchable=[timeline?activityTitle(row):'',timeline?activityNote(row):'',oldSectionLabel(row.section,'zh'),oldSectionLabel(row.section,'en'),t('版本 ','Revision ')+row.revision,saveName(row.revision),String(row.revision),day,dateOnly.format(new Date(row.savedAt))].join(' ').toLocaleLowerCase();
     const rowAction=row.action;
     return (!timeline||applied.action==='all'||applied.action===rowAction)&&(!applied.from||day>=applied.from)&&(!applied.through||day<=applied.through)&&searchable.includes(applied.search);
@@ -230,7 +230,7 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
   const isRelated=(row:FeedRow)=>!!visibleRelated&&row.section===visibleRelated.section&&row.revision===visibleRelated.revision;
   function versionRow(row:FeedRow,index:number,linked=false){
     return <li key={row.section+':'+row.revision}>
-        {timeline&&(index===0||utcDay(row.savedAt)!==utcDay(rows[index-1].savedAt))&&
+        {timeline&&(index===0||beijingDay(row.savedAt)!==beijingDay(rows[index-1].savedAt))&&
           <h3 className="history-day">{dateOnly.format(new Date(row.savedAt))}</h3>}
         <button className="history-row" type="button" ref={linked?relatedButton:undefined} data-related={linked?'':undefined} disabled={busy||!!pending} onClick={event=>{event.currentTarget.focus();void compare(row.section,row.revision,false,row.savedAt,row);}}>
           <span className="history-row-icon"><ActionIcon action={timeline&&(row.action==='save'||row.action==='restore')?row.action:undefined}/></span>
@@ -238,7 +238,7 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
             <span className="history-note">{activityNote(row)}</span></>:
             <><strong>{versionName(row.section,row.revision)}</strong>
               {linked&&<span className="history-note">{t('来自修改记录','Linked from change log')}</span>}</>}</span>
-          <time dateTime={row.savedAt} title={dateTime.format(new Date(row.savedAt))+' UTC'}>{timeline?clockTime.format(new Date(row.savedAt)):dateTime.format(new Date(row.savedAt))+' UTC'}</time>
+          <time dateTime={row.savedAt} title={dateTime.format(new Date(row.savedAt))+' '+beijingZoneLabel(locale)}>{timeline?clockTime.format(new Date(row.savedAt)):dateTime.format(new Date(row.savedAt))+' '+beijingZoneLabel(locale)}</time>
           <span className="history-row-cta">{timeline?t('详情','Details'):t('查看版本','View version')}</span>
         </button>
       </li>;
@@ -264,12 +264,12 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
         {timeline&&<FilterMenu title={t('操作','Action')} value={filters.action} disabled={busy||!!pending}
           onChange={action=>setFilters({...filters,action:action as typeof filters.action})}
           options={[[ 'all',t('全部操作','All actions')],...oldActions.map(key=>[key,oldActionLabel(key,locale)] as const)]}/>}
-        <FilterMenu title={t('日期 (UTC)','Date (UTC)')} value={filters.date} disabled={busy||!!pending}
+        <FilterMenu title={t('日期 (北京时间)','Date (Beijing time)')} value={filters.date} disabled={busy||!!pending}
           onChange={date=>setFilters({...filters,date:date as DateFilter})}
           options={[[ 'all',t('全部日期','All dates')],['week',t('最近 7 天','Last 7 days')],
             ['month',t('最近 30 天','Last 30 days')],['custom',t('自定义日期','Custom range')]]}/>
         {filters.date==='custom'&&(['from','through'] as const).map(key=><label className="history-date" key={key}>
-          {key==='from'?t('起始日期 (UTC)','From (UTC)'):t('结束日期 (UTC)','Through (UTC)')}
+          {key==='from'?t('起始日期 (北京时间)','From (Beijing time)'):t('结束日期 (北京时间)','Through (Beijing time)')}
           <input type="date" value={filters[key]} disabled={busy||!!pending} onChange={event=>setFilters({...filters,[key]:event.target.value})}/>
         </label>)}
         <div className="history-filter-actions">
@@ -324,7 +324,7 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
       {view&&<HistoryDialog title={timeline&&!pending&&activityRow?activityTitle(activityRow):
         confirmation&&!pending?t('确认恢复为私人草稿','Confirm restore to private draft'):versionName(view.raw.section,view.raw.revision)}
         close={closeDetail} view={confirmation?'restore':showComparison?'compare':'detail'}>
-        {timeline&&!pending?<HistoryActivityLayout time={rowSavedAt?dateTime.format(new Date(rowSavedAt))+' UTC':undefined}
+        {timeline&&!pending?<HistoryActivityLayout time={rowSavedAt?dateTime.format(new Date(rowSavedAt))+' '+beijingZoneLabel(locale):undefined}
             result={t('已提交','Committed')}
             action={openPrivateVersions&&rowSavedAt&&<button className="dashboard-action dashboard-action-secondary" type="button" disabled={busy}
               onClick={()=>{
@@ -342,7 +342,7 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
             <ContentView content={view.historical}/>
           </>}
           </HistoryActivityLayout>:confirmation&&!pending?<HistoryRestoreLayout
-          subject={versionName(view.raw.section,view.raw.revision)+(rowSavedAt?' · '+dateTime.format(new Date(rowSavedAt))+' UTC':'')}
+          subject={versionName(view.raw.section,view.raw.revision)+(rowSavedAt?' · '+dateTime.format(new Date(rowSavedAt))+' '+beijingZoneLabel(locale):'')}
           notice={dirty?t('当前有未保存修改。请先保存或处理这些修改。','Save or resolve your unsaved edits before restoring.'):
             t('只恢复此栏目的私人草稿，并保留已有历史。不会发布。','Restore this private draft section only. Its history stays intact and nothing is published.')}
           impactLabel={t('查看恢复影响','View restore impact')}
@@ -353,7 +353,7 @@ export function V41PrivateHistory({scope,siteId}:{scope:string;siteId?:string}){
           confirmLabel={t('确认恢复','Confirm restore')}
           feedback={notice==='blocked'&&<p role="status">{status.blocked[locale==='zh'?0:1]}</p>}/>:<>
           {!pending?<HistoryVersionToolbar
-            meta={rowSavedAt&&<time dateTime={rowSavedAt}>{dateTime.format(new Date(rowSavedAt))} UTC</time>}
+            meta={rowSavedAt&&<time dateTime={rowSavedAt}>{dateTime.format(new Date(rowSavedAt))} {beijingZoneLabel(locale)}</time>}
             compare={showComparison} onContent={()=>setShowComparison(false)} onCompare={()=>setShowComparison(true)}
             restore={view.raw.revision<view.raw.currentRevision&&
               <button className="dashboard-action" type="button" disabled={busy||dirty}
@@ -410,10 +410,10 @@ function PrivateRevisionComparison({scope,siteId,view,savedAt}:{scope:string;sit
   const choices=(ready?.items??[]).filter(row=>row.revision!==revision).map(row=>row.revision);
   if(typeof selected==='number'&&!choices.includes(selected))choices.push(selected);
   const name=(r:number)=>oldSectionLabel(section,locale)+' · '+t('第 '+r+' 次保存','Save '+r);
-  const date=new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
+  const date=new Intl.DateTimeFormat(locale==='zh'?'zh-CN':'en',{dateStyle:'medium',timeStyle:'short',timeZone:BEIJING_TIME_ZONE});
   const readyOther=selected!==undefined&&other?.revision===selected?other.content:undefined;
   const currentLabel=t('当前私人草稿 ','Current private draft ')+currentRevision;
-  const describe=(r:number,at?:string)=>name(r)+(at?' · '+date.format(new Date(at))+' UTC':'');
+  const describe=(r:number,at?:string)=>name(r)+(at?' · '+date.format(new Date(at))+' '+beijingZoneLabel(locale):'');
   const baseLabel=describe(revision,savedAt);
   const otherFirst=typeof selected==='number'&&selected<revision;
   return <>

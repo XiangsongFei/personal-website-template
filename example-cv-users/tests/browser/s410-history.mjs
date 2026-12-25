@@ -98,7 +98,7 @@ try{
     return stats;
   };
   const chooseDate=async(index)=>{
-    await openMenu('日期 (UTC)');
+    await openMenu('日期 (北京时间)');
     await activate('.media-action-panel:popover-open button:nth-of-type('+index+')');
     await ready('return !document.querySelector(".media-action-panel:popover-open")');
   };
@@ -115,7 +115,7 @@ try{
     .map(el=>el.getBoundingClientRect().bottom);return Math.max(...y)-Math.min(...y);`);
   assert.ok(metrics.desktopAlignment<=1);
   assert.equal(await exec('return document.querySelectorAll(".history-filters input[type=date]").length'),0);
-  metrics.dateMenu=await openMenu('日期 (UTC)');
+  metrics.dateMenu=await openMenu('日期 (北京时间)');
   await screenshot('date-menu');
   await native.escape();
   await ready('return !document.querySelector(".media-action-panel:popover-open")');
