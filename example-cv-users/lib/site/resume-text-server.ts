@@ -1,8 +1,11 @@
+import {managedPublishing} from './managed-publishing.ts';
+import {createBusinessBinding} from '../business/binding.mjs';
+import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
 import {productSelected,productText} from './product-text.ts';
 import {v5Worker} from '../v5-target.ts';
 import {createSession} from '../auth/session';
 import {TARGET,type UsersEnv} from '../config';
-import {BusinessError, deny} from '../business/protocol.mjs';
+import {BusinessError, deny, exact} from '../business/protocol.mjs';
 import {createResumeTextRepository} from '../business/resume-text-repository.ts';
 import {createResumeTextService} from '../business/resume-text-service.ts';
 import {pendingKey} from '../editor/pending-text.ts';
@@ -60,6 +63,29 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
         // Confirm the current business qualification separately from the GET.
         await intro.mine(auth.handle);
         return new Response(null,{headers});
+      }
+      const managed=managedPublishing(env);
+      if(managed){
+        // Reuse the owner-only source used by the publication review. Keep
+        // two independent reads, the same session and a fixed site on both.
+        const target=await intro.mine(auth.handle);
+        if(!target)return deny('BUSINESS_DENIED',403);
+        const settings={project:auth.project,authIssuer:auth.authIssuer,
+          privateOrigin:managed.endpoint,registrarHost:new URL(managed.endpoint).hostname,testOnly:true};
+        const scope=createBusinessBinding(settings);
+        const rpc=createS36RpcTransport({scope,project:auth.project,identity:auth.identity,
+          endpoint:managed.endpoint,mtls:managed.mtls,enabled:true,rpcResponseLimit:()=>2_000_000,
+          checkRpc(name:string,input:unknown){
+            const row=exact(input,['target','view_key','command']);
+            if(name!=='s5_release'||row.target!==target||row.view_key!=='source'||row.command!==null)
+              return deny('INVALID_INPUT',400);
+          }});
+        const result=await readBatchedSavedPreview(async()=>{
+          const source=await rpc(auth.handle,'s5_release',{target,view_key:'source',command:null});
+          if(source?.siteId!==target)return deny('PREVIEW_INCOMPLETE',503);
+          return source;
+        });
+        return Response.json(result,{headers});
       }
       if(batched)
         return Response.json(await readBatchedSavedPreview(()=>repository.readPreviewBatch(auth.handle)),{headers});

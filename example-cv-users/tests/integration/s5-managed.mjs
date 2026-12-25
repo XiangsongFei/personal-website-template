@@ -191,3 +191,26 @@ test('rotated pilot pins reject an existing cookie before session, refresh, pref
   assert.equal(app.calls.length,before);
   assert.equal((await a.logout()).status,200);
 });
+
+test('signed saved preview uses three calls and refuses a change between its two collections',async t=>{
+  const app=await managedApp(t);
+  const a=await login(app,'a'),b=await login(app,'b');
+  await a.profile('First profile');
+  const start=app.calls.length;
+  const first=await a.call(savedPreviewPath);
+  assert.equal(first.snapshot.siteId,a.siteId);
+  assert.equal(first.snapshot.sections.find(s=>s.section==='profile').content.translations.en.name,'First profile');
+  assert.deepEqual(app.calls.slice(start).map(r=>r.view??r.op),['get_my_site','source','source']);
+  let reads=0;
+  app.controls.before=async({op,args})=>{
+    if(op==='s5_release'&&args.view_key==='source'&&++reads===2)await a.profile('Updated',1);
+  };
+  try{
+    const changed=await a.call(savedPreviewPath,null,409);
+    assert.equal(changed.code,'PREVIEW_CHANGED');
+    assert.equal(reads,2);
+  }finally{delete app.controls.before;}
+  const other=await b.call(savedPreviewPath);
+  assert.equal(other.snapshot.siteId,b.siteId);
+  assert.equal(other.snapshot.sections.find(s=>s.section==='profile').revision,0);
+});
