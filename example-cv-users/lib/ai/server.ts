@@ -1,3 +1,4 @@
+import {productionBuild} from '../production-build.ts';
 import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
@@ -40,6 +41,7 @@ export function ownerAiLedger(env:UsersEnv){
 }
 
 function mockAiEnabled(env:UsersEnv){
+  if(productionBuild)return false;
   if(env.USERS_MODE==='s5-private')return env.USERS_AI_MODE==='mock'&&
     typeof env.USERS_AI_ADMISSION?.fetch==='function'&&!!managedPublishing(env);
   return env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&

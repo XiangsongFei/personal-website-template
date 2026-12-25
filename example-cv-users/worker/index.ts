@@ -1,3 +1,4 @@
+import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
 import {privateDashboard} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
@@ -55,6 +56,7 @@ function closedFileRoute(status = 404) {
 
 export default {
     async fetch(request: Request, env: UsersEnv, ctx: ExecutionContext) {
+        if(productionBuild&&env.USERS_MODE!=='production')return closedFileRoute(503);
         const url = new URL(request.url);
         if (v5Approval || env.USERS_MODE === 'hosted-staging-v5') {
             try {

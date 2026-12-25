@@ -1,3 +1,4 @@
+import {productionBuild} from '../production-build.ts';
 import {bytes,maxInputTokens,maxOutputTokens,parseSuggestion,suggestionSchema,type AiInput,type AiResult,type AiFailure} from './contract.ts';
 import {generationEvidence} from './generation-evidence.ts';
 import {mockSuggestion} from './mock.ts';
@@ -5,7 +6,7 @@ import {ownerAiFastMeter,ownerAiMeter,type OwnerAiMeter} from './owner-wire.ts';
 import {promptFor} from './prompts.ts';
 
 export type AiProvider=(input:AiInput)=>Promise<AiResult>;
-export const mockProvider:AiProvider=async input=>{
+export const mockProvider:AiProvider=productionBuild?async()=>({state:'closed'}):async input=>{
   const data=parseSuggestion(mockSuggestion(input),input);
   if(!data)return {state:'output-invalid'};
   return {state:'ready',data,promptVersion:promptFor(input.mode,input.mode==='translate'?input.format:undefined).version,model:'mock-s412-v1',usage:{input:0,output:0},synthetic:true};

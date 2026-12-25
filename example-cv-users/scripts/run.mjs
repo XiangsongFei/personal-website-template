@@ -14,7 +14,8 @@ if(task==='build') {
   if(existsSync(dist)&&lstatSync(dist).isSymbolicLink())throw Error('build_directory_symlink');
   rmSync(dist,{recursive:true,force:true}); // Only this package's generated build.
 }
-const env = { PATH: dirname(process.execPath) + ':/usr/bin:/bin', HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
+const env = { S5_PRODUCTION_BUILD: task==='build'&&process.env.S5_PRODUCTION_BUILD==='1'?'1':'0',
+  PATH: dirname(process.execPath) + ':/usr/bin:/bin', HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
   WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: resolve(root, '.runtime/wrangler.log'),
   CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false', CI: '1' };
 const child = spawn(process.execPath, commands[task], { cwd: root, env, stdio: 'inherit' });
