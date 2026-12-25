@@ -147,7 +147,14 @@ export async function aiAPI(request:Request,env:UsersEnv){
     if(owner&&env.USERS_AI_MODE==='account-text-meter-v1'&&env.USERS_AI_INLINE_FAST==='on'&&
       command.mode==='translate'&&request.headers.get('x-ecv-ai-interaction')==='inline-v1')requestMeter=ownerAiFastMeter;
     const provider=owner?responsesProvider({model:'gpt-6.2-sol',apiKey:env.USERS_OWNER_AI_OPENAI_KEY!,
-      transport:(resource,init)=>fetch(resource,init),meter:requestMeter}):
+      transport:(resource,init)=>fetch(resource,init),meter:requestMeter,
+      diagnostic(event){
+        // Authenticated owner route only. Keep body/settlement contract
+        // unchanged and avoid turning on global invocation logging.
+        const value=[event.reason,event.httpStatus,event.providerCode].filter(x=>x!==undefined).join(':');
+        headers.set('X-ECV-AI-Diagnostic',value);
+        console.warn(JSON.stringify({event:'users_ai_provider_failure',meter:requestMeter,...event}));
+      }}):
       isolatedProvider(env);
     const result=await suggest(admission,owner?provider:async input=>{
       console.log(JSON.stringify({event:'users_ai_mock_dispatch',requestId:command.requestId}));
