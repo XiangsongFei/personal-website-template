@@ -42,7 +42,10 @@ async function login(app,id){
   const prepare=(slug,revision=0,options={},code)=>call(review,{siteId,slug,revision,contact:false,links:false,email:false,...options},code);
   const command=(revision,source)=>({siteId,action:source?'publish':'withdraw',requestId:randomUUID(),
     publicationRevision:revision,sourceVersionId:source?.versionId??null});
-  return {siteId,scope,call,save,profile,prepare,command,refresh:()=>request(ctx,'refresh',{}),logout:()=>request(ctx,'logout',{})};
+  const raw=(path,method)=>app.dispatchFetch(TEST_ORIGIN+path,{method,redirect:'manual',headers:{cookie:cookies(),
+    Origin:TEST_ORIGIN,'Content-Type':'application/json','X-Product-Text-Check':'1',[workspaceScopeHeader]:scope},
+    body:method==='POST'?'{}':undefined});
+  return {siteId,scope,raw,call,save,profile,prepare,command,refresh:()=>request(ctx,'refresh',{}),logout:()=>request(ctx,'logout',{})};
 }
 
 async function visit(app,slug,code=200){
@@ -167,4 +170,24 @@ test('synthetic signup requires password admission, expired sessions never reach
   const n=app.calls.length;
   await a.call(review,null,401);
   assert.equal(app.calls.length,n);
+});
+
+test('rotated pilot pins reject an existing cookie before session, refresh, preflight or private read',async t=>{
+  const {digest}=await import('../../lib/config.ts');
+  const app=await managedApp(t,{restricted:true});
+  const a=await login(app,'a');
+  assert.equal((await a.refresh()).status,200);
+  app.controls.pins=await digest('isolated-users\0s5-owner\0'+app.auth.ids.B);
+  await app.restart(false);
+  const before=app.calls.length;
+  for(const [path,method] of [['/dashboard','GET'],['/account','GET'],['/dashboard/editor','HEAD'],
+    [resumeTextPath+'/profile','HEAD'],[savedPreviewPath,'GET'],['/api/account/session','GET'],['/api/account/refresh','POST'],[review,'GET']]){
+    const result=await a.raw(path,method);
+    assert.equal(result.status,403,path);
+    assert.equal(result.headers.get('X-Product-Text-Check'),null);
+    assert.equal(result.headers.getSetCookie().length,0);
+    await result.arrayBuffer();
+  }
+  assert.equal(app.calls.length,before);
+  assert.equal((await a.logout()).status,200);
 });

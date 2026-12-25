@@ -10,16 +10,19 @@ const fail=()=>Response.json({code:'RESULT_UNKNOWN'},{status:503});
 const outcomes=new Map([['42501',403],['22023',400],['PT409',409],['PT404',404],['PT503',503]]);
 const encoder=new TextEncoder();
 
+const allowed=new Set(['USERS_MODE','USERS_PROJECT_REF','USERS_APP_ORIGIN','USERS_SUPABASE_URL',
+  'USERS_PUBLISHABLE_KEY','USERS_CURRENT_PASSWORD_POLICY','USERS_PRODUCT_TEXT_MODE','USERS_PRODUCT_RPC_SECRET',
+  'USERS_S5_MANAGED_MODE','USERS_S5_OWNER_PINS','USERS_S5_PRIVATE_UNTIL','USERS_RECOVERY_STATE',
+  'USERS_AI_MODE','USERS_AI_ADMISSION']);
+
 export function managedPublishing(env:UsersEnv){
   if(!['isolated','s5-private'].includes(env.USERS_MODE)||env.USERS_S5_MANAGED_MODE!=='signed-v1'||
      env.USERS_PRODUCT_TEXT_MODE!==managedMode||env.USERS_CURRENT_PASSWORD_POLICY!=='ON'||
      !env.USERS_PUBLISHABLE_KEY?.startsWith('sb_publishable_')||
      typeof env.USERS_PRODUCT_RPC_SECRET!=='string'||!/^[a-f0-9]{64}$/.test(env.USERS_PRODUCT_RPC_SECRET)||
-     [env.USERS_INTRODUCTION_MODE,env.USERS_INTRODUCTION_RPC,env.USERS_RESUME_TEXT_MODE,env.USERS_RESUME_TEXT_RPC,
-       env.USERS_RESUME_TEXT_PREVIEW_MODE,env.USERS_PRODUCT_TEXT_RPC,env.USERS_J5_METADATA_RPC,env.USERS_J6_OWNER_RPC,
-       env.USERS_J6_PUBLIC_RELEASE,env.USERS_J5_METADATA_MODE,env.USERS_J6_OWNER_MODE,
-       env.USERS_PUBLICATION_MODE,env.USERS_PUBLICATION_PUBLIC_MODE,env.USERS_OWNER_DRAFT_TEXT_RPC,
-       env.USERS_OWNER_RELEASE_RPC,env.USERS_OWNER_RELEASE_PUBLIC,env.USERS_PRIVATE_FILE_R2].some(v=>v!==undefined))return;
+     Object.keys(env).some(name=>name.startsWith('USERS_')&&!allowed.has(name))||
+     env.USERS_AI_MODE!==undefined&&(env.USERS_MODE!=='isolated'||env.USERS_AI_MODE!=='mock')||
+     env.USERS_S5_OWNER_PINS!==undefined&&!/^[a-f0-9]{64}(,[a-f0-9]{64})?$/.test(env.USERS_S5_OWNER_PINS))return;
   // Configuration pins the issuer, database endpoint and local application.
   let config;
   try{config=configuration(env);}catch{return;}

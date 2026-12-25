@@ -42,7 +42,25 @@ BEGIN
  PERFORM pg_advisory_xact_lock(3303,55);
 END $guard$;
 
-CREATE ROLE ecv_s5_public_reader NOLOGIN NOINHERIT;
+-- Only an empty test cluster creates a principal. Hosted requires a
+-- separately provisioned, unused reader. Do not change installer memberships.
+DO $reader$
+DECLARE reader_id oid;
+BEGIN
+ IF current_database()='ecv_s49_r02' AND inet_server_addr() IS NULL
+    AND current_setting('listen_addresses')='' AND to_regclass('cv_product_private.s5_test_sessions') IS NOT NULL
+ THEN CREATE ROLE ecv_s5_public_reader NOLOGIN NOINHERIT;
+ END IF;
+ SELECT oid INTO reader_id FROM pg_roles WHERE rolname='ecv_s5_public_reader'
+   AND NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolinherit OR rolreplication);
+ IF reader_id IS NULL OR NOT pg_has_role(current_user,reader_id,'SET')
+   OR EXISTS(SELECT FROM pg_auth_members WHERE member=reader_id OR (roleid=reader_id AND member<>current_user::regrole))
+   OR EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname IN ('cv_product_private','cv_product_gate','cv_product_api')
+       AND c.relkind IN ('r','p','v','m','f') AND (c.relowner=reader_id OR has_any_column_privilege(reader_id,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+   OR EXISTS(SELECT FROM pg_proc WHERE proowner=reader_id)
+ THEN RAISE EXCEPTION 'S5_DEDICATED_READER_REQUIRED' USING ERRCODE='42501'; END IF;
+END $reader$;
 CREATE TABLE cv_product_private.s5_runtime(
  singleton boolean PRIMARY KEY CHECK(singleton), enabled boolean NOT NULL DEFAULT false,
  closes_at timestamptz, CHECK(enabled=(closes_at IS NOT NULL))

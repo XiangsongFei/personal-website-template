@@ -149,8 +149,12 @@ export function configuration(env: UsersEnv) {
 export async function digest(s: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(n => n.toString(16).padStart(2, '0')).join(''); }
 // Presentation and handoff selection only. The API and database still independently
 // authorize the verified session. Never derive the audience from browser input.
+export function restrictedPilot(env:UsersEnv){
+    return env.USERS_MODE==='s5-private'||(env.USERS_MODE==='isolated'&&
+        env.USERS_S5_MANAGED_MODE==='signed-v1'&&env.USERS_S5_OWNER_PINS!==undefined);
+}
 export async function usesOwnerText(env: UsersEnv, verifiedId: string) {
-    if(env.USERS_MODE==='s5-private'){
+    if(restrictedPilot(env)){
         configuration(env);
         const pin=await digest(env.USERS_PROJECT_REF+'\0s5-owner\0'+verifiedId);
         return env.USERS_S5_OWNER_PINS!.split(',').includes(pin);

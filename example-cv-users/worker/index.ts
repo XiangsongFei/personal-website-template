@@ -11,7 +11,7 @@ import {ownerQualificationActivityPath} from '../lib/business/owner-qualificatio
 import {draftRecoveryKeyAPI, draftRecoveryEnabled} from '../lib/site/draft-recovery-server';
 import {draftRecoveryPath} from '../lib/editor/draft-recovery';
 import {ownerQualificationActivityAPI} from '../lib/site/owner-qualification-activity-server';
-import { configuration, usesOwnerText, type UsersEnv } from '../lib/config';
+import { configuration, restrictedPilot, usesOwnerText, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {ownerSetupPath} from '../lib/site/owner-setup-contract';
@@ -188,10 +188,15 @@ export default {
         if (dashboard || accountWorkspace) {
             try {
                 configuration(env);
-                session = createSession(env, request.headers.get('cookie') ?? '');
+                const pilot=restrictedPilot(env);
+                session = createSession(env, request.headers.get('cookie') ?? '','account',{allowRefresh:!pilot});
                 user = await session.identity();
+                if(pilot&&user&&(!user.passwordPurpose||!await usesOwnerText(env,user.id)))return closedFileRoute(403);
             }
-            catch { failure = 'unavailable'; }
+            catch {
+                if(restrictedPilot(env))return closedFileRoute(503);
+                failure = 'unavailable';
+            }
             if (!user) failure ??= session?.transient();
             if (!user && !failure && !checking) {
                 const response = new Response(null, { status: 303, headers: { Location: '/login', 'Cache-Control': 'private, no-store' } });

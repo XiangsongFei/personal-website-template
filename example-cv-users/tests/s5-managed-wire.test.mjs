@@ -77,3 +77,10 @@ test('signed visitor request sends only hostname to the fixed RPC with no creden
   assert.equal((await send('alice.sites.example.test')).status,404);
   assert.equal(new Set(seen).size,2);
 });
+
+test('no file, history or sharing binding can piggyback on the signed text mode',()=>{
+  for(const key of ['USERS_HISTORY_MODE','USERS_PRIVATE_ASSETS_MODE','USERS_PDF_SHARE_MODE','USERS_J6_PUBLIC_FILE',
+    'USERS_PRIVATE_ASSET_CONTENT','USERS_HISTORY_RPC','USERS_OWNER_RELEASE_PUBLIC','USERS_OWNER_AI_OPENAI_KEY']){
+    assert.equal(managedPublishing({...bindings,[key]:'candidate'}),undefined,key);
+  }
+});

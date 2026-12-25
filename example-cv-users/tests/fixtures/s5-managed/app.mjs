@@ -1,3 +1,4 @@
+import {digest} from '../../../lib/config.ts';
 import assert from 'node:assert/strict';
 import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {decodeJwt} from 'jose';
@@ -21,7 +22,7 @@ const draftCalls={
 };
 const known={'42501':403,'22023':400,PT404:404,PT409:409,PT503:503};
 
-export async function managedApp(t,{origin=TEST_ORIGIN,closed=false,authOptions={},directory='dist'}={}){
+export async function managedApp(t,{origin=TEST_ORIGIN,closed=false,authOptions={},directory='dist',restricted=false}={}){
   const db=await startPostgres();
   t.after(()=>db.close());
   const auth=await realAuthority(authOptions);
@@ -30,6 +31,7 @@ export async function managedApp(t,{origin=TEST_ORIGIN,closed=false,authOptions=
   await installManaged(db);
   if(!closed)await activateManaged(db);
   const errors=[],calls=[],controls={};
+  if(restricted)controls.pins=await digest('isolated-users\0s5-owner\0'+auth.ids.A);
   let worker,generation=0;
   const identify=req=>auth.principal(req);
   const claims=req=>decodeJwt(req.headers.get('authorization').slice(7));
@@ -86,7 +88,7 @@ export async function managedApp(t,{origin=TEST_ORIGIN,closed=false,authOptions=
     worker=runtime({compatibilityFlags:['nodejs_compat','enable_request_signal'],
       bindings:{USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',USERS_APP_ORIGIN:origin,
         USERS_SUPABASE_URL:dbOrigin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
-        USERS_AI_MODE:'mock',USERS_S5_MANAGED_MODE:'signed-v1',USERS_PRODUCT_TEXT_MODE:managedMode,USERS_PRODUCT_RPC_SECRET:secret},
+        ...(restricted?{USERS_S5_OWNER_PINS:controls.pins}:{}),USERS_AI_MODE:'mock',USERS_S5_MANAGED_MODE:'signed-v1',USERS_PRODUCT_TEXT_MODE:managedMode,USERS_PRODUCT_RPC_SECRET:secret},
       serviceBindings:{async USERS_AI_ADMISSION(req){
         const actor=identify(req);
         if(!actor||actor.recovery)return Response.json({state:'denied'});

@@ -1,7 +1,7 @@
 import {productSelected,productText} from './product-text.ts';
 import {v5Worker} from '../v5-target.ts';
 import {createSession, type Session} from '../auth/session';
-import {configuration, digest, TARGET, type UsersEnv} from '../config';
+import {configuration, digest, TARGET, restrictedPilot, usesOwnerText, type UsersEnv} from '../config';
 import {accountContext, createIdentityAdapter} from '../business/identity.mjs';
 import {createIntroductionRepository} from '../business/introduction-repository.mjs';
 import {createIntroductionService} from '../business/introduction-service.mjs';
@@ -42,6 +42,7 @@ export async function authorizeDraft(env: UsersEnv, session: Session) {
     throw error;
   }
   const {uid, session_id: sid} = accountContext(handle);
+  if(restrictedPilot(env)&&!await usesOwnerText(env,uid))deny('BUSINESS_DENIED',403);
   const scope = await workspaceScope(uid, sid);
   return {identity,handle,uid,scope,project:config.project,authIssuer};
 }
