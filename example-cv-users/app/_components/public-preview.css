@@ -60,7 +60,7 @@
   padding: 54px 0 18px;
 }
 .public-preview .public-hero h1 {
-  margin-block: 12px; font: 400 66px/1 Georgia, "Songti SC", serif; letter-spacing: -2.5px;
+  margin-block: 12px; font: 400 66px/1.18 Georgia, "Songti SC", serif; letter-spacing: -2.5px;
 }
 .public-preview[lang=en] .public-hero h1 { font-size: 57.2px; letter-spacing: -2px; }
 .public-preview .public-intro { margin-block: 20px 16px; color: #444; font-size: 16px; line-height: 1.8; white-space: pre-wrap; }

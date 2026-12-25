@@ -1,4 +1,4 @@
-import {privateOwner} from './private-owner';
+import {privateOwner,workspaceAdmission} from './private-owner';
 import {managedPublishing} from './managed-publishing.ts';
 import {createBusinessBinding} from '../business/binding.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
@@ -60,12 +60,17 @@ export async function resumeTextAPI(request: Request, env: UsersEnv) {
     const service=createResumeTextService(repository,{currentOwnerRead:batched});
     if(preview) {
       const intro=introductionService(env,auth);
+      if(request.method==='HEAD'&&env.USERS_S5_SITE_MODE==='workspace-v1'){
+        const owner=privateOwner(env);
+        if(!owner||!await workspaceAdmission(owner,auth))return deny('BUSINESS_DENIED',403);
+        return new Response(null,{headers});
+      }
       if(request.method==='HEAD'){
         // Confirm the current business qualification separately from the GET.
         await intro.mine(auth.handle);
         return new Response(null,{headers});
       }
-      const selected=env.USERS_MODE==='production'&&request.headers.get('X-Site-Preview')==='private-owner';
+      const selected=env.USERS_MODE==='production'&&(env.USERS_S5_SITE_MODE==='workspace-v1'||request.headers.get('X-Site-Preview')==='private-owner');
       const pilot=selected?privateOwner(env):undefined;
       if(selected&&(!pilot||!await pilot.eligible(auth.uid)))return deny('BUSINESS_DENIED',403);
       const managed=pilot??managedPublishing(env);

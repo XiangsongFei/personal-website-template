@@ -6,6 +6,7 @@ import {validSiteSlug} from '../site/model.ts';
 import {j6OwnerPath,type FullPublicationStatus} from './j6-release-contract.ts';
 import {readReleaseReply} from './owner-site-release-contract.ts';
 
+export const addressPath=j6OwnerPath+'/address';
 export const textReviewPath=j6OwnerPath+'/review';
 export function rehearsalOrigin(slug:string){
   return validSiteSlug(slug)&&!slug.startsWith('xn--')?'https://'+slug+'.sites.example.test':null;
@@ -16,7 +17,7 @@ export function reviewOrigin(slug:string, verifiedHost?:string){
 }
 export type Visibility={contact:boolean;links:boolean;email?:boolean};
 export type TextStatus=FullPublicationStatus&Visibility&{
-  slug:string|null;publishedAt:string|null;changedAt?:string|null;pendingChanges:boolean;
+  reservation?:import('./workspace-site').Reservation;publishing?:boolean;slug:string|null;publishedAt:string|null;changedAt?:string|null;pendingChanges:boolean;
 };
 export type TextReview=Pick<ReturnType<typeof parseVersionMaterial>,'text'|'appearance'>&{
   versionId:string;revision:number;origin:string;

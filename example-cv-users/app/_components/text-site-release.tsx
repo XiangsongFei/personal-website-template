@@ -7,7 +7,8 @@ import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
 import {resumePreviewSource} from '../../lib/editor/resume-preview-source';
 import {watchSavedPreviewChanges} from '../../lib/editor/saved-preview-change';
 import {fullPublicationMarker,j6OwnerPath,type FullPublicationCommand} from '../../lib/publication/j6-release-contract';
-import {reviewOrigin,textReviewPath,type TextReview,type TextStatus} from '../../lib/publication/text-review';
+import {normalizeSlug,siteHost} from '../../lib/publication/workspace-site';
+import {addressPath,reviewOrigin,textReviewPath,type TextReview,type TextStatus} from '../../lib/publication/text-review';
 import {FullSitePreview} from './full-site-preview';
 import {PublicationReview} from './publication-review';
 import {useUiLocale} from './ui-locale';
@@ -42,8 +43,15 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
   const [state,setState]=useState<TextStatus>();
   const [phase,setPhase]=useState<Phase>('loading');
   const [notice,setNotice]=useState<Notice>();
-  const host=privateReview?'xiangsongfei.sites.example-cv.com':undefined;
-  const [slug,setSlug]=useState(privateReview?'xiangsongfei':'');
+  const [slug,setSlug]=useState('');
+  const [availability,setAvailability]=useState<'available'|'taken'|'error'|'checking'|'reserving'>();
+  const general=!!state?.reservation;
+  const reserved=state?.reservation?.slug;
+  const legacy=privateReview&&!!state&&!general;
+  const label=normalizeSlug(slug);
+  const host=privateReview&&label?siteHost(label):undefined;
+  const reviewOnly=privateReview&&!state?.publishing;
+  const busyAddress=availability==='checking'||availability==='reserving';
   const [contact,setContact]=useState(false);
   const [email,setEmail]=useState(false);
   const [links,setLinks]=useState(false);
@@ -62,12 +70,16 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
       const {status,match,data}=await scoped<TextStatus>(textReviewPath,scope);
       if(id!==generation.current)return;
       if(!match||status!==200||data?.siteId!==siteId||
-        (data.verifiedOrigin!==null&&(!data.slug||data.verifiedOrigin!==reviewOrigin(data.slug,host)))){
+        (data.verifiedOrigin!==null&&(!data.slug||data.verifiedOrigin!==reviewOrigin(data.slug,privateReview?siteHost(data.slug):undefined)))){
         setState(undefined);
         setPhase([401,403,409].includes(status)?'denied':'unavailable');
         return;
       }
       setState(data);
+      if(privateReview){
+        setSlug(data.reservation?data.reservation.slug??'':'xiangsongfei');
+        setAvailability(undefined);
+      }
       // Background refresh must not reverse an unpublished privacy change.
       if(data.slug&&data.revision!==loadedRevision.current){
         setSlug(data.slug);
@@ -76,13 +88,13 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
         setEmail(!!data.email);
       }
       loadedRevision.current=data.revision;
-      const stored=privateReview?undefined:readPending(scope,siteId);
+      const stored=privateReview&&!data.reservation?undefined:readPending(scope,siteId);
       setPending(stored);
       setPhase(stored?'unknown':'ready');
     }catch{
       if(id===generation.current){setState(undefined);setPhase('unavailable');}
     }
-  },[scope,siteId,privateReview,host]);
+  },[scope,siteId,privateReview]);
   useEffect(()=>{
     active.current=true;
     void reload();
@@ -103,10 +115,27 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
     };
   },[reload,scope]);
 
+  async function choose(action:'check'|'reserve'){
+    if(!general||reserved||busyAddress||!label||locked.current||phase!=='ready')return;
+    const id=++generation.current;
+    locked.current=true;setNotice(undefined);setAvailability(action==='check'?'checking':'reserving');
+    try{
+      const reply=await scoped<NonNullable<TextStatus['reservation']>>(addressPath,scope,{siteId,slug:label,action});
+      if(id!==generation.current||!active.current)return;
+      if(!reply.match||reply.status!==200||!reply.data){
+        setAvailability(reply.match&&reply.status===409?'taken':'error');return;
+      }
+      if(action==='check')setAvailability(reply.data.available?'available':'taken');
+      else if(reply.data.slug===label){
+        setState(current=>current&&({...current,reservation:reply.data!}));setAvailability(undefined);
+      }else setAvailability('error');
+    }catch{if(id===generation.current)setAvailability('error');}
+    finally{locked.current=false;}
+  }
   const origin=reviewOrigin(slug,host);
   const live=!!state?.snapshotId;
   const changed=state&&(state.pendingChanges||contact!==state.contact||links!==state.links||email!==!!state.email);
-  const canPublish=!!state&&!!origin&&(!live||changed);
+  const canPublish=!!state&&!!origin&&(!general||reserved===slug&&state.reservation?.state!=='unavailable')&&(!live||changed);
   const publish=live?t('更新网站','Update website'):state?.revision?t('重新发布','Republish'):t('发布网站','Publish website');
   const withdraw=t('撤回网站','Withdraw website');
   const action=intent?.command.action==='withdraw'?withdraw:publish;
@@ -143,7 +172,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
   }
 
   async function submit(command:FullPublicationCommand,lookup=false,resend=false){
-    if(privateReview||!active.current||locked.current)return;
+    if((reviewOnly&&command.action==='publish'&&!lookup)||!active.current||locked.current)return;
     if(resend||lookup){
       if(phase!=='unknown'||(resend&&!retry))return;
     }else if(!confirmed||phase!=='ready')return;
@@ -162,7 +191,8 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
     setPending(command);
     setPhase(lookup?'checking':'sending');
     try{
-      const {status,match,data}=await scoped<{state:string;code?:string;receipt?:{site_id:string;requestId:string}}>(j6OwnerPath+(lookup?'/receipt':''),scope,command);
+      const {status,match,data}=await scoped<{state:string;code?:string;receipt?:{site_id:string;requestId:string}}>(j6OwnerPath+(lookup?'/receipt':''),scope,general&&!lookup&&command.action==='publish'?
+        {...command,confirmation:{version:command.sourceVersionId,accept:true,languages:['zh','en']}}:command);
       if(!active.current)return;
       const success=match&&status===200&&data?.state==='confirmed'&&data.receipt?.site_id===siteId&&
         data.receipt.requestId===command.requestId;
@@ -182,7 +212,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
     finally{locked.current=false;}
   }
 
-  const mode=privateReview?t('仅本人可见','Only you can see this'):managed?t('签名接口 · 隔离测试','Signed RPC · Isolated test'):persistent?t('本地数据库','Local database'):t('本地模拟','Local simulation');
+  const mode=general&&!reviewOnly?t('网站管理','Website management'):privateReview?t('仅本人可见','Only you can see this'):managed?t('签名接口 · 隔离测试','Signed RPC · Isolated test'):persistent?t('本地数据库','Local database'):t('本地模拟','Local simulation');
   const address=state?.verifiedOrigin;
   const review=intent?.review;
   const preview=review&&resumePreviewSource({kind:'saved',snapshot:review.text},language);
@@ -209,7 +239,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
   }[phase];
   return <section className="website-management text-release" aria-labelledby="release-title" data-release-phase={phase}>
     <h2 id="release-title">{t('个人网址与发布','Address & publishing')+' · '+mode}</h2>
-    <p>{privateReview?t('保存只会更新私人资料。你可以检查中英文内容和公开范围，网站目前不会对外开放。','Saving updates your private draft. Review both languages and visibility here. Your site stays private.'):t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
+    <p>{general&&!reviewOnly?t('保存只更新私人资料。请在公开前核对中英文内容及展示范围。','Saving changes only your private draft. Review both languages and visibility before publishing.'):privateReview?t('保存只会更新私人资料。你可以检查中英文内容和公开范围，网站目前不会对外开放。','Saving updates your private draft. Review both languages and visibility here. Your site stays private.'):t('仅在隔离测试中可访问。首次发布后保留网址，撤回后私人资料仍保留。','Only available in isolated tests. The first release reserves the address. Withdrawal keeps your draft.')}</p>
     <p role="status" className="website-status-value">{status}</p>
     {state&&<>
       {live&&changed&&<p>{t('访客仍在查看上次发布的版本。更新前，请检查双语预览和公开范围。',
@@ -225,16 +255,31 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
           try{await navigator.clipboard.writeText(address);setNotice('copied');}catch{setNotice('copyFailed');}
         }}>{t('复制链接','Copy link')}</button>
       </div>}
-      <fieldset disabled={phase!=='ready'}>
+      <fieldset disabled={phase!=='ready'||busyAddress}>
         <div className="website-field">
           <label htmlFor="release-slug">{t('个人网址','Personal address')}</label>
-          <input id="release-slug" value={slug} maxLength={48} readOnly={privateReview||!!state.slug} autoCapitalize="none" spellCheck={false}
-            aria-invalid={!!slug&&!origin||notice==='taken'} aria-describedby="release-address" onChange={e=>{setSlug(e.target.value);setNotice(undefined);}}/>
-          <p id="release-address" aria-live="polite">{privateReview?origin:notice==='taken'?messages.taken:state.slug?
+          <input id="release-slug" value={slug} maxLength={48} readOnly={legacy||!!reserved||!!state.slug} autoCapitalize="none" spellCheck={false}
+            aria-invalid={!!slug&&!origin||notice==='taken'} aria-describedby="release-address" onChange={e=>{setSlug(general?e.target.value.toLowerCase():e.target.value);setAvailability(undefined);setNotice(undefined);}}/>
+          <p id="release-address" aria-live="polite">  {general?reserved?origin:!label?t('输入 3–48 个英文字母、数字或连接符，以字母开头。','Use 3–48 letters, digits or hyphens. Start with a letter.'):
+            t('拟用网址 · ','Proposed address · ')+origin:privateReview?origin:notice==='taken'?messages.taken:state.slug?
             live?t('首次发布后网址固定。','This address is fixed after the first publication.'):
               t('网址已保留，重新发布后才可访问。','This address is reserved. Republish to make it available.'):
             origin?t('拟用网址 · 尚未预留 ','Proposed address · Not reserved ')+origin:t('3–48 位小写字母、数字或连字符，字母开头，结尾不能是连字符，避开保留名。',
             'Use 3–48 lowercase letters, numbers or hyphens. Start with a letter. Avoid reserved names and trailing hyphens.')}</p>
+          {general&&!reserved&&<div className="website-status-actions">
+            <button type="button" className="dashboard-action dashboard-action-secondary" disabled={!label} onClick={()=>void choose('check')}>{t('检查网址','Check address')}</button>
+            {availability==='available'&&<button type="button" className="dashboard-action dashboard-action-primary" onClick={()=>void choose('reserve')}>{t('确认预留此网址','Reserve this address')}</button>}
+          </div>}
+          {general&&<p role="status">{reserved?({
+            reserved:t('已预留，域名尚未配置。','Reserved. Domain setup has not started.'),
+            dns:t('域名解析准备中。','DNS setup in progress.'),
+            certificate:t('安全证书准备中。','Certificate pending.'),
+            verified:t('网址已验证。','Address verified.'),
+            unavailable:t('网址暂不可用。','Address unavailable.'),
+            unclaimed:''
+          })[state.reservation!.state]:availability==='available'?t('可以申请。每站仅可预留一个网址，确认后不能自行更换。预留不会公开网站。','Available. Each site can reserve one address. It cannot be changed here. Reservation does not publish your site.'):
+            availability==='taken'?messages.taken:availability==='error'?t('未能确认结果，请刷新状态。','Refresh to confirm the result.'):
+            busyAddress?t('正在核对网址…','Checking the address…'):t('请先检查并预留网址，再查看审核。','Check and reserve an address before review.')}</p>}
         </div>
         <p>{t('仅发布已保存的双语资料和外观。隐藏栏目和文件保持私有。可另选以下内容。','Publish saved bilingual text and appearance only. Hidden sections and files stay private. Optional additions')}</p>
         <div className="website-options">
@@ -243,7 +288,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
           <label><input type="checkbox" checked={links} onChange={e=>setLinks(e.target.checked)}/>{persistent?t('社交链接','Social links'):t('邮箱与社交链接','Email and social links')}</label>
         </div>
         <div className="website-status-actions">
-          <button className="dashboard-action dashboard-action-primary" disabled={!canPublish} onClick={()=>void prepare(false)}>{privateReview?t('查看发布前审核','Review before publishing'):publish}</button>
+          <button className="dashboard-action dashboard-action-primary" disabled={!canPublish} onClick={()=>void prepare(false)}>{reviewOnly?t('查看发布前审核','Review before publishing'):publish}</button>
           {live&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>void prepare(true)}>{withdraw}</button>}
         </div>
       </fieldset>
@@ -253,10 +298,10 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
       onClick={()=>void submit(pending,false,true)}>{pending.action==='withdraw'?t('按原编号重试撤回','Retry original withdrawal'):t('按原编号重试发布','Retry original publication')}</button>}
     {['unavailable','ready','unknown'].includes(phase)&&<button className="dashboard-action dashboard-action-text" onClick={()=>void reload()}>{t('刷新状态','Refresh status')}</button>}
     {notice&&notice!=='taken'&&<p role="status">{messages[notice]}</p>}
-    {intent&&<PublicationReview readOnly={privateReview} title={privateReview?t('发布前审核 · 仅本人可见','Private review'):action+' · '+mode} action={action} confirmed={confirmed} onConfirmChange={confirm}
+    {intent&&<PublicationReview readOnly={reviewOnly&&intent.command.action==='publish'} title={reviewOnly&&intent.command.action==='publish'?t('发布前审核 · 仅本人可见','Private review'):action+' · '+mode} action={action} confirmed={confirmed} onConfirmChange={confirm}
       onCancel={()=>setIntent(undefined)} onSubmit={()=>void submit(intent.command)}>
-      {review&&preview?<><p>{review.origin}</p>
-        <p>{privateReview?t('这是已保存内容的私人预览，关闭后仍不会发布。','This saved preview stays private.'):t('确认后将发布以下已保存版本的中英文内容。','Confirm to publish both languages of this saved version.')}</p>
+      {review&&preview?<><p>{review.origin}</p>{general&&!reviewOnly&&<p>{t('审核有效期为 15 分钟。确认后将同时公开审核中的中英文内容。','Review expires in 15 minutes. Confirming publishes both languages as shown.')}</p>}
+        <p>{reviewOnly?t('这是已保存内容的私人预览，关闭后仍不会发布。','This saved preview stays private.'):t('确认后将发布以下已保存版本的中英文内容。','Confirm to publish both languages of this saved version.')}</p>
         {missingName&&<p className="publication-notice">{missingName==='zh'?
           t('未填写中文姓名，中文页将显示“个人简历”。','No Chinese name is saved. The Chinese page will show “个人简历”.'):
           t('未填写英文姓名，英文页将显示“Résumé”。','No English name is saved. The English page will show “Résumé”.')}</p>}
