@@ -16,6 +16,7 @@ import {PublicationReview} from './publication-review';
 import {useUiLocale} from './ui-locale';
 import {WorkspaceLink} from './workspace-link';
 import {AddressRename} from './address-rename';
+import {BEIJING_TIME_ZONE,beijingZoneLabel} from '../../lib/history/reading';
 import './publication-panel.css';
 import '../website.css';
 
@@ -357,7 +358,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
           <p>{t('发布后，知道此网址的人可以访问和转发你的个人网站。我们会请求搜索引擎不收录（noindex），但这不会限制访问。请确认网站内容和公开范围。',
             'Anyone with the link can view and share your website. We ask search engines not to index it (noindex). This does not restrict access. Check the content and visibility before publishing.')}</p>
           <p>{t('已保存版本','Saved version')} <code>{review.versionId.slice(0,8)}</code> · {t('中文和英文','Chinese and English')} · {t('审核有效至','Review expires at')}{' '}
-            <time dateTime={review.expiresAt}>{new Date(review.expiresAt!).toLocaleTimeString(locale)}</time></p>
+            <time dateTime={review.expiresAt}>{new Date(review.expiresAt!).toLocaleTimeString(locale,{timeZone:BEIJING_TIME_ZONE})+' '+beijingZoneLabel(locale)}</time></p>
           {expired&&<p role="alert">{messages.expired}</p>}
           <details>
             <summary>{t('查看栏目版本与隐藏设置','Section versions and visibility')}</summary>
@@ -408,7 +409,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
       <h2 id="release-title">{t('网站状态','Website status')}</h2>
       <p className="website-status-value" role="status">{status}</p>
       {statusDescription&&<p>{statusDescription}</p>}
-      {state?.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time></p>}
+      {state?.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale,{timeZone:BEIJING_TIME_ZONE})+' '+beijingZoneLabel(locale)}</time></p>}
       <div className="website-status-actions">{publicWebsite}<WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-primary">{t('预览与发布','Preview & publish')}</WorkspaceLink></div>
       {receiptControls}
     </section>
@@ -442,8 +443,8 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
         {state&&<button type="button" className="dashboard-action dashboard-action-primary" disabled={phase!=='ready'||busyAddress||!canPublish} onClick={()=>void prepare(false)}>{reviewOnly?t('查看发布前审核','Review before publishing'):publish}</button>}
         {live&&<button type="button" className="dashboard-action dashboard-action-text" disabled={phase!=='ready'||busyAddress} onClick={()=>void prepare(true)}>{withdraw}</button>}
       </div>
-      {state?.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time></p>}
-      {!live&&state?.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale)}</time></p>}
+      {state?.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale,{timeZone:BEIJING_TIME_ZONE})+' '+beijingZoneLabel(locale)}</time></p>}
+      {!live&&state?.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale,{timeZone:BEIJING_TIME_ZONE})+' '+beijingZoneLabel(locale)}</time></p>}
       {receiptControls}
     </section>
     <div className="publication-details">
@@ -481,11 +482,11 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
       </>}
       {live&&changed&&<p>{t('访客仍在查看上次发布的版本。更新前，请检查双语预览和公开范围。',
         'Visitors still see the previous version. Review both languages and visibility before updating.')}</p>}
-      {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time>
+      {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale,{timeZone:BEIJING_TIME_ZONE})+' '+beijingZoneLabel(locale)}</time>
         {' · '}{self?t('当前版本','Current version'):t('操作版本','Revision')} {state.revision}</p>}
       {!privateReview&&!state.revision&&<p>{t('先保存姓名和资料，再选择网址。预览并确认后，访客才能看到网站。','Save your name and details, then choose an address. Review and confirm before visitors can see the site.')}</p>}
       {!live&&state.revision>0&&<p>{t('网站已停止公开访问。你可以继续编辑并保存，再用原网址重新发布。','Visitors can no longer open the site. Save your edits and republish at the same address.')}</p>}
-      {!live&&state.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale)}</time></p>}
+      {!live&&state.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale,{timeZone:BEIJING_TIME_ZONE})+' '+beijingZoneLabel(locale)}</time></p>}
       {live&&address&&phase==='ready'&&<div className="website-status-actions">
         <a target="_blank" rel="noopener noreferrer" href={address} aria-label={t('查看网站','View website')+' · '+address}>{self&&t('查看网站 · ','View website · ')}{address} ↗</a>
         <button className="dashboard-action dashboard-action-secondary" onClick={async()=>{

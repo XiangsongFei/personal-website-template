@@ -70,15 +70,28 @@ test('native acceptance checks the keyed project records group after locale meth
   assert.throws(()=>verifyProjectHistory(reordered,expected,fixture),{code:'ERR_ASSERTION'});
 });
 
-test('history date presets are inclusive UTC calendar days across midnight and month boundaries',async()=>{
-  const {historyDateRange}=await import('../lib/history/reading.ts');
+test('history date presets are inclusive Beijing calendar days across midnight and month boundaries',async()=>{
+  const {historyDateRange,beijingDay,inBeijingDateRange,historyUtcEnvelope,BEIJING_TIME_ZONE,beijingZoneLabel}=await import('../lib/history/reading.ts');
   const now=new Date('2026-01-01T00:01:00Z');
   const custom={from:'2025-12-20',through:'2025-12-24'};
   assert.deepEqual(historyDateRange('week',custom,now),{from:'2025-12-26',through:'2026-01-01'});
   assert.deepEqual(historyDateRange('month',custom,now),{from:'2025-12-03',through:'2026-01-01'});
   assert.deepEqual(historyDateRange('all',custom,now),{from:'',through:''});
   assert.deepEqual(historyDateRange('custom',custom,now),custom);
-  assert.equal(historyDateRange('week',custom,new Date('2025-12-31T23:59:59Z')).through,'2025-12-31');
+  assert.equal(historyDateRange('week',custom,new Date('2025-12-31T15:59:59Z')).through,'2025-12-31');
+  assert.equal(historyDateRange('week',custom,new Date('2025-12-31T16:00:00Z')).through,'2026-01-01');
+  assert.equal(beijingDay('2026-12-25T15:59:59Z'),'2026-12-25');
+  assert.equal(beijingDay('2026-12-25T16:00:00Z'),'2026-12-26');
+  assert.equal(beijingDay('2026-12-26T00:00:00+08:00'),'2026-12-26');
+  assert.deepEqual(historyDateRange('month',custom,new Date('2026-01-31T16:00:00Z')),{from:'2026-01-03',through:'2026-02-01'});
+  const oneDay={from:'2026-12-26',through:'2026-12-26'};
+  assert.deepEqual(historyUtcEnvelope(oneDay),{from:'2026-12-25',through:'2026-12-26'});
+  assert.deepEqual(historyUtcEnvelope({from:'',through:''}),{from:'',through:''});
+  assert.equal(inBeijingDateRange('2026-12-25T15:59:59Z',oneDay),false);
+  assert.equal(inBeijingDateRange('2026-12-25T16:00:00Z',oneDay),true);
+  assert.equal(inBeijingDateRange('2026-12-26T15:59:59Z',oneDay),true);
+  assert.equal(inBeijingDateRange('2026-12-26T16:00:00Z',oneDay),false);
+  assert.equal(BEIJING_TIME_ZONE,'Asia/Shanghai');assert.equal(beijingZoneLabel('zh'),'北京时间');
 });
 
 test('linked activity revisions stay in the event section and historical comparisons name their actual sources',async()=>{
