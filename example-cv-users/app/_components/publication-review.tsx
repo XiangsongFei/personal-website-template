@@ -3,9 +3,9 @@
 import {useId,useLayoutEffect,useRef,type ReactNode} from 'react';
 import {useUiLocale} from './ui-locale';
 
-export function PublicationReview({title,action,children,confirmed,onConfirmChange,onCancel,onSubmit,disabled,readOnly=false}:{
+export function PublicationReview({title,action,children,confirmed,onConfirmChange,onCancel,onSubmit,disabled,readOnly=false,consentLabel}:{
   title:string;action:string;children:ReactNode;confirmed:boolean;onConfirmChange:(value:boolean)=>void;
-  onCancel:()=>void;onSubmit:()=>void;disabled?:boolean;readOnly?:boolean;
+  onCancel:()=>void;onSubmit:()=>void;disabled?:boolean;readOnly?:boolean;consentLabel?:string;
 }){
   const {locale}=useUiLocale();
   const id=useId();
@@ -28,8 +28,8 @@ export function PublicationReview({title,action,children,confirmed,onConfirmChan
     <div className="publication-review-body">{children}</div>
     <footer>
       {!readOnly&&<label className="publication-confirm">
-        <input type="checkbox" checked={confirmed} onChange={event=>onConfirmChange(event.target.checked)}/>
-        {locale==='zh'?'我已检查并确认本次操作':'I have reviewed and confirm this operation'}
+        <input type="checkbox" disabled={disabled} checked={confirmed} onChange={event=>onConfirmChange(event.target.checked)}/>
+        {consentLabel??(locale==='zh'?'我已检查并确认本次操作':'I have reviewed and confirm this operation')}
       </label>}
       <div className="publication-actions">
         <button type="button" className="dashboard-action dashboard-action-secondary" onClick={onCancel}>

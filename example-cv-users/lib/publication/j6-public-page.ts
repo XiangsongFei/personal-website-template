@@ -37,6 +37,7 @@ const page=document.body.firstElementChild;
 const conceal=()=>{
   page.remove();
   document.title="";
+  for(const tag of document.head.querySelectorAll('meta[name="description"], meta[property^="og:"], link[rel="canonical"], link[rel="alternate"]'))tag.remove();
 };
 let refreshing=false;
 addEventListener("pagehide",()=>{
@@ -184,7 +185,7 @@ function list(rows:Translations[]|undefined,locale:ContentLocale,className:strin
 }
 
 export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],savedAppearance:PreviewAppearance|null,
-  locale:ContentLocale,nonce:string,origin:string,isolated:boolean){
+  locale:ContentLocale,nonce:string,origin:string,noindex:boolean){
   const appearance=savedAppearance??defaultPreviewAppearance;
   const zh=locale==='zh';
   const lang=zh?'zh-CN':'en';
@@ -251,12 +252,17 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
 
   const title=profile.name?.trim()?name+text(' · 个人简历',' · Résumé'):name;
   const description=summary(sections.introduction?.[locale],locale);
-  const root=escape(origin)+'/';
-  const canonical=zh?root:root+'en';
+  // The verified site root can be an exact host or a single shared-host path.
+  // Keep fragment navigation and both language links within that one site.
+  const path=new URL(origin).pathname;
+  const root=escape(origin)+(path==='/'?'/':'');
+  const english=escape(origin)+'/en';
+  const canonical=zh?root:english;
+  const otherLanguage=escape(zh?(path==='/'?'':path)+'/en':path);
   const metadata='<title>'+escape(title)+'</title>'+
-    (isolated?'<meta name="robots" content="noindex,nofollow">':'')+
+    (noindex?'<meta name="robots" content="noindex,nofollow">':'')+
     '<link rel="canonical" href="'+canonical+'"><link rel="alternate" hreflang="zh-CN" href="'+root+'">'+
-    '<link rel="alternate" hreflang="en" href="'+root+'en"><link rel="alternate" hreflang="x-default" href="'+root+'">'+
+    '<link rel="alternate" hreflang="en" href="'+english+'"><link rel="alternate" hreflang="x-default" href="'+root+'">'+
     '<meta property="og:type" content="profile"><meta property="og:url" content="'+canonical+'">'+
     '<meta property="og:title" content="'+escape(title)+'">'+
     (description?'<meta name="description" content="'+escape(description)+'"><meta property="og:description" content="'+escape(description)+'">':'');
@@ -269,7 +275,7 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
     link('#profile',text('跳到正文','Skip to content'),'public-skip')+
     '<nav class="site-preview-nav" aria-label="'+text('网站导航','Site navigation')+'"><div class="public-canvas"><div class="public-nav">'+
     link('#profile',profile.navAboutLabel?.trim()||sectionLabel('profile'),'public-nav-home')+
-    '<div class="public-nav-links">'+navigation+'</div><a class="public-nav-language" href="'+(zh?'/en':'/')+'" hreflang="'+
+    '<div class="public-nav-links">'+navigation+'</div><a class="public-nav-language" href="'+otherLanguage+'" hreflang="'+
     (zh?'en':'zh-CN')+'" lang="'+(zh?'en':'zh-CN')+'">'+(zh?'English':'中文')+'</a><span class="public-nav-divider" aria-hidden="true"></span></div></div></nav>'+
     '<main class="site-preview-page public-canvas"><header class="public-hero" id="profile" tabindex="-1"><div class="public-hero-copy"><h1>'+escape(name)+'</h1>'+
     line('p',sections.introduction?.[locale],'public-intro')+'<div class="public-actions">'+

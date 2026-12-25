@@ -20,7 +20,7 @@ export const button=(at,name)=>at.getByRole('button',{name,exact:true});
 export const editor=origin+'/dashboard/editor';
 export const website=origin+'/dashboard/website';
 const clock=()=>Math.round(performance.now());
-export async function generalFixture(t,{previous=false,enablePublish=false,root=process.env.S5_OWNER_BUILD??'dist'}={}){
+export async function generalFixture(t,{previous=false,enablePublish=false,selfPublish=false,root=process.env.S5_OWNER_BUILD??'dist'}={}){
  const cleanup=[],errors=[],calls=[],requests=[],controls={};
  t.after(async()=>{
    for(const fn of cleanup)try{await fn();}catch(e){errors.push(e.name);}
@@ -45,7 +45,7 @@ export async function generalFixture(t,{previous=false,enablePublish=false,root=
    USERS_AI_MODE:'account-text-meter-v1',USERS_AI_AUDIENCE:'pilot-sha256:'+'a'.repeat(64),
    USERS_AI_INLINE_FAST:'on',USERS_PRIVATE_TEXT_HISTORY:'private-text-v1',USERS_OWNER_AI_OPENAI_KEY:'local-only',
    ...(previous?{USERS_S5_OWNER_PIN:createHash('sha256').update(env.USERS_PROJECT_REF+'\0private-review-v1\0'+auth.ids.A).digest('hex')}:
-    {USERS_S5_SITE_MODE:'workspace-v1',...(enablePublish?{USERS_S5_PUBLISH_MODE:'confirmed-v1'}:{})})};
+    {USERS_S5_SITE_MODE:'workspace-v1',...(selfPublish?{USERS_S5_PUBLISH_MODE:'self-publish-v1'}:enablePublish?{USERS_S5_PUBLISH_MODE:'confirmed-v1'}:{})})};
  let worker;
  async function boot(){
   worker=runtime({compatibilityFlags:['nodejs_compat','enable_request_signal'],bindings,

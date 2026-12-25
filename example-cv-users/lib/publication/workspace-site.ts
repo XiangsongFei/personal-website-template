@@ -25,3 +25,27 @@ export function confirmedVersion(input:unknown,version:unknown){
     throw Error('REVIEW_CONFIRMATION_REQUIRED');
   return row;
 }
+
+export const publicationNotice='public-link-noindex-v1';
+export type PublicRoute='verified'|'reserved';
+export type PublicConsent={
+  version:string;accept:true;languages:['zh','en'];notice:typeof publicationNotice;
+  slug:string;routeState:PublicRoute;contact:boolean;email:boolean;links:boolean;
+};
+
+// A route is selected by the authenticated domain record. No URL from the
+// browser is accepted. Transitional and unavailable states have no destination.
+export function publicAddress(slug:unknown,state:unknown){
+  if(!slug||normalizeSlug(slug)!==slug)return null;
+  if(state==='verified')return 'https://'+siteHost(slug);
+  return state==='reserved'?'https://sites.example-cv.com/'+slug:null;
+}
+
+export function publicConsent(input:unknown,version:unknown):PublicConsent{
+  const row=exact(input,['version','accept','languages','notice','slug','routeState','contact','email','links']);
+  confirmedVersion({version:row.version,accept:row.accept,languages:row.languages},version);
+  if(row.notice!==publicationNotice||!publicAddress(row.slug,row.routeState)||
+    [row.contact,row.email,row.links].some(value=>typeof value!=='boolean'))
+    throw Error('INVALID_PUBLIC_CONFIRMATION');
+  return row as PublicConsent;
+}
