@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {fixture} from './s5-pilot-binding.mjs';
+import {p2Binding,p2Window} from '../scripts/s5/p2-window.mjs';
+const script=name=>readFileSync('supabase/candidates/s5-managed/'+name+'.sql','utf8');
+const email=()=>'s5pilot-'+randomBytes(12).toString('hex')+'@example.invalid';
+test('P2 one-shot succession over an explicitly sealed previous trial',async t=>{
+ const {sql,a,b,bind,close,ready,verify,prefix,armor}=await fixture(t);
+ const site=id=>sql(`SELECT cv_product_private.s5_test_session('${id}','${randomUUID()}',true)`,'s5_identity');
+ const settings=(x,y)=>prefix+`SET ecv.s5_uid_a='${x}'; SET ecv.s5_uid_b='${y}';`;
+ const sites=(x,y)=>`SET ecv.s5_site_a='${x}'; SET ecv.s5_site_b='${y}';`;
+ const checkpoint=prefix+"SET ecv.s5_target='isolated-p2-checkpoint';"+script('10-p2-checkpoint');
+ const stop=prefix+script('03-stop');
+ verify(await sql(bind));
+ const sa=await site(a),sb=await site(b);
+ await sql(settings(a,b)+sites(sa,sb)+`SET ecv.s5_minutes='30'; SET ecv.s5_deadline='${new Date(Date.now()+7200000).toISOString()}';
+  SET ecv.s5_target='isolated-managed-window';`+script('04-window'));
+ await assert.rejects(sql(checkpoint),{code:'42501'});
+ await sql(stop); assert.equal(await sql(close),'t|t|t|t|t');
+ await assert.rejects(sql(checkpoint),{code:'42501'});
+ await sql(`UPDATE auth.users SET banned_until=now()+interval '1 day' WHERE id IN ('${a}','${b}');`);
+ await sql(checkpoint);
+ await assert.rejects(sql(checkpoint),{code:'42501'});
+ const archived=()=>sql('SELECT md5(to_jsonb(h)::text) FROM cv_s5_gate.p2_checkpoint h');
+ const before=await archived();
+ const x=randomUUID(),y=randomUUID(),deadline=new Date(Date.now()+59*60000).toISOString();
+ await sql(`INSERT INTO auth.users(id,email,email_confirmed_at) VALUES
+    ('${x}','${email()}',clock_timestamp()),('${y}','${email()}',clock_timestamp())`);
+ const scope=settings(x,y)+`SET ecv.s5_deadline='${deadline}';`;
+ const open=scope+`SET ecv.s5_target='isolated-p2-binding';SET ecv.s5_ephemeral_pgp=$pub$${armor}$pub$;`+p2Binding();
+ const seal=scope+"SET ecv.s5_target='isolated-managed-binding';"+script('09-unbind');
+ await t.test('old credentials, a deadline above 60 minutes and a late transaction error leave the predecessor intact',async()=>{
+   await assert.rejects(sql(open.replace(x,a)),{code:'42501'});
+   await assert.rejects(sql(open.replace(deadline,new Date(Date.now()+62*60000).toISOString())),{code:'42501'});
+   await assert.rejects(sql(open.replace(/COMMIT;\s*$/,'SELECT 1/0; COMMIT;')),{code:'22012'});
+   assert.equal(await ready(),'f|f|f|f|f|f|f|f');
+   assert.equal(await archived(),before);
+ });
+ verify(await sql(open));
+ const sx=await site(x),sy=await site(y);
+ const release=scope+sites(sx,sy)+"SET ecv.s5_minutes='45';SET ecv.s5_target='isolated-p2-window';"+p2Window();
+ await t.test('the new generation requires the exact new site pair, a matching cutoff and a fresh signer epoch',async()=>{
+   await assert.rejects(sql(open),{code:'42501'});
+   await assert.rejects(sql(release.replace(sx,sa)),{code:'42501'});
+   await assert.rejects(sql(release.replace(deadline,new Date(Date.now()+55*60000).toISOString())),{code:'42501'});
+   assert.match(await sql(release),/^t[|].*[|]t$/);
+   await assert.rejects(sql(release),{code:'42501'});
+   await assert.rejects(sql(close),{code:'42501'});
+ });
+ await t.test('old and new activations cannot replay after shutdown; no permanent grants',async()=>{
+   await sql(stop);
+   assert.equal(await sql(seal),'t|t|t|t|t');
+   for(const q of [bind,open,release,checkpoint])await assert.rejects(sql(q),{code:'42501'});
+   assert.equal(await archived(),before);
+   assert.equal(await ready(),'f|f|f|f|f|f|f|f');
+   assert.equal(await sql("SELECT count(*) FROM pg_roles WHERE rolname IN ('ecv_product_writer','ecv_product_request','ecv_s5_public_reader') AND NOT pg_has_role(current_user,oid,'SET') AND NOT pg_has_role(current_user,oid,'USAGE')"),'3');
+ });
+});
