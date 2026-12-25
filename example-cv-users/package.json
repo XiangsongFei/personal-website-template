@@ -14,6 +14,9 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run.mjs build && node --test --test-skip-pattern='^S2 historical flow:' tests/*.test.mjs && npm run test:s3",
     "types": "node scripts/run.mjs types",
+    "test:s5:postgres": "node --test --test-concurrency=1 tests/integration/s5-postgres.mjs",
+    "test:s5:browser": "node --test --test-concurrency=1 tests/browser/s5-postgres-run.mjs tests/browser/s5-postgres-tabs.mjs tests/browser/s5-postgres-portfolio.mjs",
+    "test:s5:persistent": "npm run typecheck && npm run build && npm run test:s5:postgres && npm run test:s5:browser",
     "test:s3": "node scripts/s3-offline.mjs"
   },
   "dependencies": {

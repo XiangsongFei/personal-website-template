@@ -1,3 +1,4 @@
+import type {LinksDraft} from '../editor/site-links.ts';
 import {deny,exact,uuid} from '../business/protocol.mjs';
 import {parseVersionMaterial} from '../editor/site-version-persistence.ts';
 import {validSiteSlug} from '../site/model.ts';
@@ -8,24 +9,28 @@ export const textReviewPath=j6OwnerPath+'/review';
 export function rehearsalOrigin(slug:string){
   return validSiteSlug(slug)&&!slug.startsWith('xn--')?'https://'+slug+'.sites.example.test':null;
 }
-export type Visibility={contact:boolean;links:boolean};
+export type Visibility={contact:boolean;links:boolean;email?:boolean};
 export type TextStatus=FullPublicationStatus&Visibility&{
-  slug:string|null;publishedAt:string|null;pendingChanges:boolean;
+  slug:string|null;publishedAt:string|null;changedAt?:string|null;pendingChanges:boolean;
 };
 export type TextReview=Pick<ReturnType<typeof parseVersionMaterial>,'text'|'appearance'>&{
   versionId:string;revision:number;origin:string;
 };
 
-export function readReviewInput(raw:unknown,target:string){
-  const {siteId,slug,contact,links,revision}=exact(raw,['siteId','slug','contact','links','revision']);
+export function readReviewInput(raw:unknown,target:string,persistent=false){
+  const {siteId,slug,contact,links,email,revision}=exact(raw,['siteId','slug','contact','links','revision',...(persistent?['email']:[])]);
+  if(persistent&&typeof email!=='boolean')return deny('INVALID_INPUT',400);
   if(siteId!==target)return deny('BUSINESS_DENIED',403);
   if(typeof slug!=='string'||!rehearsalOrigin(slug)||typeof links!=='boolean'||typeof contact!=='boolean'||
     !Number.isSafeInteger(revision)||revision<0)return deny('INVALID_INPUT',400);
-  return {slug,contact,links,revision};
+  return {slug,contact,links,revision,...(persistent?{email}:{})};
 }
-export function readTextStatus(raw:unknown,target:string):TextStatus{
-  const {status,slug,contact,links,publishedAt,pendingChanges}=exact(raw,
-    ['status','slug','contact','links','publishedAt','pendingChanges']);
+export function readTextStatus(raw:unknown,target:string,persistent=false):TextStatus{
+  const {status,slug,contact,links,email,publishedAt,pendingChanges,changedAt}=exact(raw,
+    ['status','slug','contact','links','publishedAt','pendingChanges',...(persistent?['changedAt','email']:[])]);
+  if(persistent&&typeof email!=='boolean')throw Error('INVALID_VISIBILITY');
+  if(persistent&&(status?.revision===0?changedAt!==null:
+    typeof changedAt!=='string'||new Date(changedAt).toISOString()!==changedAt))throw Error('INVALID_CHANGE_TIME');
   readReleaseReply(status,{target,view:'status',command:null},false);
   if(typeof pendingChanges!=='boolean'||typeof contact!=='boolean'||typeof links!=='boolean'||
      (slug===null?status.revision!==0||status.verifiedOrigin!==null:
@@ -34,13 +39,21 @@ export function readTextStatus(raw:unknown,target:string):TextStatus{
        !slug||typeof publishedAt!=='string'||new Date(publishedAt).toISOString()!==publishedAt)||
      (!!status.snapshotId!==!!status.sourceVersionId)||(!status.snapshotId&&pendingChanges))
     throw Error('INVALID_TEXT_STATUS');
-  return {...status,slug,contact,links,publishedAt,pendingChanges};
+  return {...status,slug,contact,links,email,publishedAt,pendingChanges,changedAt};
 }
 export function readTextReview(raw:unknown,target:string,input:ReturnType<typeof readReviewInput>):TextReview{
   const {versionId,revision,origin,snapshot}=exact(raw,['versionId','revision','origin','snapshot']);
   const {text,appearance,files}=parseVersionMaterial(snapshot,target);
   if(!uuid(versionId)||revision!==input.revision||origin!==rehearsalOrigin(input.slug)||files.length||
-    text.sections.some(row=>(row.section==='links'||row.section==='contact')&&!input[row.section]&&row.revision!==0))
+    text.sections.some(row=>row.revision>0&&(
+      row.section==='contact'&&!input.contact||row.section==='links'&&!input.links&&!input.email)))
     throw Error('INVALID_TEXT_REVIEW');
+  if(input.email!==undefined){
+    const {shared,translations}=text.sections.find(row=>row.section==='links')!.content as LinksDraft;
+    if(!input.email&&(shared.email||shared.emailLabel)||
+       !input.links&&(shared.github||shared.githubLabel||shared.linkedInLabel||shared.linkedInDisplayName||
+         Object.values(translations).some(fields=>fields?.linkedInHref||fields?.linkedInLabel)))
+      throw Error('INVALID_LINK_VISIBILITY');
+  }
   return {versionId,revision,origin,text,appearance};
 }

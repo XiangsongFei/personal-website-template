@@ -132,7 +132,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
               else {event.currentTarget.focus();onSettings?.();}
             }
             onNavigate?.();
-          }}>{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item.id==='publish'&&textRehearsal?(locale==='zh'?'发布模拟':'Simulate publishing'):item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
+          }}>{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item.id==='publish'&&textRehearsal==='memory'?(locale==='zh'?'发布模拟':'Simulate publishing'):item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
             : <span className="dashboard-nav-item dashboard-nav-disabled" aria-disabled="true">{item.id === 'ai' && <DashboardIcon kind="ai"/>}{item[locale]}</span>}
           {item.children && (item.id === section || childActive) && <ul className="dashboard-nav-children">
             {item.children.map(child => <li key={child.id}><WorkspaceLink className={`dashboard-nav-item${child.id === section ? ' dashboard-nav-current' : ''}`}
@@ -152,9 +152,12 @@ export function DashboardShell({children,section:originSection='overview',editor
   const {locale, setLocale} = useUiLocale();
   const scope=useWorkspaceScope();
   const workspace = useWorkspaceSnapshot();
-  const workspaceTitles = useWorkspaceTitles(!editorDraft);
+  // Account pages may immediately revoke this session. Fetching editor
+  // metadata here races logout and can reload /account mid-navigation.
+  const accountPage=originSection==='account'||originSection==='password';
+  const workspaceTitles = useWorkspaceTitles(!editorDraft&&!accountPage);
   const settings=useWebsiteSettingsNavigation(scope,initialSettings);
-  const [appearance,setAppearance]=useWorkspaceAppearance();
+  const [appearance,setAppearance]=useWorkspaceAppearance(!accountPage||settings.open);
   const section=settings.open?'site-settings':originSection;
 
   const draft = editorDraft ?? workspaceTitles;
@@ -268,7 +271,7 @@ export function Dashboard({site,fileNavigation,savedPreview,productText}: {site:
     {icon:'preview', label:text('预览已保存的简历', 'Preview saved résumé'),
       href:savedPreview && site.source==='trusted-service' && (site.state==='private'||site.state==='ready')
         ? '/dashboard/editor?preview=saved' : undefined},
-    {icon:'website', label:textRehearsal?text('发布模拟','Simulate publishing'):text('预览与发布', 'Preview & publish'), href:textRehearsal?'/dashboard/website#release-title':'/dashboard/editor?preview=publication'},
+    {icon:'website', label:textRehearsal==='memory'?text('发布模拟','Simulate publishing'):text('预览与发布', 'Preview & publish'), href:textRehearsal?'/dashboard/website#release-title':'/dashboard/editor?preview=publication'},
   ];
   return <DashboardShell fileNavigation={fileNavigation}>
     <section className="dashboard-intro dashboard-overview-intro" id="overview">

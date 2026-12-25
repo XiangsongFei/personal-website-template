@@ -16,7 +16,8 @@ export {j6OwnerPath};
 
 // No production or staging mode may select the synthetic version service.
 export function textRehearsalEnabled(env:UsersEnv){
-  return env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='text-rehearsal'&&
+  return env.USERS_MODE==='isolated'&&(env.USERS_J6_OWNER_MODE==='text-rehearsal'||
+    env.USERS_J6_OWNER_MODE==='text-postgres'&&env.USERS_RESUME_TEXT_PREVIEW_MODE==='batched-private')&&
     env.USERS_PUBLICATION_PUBLIC_MODE==='j6-candidate'&&typeof env.USERS_J6_PUBLIC_RELEASE?.fetch==='function'&&
     typeof env.USERS_J6_OWNER_RPC?.fetch==='function'&&resumeTextEnabled(env)&&draftMetadataEnabled(env);
 }
@@ -36,6 +37,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     'Cloudflare-CDN-Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'});
   try{
     const url=new URL(request.url);
+    const persistent=env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='text-postgres';
     const review=url.pathname===textReviewPath&&textRehearsalEnabled(env);
     const view=review&&request.method==='GET'?'details':review&&request.method==='POST'?'review':
       request.method==='GET'&&url.pathname===j6OwnerPath?'status':
@@ -64,13 +66,13 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
         if(row.target!==target||row.view_key!==view)return deny('INVALID_INPUT',400);
         if(view==='details'&&row.command===null)return;
         if(view!=='review')return deny('INVALID_INPUT',400);
-        readReviewInput({...row.command,siteId:target},target);
+        readReviewInput({...row.command,siteId:target},target,persistent);
       },rpcResponseLimit:()=>view==='review'?2_000_000:releaseReplyLimit});
     if(view==='details'||view==='review'){
-      const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target):null;
+      const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target,persistent):null;
       const reply=await rpc(auth.handle,routine,{target,view_key:view,command:input});
       try{
-        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target),{headers});
+        return Response.json(input?readTextReview(reply,target,input):readTextStatus(reply,target,persistent),{headers});
       }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
     }
     let command:null|Record<string,unknown>=null;

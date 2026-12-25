@@ -84,6 +84,8 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
     if(output.origin!==origin||!uuid(siteId)||!uuid(snapshotId)||!Number.isSafeInteger(publicationRevision)||publicationRevision<1||
       !Array.isArray(references)||references.length>1000)throw Error('J6_POINTER_SCOPE');
     const snapshot=parseVersionMaterial(output.snapshot,siteId);
+    if(!production&&env.USERS_J6_OWNER_MODE==='text-postgres'&&
+      (snapshot.files.length||snapshot.basis.files!==0||references.length))throw Error('TEXT_ONLY_RELEASE');
     const hidden=snapshot.appearance?.hidden??[];
     const assets=new Map(snapshot.files.filter(row=>!row.slot.startsWith('pdf-')&&
       !(hidden.includes('projects')&&row.slot.startsWith('project:'))).map(row=>[row.slot,row]));
@@ -103,6 +105,7 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
   }
   try{
     if(location){
+      if(!production&&env.USERS_J6_OWNER_MODE==='text-postgres')return closed(404);
       const [,snapshotId,revision,referenceId]=location;
       const service=production?env.USERS_OWNER_RELEASE_PUBLIC_FILE:env.USERS_J6_PUBLIC_FILE;
       if(!service||!uuid(snapshotId)||!uuid(referenceId))return closed(404);

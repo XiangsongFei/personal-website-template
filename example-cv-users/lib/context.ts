@@ -19,7 +19,7 @@ export const requestContext = new AsyncLocalStorage<{
     privateTextHistory?: boolean;
     historyPublication?: boolean;
     publicationCandidate?: boolean;
-    textRehearsal?: boolean;
+    textRehearsal?: false|'memory'|'postgres';
     fullPublication?: boolean;
     historyExample?: boolean;
     previewPanel?: PreviewPanel;

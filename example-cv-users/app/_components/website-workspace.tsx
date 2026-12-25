@@ -43,7 +43,7 @@ function WebsitePublication({scope,siteId,fullPublication}:{scope:string;siteId:
   </div>;
 }
 
-export function WebsiteWorkspace({model,publicationScope,fullPublication=false,textRehearsal=false}: {textRehearsal?:boolean;model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
+export function WebsiteWorkspace({model,publicationScope,fullPublication=false,textRehearsal=false}: {textRehearsal?:false|'memory'|'postgres';model: SiteViewModel;publicationScope?:string;fullPublication?:boolean}) {
   const {productText}=usePreviewCapabilities();
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -92,7 +92,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
     {guide && guideAvailable && <WebsiteGuide key={scope} scope={scope} canCreate={model.creationEnabled} activation={activation}
       expectedSiteId={expectedSiteId}
       onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
-    {textRehearsal&&scope&&expectedSiteId?<TextSiteRelease key={scope+expectedSiteId} scope={scope} siteId={expectedSiteId}/>:
+    {textRehearsal&&scope&&expectedSiteId?<TextSiteRelease persistent={textRehearsal==='postgres'} key={scope+expectedSiteId} scope={scope} siteId={expectedSiteId}/>:
     <section className="website-address" aria-labelledby="website-address-title">
       <h2 id="website-address-title">{text('网站地址', 'Website addresses')}</h2>
       <dl>
