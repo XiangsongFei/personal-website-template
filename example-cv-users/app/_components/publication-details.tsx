@@ -40,10 +40,18 @@ export function PublicationDetails({address,example=false}:{address?:string|null
           'Full snapshots are for internal review. Other sections, avatars, project images and PDFs are unavailable to visitors.')}</p>
       </section>
     </div>
-    <div className="publication-history">
+    <PublicationHistoryLinks example={example}/>
+  </>;
+}
+
+export function PublicationHistoryLinks({example=false,liveAvailable=true}:{example?:boolean;liveAvailable?:boolean}){
+  const {locale}=useUiLocale();
+  const text=(zh:string,en:string)=>locale==='zh'?zh:en;
+  return <div className="publication-history">
       <div><h3>{text('发布历史','Publication history')}</h3>
         <p>{example?text('体验固定的发布历史示例。','Explore a fixed sample of publication history.'):
-          text('已确认发布的活动和版本可在历史记录中查看。','View confirmed publication activity and versions in History.')}</p>
+          liveAvailable?text('已确认发布的活动和版本可在历史记录中查看。','View confirmed publication activity and versions in History.'):
+          text('发布历史读取尚未开放。已有真实发布记录不受影响，不显示示例数据。','Live publication history is not yet available. Existing records are preserved; no sample data is shown.')}</p>
       </div>
       <div className="publication-history-links">
         <WorkspaceLink className="dashboard-action dashboard-action-secondary" href={publicationHistoryHref('activity')}>
@@ -53,8 +61,7 @@ export function PublicationDetails({address,example=false}:{address?:string|null
           {text('已发布版本','Published versions')}
         </WorkspaceLink>
       </div>
-    </div>
-  </>;
+    </div>;
 }
 
 export function PublicationStatusCopy({status}:{status:PublicationState}){

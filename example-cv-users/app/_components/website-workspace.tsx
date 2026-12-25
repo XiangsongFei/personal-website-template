@@ -60,8 +60,8 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
   const checkPending=(model.state==='ready'||activation)&&hasPendingReceipt;
   const guideAvailable = activation||checkPending||model.state==='empty'||model.state==='unavailable';
   return <div className="website-workspace">
-    <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{(textRehearsal==='managed'||textRehearsal==='owner')?text('保存资料后即可生成私人网站。只有确认发布后，访客才能查看。','Generate a private website from saved details. Visitors only see it after you confirm publication.'):text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
-    {(textRehearsal==='managed'||textRehearsal==='owner')&&expectedSiteId&&<div className="website-status-actions">
+    <section className="dashboard-intro"><h1>{text('我的网站', 'My website')}</h1><p>{(textRehearsal==='managed')?text('保存资料后即可生成私人网站。只有确认发布后，访客才能查看。','Generate a private website from saved details. Visitors only see it after you confirm publication.'):text('查看站点状态、公开地址与建站信息。', 'Review your website status, public address and setup details.')}</p></section>
+    {textRehearsal==='managed'&&expectedSiteId&&<div className="website-status-actions">
       <WorkspaceLink href="/dashboard/editor?preview=saved" className="dashboard-action dashboard-action-primary">{text('生成私人预览','Generate private preview')}</WorkspaceLink>
       <WorkspaceLink href="/dashboard/editor#profile" className="dashboard-action dashboard-action-secondary">{text('编辑资料','Edit profile')}</WorkspaceLink>
     </div>}
@@ -96,7 +96,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
     {guide && guideAvailable && <WebsiteGuide key={scope} scope={scope} canCreate={model.creationEnabled} activation={activation}
       expectedSiteId={expectedSiteId}
       onClose={()=>{setGuide(false);requestAnimationFrame(()=>trigger.current?.focus());}}/>}
-    {textRehearsal&&scope&&expectedSiteId?<TextSiteRelease privateReview={textRehearsal==='owner'} persistent={textRehearsal!=='memory'} managed={textRehearsal==='managed'} key={scope+expectedSiteId} scope={scope} siteId={expectedSiteId}/>:
+    {textRehearsal&&scope&&expectedSiteId?<TextSiteRelease websiteView={textRehearsal==='owner'} privateReview={textRehearsal==='owner'} persistent={textRehearsal!=='memory'} managed={textRehearsal==='managed'} key={scope+expectedSiteId} scope={scope} siteId={expectedSiteId}/>:
     <section className="website-address" aria-labelledby="website-address-title">
       <h2 id="website-address-title">{text('网站地址', 'Website addresses')}</h2>
       <dl>
@@ -118,7 +118,7 @@ export function WebsiteWorkspace({model,publicationScope,fullPublication=false,t
         {canPreview&&<WorkspaceLink href="/dashboard/editor?preview=saved" className="dashboard-action dashboard-action-primary">{text('预览已保存网站','Preview saved site')}</WorkspaceLink>}
         <WorkspaceLink href="/dashboard/editor?preview=1" className="dashboard-action dashboard-action-secondary">{text('完整网站预览','Full website preview')}</WorkspaceLink>
         <WorkspaceLink href="/dashboard/editor?preview=appearance" className="dashboard-action dashboard-action-secondary">{text('网站设置','Website settings')}</WorkspaceLink>
-        {!textRehearsal&&<WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{productText&&!publicationScope?text('发布演示','Publishing demo'):text('预览与发布','Preview & publish')}</WorkspaceLink>}
+        {(!textRehearsal||textRehearsal==='owner')&&<WorkspaceLink href="/dashboard/editor?preview=publication" className="dashboard-action dashboard-action-secondary">{productText&&!publicationScope&&!textRehearsal?text('发布演示','Publishing demo'):text('预览与发布','Preview & publish')}</WorkspaceLink>}
         <WorkspaceLink href="/account" className="dashboard-action dashboard-action-text">{text('账户与安全', 'Account & security')} →</WorkspaceLink>
       </div>
     </section>

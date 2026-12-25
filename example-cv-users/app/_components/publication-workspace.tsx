@@ -7,10 +7,14 @@ import {LivePublicationPanel} from './live-publication-panel';
 import {PublicationPanel} from './publication-panel';
 import type {usePublicationCandidate} from './use-publication-candidate';
 import {useUiLocale} from './ui-locale';
+import {TextSiteRelease} from './text-site-release';
+import {PublicationHistoryLinks} from './publication-details';
+import {WorkspaceLink} from './workspace-link';
 import type {PreviewSource} from './site-preview-dialog';
 
-export function PublicationWorkspace({controller,example,onExample,dirty,onPreview,fullScope}:{
+export function PublicationWorkspace({controller,example,onExample,dirty,onPreview,fullScope,ownerPublication}:{
   fullScope?:string;
+  ownerPublication?:{scope:string;siteId?:string;history:boolean};
   controller?:ReturnType<typeof usePublicationCandidate>;
   example?:ExamplePublication;
   onExample:(example:ExamplePublication)=>void;
@@ -31,7 +35,11 @@ export function PublicationWorkspace({controller,example,onExample,dirty,onPrevi
         {text('完整预览','Full preview')}
       </button>
     </header>
-    {fullScope?<FullPublicationPanel scope={fullScope} dirty={dirty}/>:controller?<LivePublicationPanel controller={controller} dirty={dirty} onPreview={onPreview}/>:
+    {ownerPublication?<>{ownerPublication.siteId?<TextSiteRelease key={ownerPublication.scope+ownerPublication.siteId}
+        scope={ownerPublication.scope} siteId={ownerPublication.siteId} persistent privateReview publicationView/>:
+        <p role="status">{text('当前无法确认本站的发布状态。','Publication status cannot be confirmed for this website.')} <WorkspaceLink href="/dashboard/website">{text('我的网站','My website')}</WorkspaceLink></p>}
+      <PublicationHistoryLinks liveAvailable={ownerPublication.history}/>
+    </>:fullScope?<FullPublicationPanel scope={fullScope} dirty={dirty}/>:controller?<LivePublicationPanel controller={controller} dirty={dirty} onPreview={onPreview}/>:
       example?<PublicationPanel example={example} onExample={onExample} dirty={dirty} onPreview={onPreview}/>:
         <p role="status">{text('真实发布服务尚未开放。','Live publishing is unavailable.')}</p>}
   </div>;

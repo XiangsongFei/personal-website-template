@@ -128,8 +128,8 @@ function TextEditGate({disabled,children}: {disabled:boolean;children:ReactNode}
   return disabled ? <fieldset disabled style={{display:'contents'}}>{children}</fieldset> : <>{children}</>;
 }
 
-export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false,publicationExample=false,fullPublication=false}: {
-  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;publicationExample?:boolean; fullPublication?:boolean;
+export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,resumeTextEnabled=false,initialPreview,privateAssets=false,fileExperience=false,publicationCandidate=false,publicationExample=false,fullPublication=false,ownerPublication}: {
+  initialDraft?:LocalDraft;introductionEnabled?:boolean;resumeTextEnabled?:boolean;initialPreview?:PreviewPanel;privateAssets?:boolean;fileExperience?:boolean;publicationCandidate?:boolean;publicationExample?:boolean; fullPublication?:boolean; ownerPublication?:{siteId?:string;history:boolean};
 }) {
   const {locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
@@ -142,6 +142,16 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
   const [showExamples, setShowExamples] = useState(true);
   const [previewPanel,setPreviewPanel]=useState<PreviewPanel|undefined>(initialPreview==='appearance'?undefined:initialPreview);
   const [publicationPreview,setPublicationPreview]=useState<PreviewSource>();
+  // Vinext keeps the editor mounted on query-only navigation. Synchronize the
+  // trusted owner route transition without replacing the editor's draft state.
+  const ownerPublicationOpen=!!ownerPublication;
+  const previousOwnerPublication=useRef(ownerPublicationOpen);
+  useEffect(()=>{
+    if(previousOwnerPublication.current===ownerPublicationOpen)return;
+    previousOwnerPublication.current=ownerPublicationOpen;
+    setPublicationPreview(undefined);
+    setPreviewPanel(ownerPublicationOpen?'publication':undefined);
+  },[ownerPublicationOpen]);
   const [scopedExample,setScopedExample]=useState<{scope:string;value:ExamplePublication}>();
   const previewSessionChanged=useRef(false);
   const [appearance,setAppearance]=useWorkspaceAppearance();
@@ -480,7 +490,8 @@ export function ResumeEditor({initialDraft=emptyDraft,introductionEnabled=false,
       </div>
       </InlineTranslation>
     </div>
-    {scope&&publicationOpen&&<PublicationWorkspace fullScope={fullPublication?scope:undefined} controller={publicationCandidate?publication:undefined}
+    {scope&&publicationOpen&&<PublicationWorkspace ownerPublication={ownerPublication?{...ownerPublication,scope}:undefined}
+      fullScope={fullPublication?scope:undefined} controller={publicationCandidate?publication:undefined}
       example={allowExample?example:undefined} onExample={value=>setScopedExample({scope,value})}
       dirty={dirtyModules.length>0} onPreview={setPublicationPreview}/>}
     {scope&&previewPanel&&(!publicationOpen||publicationPreview)&&<SitePreviewDialog key={scope}
