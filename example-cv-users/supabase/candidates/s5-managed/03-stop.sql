@@ -10,7 +10,7 @@ BEGIN
    -- Only the independently verified non-production target may be considered.
    IF current_database()<>'postgres' OR current_setting('ecv.s5_target',true) IS DISTINCT FROM 'isolated-managed-release-closed'
       OR NOT EXISTS(SELECT FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl IS TRUE)
-      OR NOT EXISTS(SELECT FROM site_private.business_runtime WHERE singleton
+      OR NOT EXISTS(SELECT FROM cv_product_private.runtime WHERE singleton
           AND project_ref=current_setting('ecv.s5_project',true)
           AND encode(sha256(convert_to(project_ref,'UTF8')),'hex')='d9d0b83f96ee87a9c178a19489dab2276944294ffa552857be51caba53836450'
           AND auth_issuer='https://'||project_ref||'.supabase.co/auth/v1')

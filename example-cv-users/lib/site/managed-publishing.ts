@@ -21,13 +21,18 @@ export function managedPublishing(env:UsersEnv){
      !env.USERS_PUBLISHABLE_KEY?.startsWith('sb_publishable_')||
      typeof env.USERS_PRODUCT_RPC_SECRET!=='string'||!/^[a-f0-9]{64}$/.test(env.USERS_PRODUCT_RPC_SECRET)||
      Object.keys(env).some(name=>name.startsWith('USERS_')&&!allowed.has(name))||
-     env.USERS_AI_MODE!==undefined&&(env.USERS_MODE!=='isolated'||env.USERS_AI_MODE!=='mock')||
+     env.USERS_AI_MODE!==undefined&&env.USERS_AI_MODE!=='mock'||
+     env.USERS_MODE==='s5-private'&&(env.USERS_AI_MODE!==undefined||env.USERS_AI_ADMISSION!==undefined)&&
+       (env.USERS_AI_MODE!=='mock'||typeof env.USERS_AI_ADMISSION?.fetch!=='function')||
      env.USERS_S5_OWNER_PINS!==undefined&&!/^[a-f0-9]{64}(,[a-f0-9]{64})?$/.test(env.USERS_S5_OWNER_PINS))return;
   // Configuration pins the issuer, database endpoint and local application.
   let config;
   try{config=configuration(env);}catch{return;}
   const {url:endpoint,project,key}=config;
   const sign=managedSigner(env.USERS_PRODUCT_RPC_SECRET);
+  // The lab exposes a separately gated draft gateway. Never fall back to the
+  // existing account facade if that gateway is unavailable or denies a call.
+  const draftRoutine=env.USERS_MODE==='s5-private'?'ecv_s5_draft_v1':'ecv_account_text_v1';
 
   async function post(routine:string,op:string,args:unknown,identity:object,limit:number,signal:AbortSignal,auth?:string){
     const payload=JSON.stringify({v:1,project,...identity,at:Math.floor(Date.now()/1000),nonce:crypto.randomUUID(),op,args});
@@ -63,7 +68,7 @@ export function managedPublishing(env:UsersEnv){
       const actor={uid:sub,sid:session_id,iat};
       if(policy){
         const call=policy.readCall(args);
-        const reply=await post('ecv_account_text_v1',op,args,actor,policy.responseLimit,init.signal,auth);
+        const reply=await post(draftRoutine,op,args,actor,policy.responseLimit,init.signal,auth);
         return reply.ok?Response.json(policy.readReply(await reply.json(),call)):reply;
       }
       // The J5 and J6 handlers validate each inner command and verify the

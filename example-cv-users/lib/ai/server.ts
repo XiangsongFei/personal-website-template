@@ -2,7 +2,7 @@ import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
 import {BusinessError,uuid} from '../business/protocol.mjs';
-import {digest,TARGET,type UsersEnv} from '../config';
+import {digest,TARGET,usesOwnerText,type UsersEnv} from '../config';
 import {workspaceScopeHeader} from '../editor/introduction-dto';
 import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {aiFailures,aiPath,parseAiCommand,reservationTokens,type AiAccessMode,type AiFailure,type AiReceipt} from './contract';
@@ -11,6 +11,7 @@ import {mockProvider,responsesProvider,type AiProvider} from './provider';
 import {ownerAiFastMeter,ownerAiMeter,type OwnerAiMeter,ownerAiOrigin,ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from './owner-wire';
 import {productSelected,productText} from '../site/product-text.ts';
 import {managedMode} from '../site/managed-product.ts';
+import {managedPublishing} from '../site/managed-publishing.ts';
 
 const privateHeaders={'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',Vary:'Cookie'};
@@ -39,6 +40,8 @@ export function ownerAiLedger(env:UsersEnv){
 }
 
 function mockAiEnabled(env:UsersEnv){
+  if(env.USERS_MODE==='s5-private')return env.USERS_AI_MODE==='mock'&&
+    typeof env.USERS_AI_ADMISSION?.fetch==='function'&&!!managedPublishing(env);
   return env.USERS_MODE==='isolated'&&env.USERS_PROJECT_REF==='isolated-users'&&
     (env.USERS_AI_MODE==='mock'||(env.USERS_AI_MODE==='mock-wire'&&typeof env.USERS_AI_PROVIDER_REHEARSAL?.fetch==='function'))&&
     typeof env.USERS_AI_ADMISSION?.fetch==='function';
@@ -48,7 +51,9 @@ export async function aiMode(env:UsersEnv,verifiedId?:string):Promise<AiAccessMo
     if(ownerAiLedger(env)&&isProjectKey(env.USERS_OWNER_AI_OPENAI_KEY)&&await aiAudienceAllows(env,verifiedId))return 'owner';
     return 'example';
   }
-  return mockAiEnabled(env)?'mock':'closed';
+  if(!mockAiEnabled(env))return 'closed';
+  if(env.USERS_MODE==='s5-private'&&(!verifiedId||!uuid(verifiedId)||!await usesOwnerText(env,verifiedId)))return 'closed';
+  return 'mock';
 }
 function isolatedProvider(env:UsersEnv):AiProvider{
   if(env.USERS_AI_MODE!=='mock-wire')return mockProvider;
