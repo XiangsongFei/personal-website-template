@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {v5Worker} from './v5-target.ts';
 import type { RecoveryState } from '../worker/recovery-state';
 import { normalizeEmail } from './account/policy.ts';
@@ -29,6 +30,9 @@ export interface UsersEnv {
     USERS_CONTROLLED_APPROVAL?: string;
     USERS_CONTROLLED_EXPIRES_AT?: string;
     USERS_CONTROLLED_EGRESS?: Fetcher;
+    USERS_S5_MANAGED_MODE?: string;
+    USERS_S5_PRIVATE_UNTIL?: string;
+    USERS_S5_OWNER_PINS?: string;
     USERS_PRODUCT_TEXT_MODE?: string;
     USERS_PRIVATE_TEXT_HISTORY?: string;
     USERS_PRODUCT_TEXT_RPC?: Fetcher;
@@ -106,6 +110,18 @@ export function configuration(env: UsersEnv) {
         if (env.USERS_PROJECT_REF !== 'isolated-users' || env.USERS_SUPABASE_URL !== 'https://users.auth.example.invalid' || !['localhost', '127.0.0.1'].includes(origin.hostname) || origin.origin !== env.USERS_APP_ORIGIN || !['http:', 'https:'].includes(origin.protocol))
             throw Error('configuration_denied');
     }
+    else if(env.USERS_MODE==='s5-private'){
+        // Separately approved, short-lived loopback pilot only. The SHA pin
+        // matches both closed SQL increments. A user URL cannot pick a project.
+        const until=Number(env.USERS_S5_PRIVATE_UNTIL);
+        if(env.USERS_S5_MANAGED_MODE!=='signed-v1'||env.USERS_APP_ORIGIN!=='https://localhost:8795'||
+           env.USERS_PROJECT_REF===TARGET||!(/^[a-z0-9]{20}$/).test(env.USERS_PROJECT_REF)||
+           createHash('sha256').update(env.USERS_PROJECT_REF).digest('hex')!=='d9d0b83f96ee87a9c178a19489dab2276944294ffa552857be51caba53836450'||
+           env.USERS_SUPABASE_URL!=='https://'+env.USERS_PROJECT_REF+'.supabase.co'||
+           !/^[a-f0-9]{64}(,[a-f0-9]{64})?$/.test(env.USERS_S5_OWNER_PINS??'')||
+           !Number.isSafeInteger(until)||until<=Date.now()||until>Date.now()+7200000)
+            throw Error('configuration_denied');
+    }
     else if (env.USERS_MODE === 'controlled-real') {
         const until = Number(env.USERS_CONTROLLED_EXPIRES_AT);
         if (env.USERS_PROJECT_REF !== TARGET || env.USERS_SUPABASE_URL !== `https://${TARGET}.supabase.co`
@@ -133,7 +149,16 @@ export function configuration(env: UsersEnv) {
 export async function digest(s: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(n => n.toString(16).padStart(2, '0')).join(''); }
 // Presentation and handoff selection only. The API and database still independently
 // authorize the verified session. Never derive the audience from browser input.
+export function restrictedPilot(env:UsersEnv){
+    return env.USERS_MODE==='s5-private'||(env.USERS_MODE==='isolated'&&
+        env.USERS_S5_MANAGED_MODE==='signed-v1'&&env.USERS_S5_OWNER_PINS!==undefined);
+}
 export async function usesOwnerText(env: UsersEnv, verifiedId: string) {
+    if(restrictedPilot(env)){
+        configuration(env);
+        const pin=await digest(env.USERS_PROJECT_REF+'\0s5-owner\0'+verifiedId);
+        return env.USERS_S5_OWNER_PINS!.split(',').includes(pin);
+    }
     const list = env.USERS_OWNER_TEXT_AUDIENCE;
     if (env.USERS_MODE !== 'production') return true;
     // The combined admin rollout must never opt every existing account in

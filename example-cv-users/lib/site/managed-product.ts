@@ -49,7 +49,7 @@ const prepare={
 };
 const allowed=new Set(['get_my_site','read_introduction','save_text_draft','read_text_publication_operation',
   'read_resume_text','save_resume_text','read_resume_text_operation','read_introduction_receipt']);
-const policies=[prepare,...ownerTextPolicies.filter(p=>allowed.has(p.routine))];
+export const managedTextPolicies=[prepare,...ownerTextPolicies.filter(p=>allowed.has(p.routine))];
 const ownerAiPolicy={
   routine:ownerAiRoutine,requestLimit:1024,responseLimit:1024,
   readCall:readOwnerAiCall,
@@ -59,7 +59,7 @@ const fileCatalogPolicy={routine:ownerCatalogRoutine,requestLimit:2,responseLimi
 const fileReferencePolicy={routine:ownerReferenceRoutine,requestLimit:3072,responseLimit:1024,readCall:readOwnerReferenceCall};
 const unknown=()=>Response.json({code:'RESULT_UNKNOWN'},{status:503});
 
-async function readResult(response:Response,limit:number){
+export async function readManagedResult(response:Response,limit:number){
   if(!response.body||response.redirected||response.headers.get('content-type')?.split(';')[0]!=='application/json'){
     await response.body?.cancel();
     throw Error('INVALID_RPC_RESPONSE');
@@ -78,8 +78,17 @@ async function readResult(response:Response,limit:number){
   }finally{await reader.cancel();}
 }
 
-export function managedTransport(publishable:string,secret:string,{ownerAi=false,history=false,ownerFiles=false,ownerFileHistory=false,fileIngress=false,privateR2Receipt=false}:{privateR2Receipt?:boolean;ownerAi?:boolean;history?:boolean;ownerFiles?:boolean;ownerFileHistory?:boolean;fileIngress?:boolean}={}):Pick<Fetcher,'fetch'>{
+export function managedSigner(secret:string){
   let key:Promise<CryptoKey>|undefined;
+  return async (payload:string)=>{
+      key??=crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+      const signature=await crypto.subtle.sign('HMAC',await key,encoder.encode(payload));
+      return Array.from(new Uint8Array(signature),x=>x.toString(16).padStart(2,'0')).join('');
+  };
+}
+
+export function managedTransport(publishable:string,secret:string,{ownerAi=false,history=false,ownerFiles=false,ownerFileHistory=false,fileIngress=false,privateR2Receipt=false}:{privateR2Receipt?:boolean;ownerAi?:boolean;history?:boolean;ownerFiles?:boolean;ownerFileHistory?:boolean;fileIngress?:boolean}={}):Pick<Fetcher,'fetch'>{
+  const sign=managedSigner(secret);
   return {async fetch(input,init){
     try{
       const ai=ownerAi&&input===managedOrigin+'/rpc/'+ownerAiPolicy.routine;
@@ -90,7 +99,7 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
       const isFixed=fileIngress&&input===managedOrigin+'/rpc/'+fixedFileRoutine;
       const isR2=ownerFiles&&fileIngress&&privateR2Receipt&&input===managedOrigin+'/rpc/'+r2ReceiptRoutine;
       const policy=isR2?r2Policy:isAdmission?uploadAdmissionPolicy:isFixed?fixedFilePolicy:ai?ownerAiPolicy:isHistory?privateTextHistoryPolicy:
-        isFileCatalog?fileCatalogPolicy:isFileReference?fileReferencePolicy:policies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
+        isFileCatalog?fileCatalogPolicy:isFileReference?fileReferencePolicy:managedTextPolicies.find(p=>input===managedOrigin+'/rpc/'+p.routine);
       const headers=new Headers(init?.headers),auth=headers.get('authorization');
       if(!policy||init?.method!=='POST'||init.redirect!=='manual'||!init.signal||init.signal.aborted||
         headers.get('content-type')!=='application/json'||!auth||auth.length>16384||
@@ -109,21 +118,19 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
       if(isR2){const receipt=readR2ReceiptCall(args);if(receipt.uid!==sub||receipt.sid!==session_id)return unknown();}
       const payload=JSON.stringify({v:1,project:TARGET,uid:sub,sid:session_id,iat,
         at:Math.floor(Date.now()/1000),nonce:crypto.randomUUID(),op:policy.routine,args});
-      key??=crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
-      const signature=await crypto.subtle.sign('HMAC',await key,encoder.encode(payload));
-      const proof=Array.from(new Uint8Array(signature),x=>x.toString(16).padStart(2,'0')).join('');
+      const proof=await sign(payload);
       init.signal.throwIfAborted();
       const response=await globalThis.fetch(url,{method:'POST',redirect:'manual',signal:init.signal,
         headers:{apikey:publishable,Authorization:auth,'Content-Type':'application/json',
           'Content-Profile':'public','Accept-Profile':'public'},body:JSON.stringify({payload,proof})});
-      const data=await readResult(response,response.status===200?(fileHistory?fileHistoryResponseLimit:policy.responseLimit):4096);
+      const data=await readManagedResult(response,response.status===200?(fileHistory?fileHistoryResponseLimit:policy.responseLimit):4096);
       init.signal.throwIfAborted();
       if(response.status===200)return Response.json(isR2?readR2ReceiptReply(data,readR2ReceiptCall(args)):isAdmission?readUploadAdmissionReply(data,readUploadAdmissionCall(args)):
         isFixed?readFixedFileReply(data,readFixedFileCall(args),String(sub),String(session_id)):ai?ownerAiPolicy.readReply(data,readOwnerAiCall(args)):
         isHistory?privateTextHistoryPolicy.readReply(data,privateTextHistoryPolicy.readCall(args)):
         isFileCatalog?readOwnerCatalogReply(data):
         isFileReference?readOwnerReferenceReply(data,readOwnerReferenceCall(args)):
-        (policy as typeof policies[number]).readReply(data,call));
+        (policy as typeof managedTextPolicies[number]).readReply(data,call));
       if(response.status===401&&data?.code==='42501')return Response.json({code:'42501'},{status:403});
       if(known.get(data?.code)===response.status)
         return Response.json({code:data.code},{status:response.status});

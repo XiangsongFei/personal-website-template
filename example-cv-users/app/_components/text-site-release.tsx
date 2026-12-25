@@ -35,7 +35,7 @@ function readPending(scope:string,siteId:string):FullPublicationCommand|undefine
   return value;
 }
 
-export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:string;persistent:boolean}){
+export function TextSiteRelease({scope,siteId,persistent,managed=false}:{managed?:boolean;scope:string;siteId:string;persistent:boolean}){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const [language,setLanguage]=useState(locale);
@@ -181,10 +181,12 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
     finally{locked.current=false;}
   }
 
-  const mode=persistent?t('本地数据库','Local database'):t('本地模拟','Local simulation');
+  const mode=managed?t('签名接口 · 隔离测试','Signed RPC · Isolated test'):persistent?t('本地数据库','Local database'):t('本地模拟','Local simulation');
   const address=state?.verifiedOrigin;
   const review=intent?.review;
   const preview=review&&resumePreviewSource({kind:'saved',snapshot:review.text},language);
+  const localized=preview?.preview.content.profile.translations;
+  const missingName=localized&&(!localized.zh.name.trim()?'zh':!localized.en.name.trim()?'en':null);
   const messages={
     confirmed:t('操作已确认。','Operation confirmed.'),
     changed:t('发布失败，版本或权限已变化。请重新检查。','The version or permission changed. Review again.'),
@@ -214,9 +216,10 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
       {state.publishedAt&&<p>{t('最近发布','Last published')} <time dateTime={state.publishedAt}>{new Date(state.publishedAt).toLocaleString(locale)}</time>
         {' · '}{t('操作版本','Revision')} {state.revision}</p>}
       {!state.revision&&<p>{t('先保存姓名和资料，再选择网址。预览并确认后，访客才能看到网站。','Save your name and details, then choose an address. Review and confirm before visitors can see the site.')}</p>}
+      {!live&&state.revision>0&&<p>{t('网站已停止公开访问。你可以继续编辑并保存，再用原网址重新发布。','Visitors can no longer open the site. Save your edits and republish at the same address.')}</p>}
       {!live&&state.changedAt&&<p>{t('撤回时间','Withdrawn on')} <time dateTime={state.changedAt}>{new Date(state.changedAt).toLocaleString(locale)}</time></p>}
       {live&&address&&phase==='ready'&&<div className="website-status-actions">
-        <a target="_blank" rel="noopener noreferrer" href={address}>{address}</a>
+        <a target="_blank" rel="noopener noreferrer" href={address} aria-label={t('查看网站','View website')+' · '+address}>{address} ↗</a>
         <button className="dashboard-action dashboard-action-secondary" onClick={async()=>{
           try{await navigator.clipboard.writeText(address);setNotice('copied');}catch{setNotice('copyFailed');}
         }}>{t('复制链接','Copy link')}</button>
@@ -253,6 +256,9 @@ export function TextSiteRelease({scope,siteId,persistent}:{scope:string;siteId:s
       onCancel={()=>setIntent(undefined)} onSubmit={()=>void submit(intent.command)}>
       {review&&preview?<><p>{review.origin}</p>
         <p>{t('确认后将发布以下已保存版本的中英文内容。','Confirm to publish both languages of this saved version.')}</p>
+        {missingName&&<p className="publication-notice">{missingName==='zh'?
+          t('未填写中文姓名，中文页将显示“个人简历”。','No Chinese name is saved. The Chinese page will show “个人简历”.'):
+          t('未填写英文姓名，英文页将显示“Résumé”。','No English name is saved. The English page will show “Résumé”.')}</p>}
         <p>{t('联系栏目','Contact section')} · {contact?t('公开','Public'):t('私人','Private')}
           {persistent&&<>　{t('邮箱','Email')} · {email?t('公开','Public'):t('私人','Private')}</>}
           　{persistent?t('社交链接','Social links'):t('邮箱与社交链接','Email and social links')} · {links?t('公开','Public'):t('私人','Private')}</p>

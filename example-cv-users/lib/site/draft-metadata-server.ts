@@ -1,3 +1,4 @@
+import {managedPublishing} from './managed-publishing.ts';
 import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
 import {BusinessError,deny,exact,uuid} from '../business/protocol.mjs';
@@ -21,7 +22,7 @@ function ownerMetadataEnabled(env:UsersEnv){
 }
 
 export function draftMetadataEnabled(env:UsersEnv) {
-  return introductionEnabled(env)&&(ownerMetadataEnabled(env)||(env.USERS_MODE==='isolated'&&
+  return !!managedPublishing(env)||introductionEnabled(env)&&(ownerMetadataEnabled(env)||(env.USERS_MODE==='isolated'&&
     env.USERS_J5_METADATA_MODE==='candidate'&&typeof env.USERS_J5_METADATA_RPC?.fetch==='function'));
 }
 
@@ -151,20 +152,23 @@ export async function draftMetadataAPI(request:Request,env:UsersEnv) {
     headers.set(workspaceScopeHeader,auth.scope);
     const siteId=await introductionService(env,auth).mine(auth.handle);
     if(siteId===null)return deny('BUSINESS_DENIED',403);
-    const owner=ownerMetadataEnabled(env),privateOrigin=owner?ownerMetadataOrigin:endpoint;
+    const managed=managedPublishing(env);
+    if(managed&&!isAppearance)return deny('NOT_FOUND',404);
+    const owner=ownerMetadataEnabled(env),privateOrigin=managed?.endpoint??(owner?ownerMetadataOrigin:endpoint);
+    const routine=managed?'s5_appearance':rpcName;
     const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin,
       registrarHost:new URL(privateOrigin).hostname,testOnly:!owner};
     const binding=createBusinessBinding(settings);
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint:privateOrigin,identity:auth.identity,
-      mtls:owner?env.USERS_OWNER_DRAFT_METADATA_RPC!:env.USERS_J5_METADATA_RPC!,enabled:true,checkRpc(name:string,input:unknown){
-        if(name!==rpcName)deny('INVALID_INPUT',400);
-        if(owner)readOwnerMetadataCall(name,input);
+      mtls:managed?.mtls??(owner?env.USERS_OWNER_DRAFT_METADATA_RPC!:env.USERS_J5_METADATA_RPC!),enabled:true,checkRpc(name:string,input:unknown){
+        if(name!==routine)deny('INVALID_INPUT',400);
+        if(owner||managed)readOwnerMetadataCall(rpcName,input);
       },
       rpcResponseLimit:()=>limit+1024,knownNotFound:version?.restore===true});
     if(version)return await siteVersionReply(request,siteId,version,
-      (action,command)=>rpc(auth.handle,rpcName,{target:siteId,action,command}),headers);
+      (action,command)=>rpc(auth.handle,routine,{target:siteId,action,command}),headers);
     if(action==='read') {
-      const result=await rpc(auth.handle,rpcName,{target:siteId,action,command:null});
+      const result=await rpc(auth.handle,routine,{target:siteId,action,command:null});
       return Response.json(verifiedResponse(()=>snapshot(result,siteId)),{headers});
     }
     const body=exact(await readDraftCommand(request,limit),isAppearance?
@@ -177,7 +181,7 @@ export async function draftMetadataAPI(request:Request,env:UsersEnv) {
     const fields=isAppearance?{appearance:parsePersistedAppearance(body.appearance)}:
       {projectRevision:body.projectRevision,pairs:parsePersistedMethodPairs(body.pairs)};
     const command={requestId:body.requestId,expectedRevision:body.expectedRevision,...fields};
-    const result=await rpc(auth.handle,rpcName,{target:siteId,action:action!,command});
+    const result=await rpc(auth.handle,routine,{target:siteId,action:action!,command});
     if(action==='receipt'&&JSON.stringify(result)==='{"state":"unknown"}')
       return Response.json({state:'unknown'},{headers});
     const response=verifiedResponse(()=>{

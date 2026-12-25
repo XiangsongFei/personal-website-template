@@ -1,4 +1,5 @@
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
+import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
 import {approval as v5Approval} from '../lib/v5-approval';
@@ -10,7 +11,7 @@ import {ownerQualificationActivityPath} from '../lib/business/owner-qualificatio
 import {draftRecoveryKeyAPI, draftRecoveryEnabled} from '../lib/site/draft-recovery-server';
 import {draftRecoveryPath} from '../lib/editor/draft-recovery';
 import {ownerQualificationActivityAPI} from '../lib/site/owner-qualification-activity-server';
-import { configuration, usesOwnerText, type UsersEnv } from '../lib/config';
+import { configuration, restrictedPilot, usesOwnerText, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {ownerSetupPath} from '../lib/site/owner-setup-contract';
@@ -63,6 +64,8 @@ export default {
                 return new Response(null, {status:503,headers:{'Cache-Control':'no-store'}});
             }
         }
+        if((env.USERS_MODE==='s5-private'||env.USERS_MODE==='isolated'&&env.USERS_S5_MANAGED_MODE!==undefined)
+            &&!managedPublishing(env))return closedFileRoute(503);
         const recipientOrigin=shareRecipientOrigin(env);
         if(recipientOrigin&&url.origin===recipientOrigin){
             if(url.pathname===recipientPdfPath)return recipientPdfAPI(request,env);
@@ -185,10 +188,15 @@ export default {
         if (dashboard || accountWorkspace) {
             try {
                 configuration(env);
-                session = createSession(env, request.headers.get('cookie') ?? '');
+                const pilot=restrictedPilot(env);
+                session = createSession(env, request.headers.get('cookie') ?? '','account',{allowRefresh:!pilot});
                 user = await session.identity();
+                if(pilot&&user&&(!user.passwordPurpose||!await usesOwnerText(env,user.id)))return closedFileRoute(403);
             }
-            catch { failure = 'unavailable'; }
+            catch {
+                if(restrictedPilot(env))return closedFileRoute(503);
+                failure = 'unavailable';
+            }
             if (!user) failure ??= session?.transient();
             if (!user && !failure && !checking) {
                 const response = new Response(null, { status: 303, headers: { Location: '/login', 'Cache-Control': 'private, no-store' } });
@@ -224,7 +232,7 @@ export default {
         const ownerFileHistory=pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         const textRehearsal=textRehearsalEnabled(env)
-            ?env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
+            ?env.USERS_S5_MANAGED_MODE==='signed-v1'?'managed':env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
         // The text-only binding implements appearance, not restorable J5
         // versions or project method pair persistence.
         const fullMetadata=!textRehearsal&&draftMetadataEnabled(env);
@@ -243,6 +251,7 @@ export default {
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
+        if(dashboard||accountWorkspace)response.headers.set('X-Robots-Tag','noindex, nofollow, noarchive');
         response.headers.set('Referrer-Policy', 'no-referrer');
         if (request.method === 'HEAD' && response.status === 200 && workspaceDraftScope)
             response.headers.set('X-Workspace-Draft-Scope', workspaceDraftScope);

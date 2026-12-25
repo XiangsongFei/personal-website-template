@@ -90,3 +90,40 @@ export async function editProfile(page,zh,en){
   await page.locator('.editor-save').click();
   await page.locator('.editor-change-summary').getByText(/已保存草稿|Draft saved/).first().waitFor();
 }
+
+// Record just the authenticated product tab, never a context or desktop.
+// The original, unrecorded tab performs every login and logout.
+export async function withProductPage(client,run){
+  const {context,page:account}=client;
+  assert.equal(account.url(),origin+'/dashboard');
+  const page=await context.newPage();
+  const video=process.env.S5_UX_VIDEO==='1';
+  let started=false;
+  try{
+    // Narrow the existing context allowlist further on this tab. A redirect
+    // to an authentication document must fail before that page is rendered.
+    await page.route('**/*',route=>{
+      const request=route.request();
+      if(request.isNavigationRequest()){
+        const {origin:host,pathname}=new URL(request.url());
+        const product=host===origin&&['/dashboard','/dashboard/editor','/dashboard/website'].includes(pathname);
+        const visitor=/^https:\/\/[a-z0-9-]+\.sites\.example\.test$/.test(host)&&['/','/en'].includes(pathname);
+        if(!product&&!visitor)return route.abort('blockedbyclient');
+      }
+      return route.fallback();
+    });
+    await page.goto(origin+'/dashboard');
+    await page.locator('.dashboard-overview-intro h1').waitFor();
+    assert.equal(await page.locator('input[type=password],.account-form').count(),0);
+    if(video){
+      assert.ok(page.screencast,'Recording requires Playwright page.screencast');
+      await page.screencast.start({path:join(process.env.S5_EVIDENCE,'managed-ux.webm'),
+        size:{width:1440,height:900}});
+      started=true;
+    }
+    await run(page);
+  }finally{
+    try{if(started)await page.screencast.stop();}
+    finally{await page.close();}
+  }
+}

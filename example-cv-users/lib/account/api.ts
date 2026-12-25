@@ -1,5 +1,5 @@
 import {prepareProductWorkspace,productText} from '../site/product-text';
-import { configuration, COOKIE, usesOwnerText, accountKey, digest, normalizeEmail, safeReturn, type UsersEnv } from '../config';
+import { configuration, COOKIE, restrictedPilot, usesOwnerText, accountKey, digest, normalizeEmail, safeReturn, type UsersEnv } from '../config';
 import { createSession, readCookies, cookieLine } from '../auth/session';
 import {handoffOwnerQualification,ownerQualificationHandoffEnabled} from '../business/owner-qualification-handoff';
 import { AUTH_COPY, RECOVERY_COPY } from './recovery-copy';
@@ -73,7 +73,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
     const path = new URL(request.url).pathname, action = path.slice('/api/account/'.length), raw = request.headers.get('cookie') ?? '';
     const respond = (status: number, message: string, extra: Record<string, unknown> = {}) => reply(request, status, message, extra);
     // V5 uses only the two test accounts provisioned by the project owner.
-    if (env.USERS_MODE === 'hosted-staging-v5' && !['session','login','logout','refresh'].includes(action))
+    if ((env.USERS_MODE === 'hosted-staging-v5'||env.USERS_MODE==='s5-private') && !['session','login','logout','refresh'].includes(action))
         return respond(404, messages.endpoint);
     if (env.USERS_MODE === 'staging-candidate' &&
         !['session', 'register', 'resend-confirmation', 'verify-email', 'login', 'logout', 'refresh'].includes(action))
@@ -109,7 +109,8 @@ export async function accountAPI(request: Request, env: UsersEnv) {
     const scope = action.startsWith('recovery-') || action === 'reset-password' ? 'recovery' : 'account';
     // Fresh login and code verification can never borrow an existing account session.
     const fresh = ['login', 'register', 'verify-email', 'recovery-otp-send', 'recovery-otp-verify', 'resend-confirmation'].includes(action);
-    const session = createSession(env, fresh ? '' : raw, scope);
+    const pilot=restrictedPilot(env);
+    const session = createSession(env, fresh ? '' : raw, scope,{allowRefresh:!pilot||action!=='session'});
     const out = (status: number, message: string, extra: Record<string, unknown> = {}) => session.apply(respond(status, message, extra));
     // Never attach cookies from a fresh upstream session to a failed identity check.
     const identityDenied = async () => {
@@ -140,6 +141,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             return out(429, AUTH_COPY.limited);
         if (action === 'session') {
             const who = await session.identity();
+            if(pilot&&(!who?.passwordPurpose||!await usesOwnerText(env,who.id)))return respond(403,messages.pilotUnconfirmed);
             return who ? out(200, messages.signedIn, { user: { id: who.id, email: who.email } }) : noIdentity();
         }
         if (action === 'logout' || action === 'recovery-logout') {
@@ -156,8 +158,12 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             return response;
         }
         if (action === 'refresh') {
+            const prior=pilot?await createSession(env,raw,scope,{allowRefresh:false}).identity():undefined;
+            if(pilot&&(!prior?.passwordPurpose||!await usesOwnerText(env,prior.id)))return respond(403,messages.pilotUnconfirmed);
             const { data, error } = await session.client.auth.refreshSession();
             const who = !error && await session.identity();
+            if(pilot&&(!who||!who.passwordPurpose||who.id!==prior?.id||who.sessionId!==prior.sessionId||
+              !await usesOwnerText(env,who.id)))return respond(403,messages.pilotUnconfirmed);
             if(who&&who.passwordPurpose&&data.session?.user.id===who.id&&await usesOwnerText(env,who.id))await handoffOwnerQualification(env,'refresh',data.session.access_token,request.signal);
             return who ? out(200, messages.refreshed, {user: {id: who.id, email: who.email}}) : noIdentity();
         }
@@ -174,10 +180,10 @@ export async function accountAPI(request: Request, env: UsersEnv) {
                 return identityDenied();
             }
             const product=productText(env);
-            const qualified = who.passwordPurpose && (product
+            const qualified = who.passwordPurpose && (!pilot||await usesOwnerText(env,who.id)) && (product
                 ? await prepareProductWorkspace(env,data.session.access_token,request.signal)
                 : await usesOwnerText(env,who.id) && await handoffOwnerQualification(env,'login',data.session.access_token,request.signal));
-            if (env.USERS_MODE === 'hosted-staging-v5' && !qualified) {
+            if ((env.USERS_MODE === 'hosted-staging-v5'||pilot) && !qualified) {
                 const closed = await session.logout();
                 if (!closed) return respond(503, messages.logoutUnknown);
                 return respond(403, messages.pilotUnconfirmed);

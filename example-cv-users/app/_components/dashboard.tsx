@@ -287,13 +287,14 @@ export function Dashboard({site,fileNavigation,savedPreview,productText}: {site:
           <p>{productText&&site.state!=='private'&&site.state!=='ready'
             ? text('你已登录，但私人工作区尚未确认。请先刷新工作台核对。若仍无法保存，请用密码重新登录。',
               'You are signed in. Refresh the dashboard to check your private workspace. If saving is still unavailable, sign in again with your password.')
+            : textRehearsal==='managed'?text('用已保存的资料生成私人预览，再确认网址和公开范围。','Generate a private preview from saved details, then review the address and visibility.')
             : site.state === 'ready' ? text('在网站页核对公开地址。', 'Check the public address on your website page.') :
             site.state === 'private' ? (site.creationEnabled ?
               text('你现在可以编辑和预览简历。准备好后可在网站页激活。', 'You can edit and preview your resume now. Activate your website when you are ready.') :
               text('网站激活暂未开放。你仍可编辑和预览简历。', 'Website activation is currently unavailable. You can still edit and preview your resume.')) :
               text('暂无可核对的公开地址。', 'No verified public address is available here.')}</p>
         </div></div>
-        <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{site.state === 'private' && site.creationEnabled ?
+        <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{textRehearsal==='managed'?text('生成与管理网站','Create and manage site'):site.state === 'private' && site.creationEnabled ?
           text('激活网站', 'Activate website') : text('查看网站状态', 'View website status')}<DashboardIcon kind="arrow"/></WorkspaceLink>
       </section>
     </div>
