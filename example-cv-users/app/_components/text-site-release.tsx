@@ -15,6 +15,7 @@ import {FullSitePreview} from './full-site-preview';
 import {PublicationReview} from './publication-review';
 import {useUiLocale} from './ui-locale';
 import {WorkspaceLink} from './workspace-link';
+import {AddressRename} from './address-rename';
 import './publication-panel.css';
 import '../website.css';
 
@@ -323,14 +324,15 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
             {availability==='available'&&<button type="button" className="dashboard-action dashboard-action-primary" onClick={()=>void choose('reserve')}>{t('确认预留此网址','Reserve this address')}</button>}
           </div>}
           {general&&<p role="status">{reserved?({
-            reserved:self?t('已预留，域名尚未配置。发布后可通过默认网址访问。','Reserved. Your own subdomain is not configured. The default address will work after publishing.'):
+            reserved:self?live?t('当前通过平台默认网址公开访问，尚未配置独立子域名。','Your site is public at the platform address; an individual subdomain is not configured.'):
+              t('已预留，域名尚未配置。发布后可通过默认网址访问。','Reserved. Your own subdomain is not configured. The default address will work after publishing.'):
               t('已预留，域名尚未配置。','Reserved. Domain setup has not started.'),
             dns:t('域名解析准备中。','DNS setup in progress.'),
             certificate:t('安全证书准备中。','Certificate pending.'),
             verified:t('网址已验证。','Address verified.'),
             unavailable:t('网址暂不可用。','Address unavailable.'),
             unclaimed:''
-          })[state.reservation!.state]:availability==='available'?t('可以申请。每站仅可预留一个网址，确认后不能自行更换。预留不会公开网站。','Available. Each site can reserve one address. It cannot be changed here. Reservation does not publish your site.'):
+          })[state.reservation!.state]:availability==='available'?t('可以申请。每站可预留一个当前网址。预留不会公开网站。','Available. Each site can reserve one current address. Reservation does not publish your site.'):
             availability==='taken'?messages.taken:availability==='error'?t('未能确认结果，请刷新状态。','Refresh to confirm the result.'):
             busyAddress?t('正在核对网址…','Checking the address…'):t('请先检查并预留网址，再查看审核。','Check and reserve an address before review.')}</p>}
         </div>;
@@ -418,6 +420,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
         <div><dt>{t('平台域名服务','Domain service')}</dt><dd>{t('域名购买与配置服务待开放。','Domain purchases and setup are not available yet.')}</dd></div>
       </dl>
       {state&&<fieldset disabled={phase!=='ready'||busyAddress}>{addressFields}</fieldset>}
+      {self&&state&&reserved&&<AddressRename scope={scope} siteId={siteId} state={state} disabled={phase!=='ready'||busyAddress} reload={reload}/>}
     </section>
   </div>;
 

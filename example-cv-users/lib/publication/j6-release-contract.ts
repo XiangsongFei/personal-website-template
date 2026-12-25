@@ -21,10 +21,12 @@ export function fullPublicationState(status:FullPublicationStatus){
 }
 
 export const fullPublicationMarker=(scope:string)=>'ecv:j6-release:'+scope;
+export const addressRenameMarker=(scope:string)=>'ecv:s5-address-rename:'+scope;
 export function forgetFullPublication(except?:string){
   try{
     for(const key of Object.keys(sessionStorage)){
-      if(key.startsWith(fullPublicationMarker(''))&&key!==fullPublicationMarker(except??''))sessionStorage.removeItem(key);
+      if((key.startsWith(fullPublicationMarker(''))&&key!==fullPublicationMarker(except??''))||
+        (key.startsWith(addressRenameMarker(''))&&key!==addressRenameMarker(except??'')))sessionStorage.removeItem(key);
     }
   }catch{/* The next scope cannot load a marker that the browser cannot read. */}
 }
