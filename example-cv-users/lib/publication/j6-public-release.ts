@@ -1,6 +1,7 @@
 import {managedPublishing} from '../site/managed-publishing';
 import type {UsersEnv} from '../config';
 import {exact,uuid} from '../business/protocol.mjs';
+import type {ProfileDraft} from '../editor/draft';
 import {textSections} from '../editor/resume-text';
 import {parseVersionMaterial} from '../editor/site-version-persistence';
 import {projectJ6PublishedText} from '../../scripts/j6/public-text-contract.mjs';
@@ -57,6 +58,57 @@ async function bindingBody(binding:Service,target:string,data:object,limit:numbe
   return value;
 }
 
+function decodeSnapshot(body:Uint8Array,origin:string){
+  const output=exact(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body)),['origin','siteId','snapshotId','publicationRevision','snapshot','references']);
+  const {siteId,snapshotId,publicationRevision,references}=output;
+  if(output.origin!==origin||!uuid(siteId)||!uuid(snapshotId)||!Number.isSafeInteger(publicationRevision)||publicationRevision<1||
+    !Array.isArray(references)||references.length>1000)throw Error('J6_POINTER_SCOPE');
+  const snapshot=parseVersionMaterial(output.snapshot,siteId);
+  return {siteId,snapshotId,publicationRevision,references,snapshot};
+}
+
+function visibleSections(text:ReturnType<typeof parseVersionMaterial>['text'],hidden:NonNullable<Parameters<typeof projectJ6PublishedText>[0]["hidden"]>){
+  const introduction=text.introduction;
+  const translations=introduction.record?.translations;
+  const defaultIntroduction=introduction.revision===0&&translations?.zh==='请填写个人介绍。'&&translations.en==='Add your introduction.';
+  const saved=defaultIntroduction?{...text,introduction:{...introduction,record:null}}:text;
+  const sections=projectJ6PublishedText({saved,hidden});
+  const available=['introduction',...textSections].filter(section=>!hidden.some(key=>key===section));
+  if(Object.keys(sections).length!==available.length)throw Error('J6_INCOMPLETE');
+  return sections;
+}
+
+function htmlResponse(request:Request,language:'zh'|'en',status:number,render:(nonce:string)=>string){
+  const nonce=crypto.randomUUID();
+  const policy="default-src 'none'; img-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
+    "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  return new Response(request.method==='HEAD'?null:render(nonce),{status,headers:{...headers,Vary:'Accept',
+    'Content-Type':'text/html; charset=utf-8','Content-Language':language,'Content-Security-Policy':policy}});
+}
+
+// Standalone public text entry. No account, file or database binding is
+// accepted here. The origin is the root independently derived by the router.
+export function textVisitorResponse(request:Request,origin:string,language:'zh'|'en',body:Uint8Array|null,legacy:boolean){
+  const html=!legacy||language==='en'||wantsHtml(request.headers.get('Accept')??'');
+  if(body===null){
+    return legacy&&html?htmlResponse(request,language,404,nonce=>j6UnavailablePage(404,language,nonce)):
+      new Response(null,{status:404,headers});
+  }
+  const {publicationRevision,references,snapshot}=decodeSnapshot(body,origin);
+  const {basis,text,files,methodPairs,appearance}=snapshot;
+  if(references.length||files.length||basis.files!==0||basis.methodPairs!==0||methodPairs.length||
+    (!legacy&&(basis.sections.profile<1||(text.introduction.record!==null)!==(basis.introduction>0))))
+    throw Error('INVALID_TEXT_RELEASE');
+  const profile=text.sections.find(row=>row.section==='profile')?.content as ProfileDraft|undefined;
+  if(!legacy&&!profile?.translations.zh.name.trim()&&!profile?.translations.en.name.trim())
+    throw Error('INVALID_TEXT_RELEASE');
+  const sections=visibleSections(text,appearance?.hidden??[]);
+  if(html)return htmlResponse(request,language,200,nonce=>j6PublicPage(sections,[],appearance,language,nonce,origin,true));
+  const variants={...headers,Vary:'Accept','Content-Type':'application/json'};
+  return request.method==='HEAD'?new Response(null,{headers:variants}):
+    Response.json({publicationRevision,sections,appearance,files:[]},{headers:variants});
+}
+
 export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Promise<Response|undefined>{
   const production=ownerReleaseProjectionEnabled(env);
   const managed=managedPublishing(env);
@@ -70,22 +122,11 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
   if(url.pathname!=='/'&&url.pathname!=='/en'&&!location)return closed(404);
   const language=url.pathname==='/en'?'en':'zh';
   const html=!location&&(language==='en'||wantsHtml(request.headers.get('Accept')??''));
-  function htmlResponse(status:number,render:(nonce:string)=>string){
-    const nonce=crypto.randomUUID();
-    const policy="default-src 'none'; img-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
-      "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-    return new Response(request.method==='HEAD'?null:render(nonce),{status,headers:{...headers,Vary:'Accept',
-      'Content-Type':'text/html; charset=utf-8','Content-Language':language,'Content-Security-Policy':policy}});
-  }
-  const unavailable=(status:404|503)=>html?htmlResponse(status,nonce=>j6UnavailablePage(status,language,nonce)):closed(status);
+  const unavailable=(status:404|503)=>html?htmlResponse(request,language,status,nonce=>j6UnavailablePage(status,language,nonce)):closed(status);
   async function current(origin:string){
     const body=await bindingBody(publication!,projectionEndpoint,{hostname:url.hostname},cap);
     if(body===null)return null;
-    const output=exact(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body)),['origin','siteId','snapshotId','publicationRevision','snapshot','references']);
-    const {siteId,snapshotId,publicationRevision,references}=output;
-    if(output.origin!==origin||!uuid(siteId)||!uuid(snapshotId)||!Number.isSafeInteger(publicationRevision)||publicationRevision<1||
-      !Array.isArray(references)||references.length>1000)throw Error('J6_POINTER_SCOPE');
-    const snapshot=parseVersionMaterial(output.snapshot,siteId);
+    const {siteId,snapshotId,publicationRevision,references,snapshot}=decodeSnapshot(body,origin);
     if((managed||!production&&env.USERS_J6_OWNER_MODE==='text-postgres')&&
       (snapshot.files.length||snapshot.basis.files!==0||references.length))throw Error('TEXT_ONLY_RELEASE');
     const hidden=snapshot.appearance?.hidden??[];
@@ -125,13 +166,7 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
     const release=await current(url.origin);
     if(!release)return unavailable(404);
     const {snapshot,pointer}=release;
-    const introduction=snapshot.saved.introduction;
-    const translations=introduction.record?.translations;
-    const defaultIntroduction=introduction.revision===0&&translations?.zh==='请填写个人介绍。'&&translations.en==='Add your introduction.';
-    const saved=defaultIntroduction?{...snapshot.saved,introduction:{...introduction,record:null}}:snapshot.saved;
-    const sections=projectJ6PublishedText({saved,hidden:snapshot.hidden});
-    const available=['introduction',...textSections].filter(section=>!snapshot.hidden.some(hidden=>hidden===section));
-    if(Object.keys(sections).length!==available.length)return unavailable(503);
+    const sections=visibleSections(snapshot.saved,snapshot.hidden);
     const projects=snapshot.saved.sections.find(row=>row.section==='projects')!.content as {entries:{id:string}[]};
     const files=snapshot.publicFiles.map<J6PublicPageFile>(file=>({
       ...(file.slot==='avatar'?{slot:'avatar'}:{slot:'project',
@@ -141,7 +176,7 @@ export async function j6PublicRelease(request:Request,url:URL,env:UsersEnv):Prom
     const body={publicationRevision:pointer.revision,sections,appearance:snapshot.appearance,files};
     const variants={...headers,Vary:'Accept'};
     if(html){
-      return htmlResponse(200,nonce=>j6PublicPage(sections,files,snapshot.appearance,language,nonce,url.origin,!production));
+      return htmlResponse(request,language,200,nonce=>j6PublicPage(sections,files,snapshot.appearance,language,nonce,url.origin,!production));
     }
     if(request.method==='HEAD')return new Response(null,{headers:{...variants,'Content-Type':'application/json'}});
     return Response.json(body,{headers:variants});

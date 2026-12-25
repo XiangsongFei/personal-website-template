@@ -98,7 +98,9 @@ test('S5 localized metadata uses projected text only and empty sections leave no
   material.appearance.hidden=['introduction','projects'];
   material.files=[];
   alice.publish();
-  assert.doesNotMatch(await html(alice,'/en'),/quoted|description|#projects|Summer in Shade/);
+  // The withdrawal conceal script names the selectors but must not emit
+  // any hidden description metadata or content in the actual HTML markup.
+  assert.doesNotMatch(await html(alice,'/en'),/quoted|<meta name="description"|<meta property="og:description"|#projects|Summer in Shade/);
   for(const key of textSections)material.sections[key]=emptyTextContent(key);
   material.appearance.hidden=[];
   material.introduction.entries=[];
@@ -180,5 +182,5 @@ test('S5 sparse translations keep localized links, descriptions and visible fiel
   assert.ok(zh.includes('路'.repeat(30)));
   introduction.entries[0].translations.en='';
   alice.publish();
-  assert.doesNotMatch(await html(alice,'/en'),/name="description"|og:description|城/);
+  assert.doesNotMatch(await html(alice,'/en'),/<meta name="description"|<meta property="og:description"|城/);
 });

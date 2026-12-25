@@ -3,7 +3,7 @@
 // product session and checked independently by the signed database RPC.
 import {decodeJwt} from 'jose';
 import {productionBuild} from '../production-build.ts';
-import {normalizeSlug} from '../publication/workspace-site.ts';
+import {normalizeSlug,publicationNotice,publicConsent} from '../publication/workspace-site.ts';
 import {configuration,digest,TARGET,usesOwnerText,type UsersEnv} from '../config.ts';
 import {exact,uuid} from '../business/protocol.mjs';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
@@ -23,7 +23,8 @@ export const ownerPin=(uid:string)=>digest(TARGET+'\0private-review-v1\0'+uid);
 
 export function privateOwner(env:UsersEnv){
   const general=env.USERS_S5_SITE_MODE==='workspace-v1'&&env.USERS_S5_OWNER_PIN===undefined;
-  const publishing=general&&env.USERS_S5_PUBLISH_MODE==='confirmed-v1';
+  const selfPublish=general&&env.USERS_S5_PUBLISH_MODE==='self-publish-v1';
+  const publishing=selfPublish||general&&env.USERS_S5_PUBLISH_MODE==='confirmed-v1';
   // A live build cannot select the expired one-person trial. The old
   // contract remains exercisable only by the existing offline regression.
   const prior=!productionBuild&&env.USERS_S5_SITE_MODE===undefined&&typeof env.USERS_S5_OWNER_PIN==='string'&&
@@ -50,6 +51,10 @@ export function privateOwner(env:UsersEnv){
         ['save','receipt','read'].includes(args.action))||args.view_key==='review'&&
         (general?!normalizeSlug(args.command?.slug):args.command?.slug!=='xiangsongfei'))
         return unavailable();
+      if(release&&args.view_key==='review'&&args.command?.purpose!==undefined&&
+        (!selfPublish||args.command.purpose!==publicationNotice))return unavailable();
+      if(selfPublish&&release&&['submit','receipt'].includes(args.view_key)&&args.command?.action==='publish')
+        publicConsent(args.command.confirmation,args.command.sourceVersionId);
       const {sub,session_id,iat,iss,aud,role}=decodeJwt(auth.slice(7));
       if(!sub||args.view_key==='admission'&&args.target!==sub||!await eligible(sub)||!uuid(session_id)||!Number.isSafeInteger(iat)||
         iss!==endpoint+'/auth/v1'||aud!=='authenticated'||role!=='authenticated')return unavailable();
@@ -69,7 +74,7 @@ export function privateOwner(env:UsersEnv){
       return unavailable();
     }catch{return unavailable();}
   }};
-  return {endpoint,mtls,eligible,general,publishing};
+  return {endpoint,mtls,eligible,general,publishing,selfPublish};
 }
 
 // Failed or expired S5 admission must leave the existing product usable.

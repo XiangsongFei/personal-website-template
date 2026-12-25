@@ -60,3 +60,9 @@
 .text-release .website-field input[readonly] { background: #f7f9f7; }
 .text-release .website-field input[aria-invalid=true] + p { color: #903930; }
 .text-release .website-status-value { margin: 16px 0 4px; font-weight: 600; color: var(--dashboard-brand-dark); }
+.text-release .release-review-summary { overflow-wrap: anywhere; }
+.text-release .release-review-summary strong { color: var(--dashboard-text); }
+.text-release .release-review-summary summary { cursor: pointer; color: var(--dashboard-brand-dark); padding-block: .45rem; }
+.text-release .release-review-summary ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .45rem 1.5rem; padding-inline-start: 1.25rem; }
+.text-release .release-review-summary [role=alert] { color: #903930; font-weight: 600; }
+.text-release .publication-confirm { line-height: 1.5; }

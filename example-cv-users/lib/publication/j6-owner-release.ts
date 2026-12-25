@@ -1,4 +1,4 @@
-import {confirmedVersion,normalizeSlug,reservation,siteHost} from './workspace-site';
+import {confirmedVersion,normalizeSlug,reservation,siteHost,publicConsent} from './workspace-site';
 import {privateOwner,ownerHost} from '../site/private-owner';
 import {managedPublishing} from '../site/managed-publishing';
 import {managedTextSource} from './managed-text-source';
@@ -14,7 +14,7 @@ import {draftMetadataEnabled} from '../site/draft-metadata-server';
 import {j6OwnerPath} from './j6-release-contract';
 import {ownerReleaseProjectionEnabled,ownerReleaseRpcOrigin,ownerReleaseRoutine,readReleaseCall,
   readReleaseCommand,readReleaseReply,releaseReplyLimit} from './owner-site-release-contract';
-import {readReviewInput,readTextReview,readTextStatus,textReviewPath,addressPath} from './text-review';
+import {readReviewInput,readSelfDetails,readSelfStatus,readTextReview,readTextStatus,textReviewPath,addressPath} from './text-review';
 import {resumeTextEnabled} from '../site/resume-text-server';
 export {j6OwnerPath};
 
@@ -69,18 +69,21 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
       registrarHost:new URL(endpoint).hostname,testOnly:!production};
     const binding=createBusinessBinding(settings);
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint,identity:auth.identity,
-      mtls:managed?.mtls??(production?env.USERS_OWNER_RELEASE_RPC:env.USERS_J6_OWNER_RPC),enabled:true,checkRpc(name:string,payload:unknown){
+      mtls:managed?.mtls??(production?env.USERS_OWNER_RELEASE_RPC:env.USERS_J6_OWNER_RPC),enabled:true,knownRateLimited:!!pilot?.selfPublish,checkRpc(name:string,payload:unknown){
         if(name!==routine)return deny('INVALID_INPUT',400);
         if(address){
           const row=exact(payload,['target','view_key','command']);
           if(row.target!==target||!['check','reserve'].includes(row.view_key)||!normalizeSlug(row.command?.slug))return deny('INVALID_INPUT',400);
           return;
         }
-        if(pilot?.general&&view==='submit'){
+        if(pilot?.general&&(view==='submit'||pilot.selfPublish&&view==='receipt')){
           const row=exact(payload,['target','view_key','command']);
-          if(row.target!==target||row.view_key!=='submit')return deny('INVALID_INPUT',400);
+          if(row.target!==target||row.view_key!==view)return deny('INVALID_INPUT',400);
           const {confirmation,...inner}=row.command;
-          if(inner.action==='publish')confirmedVersion(confirmation,inner.sourceVersionId);
+          if(inner.action==='publish'){
+            if(pilot.selfPublish)publicConsent(confirmation,inner.sourceVersionId);
+            else confirmedVersion(confirmation,inner.sourceVersionId);
+          }else if(confirmation!==undefined)return deny('INVALID_INPUT',400);
           return readReleaseCall({...row,command:inner});
         }
         if(!review)return readReleaseCall(payload);
@@ -92,7 +95,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
         if(managed){
           const {basis,...fields}=row.command;
           if(!basis)return deny('INVALID_INPUT',400);
-          readReviewInput({...fields,siteId:target},target,true);
+          readReviewInput({...fields,siteId:target},target,true,pilot?.selfPublish);
         }else readReviewInput({...row.command,siteId:target},target,persistent);
       },rpcResponseLimit:()=>view==='review'?2_000_000:releaseReplyLimit});
     if(address){
@@ -105,7 +108,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
       return Response.json(result,{headers});
     }
     if(view==='details'||view==='review'){
-      const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target,persistent):null;
+      const input=view==='review'?readReviewInput(await readDraftCommand(request,4096),target,persistent,pilot?.selfPublish):null;
       let command=input;
       if(managed&&input){
         if(pilot&&(pilot.general?!normalizeSlug(input.slug):input.slug!=='xiangsongfei'))return deny('BUSINESS_DENIED',403);
@@ -120,6 +123,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
       try{
         if(pilot?.general){
           if(input)return Response.json(readTextReview(reply,target,input,siteHost(input.slug)),{headers});
+          if(pilot.selfPublish)return Response.json(readSelfDetails(reply,target),{headers});
           const {reservation:raw,publishing,...details}=reply;
           const owned=reservation(raw);
           if(typeof publishing!=='boolean'||(details.slug!==null&&details.slug!==owned.slug))return deny('INVALID_RESPONSE',503);
@@ -132,20 +136,24 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     let command:null|Record<string,unknown>=null;
     if(view!=='status'){
       const raw=await readDraftCommand(request,4096);
-      const confirm=pilot?.general&&view==='submit'&&(raw as {action?:unknown})?.action==='publish';
+      const confirm=pilot?.general&&(view==='submit'||pilot.selfPublish&&view==='receipt')&&(raw as {action?:unknown})?.action==='publish';
       if(confirm&&!pilot?.publishing)return deny('NOT_FOUND',404);
       const {siteId,confirmation,...input}=exact(raw,
         ['siteId','action','sourceVersionId','publicationRevision','requestId',...(confirm?['confirmation']:[])]);
       if(siteId!==target)return deny('BUSINESS_DENIED',403);
       command=readReleaseCommand(input);
       if(confirm){
-        try{command={...command,confirmation:confirmedVersion(confirmation,input.sourceVersionId)};}
+        try{
+          const validate=pilot.selfPublish?publicConsent:confirmedVersion;
+          command={...command,confirmation:validate(confirmation,input.sourceVersionId)};
+        }
         catch{return deny('INVALID_INPUT',400);}
       }
     }
     const body={target,view_key:view,command};
     const reply=await rpc(auth.handle,routine,body);
     try{
+      if(pilot?.selfPublish&&view==='status')return Response.json(readSelfStatus(reply,target),{headers});
       const checked=command&&'confirmation' in command?{...body,command:Object.fromEntries(Object.entries(command).filter(([key])=>key!=='confirmation'))}:body;
       return Response.json(readReleaseReply(reply,readReleaseCall(checked),production),{headers});
     }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
