@@ -346,12 +346,12 @@ export const usePrivateHistoryView=()=>useContext(PrivateHistoryView);
 const OpenPrivateVersions=createContext<(()=>void)|null>(null);
 export const useOpenPrivateVersions=()=>useContext(OpenPrivateVersions);
 
-type HistoryWorkspaceProps={siteVersions?:boolean;source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab;privateVersions?:ReactNode;privateFileVersions?:ReactNode};
+type HistoryWorkspaceProps={siteVersions?:boolean;source:Source;scope:string;publishing?:boolean;publicationTab?:HistoryTab;privateVersions?:ReactNode;privateFileVersions?:ReactNode;publicationLinks?:ReactNode};
 export function HistoryWorkspace(props:HistoryWorkspaceProps){
   return <ScopedHistory key={JSON.stringify([props.scope,props.source,props.publishing,props.publicationTab])} {...props}/>;
 }
 
-function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersions=false,privateVersions,privateFileVersions}:HistoryWorkspaceProps){
+function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersions=false,privateVersions,privateFileVersions,publicationLinks}:HistoryWorkspaceProps){
   const {locale}=useUiLocale();
   const t=(zh:string,en:string)=>locale==='zh'?zh:en;
   const router=useRouter();
@@ -478,6 +478,7 @@ function ScopedHistory({source,scope,publishing=false,publicationTab,siteVersion
     &&(!state||state==='loading')?[relatedVersion,...revisions]:revisions;
   return <HistorySamples.Provider value={mode==='example'}><section className="history-workspace">
     <h1>{t('历史记录','History')}</h1>
+    {!publicationOnly&&publicationLinks}
     {publicationOnly&&<div className="history-publication-scope">
       <p>{t('仅显示网站发布相关记录','Showing website publications only')}</p>
       <WorkspaceLink href="/dashboard/history" className="dashboard-action dashboard-action-text">{t('全部历史记录','All history')}</WorkspaceLink>

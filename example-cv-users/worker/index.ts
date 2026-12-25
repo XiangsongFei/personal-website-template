@@ -1,6 +1,6 @@
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
-import {privateDashboard} from '../lib/site/private-owner';
+import {privateDashboard,privateOwner} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
@@ -253,7 +253,7 @@ export default {
         const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
-            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), publicationCandidate, textRehearsal,
+            productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,
             fullPublication:fullMetadata&&j6OwnerEnabled(env), publicationExample: !ownerReview&&env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});

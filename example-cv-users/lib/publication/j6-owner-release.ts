@@ -1,3 +1,4 @@
+import {publicationHistoryPath,isCommittedHistoryAction,readHistoryCommand,readHistoryPage,readHistoryDetail,type HistoryListCommand,type HistoryDetailCommand} from './committed-history';
 import {isRenameAction,readRenameCommand,readRenameReply} from './address-rename';
 import {confirmedVersion,normalizeSlug,reservation,siteHost,publicConsent} from './workspace-site';
 import {privateOwner,ownerHost} from '../site/private-owner';
@@ -47,7 +48,8 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     const persistent=!!managed||env.USERS_MODE==='isolated'&&env.USERS_J6_OWNER_MODE==='text-postgres';
     const review=url.pathname===textReviewPath&&(!!pilot||textRehearsalEnabled(env));
     const address=pilot?.general&&request.method==='POST'&&url.pathname===addressPath;
-    const view=address?'address':review&&request.method==='GET'?'details':review&&request.method==='POST'?'review':
+    const history=pilot?.selfPublish&&request.method==='POST'&&url.pathname===publicationHistoryPath;
+    const view=history?'history':address?'address':review&&request.method==='GET'?'details':review&&request.method==='POST'?'review':
       request.method==='GET'&&url.pathname===j6OwnerPath?'status':
       request.method==='POST'&&url.pathname===j6OwnerPath?'submit':
       request.method==='POST'&&url.pathname===j6OwnerPath+'/receipt'?'receipt':null;
@@ -72,6 +74,11 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint,identity:auth.identity,
       mtls:managed?.mtls??(production?env.USERS_OWNER_RELEASE_RPC:env.USERS_J6_OWNER_RPC),enabled:true,knownRateLimited:!!pilot?.selfPublish,checkRpc(name:string,payload:unknown){
         if(name!==routine)return deny('INVALID_INPUT',400);
+        if(history){
+          const row=exact(payload,['target','view_key','command']);
+          if(row.target!==target||!isCommittedHistoryAction(row.view_key))return deny('INVALID_INPUT',400);
+          readHistoryCommand(row.view_key,row.command);return;
+        }
         if(address){
           const row=exact(payload,['target','view_key','command']);
           if(row.target!==target)return deny('INVALID_INPUT',400);
@@ -100,7 +107,16 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
           if(!basis)return deny('INVALID_INPUT',400);
           readReviewInput({...fields,siteId:target},target,true,pilot?.selfPublish);
         }else readReviewInput({...row.command,siteId:target},target,persistent);
-      },rpcResponseLimit:()=>view==='review'?2_000_000:releaseReplyLimit});
+      },rpcResponseLimit:()=>view==='review'||history?2_000_000:releaseReplyLimit});
+    if(history){
+      const body=exact(await readDraftCommand(request,512),['action','command']);
+      if(!isCommittedHistoryAction(body.action))return deny('INVALID_INPUT',400);
+      const command=readHistoryCommand(body.action,body.command);
+      const result=await rpc(auth.handle,routine,{target,view_key:body.action,command});
+      try{return Response.json(body.action==='history-list'?readHistoryPage(result,target,command as HistoryListCommand):
+        readHistoryDetail(result,target,command as HistoryDetailCommand),{headers});}
+      catch{return deny('HISTORY_UNAVAILABLE',503);}
+    }
     if(address){
       const raw=await readDraftCommand(request,1024);
       if(isRenameAction((raw as {action?:unknown})?.action)){

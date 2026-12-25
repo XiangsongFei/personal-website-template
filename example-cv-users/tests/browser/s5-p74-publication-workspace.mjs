@@ -94,7 +94,7 @@ test('restored independent owner publication workspace, live release and closed 
  for(const [label,tab] of [['发布记录','activity'],['已发布版本','versions']]){
    await a.p.getByRole('link',{name:label,exact:true}).click();
    await a.p.waitForURL('**/dashboard/history?history=publication&tab='+tab);
-   await a.p.getByText('本站的发布历史尚未开放。',{exact:true}).waitFor();
+   await a.p.getByText('暂时无法读取发布历史，请重试。',{exact:true}).waitFor();
    assert.doesNotMatch(await a.p.locator('.history-workspace').innerText(),/示例发布历史/);
    await a.p.locator('a.dashboard-nav-item[href="/dashboard/editor?preview=publication"]:visible').click();
    await panel(a.p).waitFor();
