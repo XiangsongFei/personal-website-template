@@ -15,10 +15,10 @@ import {setTimeout as sleep} from 'node:timers/promises';
 const read=name=>readFileSync('supabase/candidates/'+name+'.sql','utf8');
 const now=()=>Math.floor(Date.now()/1000);
 const denied=op=>assert.rejects(op,{code:'42501'});
-export async function productionFixture(t){
+export async function productionFixture(t,filesFixture){
  const cases=read('admin-history/dispatch-case')+`
    WHEN 'owner_ai_admission' THEN RETURN cv_product_api.owner_ai_admission(args->>'action',args->'args');`;
- const fixture=await socketPredecessor(t,TARGET,cases);
+ const fixture=await socketPredecessor(t,TARGET,cases,filesFixture);
  const {sql}=fixture;
  const secret=randomBytes(32).toString('hex');
  const meter=read('admin-ai/meter');

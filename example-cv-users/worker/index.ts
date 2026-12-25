@@ -236,7 +236,8 @@ export default {
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         const ownerReview=!!(dashboard&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
             &&await privateDashboard(env,session,user.id,workspaceDraftScope));
-        if(ownerReview&&['/dashboard/files','/dashboard/shares'].includes(pagePath))return closedFileRoute();
+        // S5's previous text-only restriction still applies to shares and to unbound files.
+        if(ownerReview&&(pagePath==='/dashboard/shares'||pagePath==='/dashboard/files'&&!privateAssets))return closedFileRoute();
         const textRehearsal=ownerReview?'owner':textRehearsalEnabled(env)
             ?env.USERS_S5_MANAGED_MODE==='signed-v1'?'managed':env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
         // The text-only binding implements appearance, not restorable J5
