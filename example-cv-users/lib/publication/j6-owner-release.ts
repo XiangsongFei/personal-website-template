@@ -1,3 +1,4 @@
+import {isRenameAction,readRenameCommand,readRenameReply} from './address-rename';
 import {confirmedVersion,normalizeSlug,reservation,siteHost,publicConsent} from './workspace-site';
 import {privateOwner,ownerHost} from '../site/private-owner';
 import {managedPublishing} from '../site/managed-publishing';
@@ -73,7 +74,9 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
         if(name!==routine)return deny('INVALID_INPUT',400);
         if(address){
           const row=exact(payload,['target','view_key','command']);
-          if(row.target!==target||!['check','reserve'].includes(row.view_key)||!normalizeSlug(row.command?.slug))return deny('INVALID_INPUT',400);
+          if(row.target!==target)return deny('INVALID_INPUT',400);
+          if(pilot?.selfPublish&&isRenameAction(row.view_key)){readRenameCommand(row.view_key,row.command);return;}
+          if(!['check','reserve'].includes(row.view_key)||!normalizeSlug(row.command?.slug))return deny('INVALID_INPUT',400);
           return;
         }
         if(pilot?.general&&(view==='submit'||pilot.selfPublish&&view==='receipt')){
@@ -99,7 +102,19 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
         }else readReviewInput({...row.command,siteId:target},target,persistent);
       },rpcResponseLimit:()=>view==='review'?2_000_000:releaseReplyLimit});
     if(address){
-      const body=exact(await readDraftCommand(request,512),['siteId','slug','action']);
+      const raw=await readDraftCommand(request,1024);
+      if(isRenameAction((raw as {action?:unknown})?.action)){
+        if(!pilot?.selfPublish)return deny('NOT_FOUND',404);
+        const body=exact(raw,['siteId','action','command']);
+        if(body.siteId!==target)return deny('BUSINESS_DENIED',403);
+        const action=body.action;
+        if(!isRenameAction(action))return deny('INVALID_INPUT',400);
+        const command=readRenameCommand(action,body.command);
+        const result=await rpc(auth.handle,routine,{target,view_key:action,command});
+        try{return Response.json(readRenameReply(action,result,target,command),{headers});}
+        catch{return deny('RESULT_UNKNOWN',503);}
+      }
+      const body=exact(raw,['siteId','slug','action']);
       const slug=normalizeSlug(body.slug);
       if(body.siteId!==target)return deny('BUSINESS_DENIED',403);
       if(!slug||!['check','reserve'].includes(body.action))return deny('INVALID_INPUT',400);
