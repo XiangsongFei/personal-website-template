@@ -14,7 +14,18 @@ export function generalInstall(actorHash){
  const end=base.indexOf('REVOKE ALL ON FUNCTION cv_product_api.s5_release',start);
  if(start<0||end<start)throw Error('review provenance');
  let release=base.slice(start,end).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION');
+ // For the admission probe only, target is the verified JWT subject.
+ // Resolve the canonical workspace inside the same RPC and verify the actor
+ // again under the same locks as normal reads. This route never returns text.
+ release=once(release,'u uuid:=cv_product_private.s5_lock(target);','u uuid;');
  release=once(release,"IF view_key IS NULL OR view_key NOT IN ('source','details','status','review','receipt')",`
+ IF view_key='admission' THEN
+   IF command IS NOT NULL OR target IS DISTINCT FROM cv_product_private.actor(false) THEN RAISE insufficient_privilege; END IF;
+   SELECT w.site_id INTO STRICT target FROM cv_product_private.workspaces w WHERE w.owner_id=cv_product_private.actor(false);
+   u:=cv_product_private.s5_lock(target);
+   RETURN jsonb_build_object('siteId',target,'admitted',true);
+ END IF;
+ u:=cv_product_private.s5_lock(target);
  IF view_key IN ('address','check','reserve') THEN
    RETURN cv_product_private.s5_address(target,view_key,command);
  END IF;

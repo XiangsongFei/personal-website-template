@@ -1,7 +1,10 @@
-// The pin narrows Worker routing only. SQL independently requires an active
-// admission for the verified actor, password session, site and exact hostname.
+// V60 compatibility is isolated from workspace admission. The trusted auth
+// adapter verifies the account, and every target is resolved from its own
+// product session and checked independently by the signed database RPC.
 import {decodeJwt} from 'jose';
-import {configuration,digest,TARGET,type UsersEnv} from '../config.ts';
+import {productionBuild} from '../production-build.ts';
+import {normalizeSlug} from '../publication/workspace-site.ts';
+import {configuration,digest,TARGET,usesOwnerText,type UsersEnv} from '../config.ts';
 import {exact,uuid} from '../business/protocol.mjs';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
@@ -14,16 +17,23 @@ export const ownerHost='xiangsongfei.sites.example-cv.com';
 const fields=new Set(['USERS_APP_ORIGIN','USERS_CURRENT_PASSWORD_POLICY','USERS_MODE','USERS_PROJECT_REF',
   'USERS_RECOVERY_STATE','USERS_SUPABASE_URL','USERS_AI_AUDIENCE','USERS_AI_INLINE_FAST','USERS_AI_MODE',
   'USERS_PRIVATE_TEXT_HISTORY','USERS_PRODUCT_TEXT_MODE','USERS_OWNER_AI_OPENAI_KEY','USERS_PRODUCT_RPC_SECRET',
-  'USERS_PUBLISHABLE_KEY','USERS_S5_OWNER_PIN']);
+  'USERS_PUBLISHABLE_KEY','USERS_S5_OWNER_PIN','USERS_S5_SITE_MODE','USERS_S5_PUBLISH_MODE']);
 const unavailable=()=>Response.json({code:'RESULT_UNKNOWN'},{status:503});
 export const ownerPin=(uid:string)=>digest(TARGET+'\0private-review-v1\0'+uid);
 
 export function privateOwner(env:UsersEnv){
+  const general=env.USERS_S5_SITE_MODE==='workspace-v1'&&env.USERS_S5_OWNER_PIN===undefined;
+  const publishing=general&&env.USERS_S5_PUBLISH_MODE==='confirmed-v1';
+  // A live build cannot select the expired one-person trial. The old
+  // contract remains exercisable only by the existing offline regression.
+  const prior=!productionBuild&&env.USERS_S5_SITE_MODE===undefined&&typeof env.USERS_S5_OWNER_PIN==='string'&&
+    /^[0-9a-f]{64}$/.test(env.USERS_S5_OWNER_PIN);
   if(env.USERS_MODE!=='production'||env.USERS_PROJECT_REF!==TARGET||env.USERS_PRODUCT_TEXT_MODE!==managedMode||
-    typeof env.USERS_S5_OWNER_PIN!=='string'||!/^[0-9a-f]{64}$/.test(env.USERS_S5_OWNER_PIN)||
+    (!general&&!prior)||(!publishing&&env.USERS_S5_PUBLISH_MODE!==undefined)||
     Object.keys(env).some(k=>k.startsWith('USERS_')&&!fields.has(k))||!productText(env))return;
   const {url:endpoint,key}=configuration(env);
-  const eligible=async(uid:string)=>uuid(uid)&&await ownerPin(uid)===env.USERS_S5_OWNER_PIN;
+  const eligible=async(uid:string)=>uuid(uid)&&await usesOwnerText(env,uid)&&
+    (general||prior&&await ownerPin(uid)===env.USERS_S5_OWNER_PIN);
   const sign=managedSigner(env.USERS_PRODUCT_RPC_SECRET!);
   const mtls:Pick<Fetcher,'fetch'>={async fetch(input,init){
     try{
@@ -35,11 +45,13 @@ export function privateOwner(env:UsersEnv){
         return unavailable();
       const release=op==='s5_release';
       const args=exact(JSON.parse(init.body),['target',release?'view_key':'action','command']);
-      if(!uuid(args.target)||!(release?['source','status','details','review','receipt'].includes(args.view_key):
-        ['save','receipt','read'].includes(args.action))||args.view_key==='review'&&args.command?.slug!=='xiangsongfei')
+      if(!uuid(args.target)||!(release?['source','status','details','review','receipt',...(general?['check','reserve','admission']:[]),
+          ...(general&&(publishing||args.command?.action==='withdraw')?['submit']:[])].includes(args.view_key):
+        ['save','receipt','read'].includes(args.action))||args.view_key==='review'&&
+        (general?!normalizeSlug(args.command?.slug):args.command?.slug!=='xiangsongfei'))
         return unavailable();
       const {sub,session_id,iat,iss,aud,role}=decodeJwt(auth.slice(7));
-      if(!sub||!await eligible(sub)||!uuid(session_id)||!Number.isSafeInteger(iat)||
+      if(!sub||args.view_key==='admission'&&args.target!==sub||!await eligible(sub)||!uuid(session_id)||!Number.isSafeInteger(iat)||
         iss!==endpoint+'/auth/v1'||aud!=='authenticated'||role!=='authenticated')return unavailable();
       const payload=JSON.stringify({v:1,project:TARGET,uid:sub,sid:session_id,iat,at:Math.floor(Date.now()/1000),
         nonce:crypto.randomUUID(),op,args});
@@ -51,12 +63,13 @@ export function privateOwner(env:UsersEnv){
       const value=await readManagedResult(result,result.status===200&&['source','review'].includes(args.view_key)?2_000_000:4096);
       if(result.status===200)return Response.json(value);
       if(value?.code==='42501'&&[401,403].includes(result.status))return Response.json({code:'42501'},{status:403});
+      if(value?.code==='PT429'&&result.status===429)return Response.json({code:'PT429'},{status:429});
       if((value?.code==='22023'&&result.status===400)||(value?.code==='PT409'&&result.status===409))
         return Response.json({code:value.code},{status:result.status});
       return unavailable();
     }catch{return unavailable();}
   }};
-  return {endpoint,mtls,eligible};
+  return {endpoint,mtls,eligible,general,publishing};
 }
 
 // Failed or expired S5 admission must leave the existing product usable.
@@ -66,6 +79,7 @@ export async function privateDashboard(env:UsersEnv,session:Session,uid:string,s
     if(!owner||!await owner.eligible(uid))return false;
     const auth=await authorizeDraft(env,session);
     if(auth.uid!==uid||auth.scope!==scope)return false;
+    if(owner.general)return await workspaceAdmission(owner,auth);
     const target=await introductionService(env,auth).mine(auth.handle);
     if(!target)return false;
     const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:owner.endpoint,
@@ -77,6 +91,22 @@ export async function privateDashboard(env:UsersEnv,session:Session,uid:string,s
         if(name!=='s5_release'||row.target!==target||row.view_key!=='status'||row.command!==null)throw Error('invalid scope');
       }});
     const status=await rpc(auth.handle,'s5_release',{target,view_key:'status',command:null});
-    return status?.siteId===target&&status.revision===0&&status.snapshotId===null&&status.verifiedOrigin===null;
+    return status?.siteId===target&&Number.isSafeInteger(status.revision)&&status.revision>=0&&
+      (status.revision===0?status.snapshotId===null&&status.verifiedOrigin===null:owner.general&&
+       (status.snapshotId===null||uuid(status.snapshotId)));
   }catch{return false;}
+}
+
+export async function workspaceAdmission(owner:NonNullable<ReturnType<typeof privateOwner>>,auth:Awaited<ReturnType<typeof authorizeDraft>>){
+  if(!owner.general||!await owner.eligible(auth.uid))return false;
+  const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:owner.endpoint,
+    registrarHost:new URL(owner.endpoint).hostname,testOnly:false};
+  const rpc=createS36RpcTransport({scope:businessBinding(createBusinessBinding(settings)),project:auth.project,
+    enabled:true,endpoint:owner.endpoint,identity:auth.identity,mtls:owner.mtls,timeoutMs:4500,
+    rpcResponseLimit:()=>512,checkRpc(name:string,input:unknown){
+      const row=exact(input,['target','view_key','command']);
+      if(name!=='s5_release'||row.target!==auth.uid||row.view_key!=='admission'||row.command!==null)throw Error('invalid scope');
+    }});
+  const data=exact(await rpc(auth.handle,'s5_release',{target:auth.uid,view_key:'admission',command:null}),['siteId','admitted']);
+  return data.admitted===true&&uuid(data.siteId);
 }
