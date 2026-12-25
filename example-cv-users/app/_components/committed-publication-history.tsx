@@ -80,15 +80,18 @@ export function CommittedPublicationHistory({scope,tab}:{scope:string;tab:Histor
   const time=(at:string)=><time dateTime={at}>{fmt.format(new Date(at))} · {beijingZoneLabel(locale)}</time>;
   const preview=detail&&resumePreviewSource({kind:'saved',snapshot:detail.text},language);
   return <section className="history-workspace committed-publication-history">
-    <h1>{t('历史记录','History')}</h1>
-    <div className="history-publication-scope"><p>{t('仅显示网站发布相关记录','Showing website publications only')}</p>
-      <WorkspaceLink href="/dashboard/history" className="dashboard-action dashboard-action-text">{t('全部历史记录','All history')}</WorkspaceLink></div>
-    <div className="history-tabs" aria-label={t('发布历史类型','Publication history')}>
+    <header className="committed-history-header">
+      <h1>{t('历史记录','History')}</h1>
+      <WorkspaceLink href="/dashboard/history" className="dashboard-action dashboard-action-text">{t('全部历史记录','All history')}</WorkspaceLink>
+    </header>
+    <nav className="committed-history-tabs" aria-label={t('发布历史类型','Publication history')}>
       {(['activity','versions'] as const).map(key=><WorkspaceLink key={key} href={publicationHistoryHref(key)}
+        aria-current={key===tab?'page':undefined}
         className={'dashboard-action '+(key===tab?'dashboard-action-primary':'dashboard-action-secondary')}>
         {key==='activity'?t('发布记录','Publication activity'):t('已发布版本','Published versions')}</WorkspaceLink>)}
-    </div>
-    <p className="history-note">{t('只显示已确认提交的发布、更新、撤回和重新发布。已发布版本来自当时的公开快照，不包含未发布草稿。','Only confirmed publication, update, withdrawal and republication events appear here. Versions show the original public snapshots, not unpublished drafts.')}</p>
+    </nav>
+    <p className="history-note">{tab==='activity'?t('记录已确认的发布、更新、撤回和重新发布操作。','Confirmed publication, update, withdrawal and republication activity.'):
+      t('查看各版本发布时的公开快照，不包含未发布草稿。','Browse the original public snapshot of each published version, excluding unpublished drafts.')}</p>
     {ended?<p role="status">{t('账户会话已变化，请刷新页面重新验证。','Your account session changed. Refresh to verify again.')}</p>:
       <>{loading?<p role="status">{t('正在读取发布历史…','Loading publication history…')}</p>:null}
       {detailLoading&&<p role="status">{t('正在读取历史版本…','Loading historical version…')}</p>}
@@ -96,13 +99,24 @@ export function CommittedPublicationHistory({scope,tab}:{scope:string;tab:Histor
       {!loading&&!page&&error&&<button className="dashboard-action" onClick={()=>void load(cursor)}>{t('重试','Retry')}</button>}
       {!loading&&page&&(!page.items.length?<p role="status">{t('暂无已确认的发布记录。','No confirmed publication records yet.')}</p>:
         <ol className="committed-history-list">{page.items.map(item=><li key={item.revision}>
-          <div><strong>{label(item.action)} · {t('发布版本','Publication revision')} {item.revision}</strong>
-            {item.current&&<span className="committed-history-current">{t('当前发布版本','Current published version')}</span>}
-            <p>{time(item.at)}</p><p className="committed-history-address">{t('操作时网址','Address at the time')}: {item.address}</p>
-            {item.action!=='withdraw'&&<p>{t('联系栏目','Contact')} {item.contact?t('公开','Public'):t('私人','Private')} · {t('邮箱','Email')} {item.email?t('公开','Public'):t('私人','Private')} · {t('社交链接','Social links')} {item.links?t('公开','Public'):t('私人','Private')}</p>}
+          <div className="committed-history-info">
+            <div className="committed-history-row-title">
+              <strong>{tab==='activity'?label(item.action):t('发布版本','Publication revision')+' '+item.revision}</strong>
+              <span className="committed-history-context">{tab==='activity'?t('发布版本','Publication revision')+' '+item.revision:label(item.action)}</span>
+              {item.current&&<span className="committed-history-current">{t('当前发布版本','Current published version')}</span>}
+            </div>
+            <p className="committed-history-time">{time(item.at)}</p>
+            <dl className="committed-history-meta">
+              <div><dt>{t('操作时网址','Address at the time')}</dt><dd className="committed-history-address">{item.address}</dd></div>
+              {item.action!=='withdraw'&&<div><dt>{t('公开范围','Visibility')}</dt><dd className="committed-history-visibility">
+                <span>{t('联系栏目','Contact')} {item.contact?t('公开','Public'):t('私人','Private')}</span>
+                <span>{t('邮箱','Email')} {item.email?t('公开','Public'):t('私人','Private')}</span>
+                <span>{t('社交链接','Social links')} {item.links?t('公开','Public'):t('私人','Private')}</span>
+              </dd></div>}
+            </dl>
           </div>{item.action!=='withdraw'&&<button type="button" className="dashboard-action dashboard-action-secondary" disabled={detailLoading} onClick={()=>void open(item)}>{t('查看该版本','View version')}</button>}
         </li>)}</ol>)}
-      {page&&<div className="committed-history-paging">
+      {page&&(crumbs.length>0||page.next!==null)&&<div className="committed-history-paging">
         {crumbs.length>0&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>{const c=crumbs.at(-1)!;setCrumbs(crumbs.slice(0,-1));setCursor(c);void load(c);}}>{t('上一页','Previous')}</button>}
         {page.next!==null&&<button className="dashboard-action dashboard-action-secondary" onClick={()=>{setCrumbs([...crumbs,cursor]);setCursor(page.next);void load(page.next);}}>{t('下一页','Next')}</button>}
       </div>}</>}

@@ -1,8 +1,124 @@
-.committed-history-list { list-style:none; padding:0; margin:1rem 0; }
-.committed-history-list li { border-block-end:1px solid var(--publication-line,#dedfdc); padding:1rem 0; display:flex; gap:1rem; justify-content:space-between; align-items:flex-start; }
-.committed-history-list li>div { min-width:0; }
-.committed-history-list li p { color:var(--publication-muted,#575f59); margin:.35rem 0; font-size:.92rem; }
-.committed-history-address { overflow-wrap:anywhere; }
-.committed-history-current { display:inline-block; margin-inline-start:.6rem; color:#406451; font-size:.85rem; }
-.committed-history-paging { display:flex; gap:.5rem; }
-@media (max-width:600px) { .committed-history-list li { flex-direction:column; } }
+.history-workspace.committed-publication-history {
+  max-inline-size: 64rem;
+  gap: 12px;
+}
+.committed-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.committed-history-header .dashboard-action {
+  padding-inline: 0;
+}
+.committed-history-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+}
+.committed-history-tabs .dashboard-action {
+  min-inline-size: 6rem;
+  white-space: normal;
+}
+/* The shared aria-current rule otherwise applies a pale background to a
+   primary action with white text. Keep the existing green active style. */
+.dashboard .committed-history-tabs .dashboard-action-primary[aria-current=page] {
+  --action-background: var(--dashboard-brand-dark);
+}
+.committed-publication-history > .history-note {
+  line-height: 1.5;
+  margin-block: 0 4px;
+}
+.committed-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.committed-history-list li {
+  padding: 14px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 18px;
+  align-items: start;
+}
+.committed-history-list li + li {
+  border-block-start: 1px solid var(--publication-line, #e0e5e1);
+}
+.committed-history-info {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.committed-history-info > p,
+.committed-history-info > dl,
+.committed-history-meta :is(dt,dd) {
+  margin: 0;
+  line-height: 1.45;
+}
+.committed-history-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  line-height: 1.45;
+}
+.committed-history-row-title strong {
+  font-size: 1rem;
+  font-weight: 650;
+}
+.committed-history-context,
+.committed-history-time,
+.committed-history-meta dt {
+  color: var(--history-muted, #526159);
+  font-size: .86rem;
+}
+.committed-history-current {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #e9f0eb;
+  color: #315841;
+  font-size: .79rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.committed-history-meta {
+  display: grid;
+  gap: 4px;
+}
+.committed-history-meta > div {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 3px 8px;
+  align-items: baseline;
+}
+.committed-history-meta dd {
+  color: var(--publication-muted, #4b5c52);
+  font-size: .86rem;
+  line-height: 1.5;
+  min-inline-size: 0;
+}
+.committed-history-address { overflow-wrap: anywhere; }
+.committed-history-visibility {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+}
+.committed-history-visibility span { white-space: nowrap; }
+.committed-history-paging { display: flex; gap: 8px; }
+@media (max-width: 600px) {
+  .committed-history-list li {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+  }
+  .committed-history-list li > .dashboard-action { justify-self: start; }
+  .committed-history-meta > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
