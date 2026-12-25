@@ -1,3 +1,5 @@
+import {CommittedPublicationHistory} from '../../_components/committed-publication-history';
+import {PublicationHistoryLinks} from '../../_components/publication-details';
 import {OwnerFileHistory} from '../../_components/owner-file-history';
 import {DashboardShell} from '../../_components/dashboard';
 import {HistoryWorkspace} from '../../_components/history-workspace';
@@ -15,12 +17,13 @@ export default async function HistoryPage({searchParams}:{searchParams:Promise<R
   const site=!tab&&context.privateTextHistory&&context.readSite
     ? await context.readSite() : undefined;
   return <VerifiedWorkspace><DashboardShell section="history" fileNavigation={context.privateAssets||context.fileExperience}>
-    <HistoryWorkspace key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope}
+    {tab&&context.committedPublicationHistory?<CommittedPublicationHistory key={context.workspaceDraftScope+':'+tab} scope={context.workspaceDraftScope} tab={tab}/>:
+    <HistoryWorkspace publicationLinks={!tab&&context.committedPublicationHistory?<PublicationHistoryLinks/>:undefined} key={context.workspaceDraftScope+':'+(tab??'all')} scope={context.workspaceDraftScope}
       publishing={context.historyPublication} publicationTab={tab} siteVersions={context.draftMetadata}
       privateFileVersions={!tab&&context.ownerFileHistory?<OwnerFileHistory scope={context.workspaceDraftScope}/>:undefined}
       source={tab&&context.textRehearsal==='owner'&&(!context.historyRead||!context.historyPublication)?'unopened':
         context.historyRead?'account':context.historyExample&&(tab||!context.privateTextHistory)?'example':'unopened'}
       privateVersions={!tab&&context.privateTextHistory?<V41PrivateHistory
-        siteId={site?.state==='private'?site.siteId:undefined} scope={context.workspaceDraftScope}/>:undefined}/>
+        siteId={site?.state==='private'?site.siteId:undefined} scope={context.workspaceDraftScope}/>:undefined}/>}
   </DashboardShell></VerifiedWorkspace>;
 }

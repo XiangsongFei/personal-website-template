@@ -17,7 +17,7 @@ export default async function EditorPage() {
   const site=ownerPublication?await ctx.readSite?.():undefined;
   const siteId=site?.state==='private'?site.siteId:site?.state==='ready'?site.sites[0]?.siteId:undefined;
   return <VerifiedWorkspace><ResumeEditor ownerPublication={ownerPublication?{
-    siteId,history:!!ctx.historyRead&&!!ctx.historyPublication}:undefined} key={ctx.workspaceDraftScope} privateAssets={ctx.privateAssets} fileExperience={ctx.fileExperience}
+    siteId,history:!!ctx.committedPublicationHistory||!!ctx.historyRead&&!!ctx.historyPublication}:undefined} key={ctx.workspaceDraftScope} privateAssets={ctx.privateAssets} fileExperience={ctx.fileExperience}
     introductionEnabled={ctx.introduction} resumeTextEnabled={ctx.resumeText} initialPreview={ctx.previewPanel}
     fullPublication={ctx.fullPublication} publicationCandidate={ctx.publicationCandidate} publicationExample={ctx.publicationExample}/></VerifiedWorkspace>;
 }

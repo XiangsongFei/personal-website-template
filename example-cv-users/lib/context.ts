@@ -18,6 +18,7 @@ export const requestContext = new AsyncLocalStorage<{
     ownerFileHistory?: boolean;
     privateTextHistory?: boolean;
     historyPublication?: boolean;
+    committedPublicationHistory?: boolean;
     publicationCandidate?: boolean;
     textRehearsal?: false|'memory'|'postgres'|'managed'|'owner';
     fullPublication?: boolean;

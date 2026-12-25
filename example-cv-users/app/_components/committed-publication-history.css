@@ -1,0 +1,8 @@
+.committed-history-list { list-style:none; padding:0; margin:1rem 0; }
+.committed-history-list li { border-block-end:1px solid var(--publication-line,#dedfdc); padding:1rem 0; display:flex; gap:1rem; justify-content:space-between; align-items:flex-start; }
+.committed-history-list li>div { min-width:0; }
+.committed-history-list li p { color:var(--publication-muted,#575f59); margin:.35rem 0; font-size:.92rem; }
+.committed-history-address { overflow-wrap:anywhere; }
+.committed-history-current { display:inline-block; margin-inline-start:.6rem; color:#406451; font-size:.85rem; }
+.committed-history-paging { display:flex; gap:.5rem; }
+@media (max-width:600px) { .committed-history-list li { flex-direction:column; } }

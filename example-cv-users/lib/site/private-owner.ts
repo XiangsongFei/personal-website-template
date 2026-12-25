@@ -1,3 +1,4 @@
+import {committedHistoryActions,isCommittedHistoryAction,readHistoryCommand} from '../publication/committed-history';
 // V60 compatibility is isolated from workspace admission. The trusted auth
 // adapter verifies the account, and every target is resolved from its own
 // product session and checked independently by the signed database RPC.
@@ -47,11 +48,12 @@ export function privateOwner(env:UsersEnv){
         return unavailable();
       const release=op==='s5_release';
       const args=exact(JSON.parse(init.body),['target',release?'view_key':'action','command']);
-      if(!uuid(args.target)||!(release?['source','status','details','review','receipt',...(general?['check','reserve','admission']:[]),...(selfPublish?renameActions:[]),
+      if(!uuid(args.target)||!(release?['source','status','details','review','receipt',...(general?['check','reserve','admission']:[]),...(selfPublish?[...renameActions,...committedHistoryActions]:[]),
           ...(general&&(publishing||args.command?.action==='withdraw')?['submit']:[])].includes(args.view_key):
         ['save','receipt','read'].includes(args.action))||args.view_key==='review'&&
         (general?!normalizeSlug(args.command?.slug):args.command?.slug!=='xiangsongfei'))
         return unavailable();
+      if(release&&isCommittedHistoryAction(args.view_key)){if(!selfPublish)return unavailable();readHistoryCommand(args.view_key,args.command);}
       if(release&&isRenameAction(args.view_key)){if(!selfPublish)return unavailable();readRenameCommand(args.view_key,args.command);}
       if(release&&args.view_key==='review'&&args.command?.purpose!==undefined&&
         (!selfPublish||args.command.purpose!==publicationNotice))return unavailable();
@@ -67,7 +69,7 @@ export function privateOwner(env:UsersEnv){
       const result=await fetch(endpoint+'/rest/v1/rpc/ecv_s5_owner_v1',{method:'POST',redirect:'manual',signal:init.signal,
         headers:{apikey:key,Authorization:auth,'Content-Type':'application/json','Accept-Profile':'public','Content-Profile':'public'},
         body:JSON.stringify({payload,proof})});
-      const value=await readManagedResult(result,result.status===200&&['source','review'].includes(args.view_key)?2_000_000:4096);
+      const value=await readManagedResult(result,result.status===200?(['source','review','history-detail'].includes(args.view_key)?2_000_000:args.view_key==='history-list'?32768:4096):4096);
       if(result.status===200)return Response.json(value);
       if(value?.code==='42501'&&[401,403].includes(result.status))return Response.json({code:'42501'},{status:403});
       if(value?.code==='PT429'&&result.status===429)return Response.json({code:'PT429'},{status:429});
