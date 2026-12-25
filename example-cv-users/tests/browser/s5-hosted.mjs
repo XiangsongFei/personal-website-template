@@ -41,7 +41,7 @@ async function responseFor(page,path,method,action,expected=200){
   return reply;
 }
 
-async function login(client,account){
+export async function login(client,account){
   const {page}=client;
   await page.goto(origin+'/login');
   check(page.url()===origin+'/login','Unexpected login location');
@@ -52,7 +52,7 @@ async function login(client,account){
   client.signedIn=true;
 }
 
-async function logout(client){
+export async function logout(client){
   const {page}=client;
   await page.bringToFront();
   await page.goto(origin+'/account');
@@ -82,6 +82,7 @@ async function writeIntro(page,content){
 
 async function saved(page,person,content){
   await page.bringToFront();
+  const started=performance.now();
   const response=await responseFor(page,savedPreviewPath,'GET',()=>page.goto(editor+'?preview=saved'));
   check(response.headers()['cache-control']?.includes('no-store'),'Private cache policy missing');
   const result=await response.json();
@@ -90,8 +91,11 @@ async function saved(page,person,content){
   const canvas=page.locator('dialog.site-preview-dialog[open] .public-preview');
   await canvas.locator('h1').waitFor();
   for(const lang of ['zh','en']){
+    const switchStart=performance.now();
     if(lang==='en')await canvas.locator('.public-nav-language').click();
     await canvas.getByRole('heading',{name:person.name[lang],exact:true}).waitFor();
+    console.log('PREVIEW_UI',JSON.stringify({actor:person.name===names[0]?'A':'B',lang,
+      ms:Math.round(performance.now()-(lang==='zh'?started:switchStart)),intro:snapshot.introduction.revision}));
     check(snapshot.introduction.record?.translations[lang]===content[lang],'Private translation mismatch');
     check((await canvas.innerText()).includes(content[lang]),'Saved preview content missing');
     check(!(await canvas.innerText()).includes(person.other[lang]),'Foreign profile in private preview');
