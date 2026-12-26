@@ -12,7 +12,7 @@ BEGIN
  IF op='reviewQueue' THEN
   IF NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND duty='review' AND expires>clock_timestamp()) THEN RAISE insufficient_privilege;END IF;
   RETURN (SELECT coalesce(jsonb_agg(q),'[]') FROM (SELECT id AS org,label AS name,rev AS revision,profile FROM cv_recruit.orgs
-    WHERE state='pending' AND cv_recruit.access(u,id) IS NULL ORDER BY id LIMIT 15) q);
+    WHERE state='pending' AND owner_id<>u AND NOT EXISTS(SELECT FROM cv_recruit.members WHERE account=u AND org=cv_recruit.orgs.id) AND cv_recruit.access(u,id) IS NULL ORDER BY id LIMIT 15) q);
  END IF;
  IF EXISTS(SELECT FROM cv_recruit.staff WHERE account=u) AND op NOT IN ('approve','reject') THEN RAISE insufficient_privilege; END IF;
  IF op IN ('createOrg','editOrg') AND (jsonb_typeof(x->'name') IS DISTINCT FROM 'string' OR
@@ -44,7 +44,7 @@ BEGIN
  END IF;
  IF (x->>'revision')::int IS DISTINCT FROM o.rev THEN RAISE SQLSTATE 'PT409'; END IF;
  IF op IN ('approve','reject') THEN
-  IF lvl IS NOT NULL OR o.state<>'pending' OR x->'human' IS DISTINCT FROM 'true'::jsonb OR NOT EXISTS(
+  IF lvl IS NOT NULL OR o.owner_id=u OR EXISTS(SELECT FROM cv_recruit.members WHERE account=u AND org=company) OR o.state<>'pending' OR x->'human' IS DISTINCT FROM 'true'::jsonb OR NOT EXISTS(
     SELECT FROM cv_recruit.staff WHERE account=u AND duty='review' AND expires>clock_timestamp())
     THEN RAISE insufficient_privilege; END IF;
   IF op='reject' AND (jsonb_typeof(x->'reason') IS DISTINCT FROM 'string' OR length(btrim(x->>'reason')) NOT BETWEEN 1 AND 240)

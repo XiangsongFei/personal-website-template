@@ -28,11 +28,11 @@ CREATE FUNCTION cv_recruit.fits(spec jsonb,facts jsonb) RETURNS boolean LANGUAGE
 $$;
 CREATE FUNCTION cv_recruit.access(person uuid,company uuid) RETURNS text LANGUAGE sql STABLE SET search_path='' AS $$
  SELECT CASE WHEN owner_id=person THEN 'owner' ELSE (SELECT access FROM cv_recruit.members
-  WHERE org=company AND account=person) END FROM cv_recruit.orgs WHERE id=company AND state<>'disabled'
+  WHERE org=company AND account=person) END FROM cv_recruit.orgs WHERE id=company AND state<>'disabled' AND NOT EXISTS(SELECT FROM cv_recruit.restrictions WHERE released IS NULL AND (member=person OR org=company))
 $$;
 CREATE FUNCTION cv_recruit.verified(company uuid) RETURNS boolean LANGUAGE sql VOLATILE SET search_path='' AS $$
  SELECT EXISTS(SELECT FROM cv_recruit.orgs WHERE id=company AND state='approved'
-  AND expires>clock_timestamp() AND cv_recruit.live(owner_id))
+  AND expires>clock_timestamp() AND cv_recruit.live(owner_id) AND NOT EXISTS(SELECT FROM cv_recruit.restrictions WHERE released IS NULL AND org=company))
 $$;
 CREATE FUNCTION cv_recruit.invalidate(person uuid,company uuid,as_sender boolean) RETURNS void LANGUAGE plpgsql SET search_path='' AS $$
 BEGIN

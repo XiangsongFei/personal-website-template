@@ -77,10 +77,13 @@ export const commands = {
   arm: [12, 'org task revision id version human'],
   execute: [12, 'org task revision id version ticket human'],
   usage: [13, 'org?'],
-  report: [13, 'subject'],
-  reports: [13, ''],
-  desk: [13, ''],
-  resolve: [13, 'id revision decision human'],
+  report: [13, 'subject id? note?'],
+  reports: [13, 'page?'],
+  desk: [13, 'page?'],
+  resolve: [13, 'id revision decision human response?'],
+  holdSender: [13, 'id revision human reason'],
+  holdOrg: [13, 'id revision human reason'],
+  releaseHold: [13, 'id revision human reason'],
   receipt: [0, 'request'],
 } as const;
 export type Op = keyof typeof commands;
@@ -234,7 +237,18 @@ export function parseCommand(value: unknown): Cmd | null {
         !['access', 'consent', 'contact', 'company'].includes(v)
       )
         return null;
-    } else if (['name', 'title', 'jd', 'reason'].includes(k)) {
+    } else if (
+      k === 'reason' &&
+      ['holdSender', 'holdOrg', 'releaseHold'].includes(c.op)
+    ) {
+      if (
+        typeof v !== 'string' ||
+        !['safety', 'verification', 'consent'].includes(v)
+      )
+        return null;
+    } else if (
+      ['name', 'title', 'jd', 'reason', 'note', 'response'].includes(k)
+    ) {
       if (
         typeof v !== 'string' ||
         !v.trim() ||
@@ -243,6 +257,8 @@ export function parseCommand(value: unknown): Cmd | null {
             name: 90,
             title: c.op === 'saveJob' ? 80 : 120,
             reason: 240,
+            note: 300,
+            response: 300,
             jd: 4000,
           }[k] ?? 0) ||
         /[@\p{Cf}]|https?:|(?:\d[ .+-]*){7}/iu.test(v.normalize('NFKC'))
@@ -264,5 +280,6 @@ export function parseCommand(value: unknown): Cmd | null {
     )
       return null;
   }
+  if (c.op === 'report' && c.id && c.subject !== 'contact') return null;
   return c;
 }

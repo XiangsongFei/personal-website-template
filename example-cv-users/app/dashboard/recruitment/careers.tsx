@@ -138,7 +138,9 @@ export function Careers({
             {current === 9 && (
               <Organizations api={api} stages={stages} duty={data.duty} />
             )}
-            {current === 10 && <Mail api={api} />}
+            {current === 10 && (
+              <Mail api={api} allowReport={stages.includes(13)} />
+            )}
             {current === 11 && stages.includes(8) && <JobEditor api={api} />}
             {current === 13 && <Support api={api} duty={data.duty} />}
           </fieldset>

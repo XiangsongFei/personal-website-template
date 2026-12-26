@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture, facts } from './fixture.mjs';
+import { parseCommand } from '../../lib/recruitment/contract.ts';
+async function scenario(t) {
+  const f = await fixture(t),
+    { post, change, sql, account } = f;
+  await f.open();
+  const reviewer = await account('r'),
+    staff = await account('s');
+  await sql(
+    `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour'),('${staff.id}','operations',now()+interval '1 hour')`,
+  );
+  const { org } = await change('b', 'createOrg', { name: 'Support sample' });
+  await change('b', 'submitOrg', { org, revision: 1 });
+  await change('r', 'approve', { org, revision: 2, human: true });
+  await change('a', 'saveDraft', {
+    spec: facts,
+    revision: 0,
+    details: { summary: 'not disclosed' },
+  });
+  await change('a', 'publishCard', {
+    revision: 1,
+    consentVersion: 1,
+    preview: facts,
+    agree: true,
+    show: Object.keys(facts),
+    contact: true,
+    search: true,
+  });
+  const hit = (await post('b', { org, op: 'browse' })).items[0];
+  const { id } = await change('b', 'propose', {
+    org,
+    id: hit.id,
+    revision: hit.revision,
+    human: true,
+  });
+  return { ...f, org, id };
+}
+for (const op of ['holdSender', 'holdOrg'])
+  test('separated roles and case-bound action: ' + op, async (t) => {
+    const { post, change, org, id, sql } = await scenario(t);
+    const note = 'Request in review';
+    const report = { subject: 'contact', note, id };
+    await change('c', 'report', report, 403);
+    const { id: claim } = await change('a', 'report', report);
+    const decision = { reason: 'safety', id: claim, revision: 2, human: true };
+    await change('s', op, { ...decision, revision: 1 }, 403);
+    await change('s', 'resolve', {
+      id: claim,
+      revision: 1,
+      human: true,
+      decision: 'review',
+      response: 'Under review',
+    });
+    for (const tag of ['b', 'r', 'a']) await change(tag, op, decision, 403);
+    await change('s', op, { ...decision, human: false }, 403);
+    await change('s', op, { ...decision, reason: 'other' }, 403);
+    await change('s', op, decision);
+    const desk = await post('s', { op: 'desk' });
+    assert.equal(desk.metrics.onHold, 1);
+    assert.equal(desk.cases[0].note, note);
+    assert.equal(
+      desk.cases[0].restriction,
+      op === 'holdSender' ? 'member' : 'organization',
+    );
+    assert.doesNotMatch(
+      JSON.stringify(desk.history),
+      /reviewer|not disclosed|Request in review|author|Under review/,
+    );
+    await post('s', { op: 'browse', org }, 403);
+    await post('b', { op: 'browse', org }, 403);
+    assert.equal((await post('b', { op: 'self' })).state, 'not_joined');
+    assert.equal((await post('a', { op: 'inbox' })).rows[0].state, 'cancelled');
+    await change('s', 'releaseHold', { ...decision, revision: 3 });
+    assert.equal((await post('b', { op: 'browse', org })).items.length, 1);
+    assert.equal((await post('a', { op: 'inbox' })).rows[0].state, 'cancelled');
+    assert.equal(
+      (await post('a', { op: 'reports' }))[0].response,
+      'Under review',
+    );
+    await change('s', 'resolve', {
+      ...decision,
+      revision: 4,
+      decision: 'closed',
+    });
+    await change('s', op, { ...decision, revision: 5 }, 403);
+    assert.equal(
+      await sql('SELECT count(*) FROM cv_recruit.restrictions'),
+      '1',
+    );
+    assert.equal(
+      await sql(
+        'SELECT count(*) FROM cv_product_private.accounts WHERE security_hold',
+      ),
+      '0',
+    );
+  });
+test('no operations-only command accepts a user, organization id or price in place of a report reference', () => {
+  const base = {
+    op: 'holdOrg',
+    id: crypto.randomUUID(),
+    revision: 2,
+    human: true,
+    reason: 'safety',
+    request: crypto.randomUUID(),
+  };
+  assert.ok(parseCommand(base));
+  for (const falseClaim of [
+    { org: crypto.randomUUID() },
+    { tag: 'A' },
+    { price: 1 },
+    { reason: '' },
+    { human: false },
+  ])
+    assert.equal(parseCommand({ ...base, ...falseClaim }), null);
+  assert.equal(
+    parseCommand({
+      op: 'report',
+      request: crypto.randomUUID(),
+      subject: 'company',
+      note: '123456789',
+    }),
+    null,
+  );
+});

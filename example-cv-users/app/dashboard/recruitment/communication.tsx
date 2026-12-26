@@ -4,8 +4,18 @@ import { useText, feedback } from '../talent/shared';
 import { type API, useRead } from './use-api';
 
 const dictionary: Record<string, [string, string]> = {
+  holdOrg: ['暂停企业招聘', 'Suspend organization recruiting'],
+  holdSender: ['暂停发件人招聘', 'Suspend sender recruitment'],
+  releaseHold: ['解除招聘限制', 'Release restriction'],
+  safety: ['安全事件', 'Safety'],
+  verification: ['资格待核', 'Verification'],
+  member: ['限制发件人招聘', 'Sender restricted'],
+  organization: ['限制企业招聘', 'Organization restricted'],
+  released: ['已解除限制', 'Restriction released'],
+  arm: ['申请确认', 'Prepare approval'],
+  newTask: ['新建任务', 'Create task'],
   open: ['待处理', 'Open'],
-  review: ['处理中', 'In review'],
+  review: ['人工处理中', 'Under manual review'],
   closed: ['已结束', 'Closed'],
   access: ['权限', 'Access'],
   company: ['企业', 'Company'],
@@ -68,7 +78,7 @@ function PageButtons({
     </div>
   );
 }
-export function Mail({ api }: { api: API }) {
+export function Mail({ api, allowReport }: { api: API; allowReport: boolean }) {
   const t = useText(),
     label = useLabels();
   const [page, go] = useState(0);
@@ -180,6 +190,27 @@ export function Mail({ api }: { api: API }) {
               ))}
             </>
           )}
+          {allowReport && (
+            <button
+              onClick={() => {
+                if (
+                  window.confirm(
+                    t(
+                      '仅提交此条意向的引用供人工核查？不会转发简历。',
+                      'Submit this reference for manual review? No résumé is shared.',
+                    ),
+                  )
+                )
+                  void api.run({
+                    op: 'report',
+                    subject: 'contact',
+                    id: row.id,
+                  });
+              }}
+            >
+              {t('举报此意向', 'Report request')}
+            </button>
+          )}
           {!data.blocked.includes(row.org) && (
             <button
               onClick={() => {
@@ -263,8 +294,18 @@ export function Sent({
     </section>
   );
 }
-type Report = { id: string; subject: string; revision: number; state: string };
+type Report = {
+  id: string;
+  subject: string;
+  revision: number;
+  state: string;
+  note?: string;
+  response?: string;
+  linked: boolean;
+  restriction?: string;
+};
 type Usage = {
+  ledger: { action: string; occurred: string }[];
   provisioned: boolean;
   limit: number;
   used: number;
@@ -274,6 +315,7 @@ type Usage = {
 };
 export function Limits({ api, org }: { api: API; org?: string }) {
   const t = useText(),
+    label = useLabels(),
     { data, error } = useRead<Usage>(api, {
       op: 'usage',
       ...(org ? { org } : {}),
@@ -300,6 +342,14 @@ export function Limits({ api, org }: { api: API; org?: string }) {
               {t('活动任务', 'Active tasks')} {data.active} / {data.slots}
             </p>
           )}
+          {data.used > data.limit || data.active > data.slots ? (
+            <p role="alert">
+              {t(
+                '用量或任务名额超出当前额度，历史保留，请先暂停超额任务。',
+                'Over the current limit. History is retained. Pause excess tasks first.',
+              )}
+            </p>
+          ) : null}
           <p>
             {t('截止', 'Expires')} {new Date(data.expires).toLocaleString()}
           </p>
@@ -312,17 +362,155 @@ export function Limits({ api, org }: { api: API; org?: string }) {
           )}
         </p>
       )}
+      {data && !data.provisioned && data.expires && (
+        <p>
+          {t('上一期限已结束。', 'Previous allocation expired.')}{' '}
+          {new Date(data.expires).toLocaleString()}
+        </p>
+      )}
+      {data && (
+        <details>
+          <summary>{t('最近用量变动', 'Recent usage')}</summary>
+          {!data.ledger.length && <p>{t('暂无用量', 'No usage')}</p>}
+          {data.ledger.map((x, i) => (
+            <p key={i}>
+              {label(x.action)} · {new Date(x.occurred).toLocaleString()} · 1
+            </p>
+          ))}
+        </details>
+      )}
     </section>
+  );
+}
+function Case({ item, api }: { item: Report; api: API }) {
+  const t = useText(),
+    label = useLabels(),
+    [reason, choose] = useState(''),
+    [response, edit] = useState('');
+  const basis = { human: true, id: item.id, revision: item.revision };
+  function decide(op: 'holdSender' | 'holdOrg' | 'releaseHold') {
+    if (
+      reason &&
+      window.confirm(
+        label(op) +
+          ' · ' +
+          label(reason) +
+          ' · ' +
+          t('确认仅变更招聘权限？', 'Confirm the recruiting-only change?'),
+      )
+    )
+      void api.run({ op, reason, ...basis });
+  }
+  const held = ['member', 'organization'].includes(item.restriction ?? '');
+  return (
+    <article className="s8-card" data-ticket={item.id}>
+      <h3>
+        {item.id.slice(0, 8)} · {label(item.subject)} · {label(item.state)}
+      </h3>
+      {item.note && <p>{item.note}</p>}
+      {item.response && <p>{item.response}</p>}
+      {item.restriction && <p>{label(item.restriction)}</p>}
+      {item.state !== 'closed' && (
+        <>
+          <label>
+            {t(
+              '处理说明（可选，提交人可见）',
+              'Optional response visible to the reporter',
+            )}
+            <textarea
+              value={response}
+              maxLength={300}
+              rows={2}
+              onChange={(e) => edit(e.target.value)}
+            />
+          </label>
+          {['review', 'closed']
+            .filter((k) => k !== item.state)
+            .map((decision) => (
+              <button
+                key={decision}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      t('确认变更工单状态？', 'Change this case status?'),
+                    )
+                  )
+                    void api.run({
+                      op: 'resolve',
+                      ...basis,
+                      decision,
+                      ...(response.trim() ? { response: response.trim() } : {}),
+                    });
+                }}
+              >
+                {decision === 'review'
+                  ? t('开始人工处理', 'Start manual review')
+                  : t('结束工单', 'Close case')}
+              </button>
+            ))}
+        </>
+      )}
+      {item.linked &&
+        (held || (item.state === 'review' && !item.restriction)) && (
+          <>
+            <p>
+              {t(
+                '仅针对已核实工单关联的招聘活动，不更改个人登录或权益。',
+                'Only the recruiting activity associated with this verified case is affected. Sign-in and service rights stay unchanged.',
+              )}
+            </p>
+            <label>
+              {t('操作依据', 'Reason for action')}
+              <select
+                name="review-reason"
+                value={reason}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="">{t('选择依据', 'Select reason')}</option>
+                {['safety', 'consent', 'verification'].map((k) => (
+                  <option value={k} key={k}>
+                    {label(k)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {held ? (
+              <button disabled={!reason} onClick={() => decide('releaseHold')}>
+                {label('releaseHold')}
+              </button>
+            ) : (
+              <>
+                <button disabled={!reason} onClick={() => decide('holdSender')}>
+                  {label('holdSender')}
+                </button>
+                <button disabled={!reason} onClick={() => decide('holdOrg')}>
+                  {label('holdOrg')}
+                </button>
+              </>
+            )}
+          </>
+        )}
+    </article>
   );
 }
 export function Support({ api, duty }: { api: API; duty: string | null }) {
   const t = useText(),
     label = useLabels();
-  const own = useRead<Report[]>(api, { op: 'reports' });
+  const [page, go] = useState(0),
+    [mine, browse] = useState(0),
+    [note, describe] = useState('');
+  const own = useRead<Report[]>(api, { op: 'reports', page: mine });
   const desk = useRead<{
     cases: Report[];
-    history: { action: string; stamp: string }[];
-  }>(api, duty === 'operations' ? { op: 'desk' } : null);
+    more: boolean;
+    metrics: { open: number; onHold: number; approved: number };
+    history: {
+      action: string;
+      stamp: string;
+      category?: string;
+      ref: string;
+    }[];
+  }>(api, duty === 'operations' ? { op: 'desk', page } : null);
   const [subject, choose] = useState('access');
   return (
     <>
@@ -339,51 +527,61 @@ export function Support({ api, duty }: { api: API; duty: string | null }) {
             ))}
           </select>
         </label>
-        <button onClick={() => api.run({ op: 'report', subject })}>
+        <label>
+          {t(
+            '问题说明（选填，不填个人资料）',
+            'Optional description, without personal information',
+          )}
+          <textarea
+            maxLength={300}
+            value={note}
+            onChange={(e) => describe(e.target.value)}
+          />
+        </label>
+        <button
+          onClick={async () => {
+            if (
+              await api.run({
+                op: 'report',
+                subject,
+                ...(note.trim() ? { note: note.trim() } : {}),
+              })
+            ) {
+              describe('');
+              browse(0);
+            }
+          }}
+        >
           {t('提交问题类别', 'Submit category')}
         </button>
         {own.error && <p role="alert">{feedback(own.error, t)}</p>}
         {own.data?.map((r) => (
           <p key={r.id}>
-            {r.id.slice(0, 8)} · {label(r.subject)} · {label(r.state)}
+            {r.id.slice(0, 8)} · {label(r.subject)} · {label(r.state)} {r.note}{' '}
+            {r.response}
           </p>
         ))}
+        <PageButtons page={mine} go={browse} more={own.data?.length === 25} />
       </section>
       {desk.error && <p role="alert">{feedback(desk.error, t)}</p>}
       {desk.data && (
         <section>
           <h2>{t('运营处理', 'Operations')}</h2>
+          <p>
+            {t('待处理', 'Open')} {desk.data.metrics.open} ·{' '}
+            {t('招聘限制', 'Restrictions')} {desk.data.metrics.onHold} ·{' '}
+            {t('有效企业', 'Verified organizations')}{' '}
+            {desk.data.metrics.approved}
+          </p>
           {desk.data.cases.map((c) => (
-            <article key={c.id}>
-              {label(c.subject)} · {label(c.state)}
-              {c.state !== 'closed' &&
-                ['review', 'closed'].map((decision) => (
-                  <button
-                    key={decision}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          t('确认变更工单状态？', 'Change this case status?'),
-                        )
-                      )
-                        void api.run({
-                          op: 'resolve',
-                          human: true,
-                          decision,
-                          id: c.id,
-                          revision: c.revision,
-                        });
-                    }}
-                  >
-                    {label(decision)}
-                  </button>
-                ))}
-            </article>
+            <Case key={c.id + ':' + c.revision} item={c} api={api} />
           ))}
+          <PageButtons page={page} go={go} more={desk.data.more} />
           <h3>{t('最近操作', 'Recent actions')}</h3>
           {desk.data.history.map((r, i) => (
             <p key={i}>
-              {label(r.action)} · {new Date(r.stamp).toLocaleString()}
+              {label(r.action)} · {r.category && label(r.category)} · {r.ref} ·{' '}
+              {new Date(r.stamp).toLocaleString()}
             </p>
           ))}
         </section>

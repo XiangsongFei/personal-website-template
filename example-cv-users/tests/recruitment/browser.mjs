@@ -24,7 +24,12 @@ export async function browse(t) {
     await browser.close();
     assert.deepEqual(errors, []);
   });
-  const account = async (tag, width = 390, registered = false) => {
+  const account = async (
+    tag,
+    width = 390,
+    registered = false,
+    hasProfile = false,
+  ) => {
     const ctx = await browser.newContext({
       locale: 'zh-CN',
       serviceWorkers: 'block',
@@ -101,6 +106,15 @@ export async function browse(t) {
     await page.press('[name=password]', 'Enter');
     await page.waitForURL('**/dashboard');
     await page.locator('a[href="/dashboard/recruitment"]').click();
+    if (hasProfile) {
+      await page
+        .getByRole('heading', { name: '已授权', exact: true })
+        .waitFor();
+      const summary = page
+        .locator('details.career-group > summary')
+        .filter({ hasText: /私人求职草稿/ });
+      await summary.press('Enter');
+    }
     await page.locator('input[data-choice=skills-react]').waitFor();
     return page;
   };
@@ -621,5 +635,101 @@ test(
     await p.goto(origin + '/account');
     await p.getByRole('button', { name: /sign out|log out/i }).click();
     await p.waitForURL('**/login');
+  },
+);
+test(
+  'operator acts on a linked report only; restoring recruitment does not revive contact',
+  { timeout: 140000 },
+  async (t) => {
+    const { f, account } = await browse(t);
+    const r = await f.account('ops-reviewer'),
+      s = await f.account('ops');
+    await f.sql(
+      `INSERT INTO cv_recruit.staff VALUES('${r.id}','review',now()+interval '30 minutes'),('${s.id}','operations',now()+interval '30 minutes')`,
+    );
+    const { org } = await f.change('ops-owner', 'createOrg', {
+      name: 'Workroom',
+    });
+    await f.change('ops-owner', 'submitOrg', { org, revision: 1 });
+    await f.change('ops-reviewer', 'approve', {
+      org,
+      revision: 2,
+      human: true,
+    });
+    const spec = {
+      roles: ['analyst'],
+      skills: [],
+      cities: [],
+      type: [],
+      years: null,
+    };
+    await f.change('case-author', 'saveDraft', { revision: 0, spec });
+    await f.change('case-author', 'publishCard', {
+      revision: 1,
+      preview: spec,
+      show: ['roles'],
+      agree: true,
+      contact: true,
+      search: true,
+      consentVersion: 1,
+    });
+    const {
+      items: [card],
+    } = await f.post('ops-owner', { op: 'browse', org, page: 0 });
+    await f.change('ops-owner', 'propose', {
+      org,
+      id: card.id,
+      revision: card.revision,
+      human: true,
+    });
+    const user = await account('case-author', 390, true, true);
+    await press(user, '站内意向');
+    user.once('dialog', (d) => d.accept());
+    await press(user, '举报此意向');
+    const p = await account('ops', 768, true);
+    await press(p, '服务与反馈');
+    await p.locator('[data-ticket]').waitFor();
+    p.once('dialog', (d) => d.accept());
+    await press(p, '开始人工处理');
+    await p
+      .locator('[data-ticket]')
+      .getByText(/人工处理中/)
+      .waitFor();
+    const hold = p.getByRole('button', { name: '暂停发件人招聘' });
+    await hold.waitFor();
+    assert.ok(await hold.isDisabled());
+    await p.selectOption('[name=review-reason]', 'safety');
+    p.once('dialog', (d) => d.accept());
+    await hold.click();
+    await p
+      .getByText(/限制发件人招聘/)
+      .first()
+      .waitFor();
+    await f.post('ops-owner', { op: 'browse', org, page: 0 }, 403);
+    await f.post('ops', { op: 'browse', org, page: 0 }, 403);
+    await p.screenshot({ path: output + '/ops.png', fullPage: true });
+    await p.selectOption('[name=review-reason]', 'verification');
+    p.once('dialog', (d) => d.accept());
+    await press(p, '解除招聘限制');
+    await p
+      .getByText(/已解除限制/)
+      .first()
+      .waitFor();
+    assert.equal(
+      (await f.post('ops-owner', { op: 'browse', org, page: 0 })).items.length,
+      1,
+    );
+    await user.getByText(/Workroom · 已取消/).waitFor();
+    assert.equal(
+      await f.sql(
+        'SELECT count(*) FROM cv_product_private.accounts WHERE security_hold',
+      ),
+      '0',
+    );
+    for (const tab of [p, user]) {
+      await tab.goto(origin + '/account');
+      await press(tab, '退出登录');
+      await tab.waitForURL('**/login');
+    }
   },
 );

@@ -14,9 +14,9 @@ BEGIN
  IF op='receipt' THEN
   SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
   IF NOT FOUND OR NOT cv_recruit.permitted(u,prior.stage) THEN RAISE insufficient_privilege;END IF;
-  IF prior.action IN ('approve','reject','resolve') THEN
+  IF prior.action IN ('approve','reject','resolve','holdSender','holdOrg','releaseHold') THEN
    IF NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
-      AND duty=CASE WHEN prior.action='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
+      AND duty=CASE WHEN prior.action IN ('resolve','holdSender','holdOrg','releaseHold') THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
   ELSIF prior.action IN ('editOrg','submitOrg','disableOrg') THEN
    IF NOT EXISTS(SELECT FROM cv_recruit.orgs WHERE id=prior.org AND owner_id=u) THEN RAISE insufficient_privilege;END IF;
   ELSIF prior.org IS NOT NULL AND prior.action NOT IN ('apply','replyMember','leave','block','unblock') THEN
@@ -36,7 +36,7 @@ BEGIN
   WHEN op IN ('badge','readAll','propose','sent','cancelIntent','reply','block','unblock','preferences','read','inbox') THEN 10
   WHEN op IN ('match','saveJob','jobs','compare') THEN 11
   WHEN op IN ('tasks','taskDetail','newTask','editTask','activate','stopTask','resumeTask','cancelTask','arm','execute') THEN 12
-  WHEN op IN ('usage','reports','report','resolve','desk') THEN 13
+  WHEN op IN ('usage','reports','report','resolve','desk','holdSender','holdOrg','releaseHold') THEN 13
  END;
  IF part IS NULL THEN RAISE invalid_parameter_value;END IF;
  IF NOT cv_recruit.permitted(u,part) OR op='compare' AND NOT cv_recruit.permitted(u,8) THEN RAISE insufficient_privilege;END IF;
@@ -57,13 +57,15 @@ BEGIN
    OR part=12 AND op NOT IN ('stopTask','cancelTask') AND NOT cv_recruit.permitted(u,11)
     THEN RAISE insufficient_privilege;END IF;
  END IF;
+ IF (part IN (9,12) OR (part=11 AND op<>'compare') OR op IN ('sent','propose','cancelIntent'))
+  AND EXISTS(SELECT FROM cv_recruit.restrictions WHERE member=u AND released IS NULL) THEN RAISE insufficient_privilege; END IF;
  IF writing THEN
   SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
   IF FOUND THEN
    IF prior.fingerprint<>fingerprint THEN RAISE SQLSTATE 'PT409';END IF;
    IF prior.org IS NOT NULL AND access_role IS NULL AND op NOT IN ('block','unblock','apply','approve','reject','disableOrg','replyMember','leave') THEN RAISE insufficient_privilege;END IF;
-   IF op IN ('approve','reject','resolve') AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
-       AND duty=CASE WHEN op='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
+   IF op IN ('approve','reject','resolve','holdSender','holdOrg','releaseHold') AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
+       AND duty=CASE WHEN op IN ('resolve','holdSender','holdOrg','releaseHold') THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
    IF op='arm' THEN
     IF NOT EXISTS(SELECT FROM cv_recruit.tickets k JOIN cv_recruit.tasks t ON t.id=k.task
       JOIN cv_recruit.jobs j ON j.id=t.job AND j.rev=t.job_rev JOIN cv_recruit.cards c ON c.handle=k.handle AND c.rev=k.rev

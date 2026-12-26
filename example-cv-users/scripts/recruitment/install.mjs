@@ -43,6 +43,7 @@ export function install() {
     'filters',
     'jobs',
     'tasks',
+    'moderation',
     'controls',
     'router',
   ]

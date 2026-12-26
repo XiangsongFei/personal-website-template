@@ -50,3 +50,21 @@ CREATE POLICY invitation_scope ON cv_recruit.team_invites TO ecv_product_writer
 ALTER TABLE cv_recruit.prefs ADD COLUMN rev integer NOT NULL DEFAULT 1 CHECK(rev>0);
 CREATE INDEX unread_requests ON cv_recruit.intents(recipient) WHERE NOT seen AND state='pending';
 CREATE INDEX task_timeline ON cv_recruit.receipts(org,(result->>'task'),stamp DESC) WHERE stage=12;
+ALTER TABLE cv_recruit.reports ADD COLUMN intent uuid REFERENCES cv_recruit.intents,
+ ADD COLUMN note text CHECK(length(note)<=300), ADD COLUMN response text CHECK(length(response)<=300);
+CREATE UNIQUE INDEX unique_contact_report ON cv_recruit.reports(author,intent) WHERE intent IS NOT NULL;
+CREATE INDEX current_reports ON cv_recruit.reports(author,created DESC);
+CREATE TABLE cv_recruit.restrictions(
+ report uuid PRIMARY KEY REFERENCES cv_recruit.reports, authority uuid NOT NULL REFERENCES cv_product_private.accounts,
+ member uuid REFERENCES cv_product_private.accounts, org uuid REFERENCES cv_recruit.orgs,
+ reason text NOT NULL CHECK(reason IN ('safety','verification','consent')),
+ imposed timestamptz NOT NULL DEFAULT clock_timestamp(),released timestamptz,
+ CHECK((member IS NULL)<>(org IS NULL)));
+CREATE INDEX held_recruiters ON cv_recruit.restrictions(member) WHERE released IS NULL;
+CREATE INDEX held_organizations ON cv_recruit.restrictions(org) WHERE released IS NULL;
+ALTER TABLE cv_recruit.restrictions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cv_recruit.restrictions FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON cv_recruit.restrictions FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT SELECT,INSERT,UPDATE(released) ON cv_recruit.restrictions TO ecv_product_writer;
+CREATE POLICY case_control ON cv_recruit.restrictions TO ecv_product_writer USING((SELECT cv_product_private.actor(false)) IS NOT NULL)
+ WITH CHECK((SELECT cv_product_private.actor(false)) IS NOT NULL);
