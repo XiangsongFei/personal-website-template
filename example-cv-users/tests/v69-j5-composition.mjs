@@ -54,7 +54,7 @@ const ensureLocal=`DO $$ BEGIN
     to_regclass('cv_product_private.s5_test_sessions') IS NULL THEN RAISE insufficient_privilege; END IF;
 END $$;`;
 
-test('V69-J5 composition: ordinary files alongside S5 current release, history closed',async t=>{
+export async function compositionFixture(t){
  const f=await productionFixture(t,{closedObjects:oldFileObjects,dispatcher});
  // Existing production roles are simulated in isolated PG; postgres here is
  // intentionally NOSUPERUSER/NOBYPASSRLS. Fixture owner policies are local
@@ -128,6 +128,12 @@ test('V69-J5 composition: ordinary files alongside S5 current release, history c
   catch(error){const status=({42501:403,22023:400,PT409:409,PT404:404,PT429:429,PT503:503})[error.code];if(!status)errors.push({code:error.code??'unknown',op:p.op});return Response.json({code:status?error.code:'UNKNOWN'},{status:status??503});}
  }});
  t.after(()=>worker.dispose());await worker.ready;
+ const enableOrdinary=()=>f.sql(`BEGIN; SET LOCAL search_path=pg_catalog; ${ensureLocal} UPDATE ONLY cv_v41_files.runtime SET enabled=true WHERE singleton AND NOT enabled AND NOT history_enabled; COMMIT;`);
+ return {f,worker,auth,registered,errors,ops,read,control,enableOrdinary,png,pdf};
+}
+
+test('V69-J5 composition: ordinary files alongside S5 current release, history closed',async t=>{
+ const {f,worker,auth,registered,errors,ops,read,enableOrdinary}=await compositionFixture(t);
  async function login(name,id){
   const response=await worker.dispatchFetch(origin+'/api/account/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({email:'user-'+name+'@example.invalid',password:TEST_PASSWORD})});
   assert.equal(response.status,200);const cookie=response.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
@@ -139,8 +145,7 @@ test('V69-J5 composition: ordinary files alongside S5 current release, history c
  const send=(who,path,options={})=>worker.dispatchFetch(origin+path,{...options,headers:{Cookie:who.cookie,[scopeKey]:who.scope,...options.headers}});
  const list=async who=>{const r=await send(who,'/api/files');assert.equal(r.status,200,await r.clone().text());assert.match(r.headers.get('Cache-Control'),/no-store/);return r.json()};
  const sha=hash;
- const upload=async(kind,bytes,name)=>{
-  const requestId=randomUUID();
+ const upload=async(kind,bytes,name,requestId=randomUUID())=>{
   const r=await send(a,'/api/files/upload',{method:'POST',body:bytes,headers:{Origin:origin,'Content-Type':kind==='avatar'?'image/png':'application/pdf','x-asset-kind':kind,'x-asset-request-id':requestId,'x-request-id':requestId,'x-asset-name':name}});
   assert.equal(r.status,200,await r.clone().text());const row=await r.json();assert.equal(row.state,'ready');
   const phases=ops.filter(o=>o.op==='owner_internal_r2_receipt'&&o.requestId===requestId).map(o=>o.action);
@@ -171,7 +176,29 @@ test('V69-J5 composition: ordinary files alongside S5 current release, history c
  assert.equal(before.items.length,1);const publicBefore=await read('atlas','https://sites.example-cv.com/atlas');
  let publicAfter=publicBefore;
  // Only local disposable fixture is opened; production gates are not touched.
- await f.sql(`BEGIN; SET LOCAL search_path=pg_catalog; ${ensureLocal} UPDATE ONLY cv_v41_files.runtime SET enabled=true WHERE singleton AND NOT enabled AND NOT history_enabled; COMMIT;`);
+ await enableOrdinary();
+ await t.test('Reject malformed or mislabeled native files before any reservation',async()=>{
+  const cases=[
+   ['avatar',Buffer.alloc(0),'empty.png'],
+   ['avatar',Buffer.alloc(65537),'large.png'],
+   ['pdf-zh',Buffer.alloc(5*1024*1024+1),'large.pdf'],
+   ['avatar',Buffer.from('not PNG'),'bad.png'],
+   ['pdf-zh',Buffer.from('not PDF'),'bad.pdf'],
+   ['avatar',pdf,'wrong.png'],['pdf-zh',png,'wrong.pdf'],
+   ['avatar',png,'swapped.pdf'],['pdf-zh',pdf,'swapped.png'],['avatar',png,'avatar.png.exe'],
+  ];
+  const statuses=[];
+  for(const [kind,body,name] of cases){
+   const requestId=randomUUID();
+   const r=await send(a,'/api/files/upload',{method:'POST',body,headers:{Origin:origin,
+    'Content-Type':kind==='avatar'?'image/png':'application/pdf','x-asset-kind':kind,
+    'x-request-id':requestId,'x-asset-name':name}});
+   statuses.push([name,r.status,ops.some(o=>o.op==='owner_internal_r2_receipt'&&o.requestId===requestId)]);
+   await r.arrayBuffer();
+  }
+  assert.deepEqual(statuses.filter(([,status,reserved])=>![400,413].includes(status)||reserved),[]);
+  assert.equal((await list(a)).files.length,0);
+ });
  let ordinary,other,newer;
  await t.test('2: current Worker signed reserve/conditional R2 PUT/GET/seal of PNG and PDF',async()=>{
   assert.equal(await closedFiles(f),'t|f');assert.equal(await selectFingerprint(f),'t|t|t|t|t|t|t');
@@ -181,12 +208,19 @@ test('V69-J5 composition: ordinary files alongside S5 current release, history c
   assert.equal((await send(a,'/api/sites/publication/releases')).status,200);
   assert.equal((await send(a,'/api/appearance')).status,200);
   const c=await list(a);assert.deepEqual(c.capabilities,{png:true,pdf:true,reference:true});
-  ordinary=await upload('avatar',png,'syn-composition.png');other=await upload('pdf-zh',pdf,'syn-composition.pdf');
+  const key=randomUUID();
+  ordinary=await upload('avatar',png,'syn-composition.png',key);
+  assert.deepEqual(await upload('avatar',png,'syn-composition.png',key),ordinary);
+  const receipt=await send(a,'/api/files/operations/'+key);
+  assert.equal(receipt.status,200);
+  assert.equal((await receipt.json()).assetId,ordinary.assetId);
+  other=await upload('pdf-zh',pdf,'syn-composition.PDF');
   await exactRead(ordinary);await exactRead(other);
   assert.equal(await f.sql('SELECT count(*) FROM cv_v41_files.assets WHERE ordinary_source=\'owner-upload\' AND ordinary_native_version=native_version AND ordinary_object_version=object_version AND ready_at IS NOT NULL'),'2');
  });
  await t.test('3: ordinary detach/read/re-associate and replacement preserve both original byte versions',async()=>{
   let r=await ref('avatar',ordinary.assetId,0);assert.equal(r.status,200,await r.clone().text());
+  assert.equal((await ref('avatar',null,0)).status,409,'stale revision must be rejected');
   r=await ref('avatar',null,1);assert.equal(r.status,200,await r.clone().text());
   assert.ok((await list(a)).files.some(x=>x.id===ordinary.assetId));await exactRead(ordinary);
   r=await ref('avatar',ordinary.assetId,2);assert.equal(r.status,200,await r.clone().text());

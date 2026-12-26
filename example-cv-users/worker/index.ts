@@ -1,6 +1,6 @@
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
-import {privateDashboard,privateOwner} from '../lib/site/private-owner';
+import {privateDashboard,privateOwner,privateOwnerBindings} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
@@ -103,13 +103,20 @@ export default {
         if (/%[\da-f]{2}/i.test(pagePath) || /[\u0000-\u001f\u007f]/.test(pagePath) ||
             /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
             return closedFileRoute();
-        const ownerCatalog=ownerCatalogEnabled(env);
+        // File APIs dispatch before dashboard authentication. A rejected S5
+        // configuration must not fall back to an independent file adapter.
+        const s5Selected=env.USERS_MODE==='production'&&(env.USERS_S5_SITE_MODE!==undefined||
+            env.USERS_S5_PUBLISH_MODE!==undefined||env.USERS_S5_OWNER_PIN!==undefined);
+        const s5FilesClosed=s5Selected&&!privateOwnerBindings(env)?.ordinaryFiles;
+        if(s5FilesClosed&&(namespace===filesPath||namespace.startsWith(filesPath+'/')||
+            namespace.replace(/\/+$/,'')==='/dashboard/files'))return closedFileRoute();
+        const ownerCatalog=!s5FilesClosed&&ownerCatalogEnabled(env);
         const privateAssets=assetsEnabled(env)||ownerCatalog;
         const pdfShareOwner=shareOwnerEnabled(env);
         if(namespace.replace(/\/+$/,'')===ownerSharePath||namespace.startsWith(ownerSharePath+'/'))
             return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
         if(namespace===recipientSharePath||namespace.startsWith(recipientSharePath+'/'))return shareUnavailable();
-        const fileExperience=env.USERS_MODE==='production';
+        const fileExperience=env.USERS_MODE==='production'&&!s5Selected;
         if(ownerCatalog&&url.pathname===filesPath&&request.method==='GET')return ownerCatalogAPI(request,env);
         if(ownerReferenceEnabled(env)&&pagePath===url.pathname&&namespace===pagePath&&ownerReferenceRoute(url.pathname,request.method))
             return ownerReferenceAPI(request,env);
@@ -232,7 +239,7 @@ export default {
         }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
-        const ownerFileHistory=pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
+        const ownerFileHistory=!s5Selected&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         const ownerReview=!!(dashboard&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
             &&await privateDashboard(env,session,user.id,workspaceDraftScope));

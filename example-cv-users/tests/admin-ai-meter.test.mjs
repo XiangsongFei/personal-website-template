@@ -24,7 +24,7 @@ test('V41 AI render pins the baseline signed dispatch and adds only the private 
   assert.equal(hash(sql),sha256);
   assert.ok(sql.includes(hash(original)));
   assert.ok(sql.includes(hash(install.get('authority.sql').split('$actor$')[1])));
-  assert.equal(sql.split('$dispatch$')[1].replace(/   WHEN 'owner_ai_admission' THEN[\s\S]+?   ELSE RAISE insufficient_privilege;/,
+  assert.equal(sql.split('$dispatch$')[1].replace(/\x20{3}WHEN 'owner_ai_admission' THEN[\s\S]+?\x20{3}ELSE RAISE insufficient_privilege;/,
     '   ELSE RAISE insufficient_privilege;'),original);
   assert.doesNotMatch(sql,/ TO (?:authenticated|anon);|__V41_|INSERT INTO cv_product_gate.signing_key|SET enabled=true/);
   assert.throws(()=>renderAdminAi({...options,serverVersionNum:170011}));
@@ -33,15 +33,21 @@ test('V41 AI render pins the baseline signed dispatch and adds only the private 
   assert.match(sql,/month_limit_nanos bigint NOT NULL DEFAULT 0/);
 });
 
-test('Worker V41 isolates pilot audience and keeps signed reserve, finish and receipt gates',async t=>{
+for(const files of [false,true]){
+test('Worker V41 isolates pilot audience and keeps signed reserve, finish and receipt gates'+
+  (files?' with ordinary files on S5':''),async t=>{
   const auth=await realAuthority({url:authOrigin}),ids=new Map();
   const ledger=new Map(),events=[];
   let dbEnabled=false,badReply=false,dispatches=0,failProvider=false;
   function app({mode,key,audience}={}){
     const mf=runtime({
+      ...(files?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-ai-files'}}:{}),
       bindings:{USERS_MODE:'production',USERS_PROJECT_REF:projectRef,USERS_SUPABASE_URL:authOrigin,
         USERS_APP_ORIGIN:origin,USERS_PUBLISHABLE_KEY:TEST_KEY,USERS_CURRENT_PASSWORD_POLICY:'ON',
         USERS_PRODUCT_TEXT_MODE:'account-text-managed-v1',USERS_PRODUCT_RPC_SECRET:secret,
+        ...(files?{USERS_S5_SITE_MODE:'workspace-v1',USERS_S5_PUBLISH_MODE:'self-publish-v1',
+          USERS_PRIVATE_TEXT_HISTORY:'private-text-v1',USERS_AI_INLINE_FAST:'on',
+          USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'}:{}),
         ...(mode?{USERS_AI_MODE:mode}:{}),...(key?{USERS_OWNER_AI_OPENAI_KEY:key}:{}),
         ...(audience!==undefined?{USERS_AI_AUDIENCE:audience}:{})},
       outboundService:async request=>{
@@ -196,3 +202,4 @@ test('Worker V41 isolates pilot audience and keeps signed reserve, finish and re
   assert.equal(denied.status,404);
   assert.equal(denied.headers.get('X-ECV-AI-Diagnostic'),null);
 });
+}

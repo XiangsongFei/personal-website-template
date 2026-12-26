@@ -11,7 +11,6 @@ import {pathToFileURL} from 'node:url';
 import {TARGET} from '../lib/config.ts';
 import {assembleClosedInstall} from '../scripts/s5/assemble-closed-install.mjs';
 import {startPostgres} from '../scripts/s5/local-postgres.mjs';
-import {jsonSQL} from '../scripts/s5/postgres-repository.mjs';
 import {prepareManagedFixture} from './fixtures/s5-managed/install.mjs';
 
 const candidate=name=>readFileSync(new URL('../supabase/candidates/'+name+'.sql',import.meta.url),'utf8');

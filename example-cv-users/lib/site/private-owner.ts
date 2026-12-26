@@ -26,7 +26,7 @@ const ordinaryFileFields=new Set(['USERS_OWNER_FILE_MANAGED_MODE','USERS_PRIVATE
 const unavailable=()=>Response.json({code:'RESULT_UNKNOWN'},{status:503});
 export const ownerPin=(uid:string)=>digest(TARGET+'\0private-review-v1\0'+uid);
 
-export function privateOwner(env:UsersEnv){
+export function privateOwnerBindings(env:UsersEnv){
   const general=env.USERS_S5_SITE_MODE==='workspace-v1'&&env.USERS_S5_OWNER_PIN===undefined;
   const selfPublish=general&&env.USERS_S5_PUBLISH_MODE==='self-publish-v1';
   const publishing=selfPublish||general&&env.USERS_S5_PUBLISH_MODE==='confirmed-v1';
@@ -39,6 +39,13 @@ export function privateOwner(env:UsersEnv){
   if(env.USERS_MODE!=='production'||env.USERS_PROJECT_REF!==TARGET||env.USERS_PRODUCT_TEXT_MODE!==managedMode||
     (!general&&!prior)||(!publishing&&env.USERS_S5_PUBLISH_MODE!==undefined)||
     Object.keys(env).some(k=>k.startsWith('USERS_')&&!fields.has(k)&&!(ordinaryFiles&&ordinaryFileFields.has(k)))||!productText(env))return;
+  return {general,selfPublish,publishing,prior,ordinaryFiles};
+}
+
+export function privateOwner(env:UsersEnv){
+  const profile=privateOwnerBindings(env);
+  if(!profile)return;
+  const {general,selfPublish,publishing,prior}=profile;
   const {url:endpoint,key}=configuration(env);
   const eligible=async(uid:string)=>uuid(uid)&&await usesOwnerText(env,uid)&&
     (general||prior&&await ownerPin(uid)===env.USERS_S5_OWNER_PIN);

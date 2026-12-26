@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
-import {generalFixture,button,website,origin,editor} from '../fixtures/s5-general.mjs';
+import {generalFixture,button,website,editor} from '../fixtures/s5-general.mjs';
 import {textSections,resumeTextPath} from '../../lib/editor/resume-text.ts';
 import {introductionPath,prepareIntroduction} from '../../lib/editor/introduction-dto.ts';
 import {defaultPreviewAppearance} from '../../lib/editor/preview-appearance.ts';
@@ -129,6 +129,10 @@ if(process.argv[1]?.endsWith('/s5-general.mjs')){
  test('three accounts, appearance and independent reservation on compiled Worker', {timeout:220000},async t=>{
   const f=await generalFixture(t);
   const a=await f.login('a'),b=await f.login('b',390),c=await f.login('c');
+  assert.equal(await a.p.locator('a[href="/dashboard/files"]').count(),0);
+  for(const path of ['/dashboard/files','/api/files']){
+   assert.equal(await a.p.evaluate(async path=>(await fetch(path,{redirect:'manual'})).status,path),404);
+  }
   const data=await fill(a);
   await fill(b,false);
   const empty=await c.preview();
