@@ -44,8 +44,8 @@ export function feedback(error: unknown, t: ReturnType<typeof useText>) {
       return t('登录已过期，请重新登录。', 'Session expired. Sign in again.');
     case '403':
       return t(
-        '当前账户没有此操作权限。',
-        'This account does not have permission.',
+        '当前账户没有此操作权限。请核对工作区或联系管理员。无需重复登录。',
+        'Access unavailable. Check your workspace or ask an administrator. Signing in again is unnecessary.',
       );
     case '422':
     case '400':
@@ -77,7 +77,25 @@ export function Card({
     <article className="s8-card">
       <small>{data.name || t('匿名人才', 'Anonymous')}</small>
       <h3>{data.title || data.roles || t('人才资料', 'Talent profile')}</h3>
-      {data.summary && <p className={full ? '' : 's8-clamp'}>{data.summary}</p>}
+      {data.summary &&
+        (full || Array.from(data.summary).length <= 120 ? (
+          <p className="s8-description">{data.summary}</p>
+        ) : (
+          <details className="s8-description">
+            <summary>
+              <span className="s8-clamp">
+                {Array.from(data.summary).slice(0, 120).join('')}…
+              </span>
+              <span className="s8-expand">
+                {t('展开完整摘要', 'Show full summary')}
+              </span>
+              <span className="s8-collapse">
+                {t('收起摘要', 'Collapse summary')}
+              </span>
+            </summary>
+            <p>{data.summary}</p>
+          </details>
+        ))}
       {data.skills && (
         <div className="s8-row">
           {split(data.skills).map((skill, i) => (

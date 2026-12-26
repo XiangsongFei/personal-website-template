@@ -277,6 +277,14 @@ test(
       await h.locator('[data-results]').getByText(name).waitFor();
     };
     await find();
+    const summary = h.locator('[data-results] details.s8-description');
+    await summary.locator('summary').press('Enter');
+    assert.equal(
+      await summary.locator('p').innerText(),
+      '为城市绘制无障碍地图。'.repeat(50),
+    );
+    await summary.locator('summary').press('Enter');
+    assert.equal(await summary.locator('p').isVisible(), false);
     await h.locator('[data-detail]').click();
     await h.getByRole('heading', { name: '授权详情' }).waitFor();
     await h
