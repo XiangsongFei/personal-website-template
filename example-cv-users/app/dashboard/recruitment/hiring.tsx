@@ -289,6 +289,8 @@ function Search({
   const [basis, resetBasis] = useState(job?.revision);
   const [inspect, review] = useState<{ id: string; revision: number }>();
   const [task, select] = useState(''),
+    [created, verifyCreated] = useState(false),
+    [unavailable, lostAccess] = useState(false),
     [ticket, hold] = useState<Ticket>();
   const tasks = useRead<Task[]>(
     api,
@@ -322,6 +324,20 @@ function Search({
   );
   const send = stages.includes(10) && writable;
   const [expired, setExpired] = useState(false);
+  // Only a newly committed task may be missing from the previous list.
+  // If an already visible task disappears, forget its JD and approval.
+  if (created && current) verifyCreated(false);
+  if (
+    task &&
+    (!agent ||
+      (tasks.data && !tasks.error && !created && !current) ||
+      ['401', '403', '404'].includes(tasks.error?.message ?? ''))
+  ) {
+    select('');
+    verifyCreated(false);
+    lostAccess(true);
+    reset();
+  }
   // Preserve only local text on a job revision change. Old search, approval
   // and paging context must be discarded before the next paint.
   if (basis !== job?.revision) {
@@ -355,16 +371,27 @@ function Search({
   return (
     <>
       {tasks.error && <p role="alert">{feedback(tasks.error, t)}</p>}
+      {unavailable && (
+        <p role="alert">
+          {t(
+            '当前无权继续查看该任务。已清除本地任务内容。',
+            'You no longer have access to this task. Its local draft was cleared.',
+          )}
+        </p>
+      )}
       <fieldset disabled={!!tasks.error} hidden={!!tasks.error}>
         {job && agent && (
           <Tasks
+            key={task}
             team={team}
             job={job}
-            waiting={!!task && !current}
+            waiting={created && !current}
             active={current}
             list={tasks.data}
             error={tasks.error}
-            select={(k) => {
+            select={(k, isNew = false) => {
+              lostAccess(false);
+              verifyCreated(isNew);
               select(k);
               reset();
             }}
@@ -660,7 +687,7 @@ function Tasks({
   list?: Task[];
   active?: Task;
   waiting: boolean;
-  select: (k: string) => void;
+  select: (k: string, isNew?: boolean) => void;
   error?: Error;
 }) {
   const { api, org } = team,
@@ -824,7 +851,7 @@ function Tasks({
             if (r) {
               set(undefined);
               rename(undefined);
-              select(r.task);
+              select(r.task, true);
             }
           }}
         >

@@ -246,7 +246,13 @@ test('only a matching live S5 public route can be explicitly shown and later ver
   assert.equal(await view(), null);
 });
 
-for (const action of ['withdraw', 'revokeContact', 'preferences']) {
+for (const action of [
+  'withdraw',
+  'revokeContact',
+  'preferences',
+  'job',
+  'bookmark',
+]) {
   test(
     'a delayed detail must reject a projection superseded by ' + action,
     async (t) => {
@@ -270,7 +276,22 @@ for (const action of ['withdraw', 'revokeContact', 'preferences']) {
       const [row] = (await f.post('o', { op: 'browse', org })).items;
       assert.equal(row.contact, true);
       assert.deepEqual(row.website, link);
-      const read = { op: 'inspect', org, id: row.id, revision: row.revision };
+      const target = { org, id: row.id, revision: row.revision };
+      let read = { op: 'inspect', ...target };
+      if (action === 'job') {
+        const { id: job } = await f.change('o', 'saveJob', {
+          org,
+          title: 'Analyst',
+          spec: preview,
+          revision: 0,
+        });
+        read = { op: 'match', org, job, jobRevision: 1, page: 0 };
+      }
+      if (action === 'bookmark') {
+        await f.change('o', 'star', target);
+        read = { op: 'browse', org, saved: true, page: 0 };
+      }
+      assert.equal((await f.post('o', read)).items.length, 1);
       const locked = async (waiting) => {
         for (let i = 0; i < 12; i++) {
           const selected = await f.sql(
@@ -296,7 +317,17 @@ for (const action of ['withdraw', 'revokeContact', 'preferences']) {
           : action === 'withdraw'
             ? { revision: 2, agree: true }
             : { revision: 2 };
-      await f.change('a', action, args);
+      if (action === 'job')
+        await f.change('o', 'saveJob', {
+          org,
+          id: read.job,
+          title: 'Updated',
+          spec: { ...preview, years: 10 },
+          revision: 1,
+        });
+      else if (action === 'bookmark')
+        await f.change('o', 'unstar', { org, id: row.id });
+      else await f.change('a', action, args);
       await locked(true);
       const [detail, released] = await result;
       if (released.status === 'rejected') throw released.reason;
@@ -306,6 +337,10 @@ for (const action of ['withdraw', 'revokeContact', 'preferences']) {
         JSON.stringify(detail.value),
         /Mei|orchid|Writing tools/,
       );
+      if (action === 'job') {
+        await f.post('o', read, 409);
+        read = { ...read, jobRevision: 2 };
+      }
       const after = await f.post('o', read);
       if (action === 'preferences') assert.equal(after.items[0].contact, false);
       else assert.equal(after.items.length, 0);

@@ -883,3 +883,103 @@ test(
     await page.waitForURL('**/login');
   },
 );
+
+test(
+  'admin demotion clears another recruiter’s JD and releases creation controls on both tabs',
+  { timeout: 90000 },
+  async (t) => {
+    const { f, account } = await browse(t);
+    const reviewer = await f.account('approver');
+    await f.sql(
+      `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour')`,
+    );
+    const { org } = await f.change('owner', 'createOrg', {
+      name: 'Permissions',
+    });
+    await f.change('owner', 'submitOrg', { org, revision: 1 });
+    await f.change('approver', 'approve', { org, revision: 2, human: true });
+    const { application } = await f.change('admin', 'apply', { org });
+    await f.change('owner', 'admit', {
+      org,
+      revision: 3,
+      human: true,
+      id: application,
+      access: 'admin',
+    });
+    const {
+      members: [granted],
+    } = await f.post('owner', { op: 'members', org });
+    await f.sql(
+      `INSERT INTO cv_recruit.limits VALUES('team:${org}',5,1,now()+interval '1 hour',1)`,
+    );
+    const { id: job } = await f.change('owner', 'saveJob', {
+      org,
+      title: 'Shared role',
+      spec: {
+        roles: ['analyst'],
+        skills: ['sql'],
+        cities: [],
+        type: [],
+        years: null,
+      },
+      revision: 0,
+    });
+    const { task } = await f.change('owner', 'newTask', {
+      org,
+      job,
+      jobRevision: 1,
+      title: 'Restricted draft',
+      jd: 'Prior manager only',
+    });
+    const page = await account('admin', 768, true);
+    const tab = await page.context().newPage();
+    await tab.goto(origin + '/dashboard/recruitment');
+    for (const p of [page, tab]) {
+      p.setDefaultTimeout(14000);
+      await press(p, '企业与招聘');
+      await p.selectOption('[data-team]', org);
+      await press(p, '检索与岗位');
+      await p.locator('[data-job="' + job + '"]').click();
+      await p.getByRole('button', { name: /Restricted draft/ }).click();
+      const editor = p.locator('.career-panel textarea');
+      await p.waitForFunction(
+        () =>
+          document.querySelector('.career-panel textarea')?.value ===
+          'Prior manager only',
+      );
+      await editor.fill('Local delegated edits');
+    }
+    await f.change('owner', 'changeRole', {
+      org,
+      revision: 4,
+      id: granted.id,
+      human: true,
+      access: 'hr',
+    });
+    await f.post('admin', { op: 'taskDetail', org, task, revision: 1 }, 403);
+    for (const p of [page, tab]) {
+      await p
+        .getByRole('button', { name: /Restricted draft/ })
+        .waitFor({ state: 'detached' });
+      assert.equal(
+        await p.evaluate(() =>
+          Array.from(document.querySelectorAll('textarea')).some((el) =>
+            /Prior manager only|Local delegated edits/.test(el.value),
+          ),
+        ),
+        false,
+      );
+      assert.ok(
+        await p
+          .getByRole('button', { name: '新任务', exact: true })
+          .isEnabled(),
+      );
+      assert.equal(await p.getByText(/正在核对刚才的任务/).count(), 0);
+      await p.getByText(/无权继续查看该任务/).waitFor();
+    }
+    await tab.close();
+    await page.goto(origin + '/account');
+    await press(page, '退出登录');
+    await page.waitForURL('**/login');
+  },
+);

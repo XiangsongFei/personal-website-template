@@ -74,10 +74,14 @@ BEGIN
  -- A route lookup may have waited on a concurrent S5 operation. Use a
  -- fresh statement snapshot for every returned handle and the lookahead.
  -- Reject the whole page on revocation rather than reporting a stale count.
- IF EXISTS(
+ IF op='match' AND NOT EXISTS(
+     SELECT FROM cv_recruit.jobs j WHERE j.id=basis AND j.org=company AND j.rev=rec.rev)
+ OR EXISTS(
    SELECT FROM jsonb_array_elements(results) hit
     LEFT JOIN cv_recruit.cards c ON c.handle=(hit->>'id')::uuid AND c.rev=(hit->>'revision')::integer
-    WHERE c.handle IS NULL OR NOT cv_recruit.live(c.account) OR NOT cv_recruit.permitted(c.account,8)
+    LEFT JOIN cv_recruit.saved b ON b.org=company AND b.handle=c.handle
+    WHERE c.handle IS NULL OR (b.handle IS NOT NULL) IS DISTINCT FROM (hit->>'saved')::boolean
+     OR NOT cv_recruit.live(c.account) OR NOT cv_recruit.permitted(c.account,8)
      OR hit->'contact'='true' AND (NOT c.contact OR NOT cv_recruit.permitted(c.account,10)
        OR NOT cv_recruit.contactable(c.account,company)))
  THEN RAISE SQLSTATE 'PT409';END IF;
