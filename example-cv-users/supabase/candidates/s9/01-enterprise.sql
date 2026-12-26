@@ -92,15 +92,15 @@ BEGIN
  IF NOT FOUND OR hr.role_for(target,who) IS NULL THEN RAISE insufficient_privilege; END IF;
  RETURN true;
 END $$;
-CREATE FUNCTION hr.saved(target uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
- SELECT hr.directory() AND EXISTS(SELECT FROM hr.bookmarks WHERE org=current_setting('ecv.s9_org')::uuid AND talent_id=target)
+CREATE FUNCTION hr.saved() RETURNS SETOF uuid LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path='' AS $$
+ SELECT b.talent_id FROM hr.bookmarks b WHERE org=current_setting('ecv.s9_org')::uuid AND (SELECT hr.directory())
 $$;
 ALTER FUNCTION hr.actor() OWNER TO s9_writer;
 ALTER FUNCTION hr.role_for(uuid,uuid) OWNER TO s9_writer;
 ALTER FUNCTION hr.directory() OWNER TO s9_writer;
-ALTER FUNCTION hr.saved(uuid) OWNER TO s9_writer;
+ALTER FUNCTION hr.saved() OWNER TO s9_writer;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA hr FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION hr.directory(),hr.saved(uuid) TO s8_search;
+GRANT EXECUTE ON FUNCTION hr.directory(),hr.saved() TO s8_search;
 -- Even the old simulator DB role must now pass organization checks.
 CREATE POLICY require_org ON talent.projection AS RESTRICTIVE FOR SELECT TO s8_search
  USING ((SELECT hr.directory()));
