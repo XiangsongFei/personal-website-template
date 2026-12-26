@@ -5,12 +5,19 @@ import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
 import { fixture } from './fixture.mjs';
 import assert from 'node:assert/strict';
 export const origin = env.USERS_APP_ORIGIN;
-export async function setup(t, stages = '8,9,10,11,12,13') {
-  const f = await fixture(t),
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture) {
+  const f = siteFixture ?? (await fixture(t)),
     unknown = [];
   const mf = runtime({
     bindings: {
       ...env,
+      ...(siteFixture
+        ? {
+            USERS_S5_SITE_MODE: 'workspace-v1',
+            USERS_S5_PUBLISH_MODE: 'self-publish-v1',
+            USERS_PRIVATE_TEXT_HISTORY: 'private-text-v1',
+          }
+        : {}),
       USERS_RECRUITMENT_STAGES: stages,
       USERS_PRODUCT_TEXT_MODE: managedMode,
       USERS_PRODUCT_RPC_SECRET: f.secret,
@@ -23,6 +30,7 @@ export async function setup(t, stages = '8,9,10,11,12,13') {
         '/auth/v1/logout',
         '/rest/v1/rpc/ecv_account_text_v1',
         '/rest/v1/rpc/ecv_recruitment_v1',
+        ...(siteFixture ? ['/rest/v1/rpc/ecv_s5_owner_v1'] : []),
       ];
       if (
         !allowed.includes(u.pathname) ||

@@ -16,7 +16,7 @@ import {managedMode,managedSigner,readManagedResult} from './managed-product.ts'
 import {productText} from './product-text.ts';
 
 export const ownerHost='xiangsongfei.sites.example-cv.com';
-const fields=new Set(['USERS_APP_ORIGIN','USERS_CURRENT_PASSWORD_POLICY','USERS_MODE','USERS_PROJECT_REF',
+const v70Fields=new Set(['USERS_APP_ORIGIN','USERS_CURRENT_PASSWORD_POLICY','USERS_MODE','USERS_PROJECT_REF',
   'USERS_RECOVERY_STATE','USERS_SUPABASE_URL','USERS_AI_AUDIENCE','USERS_AI_INLINE_FAST','USERS_AI_MODE',
   'USERS_PRIVATE_TEXT_HISTORY','USERS_PRODUCT_TEXT_MODE','USERS_OWNER_AI_OPENAI_KEY','USERS_PRODUCT_RPC_SECRET',
   'USERS_PUBLISHABLE_KEY','USERS_S5_OWNER_PIN','USERS_S5_SITE_MODE','USERS_S5_PUBLISH_MODE']);
@@ -27,6 +27,7 @@ export function privateOwner(env:UsersEnv){
   const general=env.USERS_S5_SITE_MODE==='workspace-v1'&&env.USERS_S5_OWNER_PIN===undefined;
   const selfPublish=general&&env.USERS_S5_PUBLISH_MODE==='self-publish-v1';
   const publishing=selfPublish||general&&env.USERS_S5_PUBLISH_MODE==='confirmed-v1';
+  const fields=selfPublish&&managedRecruitmentStages(env).length>0?recruitmentFields:v70Fields;
   // A live build cannot select the expired one-person trial. The old
   // contract remains exercisable only by the existing offline regression.
   const prior=!productionBuild&&env.USERS_S5_SITE_MODE===undefined&&typeof env.USERS_S5_OWNER_PIN==='string'&&
@@ -118,4 +119,20 @@ export async function workspaceAdmission(owner:NonNullable<ReturnType<typeof pri
     }});
   const data=exact(await rpc(auth.handle,'s5_release',{target:auth.uid,view_key:'admission',command:null}),['siteId','admitted']);
   return data.admitted===true&&uuid(data.siteId);
+}
+
+// Keep one exact V70 binding allowlist. The only permitted addition is a
+// validated stage list. A mixed profile must not fall back to another adapter.
+const recruitmentFields=new Set([...v70Fields,'USERS_RECRUITMENT_STAGES']);
+export function managedRecruitmentStages(env:UsersEnv & {USERS_RECRUITMENT_STAGES?:string}):number[]{
+  const config=env.USERS_RECRUITMENT_STAGES;
+  if(!productionBuild||typeof config!=='string'||!/^([89]|1[0-3])(,([89]|1[0-3])){0,5}$/.test(config)||
+    env.USERS_MODE!=='production'||env.USERS_PRODUCT_TEXT_MODE!==managedMode||
+    env.USERS_S5_OWNER_PIN!==undefined||
+    ((env.USERS_S5_SITE_MODE!==undefined||env.USERS_S5_PUBLISH_MODE!==undefined)&&
+      (env.USERS_S5_SITE_MODE!=='workspace-v1'||env.USERS_S5_PUBLISH_MODE!=='self-publish-v1'))||
+    Object.keys(env).some(k=>k.startsWith('USERS_')&&!recruitmentFields.has(k))||
+    !productText(env))return [];
+  const stages=config.split(',').map(Number);
+  return new Set(stages).size===stages.length?stages:[];
 }

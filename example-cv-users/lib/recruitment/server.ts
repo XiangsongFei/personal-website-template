@@ -1,12 +1,10 @@
 import { decodeJwt } from 'jose';
-import { productionBuild } from '../production-build';
+import { managedRecruitmentStages as enabledStages } from '../site/private-owner';
 import { TARGET, type UsersEnv } from '../config';
 import { createSession } from '../auth/session';
 import { authorizeDraft } from '../site/introduction-server';
-import { productText } from '../site/product-text';
 import {
   managedOrigin,
-  managedMode,
   managedSigner,
   readManagedResult,
 } from '../site/managed-product';
@@ -15,21 +13,7 @@ import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 import { commands, parseCommand, permits, type Cmd } from './contract';
 export type RecruitEnv = UsersEnv & { USERS_RECRUITMENT_STAGES?: string };
-export function enabledStages(env: RecruitEnv): number[] {
-  const config = env.USERS_RECRUITMENT_STAGES;
-  if (
-    !productionBuild ||
-    !config ||
-    !/^([89]|1[0-3])(,([89]|1[0-3])){0,5}$/.test(config) ||
-    env.USERS_MODE !== 'production' ||
-    env.USERS_PRODUCT_TEXT_MODE !== managedMode ||
-    !productText(env) ||
-    Object.keys(env).some((k) => /^USERS_S(?:8|9|1[0-3])_/.test(k))
-  )
-    return [];
-  const stages = config.split(',').map(Number);
-  return new Set(stages).size === stages.length ? stages : [];
-}
+export { enabledStages };
 const headers = {
   'Cache-Control': 'private, no-store',
   'CDN-Cache-Control': 'no-store',

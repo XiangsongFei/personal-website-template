@@ -304,3 +304,57 @@ test(
     assert.equal((await log()).items.length, history.items.length + 1);
   },
 );
+
+test(
+  'one production-shaped Worker keeps signed self-publishing and recruitment available to the same workspace',
+  { timeout: 120000 },
+  async (t) => {
+    const f = await setup(t);
+    const { setup: attach } =
+      await import('../../tests/recruitment/worker.mjs');
+    const worker = await attach(t, '8,9,10,11,12,13', f);
+    const { visit } = await worker.session('combined-user');
+    async function publication() {
+      const response = await visit('/api/sites/publication/releases');
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.revision, 0);
+      assert.equal(body.verifiedOrigin, null);
+      return body;
+    }
+    const before = await publication();
+    const self = () => visit('/api/recruitment', { op: 'self' });
+    assert.equal((await self()).status, 403);
+    await f.sql('UPDATE cv_recruit.rollout SET enabled=true,everyone=true');
+    assert.equal((await (await self()).json()).state, 'not_joined');
+    const dashboard = await visit('/dashboard');
+    assert.equal(dashboard.status, 200);
+    const markup = await dashboard.text();
+    assert.match(markup, /href="\/dashboard\/recruitment"/);
+    assert.doesNotMatch(markup, /href="\/dashboard\/(?:files|shares)"/);
+    const draft = await visit('/api/recruitment', {
+      op: 'saveDraft',
+      revision: 0,
+      spec: facts,
+      request: randomUUID(),
+    });
+    assert.equal(draft.status, 200);
+    assert.equal((await (await self()).json()).state, 'draft');
+    assert.deepEqual(await publication(), before);
+    for (const action of [
+      '/api/resume-shares',
+      '/dashboard/shares',
+      '/api/files',
+      '/dashboard/files',
+    ]) {
+      const result = await visit(action);
+      assert.equal(result.status, 404, action);
+      await result.arrayBuffer();
+    }
+    await f.sql("SET ecv.recruit_stop='v70-stop';" + shutdown());
+    assert.equal((await self()).status, 403);
+    assert.deepEqual(await publication(), before);
+    const logout = await visit('/api/account/logout', {});
+    assert.equal(logout.status, 200);
+  },
+);
