@@ -1,0 +1,20 @@
+import { requestContext } from '../../../lib/context';
+import { VerifiedWorkspace } from '../../_components/verified-workspace';
+import { DashboardShell } from '../../_components/dashboard';
+import { Talent } from './talent';
+import './talent.css';
+export default function TalentPage() {
+  const context = requestContext.getStore();
+  if (!context?.talent || !context.user || !context.workspaceDraftScope)
+    return null;
+  return (
+    <VerifiedWorkspace>
+      <DashboardShell section="privacy">
+        <Talent
+          key={context.workspaceDraftScope}
+          scope={context.workspaceDraftScope}
+        />
+      </DashboardShell>
+    </VerifiedWorkspace>
+  );
+}

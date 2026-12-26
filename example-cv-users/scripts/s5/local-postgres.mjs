@@ -6,7 +6,6 @@ import {randomUUID} from 'node:crypto';
 
 const database='ecv_s49_r02';
 const socket='/var/run/postgresql';
-const image='postgres:17.12';
 const roles=new Set(['postgres','s5_gateway','s5_visitor','s5_identity','authenticator']);
 
 function run(args,input=''){
@@ -30,7 +29,8 @@ function run(args,input=''){
   });
 }
 
-export async function startPostgres({roleFixture=false}={}){
+export async function startPostgres({roleFixture=false,s8=false}={}){
+  const image=s8?'postgres:17.12-bookworm':'postgres:17.12';
   const bootstrap=roleFixture?'supabase_admin':'postgres';
   let tls=false;
   const endpoint=await run(['context','inspect','--format','{{.Endpoints.docker.Host}}']);
@@ -57,7 +57,7 @@ export async function startPostgres({roleFixture=false}={}){
       '-e','PGSSLCERT=/var/lib/postgresql/data/client.crt','-e','PGSSLKEY=/var/lib/postgresql/data/client.key']:[]),
     id,'psql','-XAtqw','-h',secure?'127.0.0.1':socket,'-U',role,'-d',db,'-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-f','-'],text);
   async function sql(text,role='postgres'){
-    assert.ok(!closed&&roles.has(role)&&typeof text==='string','Invalid local PostgreSQL request');
+    assert.ok(!closed&&(roles.has(role)||s8&&role==='s8_search')&&typeof text==='string','Invalid local PostgreSQL request');
     return psql(text,role,tls?'postgres':database,tls&&role==='postgres');
   }
   async function boot(){
