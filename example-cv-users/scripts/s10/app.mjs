@@ -8,7 +8,7 @@ export const jointApp = (port, count = 30, matching) =>
     notifications: true,
     matching,
     async prepare(db, auth) {
-      await organizations(db, auth);
+      await organizations(db, auth, !!matching?.agent?.platform);
       await install(db);
       await db.sql('UPDATE inbox.runtime SET enabled=true');
       if (matching) await matching.prepare(db, auth);
