@@ -17,6 +17,8 @@ BEGIN
   company:=OLD.id;
  ELSIF TG_TABLE_NAME='frozen' THEN
   SELECT owner_auth_user_id INTO principal FROM site_data.sites WHERE id=NEW.site_id;
+  PERFORM pg_advisory_xact_lock(hashtextextended('s12:actor:'||principal,0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('s10:recipient:'||principal,0));
   recipient_id:=principal;
  ELSE
   recipient_id:=NEW.recipient;
@@ -49,7 +51,7 @@ DECLARE
  rid uuid:=(cmd->>'request')::uuid; target uuid:=(cmd->>'task')::uuid; level text;
  item recruiting.tasks;post matching.jobs;ticket recruiting.proposals;prior recruiting.events;
  fp bytea:=sha256(convert_to(cmd::text,'UTF8'));answer jsonb;card jsonb;context jsonb;
- state_next text;sent_id uuid;writing boolean:=op NOT IN ('list','view','find','inspect','receipt');
+ recipient_id uuid;state_next text;sent_id uuid;writing boolean:=op NOT IN ('list','view','find','inspect','receipt');
 BEGIN
  IF NOT EXISTS(SELECT FROM recruiting.runtime WHERE enabled) THEN RAISE insufficient_privilege; END IF;
  level:=matching.require_role(who,company,writing);
@@ -113,6 +115,10 @@ BEGIN
    RETURN site_api.match_results(context||jsonb_build_object('action','inspect','id',cmd->'id','version',cmd->'version'));
   END IF;
   IF NOT writing THEN RAISE insufficient_privilege; END IF;
+  IF op IN ('prepare','execute') THEN
+   PERFORM pg_advisory_xact_lock(hashtextextended('s12:actor:'||who,0));
+   IF NOT hr.available(who) THEN RAISE insufficient_privilege; END IF;
+  END IF;
   PERFORM recruiting.admit(who,company,op,rid);
   state_next:=item.state;
   IF op='edit' AND item.state='DRAFT' THEN
@@ -123,6 +129,12 @@ BEGIN
   ELSIF op='resume' AND item.state='PAUSED' THEN state_next:='ACTIVE';
   ELSIF op='cancel' AND cmd->'human'='true' THEN state_next:='CANCELLED';
   ELSIF op='prepare' AND item.state='ACTIVE' THEN
+   -- Serialize preparation with projection retirement and communication settings.
+   PERFORM pg_advisory_xact_lock(hashtextextended('s10:projection:'||(cmd->>'id')::uuid,0));
+   SELECT s.owner_auth_user_id INTO recipient_id FROM talent.projection p JOIN site_data.sites s ON s.id=p.site_id
+    WHERE p.id=(cmd->>'id')::uuid AND p.revision=(cmd->>'version')::int AND p.contact;
+   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+   PERFORM pg_advisory_xact_lock(hashtextextended('s10:recipient:'||recipient_id,0));
    card:=site_api.match_results(context||jsonb_build_object('action','inspect','id',cmd->'id','version',cmd->'version'));
    IF card->'contact' IS DISTINCT FROM 'true'::jsonb THEN RAISE insufficient_privilege; END IF;
    INSERT INTO recruiting.proposals(task,actor,basis,talent_id,version,draft)
