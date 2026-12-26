@@ -276,3 +276,62 @@
     padding: 12px;
   }
 }
+/* Keep actions in flow, including while the virtual keyboard reduces the viewport. */
+.s8 .s8-actions,
+.s8 .s8-note:not(:empty) {
+  position: static;
+  box-shadow: none;
+}
+.s8 .s8-extra > summary {
+  padding: 12px 0;
+  color: var(--dashboard-brand-dark);
+  font-weight: 600;
+}
+.s8 .s8-filter-toggle {
+  display: none;
+}
+.s8 :is(input, textarea, button, select, summary) {
+  scroll-margin-block: 86px 24px;
+}
+.s8 .s8-extra > summary,
+.s8 .s8-check {
+  overflow-wrap: anywhere;
+}
+.s8-search .s8-card button {
+  min-height: 44px;
+}
+@media (max-width: 720px) {
+  .s8 .s8-filter-toggle {
+    display: block;
+    width: 100%;
+    text-align: start;
+  }
+  .s8 .s8-filters:not(.open) {
+    display: none;
+  }
+  .s8 .s8-filters .s8-grid > :first-child {
+    grid-column: auto;
+  }
+  .s8 input[type='text'],
+  .s8 textarea,
+  .s8 select {
+    font-size: 16px;
+  }
+  .s8 .s8-grid {
+    gap: 10px;
+    margin-block: 10px;
+  }
+  .s8 .s8-steps button {
+    min-width: 0;
+    font-size: 13px;
+  }
+  .s8 .s8-actions {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .s8 .s8-overview p {
+    margin-block: 6px;
+  }
+  .s8 .s8-overview .s8-row {
+    gap: 4px;
+  }
+}

@@ -28,6 +28,7 @@ export function Search({
   paused?: boolean;
 }) {
   const t = useText();
+  const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<Filters>({});
   const [query, setQuery] = useState<Query>({ filters: {}, page: 0 });
   const [loaded, setData] = useState<{ query: Query; results: Results }>();
@@ -44,9 +45,10 @@ export function Search({
       serial = 0;
     async function load() {
       const n = ++serial;
-      setData(undefined);
-      setError(undefined);
-      if (document.hidden) return;
+      if (document.hidden) {
+        setData(undefined);
+        return;
+      }
       try {
         const extra = JSON.parse(params);
         const result = id
@@ -57,7 +59,8 @@ export function Search({
               page,
               ...extra,
             });
-        if (live && serial === n)
+        if (live && serial === n) {
+          setError(undefined);
           setData({
             query,
             results: !result
@@ -66,8 +69,12 @@ export function Search({
                 ? result
                 : { items: [result], more: false },
           });
+        }
       } catch (e) {
-        if (live && serial === n) setError(e as Error);
+        if (live && serial === n) {
+          setData(undefined);
+          setError(e as Error);
+        }
       }
     }
     void load();
@@ -133,7 +140,10 @@ export function Search({
   };
   const apply = (next: Filters) => {
     setDraft(next);
-    if (validYears(next)) setQuery({ filters: next, page: 0 });
+    if (validYears(next)) {
+      setQuery({ filters: next, page: 0 });
+      setExpanded(false);
+    }
   };
   const message =
     error?.message === '403'
@@ -159,9 +169,16 @@ export function Search({
           <a href="/dashboard/talent">← {t('求职与人才库', 'Talent pool')}</a>
         )}
       </header>
-      {denied ? (
+      {busy && !loaded ? (
+        <p role="status">{t('正在验证检索权限…', 'Checking access…')}</p>
+      ) : denied ? (
         <p role="alert">
-          {message} <a href="/dashboard">{t('返回工作台', 'Dashboard')}</a>
+          {message}{' '}
+          {error?.message === '401' ? (
+            <a href="/login">{t('重新登录', 'Sign in')}</a>
+          ) : (
+            <a href="/dashboard">{t('返回工作台', 'Dashboard')}</a>
+          )}
         </p>
       ) : (
         <>
@@ -177,19 +194,32 @@ export function Search({
               }}
             >
               <section>
-                <div className="s8-grid">{primary.map(input)}</div>
-                <details className="s8-advanced">
-                  <summary>{t('高级筛选', 'Advanced filters')}</summary>
-                  <div className="s8-grid">
-                    {[
-                      ...Object.keys(options).filter(
-                        (k) => !primary.includes(k),
-                      ),
-                      'min',
-                      'max',
-                    ].map(input)}
-                  </div>
-                </details>
+                {input('q')}
+                <button
+                  className="s8-filter-toggle"
+                  aria-expanded={expanded}
+                  type="button"
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded
+                    ? t('收起筛选', 'Hide filters')
+                    : t('展开筛选', 'Show filters')}
+                </button>
+                <div className={expanded ? 's8-filters open' : 's8-filters'}>
+                  <div className="s8-grid">{primary.slice(1).map(input)}</div>
+                  <details className="s8-advanced">
+                    <summary>{t('高级筛选', 'Advanced filters')}</summary>
+                    <div className="s8-grid">
+                      {[
+                        ...Object.keys(options).filter(
+                          (k) => !primary.includes(k),
+                        ),
+                        'min',
+                        'max',
+                      ].map(input)}
+                    </div>
+                  </details>
+                </div>
                 {invalid && (
                   <p role="alert" className="s8-warn">
                     {t(
