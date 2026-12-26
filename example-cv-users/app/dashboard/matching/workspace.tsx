@@ -265,8 +265,8 @@ function Directory({
   const t = useText();
   const [only, setOnly] = useState<Criterion[]>([]);
   const [page, go] = useState(0);
-  const [review, inspect] = useState<Match>();
-  const [started, start] = useState(false);
+  const [review, inspect] = useState<Pick<Match, 'id' | 'revision'>>();
+  const [started, start] = useState(0);
   const basis = { org, job: job.id, revision: job.revision };
   const { data, error } = useLive<Page | Match | null>(
     scope,
@@ -280,6 +280,7 @@ function Directory({
             version: review.revision,
           }
         : { action: 'find', ...basis, only, page },
+    started,
   );
   const listing = data && 'items' in data ? data : null;
   const rows = listing ? listing.items : data && 'facts' in data ? [data] : [];
@@ -335,7 +336,7 @@ function Directory({
             data-action="find"
             onClick={() => {
               go(0);
-              start(true);
+              start((n) => n + 1);
             }}
           >
             {t('查看对照结果', 'Compare profiles')}
@@ -350,7 +351,7 @@ function Directory({
           </button>
         </>
       )}
-      {started &&
+      {started > 0 &&
         (error ? (
           <p role="alert">{feedback(error, t)}</p>
         ) : data === undefined ? (
@@ -380,7 +381,12 @@ function Directory({
                       )}
                     </p>
                   ) : (
-                    <button data-action="inspect" onClick={() => inspect(row)}>
+                    <button
+                      data-action="inspect"
+                      onClick={() =>
+                        inspect({ id: row.id, revision: row.revision })
+                      }
+                    >
                       {t('单独复核', 'Review individually')}
                     </button>
                   )}
@@ -415,9 +421,11 @@ function Personal({ scope }: { scope: string }) {
   const t = useText();
   const [value, change] = useState<Criteria>(empty);
   const [spec, set] = useState<Criteria>();
+  const [check, renew] = useState(0);
   const { data, error } = useLive<{ facts: Criteria; revision: number } | null>(
     scope,
     spec ? { action: 'compare', spec } : null,
+    check,
   );
   return (
     <section>
@@ -439,7 +447,10 @@ function Personal({ scope }: { scope: string }) {
         className="s8-primary"
         disabled={!valid(value)}
         data-action="compare"
-        onClick={() => set(value)}
+        onClick={() => {
+          set(value);
+          renew((n) => n + 1);
+        }}
       >
         {t('对照我的授权资料', 'Compare with my profile')}
       </button>

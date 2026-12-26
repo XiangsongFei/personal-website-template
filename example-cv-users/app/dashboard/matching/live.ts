@@ -15,8 +15,10 @@ export function useLive<T>(scope: string, payload: object | null, refresh = 0) {
     if (!body) return;
     let active = true,
       serial = 0;
+    let pending = false;
     async function load() {
       const n = ++serial;
+      pending = false;
       if (document.hidden || !navigator.onLine) {
         set({
           key,
@@ -24,15 +26,28 @@ export function useLive<T>(scope: string, payload: object | null, refresh = 0) {
         });
         return;
       }
+      pending = true;
+      const expire = setTimeout(() => {
+        if (active && n === serial) {
+          serial++;
+          pending = false;
+          set({ key, error: new Error('timeout') });
+        }
+      }, 3500);
       try {
         const data = await request<T>(scope, JSON.parse(body));
         if (active && n === serial) set({ key, data });
       } catch (e) {
         if (active && n === serial) set({ key, error: e as Error });
+      } finally {
+        clearTimeout(expire);
+        if (n === serial) pending = false;
       }
     }
     void load();
-    const timer = setInterval(load, 4000);
+    const timer = setInterval(() => {
+      if (!document.hidden && !pending) void load();
+    }, 4000);
     document.addEventListener('visibilitychange', load);
     window.addEventListener('offline', load);
     window.addEventListener('online', load);
