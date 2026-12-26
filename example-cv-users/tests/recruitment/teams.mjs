@@ -279,3 +279,76 @@ test('individual cohort gates apply to both sides and old tickets never revive',
   );
   assert.equal((await post('b', { op: 'sent', org }))[0].state, 'cancelled');
 });
+test('removing one rollout member permanently invalidates contact tickets and pending proposals', async (t) => {
+  const f = await setup(t),
+    { post, change, sql, org, account } = f;
+  const a = await account('a'),
+    b = await account('b');
+  await publish(f);
+  await sql(`INSERT INTO cv_recruit.cohort VALUES(8,'${a.id}'),(8,'${b.id}'); UPDATE cv_recruit.rollout SET everyone=false WHERE stage=8;
+ INSERT INTO cv_recruit.limits VALUES('team:${org}',4,1,now()+interval '1 hour',1)`);
+  const hit = (await post('b', { op: 'browse', org })).items[0];
+  const { id: job } = await change('b', 'saveJob', {
+    org,
+    title: 'Group',
+    spec: facts,
+    revision: 0,
+  });
+  const { task } = await change('b', 'newTask', {
+    org,
+    job,
+    jobRevision: 1,
+    title: 'Group',
+    jd: 'Local',
+  });
+  await change('b', 'activate', { org, task, revision: 1, human: true });
+  const person = { org, task, id: hit.id, version: hit.revision, human: true };
+  const r = await change('b', 'arm', { ...person, revision: 2 });
+  const temporarilyRemove = async (user) =>
+    sql(
+      `DELETE FROM cv_recruit.cohort WHERE stage=8 AND account='${user.id}';INSERT INTO cv_recruit.cohort VALUES(8,'${user.id}')`,
+    );
+  await temporarilyRemove(a);
+  await change(
+    'b',
+    'execute',
+    { ...person, revision: 3, ticket: r.ticket },
+    403,
+  );
+  const { id } = await change('b', 'propose', {
+    org,
+    id: hit.id,
+    revision: hit.revision,
+    human: true,
+  });
+  await temporarilyRemove(b);
+  assert.equal((await post('a', { op: 'inbox' })).rows[0].state, 'cancelled');
+  await change('a', 'reply', { id, decision: 'accepted' }, 403);
+});
+test('request lookup follows original applicant, operator, owner or recipient and never replays data', async (t) => {
+  const f = await setup(t),
+    { post, change, org } = f;
+  async function verify(tag, op, params) {
+    const request = crypto.randomUUID();
+    await change(tag, op, { ...params, request });
+    const ack = await post(tag, { op: 'receipt', request });
+    assert.deepEqual(Object.keys(ack).sort(), ['at', 'operation', 'recorded']);
+    assert.equal(ack.operation, op);
+    await post('other', { op: 'receipt', request }, 403);
+  }
+  await verify('c', 'apply', { org });
+  await publish(f);
+  const card = (await post('b', { op: 'browse', org })).items[0];
+  await change('b', 'propose', {
+    org,
+    id: card.id,
+    revision: card.revision,
+    human: true,
+  });
+  await verify('a', 'block', { org });
+  await verify('a', 'unblock', { org });
+  await verify('b', 'editOrg', { org, revision: 6, name: 'Updated' });
+  await verify('b', 'submitOrg', { org, revision: 7 });
+  await verify('r', 'approve', { org, revision: 8, human: true });
+  await verify('b', 'disableOrg', { org, revision: 9, human: true });
+});

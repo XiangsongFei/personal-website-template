@@ -42,16 +42,15 @@ export function Careers({
           )}
         </p>
       </header>
-      {error ? (
-        <p role="alert">{feedback(error, t)}</p>
-      ) : !data ? (
+      {error && <p role="alert">{feedback(error, t)}</p>}
+      {error && !data ? null : !data ? (
         <p>{t('正在核对权限…', 'Checking access…')}</p>
       ) : !tabs.length ? (
         <p>
           {t('当前账号尚未开放此功能。', 'Not available for this account.')}
         </p>
       ) : (
-        <>
+        <fieldset hidden={!!error} disabled={!!error}>
           <nav aria-label={t('求职与招聘', 'Careers and hiring')}>
             {tabs.map(([id, zh, en]) => (
               <button
@@ -110,7 +109,7 @@ export function Careers({
             {current === 11 && stages.includes(8) && <JobEditor api={api} />}
             {current === 13 && <Support api={api} duty={data.duty} />}
           </fieldset>
-        </>
+        </fieldset>
       )}
     </div>
   );

@@ -92,21 +92,35 @@ export function useMutation(scope: string) {
 }
 export type API = ReturnType<typeof useMutation>;
 export function useRead<T>({ scope, version }: API, cmd: Cmd | null) {
-  const input = cmd ? JSON.stringify(cmd) : '',
-    key = JSON.stringify([
-      scope,
-      input,
-      cmd?.op === 'organizations' ? 0 : version,
-    ]);
+  // Only editor context may stay mounted, under the same account and
+  // organization. Search results and per-person evidence never use this path.
+  const input = cmd ? JSON.stringify(cmd) : '';
+  const context =
+    !!cmd && ['modules', 'organizations', 'jobs', 'tasks'].includes(cmd.op);
+  const key = JSON.stringify([scope, input, context ? 0 : version]);
   const [result, set] = useState<{ key: string; data?: T; error?: Error }>();
+  if (result && result.key !== key) set(undefined);
   useEffect(() => {
     if (!input) return;
     let controller: AbortController | undefined,
       live = true;
+    function failed(error: Error) {
+      const transient =
+        ['offline', '500', '502', '503', '504'].includes(error.message) ||
+        ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
+      set((previous) => ({
+        key,
+        error,
+        data:
+          context && transient && previous?.key === key
+            ? previous.data
+            : undefined,
+      }));
+    }
     async function reload() {
       controller?.abort();
       if (document.hidden || !navigator.onLine) {
-        set({ key, error: new Error('offline') });
+        failed(new Error('offline'));
         return;
       }
       const current = new AbortController();
@@ -119,7 +133,7 @@ export function useRead<T>({ scope, version }: API, cmd: Cmd | null) {
         );
         if (live && !current.signal.aborted) set({ key, data });
       } catch (e) {
-        if (live && !current.signal.aborted) set({ key, error: e as Error });
+        if (live && !current.signal.aborted) failed(e as Error);
       }
     }
     void reload();
@@ -137,6 +151,6 @@ export function useRead<T>({ scope, version }: API, cmd: Cmd | null) {
       window.removeEventListener('online', reload);
       document.removeEventListener('visibilitychange', reload);
     };
-  }, [key, input, scope, version]);
+  }, [key, input, scope, version, context]);
   return result?.key === key ? result : { key };
 }

@@ -30,7 +30,8 @@ function run(args,input=''){
 }
 
 export async function startPostgres({roleFixture=false,s8=false}={}){
-  const image=s8?'postgres:17.12-bookworm':'postgres:17.12';
+  // Both allowlisted local variants must pass the exact PG 17.12 durability check below.
+  const image=s8||process.env.ECV_PG17_VARIANT==='bookworm'?'postgres:17.12-bookworm':'postgres:17.12';
   const bootstrap=roleFixture?'supabase_admin':'postgres';
   let tls=false;
   const endpoint=await run(['context','inspect','--format','{{.Endpoints.docker.Host}}']);

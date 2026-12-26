@@ -253,99 +253,100 @@ export function Organizations({
     );
   return (
     <>
-      <label>
-        {t('选择企业与身份', 'Organization and role')}
-        <select
-          data-team
-          value={selected}
-          onChange={(e) => {
-            if (
-              document.querySelector('[data-editing=true]') &&
-              !window.confirm(
-                t('放弃未保存的修改？', 'Discard unsaved changes?'),
+      {error && <p role="alert">{feedback(error, t)}</p>}
+      <fieldset disabled={!!error} hidden={!!error}>
+        <label>
+          {t('选择企业与身份', 'Organization and role')}
+          <select
+            data-team
+            value={selected}
+            onChange={(e) => {
+              if (
+                document.querySelector('[data-editing=true]') &&
+                !window.confirm(
+                  t('放弃未保存的修改？', 'Discard unsaved changes?'),
+                )
               )
-            )
-              return;
-            edit('');
-            select(e.target.value);
-          }}
-        >
-          <option value="">{t('申请企业身份', 'Request access')}</option>
-          {data?.map((o) => (
-            <option key={o.org} value={o.org}>
-              {o.name} · {label(o.role)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {error ? (
-        <p role="alert">{feedback(error, t)}</p>
-      ) : !data ? (
-        <p>{t('核对中…', 'Checking…')}</p>
-      ) : !selected ? (
-        <section data-editing={!!name}>
-          <h2>{t('企业申请', 'Organization application')}</h2>
-          <label>
-            {t('企业名称', 'Organization name')}
-            <input
-              maxLength={90}
-              name="org"
-              value={name}
-              onChange={(e) => edit(e.target.value)}
-            />
-          </label>
-          <button
-            disabled={!name.trim()}
-            onClick={async () => {
-              const r = await api.run<{ org: string }>({
-                op: 'createOrg',
-                name,
-              });
-              if (r) {
-                edit('');
-                select(r.org);
-              }
+                return;
+              edit('');
+              select(e.target.value);
             }}
           >
-            {t('创建企业草稿', 'Create draft')}
-          </button>
-          <h2>{t('申请成为成员', 'Request membership')}</h2>
-          <label>
-            {t('企业编号', 'Organization ID')}
-            <input value={ref} onChange={(e) => enter(e.target.value)} />
-          </label>
-          <button
-            disabled={!ref.trim()}
-            onClick={async () => {
-              const r = await api.run<{ application: string }>({
-                op: 'apply',
-                org: ref.trim(),
-              });
-              if (r) remember(r.application);
-            }}
-          >
-            {t('提交申请', 'Apply')}
-          </button>
-          {receipt && (
-            <p>
-              {t(
-                '请向所有者提供申请编号',
-                'Share this reference with the owner',
-              )}{' '}
-              <code>{receipt}</code>
-            </p>
-          )}
-        </section>
-      ) : !team ? (
-        <p role="alert">
-          {t(
-            '此企业的访问权限已失效。',
-            'Organization access is no longer available.',
-          )}
-        </p>
-      ) : (
-        <CompanyView key={team.org} team={team} api={api} stages={stages} />
-      )}
+            <option value="">{t('申请企业身份', 'Request access')}</option>
+            {data?.map((o) => (
+              <option key={o.org} value={o.org}>
+                {o.name} · {label(o.role)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!data ? (
+          <p>{t('核对中…', 'Checking…')}</p>
+        ) : !selected ? (
+          <section data-editing={!!name}>
+            <h2>{t('企业申请', 'Organization application')}</h2>
+            <label>
+              {t('企业名称', 'Organization name')}
+              <input
+                maxLength={90}
+                name="org"
+                value={name}
+                onChange={(e) => edit(e.target.value)}
+              />
+            </label>
+            <button
+              disabled={!name.trim()}
+              onClick={async () => {
+                const r = await api.run<{ org: string }>({
+                  op: 'createOrg',
+                  name,
+                });
+                if (r) {
+                  edit('');
+                  select(r.org);
+                }
+              }}
+            >
+              {t('创建企业草稿', 'Create draft')}
+            </button>
+            <h2>{t('申请成为成员', 'Request membership')}</h2>
+            <label>
+              {t('企业编号', 'Organization ID')}
+              <input value={ref} onChange={(e) => enter(e.target.value)} />
+            </label>
+            <button
+              disabled={!ref.trim()}
+              onClick={async () => {
+                const r = await api.run<{ application: string }>({
+                  op: 'apply',
+                  org: ref.trim(),
+                });
+                if (r) remember(r.application);
+              }}
+            >
+              {t('提交申请', 'Apply')}
+            </button>
+            {receipt && (
+              <p>
+                {t(
+                  '请向所有者提供申请编号',
+                  'Share this reference with the owner',
+                )}{' '}
+                <code>{receipt}</code>
+              </p>
+            )}
+          </section>
+        ) : !team ? (
+          <p role="alert">
+            {t(
+              '此企业的访问权限已失效。',
+              'Organization access is no longer available.',
+            )}
+          </p>
+        ) : (
+          <CompanyView key={team.org} team={team} api={api} stages={stages} />
+        )}
+      </fieldset>
     </>
   );
 }

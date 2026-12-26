@@ -89,3 +89,7 @@
     gap: 0.5rem 1rem;
   }
 }
+
+.careers [hidden] {
+  display: none !important;
+}

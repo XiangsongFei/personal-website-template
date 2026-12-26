@@ -198,3 +198,104 @@ test(
     }
   },
 );
+test(
+  'organization and JD survive transient network loss, then one human-approved task produces one response',
+  { timeout: 140000 },
+  async (t) => {
+    const { f, account } = await browse(t);
+    const recipient = await account('talent', 360);
+    await recipient.check('[data-choice=skills-react]');
+    await recipient.click('[data-action=save]');
+    await recipient.check('[data-show=skills]');
+    await recipient.check('[name=search]');
+    await recipient.selectOption('[name=contact]', 'on');
+    await recipient.check('[name=agree]');
+    await recipient.click('[data-action=approve]');
+    await recipient
+      .getByRole('heading', { name: '已授权', exact: true })
+      .waitFor();
+    const p = await account('agent', 1280);
+    await press(p, '企业与招聘');
+    await p.fill('input[name=org]', 'Aster');
+    const interrupt = async (selector, text) => {
+      await p.evaluate(() => window.dispatchEvent(new Event('offline')));
+      // Control only browser visibility and connection events. There is no external fallback.
+      await p.evaluate(() => {
+        Object.defineProperty(document, 'hidden', {
+          configurable: true,
+          value: true,
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await p
+        .getByText(/网络或服务异常/)
+        .first()
+        .waitFor();
+      await p.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('online'));
+      });
+      await p.locator(selector).waitFor();
+      assert.equal(await p.inputValue(selector), text);
+    };
+    await interrupt('input[name=org]', 'Aster');
+    await press(p, '创建企业草稿');
+    await press(p, '提交审核');
+    await p
+      .getByText(/待审核 · v2/)
+      .first()
+      .waitFor();
+    const reviewer = await f.account('verify');
+    await f.sql(
+      `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour')`,
+    );
+    const pending = (await f.post('verify', { op: 'reviewQueue' }))[0];
+    await f.change('verify', 'approve', {
+      org: pending.org,
+      revision: pending.revision,
+      human: true,
+    });
+    await f.sql(
+      `INSERT INTO cv_recruit.limits VALUES('team:${pending.org}',3,1,now()+interval '1 hour',1)`,
+    );
+    await press(p, '检索与岗位');
+    await press(p, '新建岗位');
+    await p.fill('[name=title]', 'Orchid');
+    await p.fill('.career-panel textarea', 'React 或 SQL');
+    await press(p, '本地解析');
+    await interrupt('[name=title]', 'Orchid');
+    await press(p, '保存岗位');
+    await p.fill('.career-panel textarea', 'Draft JD');
+    await interrupt('.career-panel textarea', 'Draft JD');
+    await press(p, '创建任务草稿');
+    p.once('dialog', (d) => d.accept());
+    await press(p, '确认启动');
+    await p.getByRole('button', { name: '暂停任务', exact: true }).waitFor();
+    await press(p, '单独复核');
+    p.once('dialog', (d) => d.accept());
+    await press(p, '确认复核并申请执行票');
+    const execute = p.getByRole('button', {
+      name: '最终人工确认',
+      exact: true,
+    });
+    await execute.waitFor();
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.intents'), '0');
+    await p.screenshot({ path: output + '/approval.png', fullPage: true });
+    p.once('dialog', (d) => d.accept());
+    await execute.click();
+    await p.getByText(/已发起意向 · 1/).waitFor();
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.intents'), '1');
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '2');
+    await press(recipient, '站内意向');
+    recipient.once('dialog', (d) => d.accept());
+    await press(recipient, '接受');
+    await press(p, '联系记录');
+    await p.getByText(/已接受/).waitFor();
+    for (const tab of [p, recipient]) {
+      await tab.goto(origin + '/account');
+      await press(tab, '退出登录');
+      await tab.waitForURL('**/login');
+    }
+  },
+);

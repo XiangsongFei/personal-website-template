@@ -356,6 +356,33 @@ export async function stack(t, { beforeRest } = {}) {
     wire,
     login,
     restart,
+    // Capture only synthetic business rows from this exact throwaway cluster.
+    // No logins, claims, messages, contact approvals, staff or entitlements.
+    async rehearsalRows() {
+      assert.equal(
+        await docker([
+          'inspect',
+          '--format',
+          '{{index .Config.Labels "ecv.test"}}:{{.HostConfig.NetworkMode}}',
+          ids.pg,
+        ]),
+        slug + ':none',
+      );
+      return exec(
+        'pg_dump',
+        '-U',
+        'supabase_admin',
+        '-d',
+        'postgres',
+        '--data-only',
+        '--no-owner',
+        '--no-privileges',
+        '--column-inserts',
+        ...['drafts', 'consents', 'orgs', 'jobs', 'tasks', 'reports'].flatMap(
+          (name) => ['--table', 'cv_recruit.' + name],
+        ),
+      );
+    },
     secret: keys.gate,
     credentials: (tag) => ({
       email: 'night-' + tag + '@example.invalid',

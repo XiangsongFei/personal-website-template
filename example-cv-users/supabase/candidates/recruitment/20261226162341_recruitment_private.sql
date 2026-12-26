@@ -34,6 +34,10 @@ CREATE TABLE cv_recruit.rollout(stage smallint PRIMARY KEY CHECK(stage BETWEEN 8
 CREATE FUNCTION cv_recruit.fence_rollout() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $$
 BEGIN
  PERFORM pg_advisory_xact_lock(3303,5);
+ IF OLD.stage BETWEEN 8 AND 10 AND OLD.enabled AND
+   (NOT NEW.enabled OR OLD.everyone AND NOT NEW.everyone) THEN
+  UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE state='pending';
+ END IF;
  NEW.generation:=OLD.generation+1;
  RETURN NEW;
 END $$;
@@ -125,6 +129,23 @@ END $acl$;
 GRANT UPDATE ON cv_recruit.drafts,cv_recruit.cards,cv_recruit.orgs,cv_recruit.members,cv_recruit.membership_requests,
  cv_recruit.intents,cv_recruit.jobs,cv_recruit.tasks,cv_recruit.tickets,cv_recruit.prefs,cv_recruit.reports TO ecv_product_writer;
 GRANT DELETE ON cv_recruit.cards,cv_recruit.members,cv_recruit.membership_requests,cv_recruit.blocked,cv_recruit.saved TO ecv_product_writer;
+-- A revoked cohort membership cannot be resurrected by a later admission.
+-- The management role already owns these tables. No extra application grants.
+CREATE FUNCTION cv_recruit.leave_cohort() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $$
+BEGIN
+ PERFORM pg_advisory_xact_lock(3303,5);
+ IF OLD.stage BETWEEN 8 AND 12 AND EXISTS(SELECT FROM cv_recruit.rollout WHERE stage=OLD.stage AND NOT everyone) THEN
+  UPDATE cv_recruit.tickets SET expires=clock_timestamp() WHERE used IS NULL AND expires>clock_timestamp()
+    AND (actor=OLD.account OR handle IN (SELECT handle FROM cv_recruit.cards WHERE account=OLD.account));
+  IF OLD.stage<=10 THEN
+   UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE state='pending' AND OLD.account IN (recipient,sender);
+  END IF;
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER cohort_revocation BEFORE DELETE OR UPDATE ON cv_recruit.cohort
+ FOR EACH ROW EXECUTE FUNCTION cv_recruit.leave_cohort();
 -- Private boolean checks only. Never expose another user's draft, settings, suspension or account.
 CREATE FUNCTION cv_recruit.live(person uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT EXISTS(SELECT FROM cv_product_private.accounts a WHERE a.uid=person AND a.enabled AND NOT a.security_hold)

@@ -13,9 +13,19 @@ BEGIN
  END IF;
  IF op='receipt' THEN
   SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
-  IF NOT FOUND OR NOT cv_recruit.permitted(u,prior.stage) OR
-   (prior.org IS NOT NULL AND (NOT cv_recruit.verified(prior.org) OR
-    NOT coalesce(cv_recruit.access(u,prior.org) IN ('hr','admin','owner'),false))) THEN RAISE insufficient_privilege;END IF;
+  IF NOT FOUND OR NOT cv_recruit.permitted(u,prior.stage) THEN RAISE insufficient_privilege;END IF;
+  IF prior.action IN ('approve','reject','resolve') THEN
+   IF NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
+      AND duty=CASE WHEN prior.action='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
+  ELSIF prior.action IN ('editOrg','submitOrg','disableOrg') THEN
+   IF NOT EXISTS(SELECT FROM cv_recruit.orgs WHERE id=prior.org AND owner_id=u) THEN RAISE insufficient_privilege;END IF;
+  ELSIF prior.org IS NOT NULL AND prior.action NOT IN ('apply','block','unblock') THEN
+   access_role:=cv_recruit.access(u,prior.org);
+   IF NOT cv_recruit.permitted(u,9) OR NOT cv_recruit.verified(prior.org)
+    OR NOT coalesce(access_role IN ('hr','admin','owner'),false)
+    OR (prior.action IN ('changeRole','remove','admit','decline') AND access_role='hr')
+    THEN RAISE insufficient_privilege;END IF;
+  END IF;
   -- Existence and status only. Never restore an approval, message or profile.
   RETURN jsonb_build_object('recorded',true,'operation',prior.action,'at',prior.stamp);
  END IF;
@@ -51,7 +61,7 @@ BEGIN
   SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
   IF FOUND THEN
    IF prior.fingerprint<>fingerprint THEN RAISE SQLSTATE 'PT409';END IF;
-   IF prior.org IS NOT NULL AND access_role IS NULL AND op NOT IN ('block','unblock','apply') THEN RAISE insufficient_privilege;END IF;
+   IF prior.org IS NOT NULL AND access_role IS NULL AND op NOT IN ('block','unblock','apply','approve','reject','disableOrg') THEN RAISE insufficient_privilege;END IF;
    IF op IN ('approve','reject','resolve') AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
        AND duty=CASE WHEN op='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
    IF op='arm' THEN
