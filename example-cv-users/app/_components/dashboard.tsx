@@ -216,7 +216,14 @@ export function DashboardShell({children,section:originSection='overview',editor
   },[open]);
   const closeNavigation = () => { setOpen(false); main.current?.focus(); };
   return <div className="dashboard" ref={root} data-settings-ready={settings.ready?'':undefined}>
-    <a className="dashboard-skip" href="#dashboard-main">{text('跳至主要内容', 'Skip to main content')}</a>
+    <a className="dashboard-skip" href="#dashboard-main" onClick={event=>{
+      if(!main.current||event.defaultPrevented||event.button!==0||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey)return;
+      // Keep in-page keyboard navigation local. A routed hash change can
+      // replace the editor and return focus to the document body.
+      event.preventDefault();
+      closeNavigation();
+      window.scrollTo({top:0,behavior:'instant'});
+    }}>{text('跳至主要内容', 'Skip to main content')}</a>
     <aside className="dashboard-sidebar">
       <WorkspaceLink className="dashboard-brand" href="/dashboard"><strong>EXAMPLE_CV</strong><span>{text('个人工作台', 'Personal workspace')}</span></WorkspaceLink>
       <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} onSettings={scope?settings.show:undefined} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>

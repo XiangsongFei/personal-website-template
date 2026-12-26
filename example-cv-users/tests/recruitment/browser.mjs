@@ -1,6 +1,6 @@
 import { chromium } from '../../.runtime/s8-tools/node_modules/playwright/index.mjs';
 import { setup, origin } from './worker.mjs';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -983,3 +983,107 @@ test(
     await page.waitForURL('**/login');
   },
 );
+
+for (const [width, height] of [
+  [320, 650],
+  [390, 800],
+  [768, 880],
+  [1024, 800],
+  [1440, 920],
+]) {
+  test(
+    'keyboard reachability and header clearance at ' + width,
+    { timeout: 140000 },
+    async (t) => {
+      const { account } = await browse(t);
+      const p = await account('keyboard', width);
+      await p.setViewportSize({ width, height });
+      const traces = [];
+      for (const locale of ['zh', 'en']) {
+        if (locale === 'en') await press(p, 'English');
+        await p.evaluate(() => {
+          document.activeElement?.blur();
+          window.scrollTo(0, 0);
+        });
+        await p.evaluate(() => document.fonts.ready);
+        await p.waitForFunction(() => window.scrollY === 0);
+        await p.locator('.dashboard-skip').focus();
+        await p.keyboard.press('Enter');
+        await p.waitForFunction(
+          () => document.activeElement?.id === 'dashboard-main',
+        );
+        await p.keyboard.press('Tab');
+        await p.waitForFunction(
+          () => document.activeElement?.getAttribute('href') === '/dashboard',
+        );
+        const anchor = p.locator('.careers header a[href="/dashboard"]');
+        await anchor.focus();
+        for (const direction of ['Tab', 'Shift+Tab']) {
+          for (let i = 0; i < 170; i++) {
+            await p.keyboard.press(direction);
+            const m = await p.evaluate(
+              () =>
+                new Promise((r) =>
+                  requestAnimationFrame(() => {
+                    const el = document.activeElement,
+                      b = el?.getBoundingClientRect(),
+                      hit =
+                        b &&
+                        document.elementFromPoint(
+                          b.left + b.width / 2,
+                          b.top + b.height / 2,
+                        );
+                    const active = !!el?.closest('.careers');
+                    r({
+                      active,
+                      top: Math.round(b?.top ?? 0),
+                      ok: !active || el === hit || el.contains(hit),
+                      name:
+                        el?.tagName +
+                        ' ' +
+                        (el?.getAttribute('name') ?? el?.innerText ?? '').slice(
+                          0,
+                          24,
+                        ),
+                      overlap: hit?.closest('.dashboard-header')
+                        ? 'header'
+                        : hit?.tagName,
+                      scroll: window.scrollY,
+                    });
+                  }),
+                ),
+            );
+            if (!m.active) break;
+            traces.push({ direction, locale, ...m });
+          }
+          if (direction === 'Tab') await p.keyboard.press('Shift+Tab');
+        }
+        await p.evaluate(() => {
+          window.scrollTo(0, 0);
+          document.activeElement?.blur();
+        });
+        await p.waitForFunction(() => window.scrollY === 0);
+        await p.screenshot({
+          path: output + '/top-' + locale + '-' + width + '.png',
+        });
+      }
+      const failures = traces.filter((x) => !x.ok);
+      writeFileSync(
+        output + '/keys-' + width + '.json',
+        JSON.stringify(traces),
+      );
+      await p.goto(origin + '/account');
+      await press(p, 'Sign out');
+      await p.waitForURL('**/login');
+      assert.ok(traces.length >= 40);
+      for (const lang of ['zh', 'en'])
+        for (const direction of ['Tab', 'Shift+Tab'])
+          assert.ok(
+            traces.filter((x) => x.locale === lang && x.direction === direction)
+              .length >= 10,
+            lang + ' ' + direction,
+          );
+      assert.deepEqual(failures, []);
+    },
+  );
+}
