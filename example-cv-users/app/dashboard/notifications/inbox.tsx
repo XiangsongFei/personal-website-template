@@ -79,8 +79,8 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
         action: 'notifications',
         payload: { ...op, request },
       });
-      setUncertain(null);
       await load();
+      setUncertain(null);
       setNotice(t('操作已确认', 'Confirmed'));
     } catch (e) {
       const code = (e as Error).message;
@@ -96,6 +96,12 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
       setBusy(false);
     }
   }
+  const pendingSettings =
+    confirm?.action === 'settings'
+      ? confirm
+      : busy && uncertain?.op.action === 'settings'
+        ? uncertain.op
+        : undefined;
   const personal = !org;
   const navigate = (n: number) => {
     setBox(undefined);
@@ -161,11 +167,18 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
               >
                 {t('全部标为已读', 'Mark all read')}
               </button>
+              {pendingSettings && (
+                <p role="status">
+                  {busy
+                    ? t('正在核对设置…', 'Checking settings…')
+                    : t('等待确认停收', 'Awaiting opt-out confirmation')}
+                </p>
+              )}
               <label className="s8-check">
                 <input
                   type="checkbox"
                   name="badges"
-                  checked={box.badges}
+                  checked={pendingSettings?.badges ?? box.badges}
                   onChange={(e) =>
                     send({
                       action: 'settings',
@@ -180,7 +193,7 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
                 <input
                   type="checkbox"
                   name="accepting"
-                  checked={box.accepting}
+                  checked={pendingSettings?.accepting ?? box.accepting}
                   onChange={(e) => {
                     const op = {
                       action: 'settings' as const,
