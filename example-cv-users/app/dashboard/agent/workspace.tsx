@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLive } from '../matching/live';
 import { Evidence } from '../matching/evidence';
 import { useUnsaved } from '../talent/unsaved';
@@ -31,11 +31,18 @@ const names = {
   PAUSED: ['已暂停', 'Paused'],
   CANCELLED: ['已取消', 'Cancelled'],
 };
+type Edit = { task: string; revision: number; value: string };
 type Run = (data: Input) => Promise<unknown>;
 export function Agent({ scope }: { scope: string }) {
   const t = useText();
   const [id, select] = useState('');
-  const { data, error } = useLive<Organization[]>(scope, { action: 'spaces' });
+  const dirtyRef = useRef(false);
+  const { data, error } = useLive<Organization[]>(
+    scope,
+    { action: 'spaces' },
+    0,
+    true,
+  );
   const teams = data?.filter((x) => x.role !== 'VIEWER');
   return (
     <div className="s8 matching recruiting">
@@ -53,9 +60,8 @@ export function Agent({ scope }: { scope: string }) {
           <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise')}</a>
         </div>
       </header>
-      {error && !teams ? (
-        <p role="alert">{feedback(error, t)}</p>
-      ) : !teams ? (
+      {error && <p role="alert">{feedback(error, t)}</p>}
+      {!teams ? (
         <p>{t('加载中…', 'Loading…')}</p>
       ) : (
         <>
@@ -64,7 +70,16 @@ export function Agent({ scope }: { scope: string }) {
             <select
               data-team
               value={id}
-              onChange={(e) => select(e.target.value)}
+              disabled={!!error}
+              onChange={(e) => {
+                if (
+                  !dirtyRef.current ||
+                  window.confirm(
+                    t('放弃未保存的编辑？', 'Discard unsaved edits?'),
+                  )
+                )
+                  select(e.target.value);
+              }}
             >
               <option value="">{t('选择企业', 'Choose')}</option>
               {teams.map((o) => (
@@ -75,7 +90,13 @@ export function Agent({ scope }: { scope: string }) {
             </select>
           </label>
           {teams.some((x) => x.id === id) ? (
-            <Team scope={scope} org={id} key={id} />
+            <Team
+              scope={scope}
+              org={id}
+              key={id}
+              dirtyRef={dirtyRef}
+              suspended={!!error}
+            />
           ) : (
             <p>
               {t(
@@ -90,7 +111,17 @@ export function Agent({ scope }: { scope: string }) {
   );
 }
 
-function Team({ scope, org }: { scope: string; org: string }) {
+function Team({
+  scope,
+  org,
+  dirtyRef,
+  suspended,
+}: {
+  scope: string;
+  org: string;
+  dirtyRef: { current: boolean };
+  suspended: boolean;
+}) {
   const t = useText();
   const [task, open] = useState(''),
     [goal, setGoal] = useState(''),
@@ -100,7 +131,29 @@ function Team({ scope, org }: { scope: string; org: string }) {
     'agent',
     org,
   );
-  useUnsaved(!task && !!(goal || jobId));
+  // Only locally entered JD text survives transport errors. The team instance
+  // is keyed by workspace and org. No profiles or approvals enter this buffer.
+  const [buffer, keep] = useState<Edit>();
+  const dirty = !!buffer || (!task && !!(goal || jobId));
+  useUnsaved(dirty);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+    return () => {
+      dirtyRef.current = false;
+    };
+  }, [dirty, dirtyRef]);
+  function switchTask(id: string) {
+    if (task === id && id) return;
+    if (
+      dirty &&
+      !window.confirm(t('放弃未保存的编辑？', 'Discard unsaved edits?'))
+    )
+      return;
+    keep(undefined);
+    open(id);
+    setGoal('');
+    setJob('');
+  }
   const { data: jobs, error: jobError } = useLive<Job[]>(scope, {
     action: 'jobs',
     org,
@@ -120,9 +173,20 @@ function Team({ scope, org }: { scope: string; org: string }) {
   const job = jobs?.find((x) => x.id === jobId);
   async function apply(fields: Input) {
     const reply = await run({ org, ...fields });
-    if (reply?.id) open(reply.id);
+    if (reply?.id) {
+      keep(undefined);
+      open(reply.id);
+    }
   }
   const failure = jobError || error || viewError;
+  if (
+    buffer &&
+    [jobError, error, viewError].some(
+      (e) => e && ['401', '403', '404'].includes(e.message),
+    )
+  )
+    keep(undefined);
+  const stale = buffer && current && buffer.revision !== current.revision;
   return (
     <>
       <div className="agent-status" role="status">
@@ -151,14 +215,12 @@ function Team({ scope, org }: { scope: string; org: string }) {
           {t('关闭核对，查看记录', 'Close lookup and check history')}
         </button>
       )}
-      <fieldset disabled={busy || !!pending}>
+      <fieldset disabled={busy || !!pending || suspended} hidden={suspended}>
         <div className="s8-row">
           <button
             data-new
             onClick={() => {
-              open('');
-              setGoal('');
-              setJob('');
+              switchTask('');
             }}
           >
             {t('新任务', 'New task')}
@@ -168,7 +230,7 @@ function Team({ scope, org }: { scope: string; org: string }) {
               key={x.id}
               data-task={x.id}
               aria-pressed={task === x.id}
-              onClick={() => open(x.id)}
+              onClick={() => switchTask(x.id)}
             >
               {x.goal} · {t(names[x.state][0], names[x.state][1])}
             </button>
@@ -244,14 +306,41 @@ function Team({ scope, org }: { scope: string; org: string }) {
               {t('生成 JD 草稿', 'Generate draft JD')}
             </button>
           </section>
-        ) : current && !failure ? (
-          <TaskView
-            key={current.id + ':' + current.revision}
-            scope={scope}
-            item={current}
-            org={org}
-            apply={apply}
-          />
+        ) : current && !failure && !suspended ? (
+          stale ? (
+            <section>
+              <p role="alert">
+                {t(
+                  '任务已由其他窗口修改，请复制本地编辑后重新读取。',
+                  'Task changed in another window. Copy local edits before reloading.',
+                )}
+              </p>
+              <textarea
+                aria-label={t('未保存的 JD', 'Unsaved JD')}
+                readOnly
+                value={buffer?.value}
+              />
+              <button onClick={() => keep(undefined)}>
+                {t('放弃修改并重新读取', 'Discard edits and reload')}
+              </button>
+            </section>
+          ) : (
+            <TaskView
+              key={current.id + ':' + current.revision}
+              scope={scope}
+              item={current}
+              org={org}
+              apply={apply}
+              jd={buffer?.task === current.id ? buffer.value : current.jd}
+              edit={(value) =>
+                keep(
+                  value === current.jd
+                    ? undefined
+                    : { task: current.id, revision: current.revision, value },
+                )
+              }
+            />
+          )
         ) : null}
       </fieldset>
     </>
@@ -262,22 +351,25 @@ function TaskView({
   item,
   org,
   apply,
+  jd,
+  edit,
 }: {
+  jd: string;
+  edit: (text: string) => void;
   scope: string;
   item: Task;
   org: string;
   apply: Run;
 }) {
   const t = useText();
-  const [jd, edit] = useState(item.jd),
-    [agree, confirm] = useState(false);
+  const [agree, confirm] = useState(false);
   const act = (op: string, args: Input = {}) =>
     apply({ op, task: item.id, revision: item.revision, ...args });
   const active = item.state === 'ACTIVE',
     done = item.state === 'CANCELLED',
     draft = item.state === 'DRAFT';
   const counts = totals(item.progress);
-  useUnsaved(draft && jd !== item.jd);
+
   const step = draft ? 1 : item.proposal ? 3 : item.progress.length ? 4 : 2;
   const actions: Record<string, [string, string]> = {
     create: ['新建', 'Created'],

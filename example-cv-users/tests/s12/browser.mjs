@@ -63,6 +63,29 @@ test(
     await d.locator('[data-status=DRAFT]').waitFor();
     assert.match(await d.inputValue('[name=jd]'), /React 或 SQL/);
     await d.fill('[name=jd]', 'Work on our studio tools with React or SQL.');
+    const unsaved = await d.inputValue('[name=jd]');
+    for (const interruption of ['hidden', 'offline']) {
+      if (interruption === 'offline') await d.context().setOffline(true);
+      else
+        await d.evaluate(() => {
+          Object.defineProperty(document, 'hidden', {
+            configurable: true,
+            value: true,
+          });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      await d.locator('[name=jd]').waitFor({ state: 'hidden' });
+      assert.equal(await d.locator('[data-profile]').count(), 0);
+      if (interruption === 'offline') await d.context().setOffline(false);
+      else
+        await d.evaluate(() => {
+          delete document.hidden;
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      await d.locator('[data-team]').waitFor();
+      assert.equal(await d.inputValue('[name=jd]'), unsaved);
+      assert.equal(await d.isChecked('[name=jdApproval]'), false);
+    }
     await d.click('[data-edit]');
     await d.getByText(/待确认 · v2/).waitFor();
     assert.ok(await d.isDisabled('[data-activate]'));
