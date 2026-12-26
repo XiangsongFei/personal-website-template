@@ -93,3 +93,101 @@ test(
     assert.equal(await saved.count(), 2);
   },
 );
+
+test(
+  'a transient workspace refresh keeps local edits only; loss of access removes the editor',
+  { timeout: 65000 },
+  async (t) => {
+    const service = await matchingApp(45138, 30);
+    let browser;
+    t.after(async () => {
+      try {
+        await browser?.close();
+      } finally {
+        await service.close();
+      }
+    });
+    browser = await chromium.launch();
+    const p = await browser.newPage({ locale: 'zh-CN' });
+    p.setDefaultTimeout(11000);
+    let mode = 'ok';
+    const held = Promise.withResolvers();
+    await p.route('**/*', async (route) => {
+      const r = route.request();
+      if (new URL(r.url()).origin !== service.origin) return route.abort();
+      if (
+        r.url().endsWith('/api/talent') &&
+        r.postDataJSON()?.payload?.action === 'spaces'
+      ) {
+        if (mode === 'hold') {
+          await held.promise;
+          return route.abort();
+        }
+        if (mode === '503' || mode === '403')
+          return route.fulfill({
+            status: Number(mode),
+            contentType: 'application/json',
+            body: '{}',
+          });
+      }
+      return route.continue();
+    });
+    await p.goto(service.origin + '/login');
+    await p.fill('[name=email]', 'user-d@example.invalid');
+    await p.fill('[name=password]', TEST_PASSWORD);
+    await p.press('[name=password]', 'Enter');
+    await p.waitForURL('**/dashboard');
+    await p.goto(service.origin + '/dashboard/matching');
+    const org = await p
+      .locator('[data-space] option')
+      .last()
+      .getAttribute('value');
+    await p.selectOption('[data-space]', org);
+    const name = p.locator('[name=job-name]'),
+      save = p.locator('[data-action=save-job]');
+    await name.fill('Offline draft');
+    await p.fill('#requirement', 'React 且 SQL');
+    await p.click('[data-action=parse]');
+    const refresh = () =>
+      p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    try {
+      for (const kind of ['503', 'hold']) {
+        mode = kind;
+        await refresh();
+        await p
+          .getByText(/网络或服务异常/)
+          .first()
+          .waitFor();
+        assert.equal(await name.count(), 1);
+        assert.equal(await name.inputValue(), 'Offline draft');
+        assert.equal(await save.isDisabled(), true);
+        assert.equal(await p.locator('[data-evidence]').count(), 0);
+        mode = 'ok';
+        if (kind === 'hold') held.resolve();
+        await refresh();
+        await p.locator('[data-action=save-job]:enabled').waitFor();
+        assert.equal(await name.inputValue(), 'Offline draft');
+      }
+      await save.click();
+      await p.getByText('已保存草稿').waitFor();
+      await p.click('[data-action=find]');
+      await p.locator('[data-match]').first().waitFor();
+      mode = '503';
+      await refresh();
+      await p
+        .getByText(/网络或服务异常/)
+        .first()
+        .waitFor();
+      assert.equal(await p.locator('[data-match]').count(), 0);
+      mode = '403';
+      await refresh();
+      await p
+        .getByText(/当前账户没有/)
+        .first()
+        .waitFor();
+      assert.equal(await name.count(), 0);
+    } finally {
+      held.resolve();
+    }
+  },
+);
