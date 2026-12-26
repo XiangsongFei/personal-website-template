@@ -15,7 +15,9 @@ BEGIN
  IF op='modules' THEN
   RETURN jsonb_build_object('stages',(SELECT coalesce(jsonb_agg(stage ORDER BY stage),'[]') FROM cv_recruit.rollout
     WHERE cv_recruit.permitted(u,stage)),
-   'duty',(SELECT duty FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()));
+   'duty',(SELECT duty FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()))
+   || CASE WHEN x->'badge'='true' AND cv_recruit.permitted(u,10)
+      THEN cv_recruit.inbox(u,NULL,'{"op":"badge"}') ELSE '{}'::jsonb END;
  END IF;
  IF op='receipt' THEN
   SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;

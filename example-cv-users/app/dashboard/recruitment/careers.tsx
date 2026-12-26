@@ -23,10 +23,11 @@ export function Careers({
   const t = useText(),
     api = useMutation(scope);
   const [selected, set] = useState(8);
-  const { data, error } = useRead<{ stages: number[]; duty: string | null }>(
-    { ...api, version: 0 },
-    { op: 'modules' },
-  );
+  const { data, error } = useRead<{
+    stages: number[];
+    duty: string | null;
+    unread?: number;
+  }>(api, { op: 'modules' });
   const stages = data?.stages.filter((v) => enabled.includes(v)) ?? [];
   const tabs = panels.filter(
     ([id]) => stages.includes(id) && (id !== 11 || stages.includes(8)),
@@ -34,10 +35,8 @@ export function Careers({
   const current = tabs.some(([id]) => id === selected)
     ? selected
     : tabs[0]?.[0];
-  const badge = useRead<{ unread: number }>(
-    api,
-    stages.includes(10) && current !== 10 ? { op: 'badge' } : null,
-  );
+  const unread =
+    current !== 10 && stages.includes(10) ? (data?.unread ?? 0) : 0;
   return (
     <div className="s8 matching careers">
       <header>
@@ -80,14 +79,14 @@ export function Careers({
                 }}
               >
                 {t(zh, en)}
-                {id === 10 && !!badge.data?.unread && (
+                {id === 10 && unread > 0 && (
                   <span
-                    data-unread={badge.data.unread}
+                    data-unread={unread}
                     className="career-count"
                     role="status"
                   >
                     {' '}
-                    {badge.data.unread}
+                    {unread}
                     <span className="career-visual-label">
                       {t('未读', 'unread')}
                     </span>

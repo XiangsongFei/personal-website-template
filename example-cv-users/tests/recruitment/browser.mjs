@@ -859,3 +859,27 @@ test(
     await p.waitForURL('**/login');
   },
 );
+
+test(
+  'navigation reloads permissions without a parallel badge request',
+  { timeout: 45000 },
+  async (t) => {
+    const operations = [];
+    const { account } = await browse(t, (op, status) =>
+      operations.push({ op, status }),
+    );
+    const page = await account('nav-badge', 390);
+    await page.waitForFunction(
+      () => document.querySelector('[data-choice=skills-react]') !== null,
+    );
+    await page.waitForTimeout(5400);
+    assert.ok(
+      operations.filter((x) => x.op === 'modules' && x.status === 200).length >=
+        2,
+    );
+    assert.equal(operations.filter((x) => x.op === 'badge').length, 0);
+    await page.goto(origin + '/account');
+    await press(page, '退出登录');
+    await page.waitForURL('**/login');
+  },
+);

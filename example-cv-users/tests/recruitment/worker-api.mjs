@@ -66,3 +66,27 @@ test('partial Worker rollout blocks contact-linked reports, holds and receipts f
      VALUES('${account.id}','${excluded}',10,'preferences',sha256('it'::bytea),'{}')`);
   await apply({ op: 'receipt', request: excluded }, 404);
 });
+
+test('dashboard combines its badge with live stage checks only for an enabled inbox', async (t) => {
+  const f = await setup(t);
+  const { visit } = await f.session('nav');
+  await f.open();
+  const load = async () => {
+    const response = await visit('/api/recruitment', { op: 'modules' });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    return response.json();
+  };
+  assert.equal((await load()).unread, 0);
+  await f.sql(
+    'UPDATE cv_recruit.rollout SET enabled=false,everyone=false WHERE stage=10',
+  );
+  const unavailable = await load();
+  assert.equal('unread' in unavailable, false);
+  assert.equal(unavailable.stages.includes(10), false);
+  const forged = await visit('/api/recruitment', {
+    op: 'modules',
+    badge: true,
+  });
+  assert.equal(forged.status, 400);
+});

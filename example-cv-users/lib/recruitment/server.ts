@@ -69,7 +69,11 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd) {
     at: Math.floor(Date.now() / 1000),
     nonce: crypto.randomUUID(),
     op: wire,
-    args: cmd,
+    // This optional read is chosen by the trusted stage configuration only.
+    args:
+      cmd.op === 'modules' && enabledStages(env).includes(10)
+        ? { ...cmd, badge: true }
+        : cmd,
   });
   if (new TextEncoder().encode(payload).length > 16384) return deny(413);
   const proof = await managedSigner(env.USERS_PRODUCT_RPC_SECRET!)(payload);
@@ -112,8 +116,10 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd) {
   ) {
     for (const item of data.items) item.contact = false;
   }
-  if (cmd.op === 'modules')
+  if (cmd.op === 'modules') {
     data.stages = data.stages.filter((n: number) => enabled.includes(n));
+    if (!data.stages.includes(10)) delete data.unread;
+  }
   return Response.json(data, { headers });
 }
 export async function recruitApi(req: Request, env: RecruitEnv) {
