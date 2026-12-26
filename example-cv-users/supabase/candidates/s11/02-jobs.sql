@@ -32,6 +32,13 @@ DECLARE
  spec_in jsonb:=cmd->'spec'; fingerprint bytea:=sha256(convert_to(cmd::text,'UTF8'));
  prior matching.revisions; current_job matching.jobs;
 BEGIN
+ IF op='spaces' THEN
+  IF NOT EXISTS(SELECT FROM matching.runtime WHERE enabled) OR NOT EXISTS(SELECT FROM inbox.runtime WHERE enabled)
+   THEN RAISE insufficient_privilege; END IF;
+  RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object('id',o.id,'role',hr.role_for(o.id,actor),
+    'profile',jsonb_build_object('zh',o.profile->>'zh','en',o.profile->>'en')) ORDER BY o.id),'[]')
+   FROM hr.organizations o WHERE o.status='VERIFIED' AND o.valid_until>clock_timestamp() AND hr.role_for(o.id,actor) IS NOT NULL);
+ END IF;
  PERFORM matching.require_role(actor,company,op='save');
  IF op='jobs' THEN
   RETURN (SELECT coalesce(jsonb_agg(j ORDER BY j.updated DESC,j.id),'[]')

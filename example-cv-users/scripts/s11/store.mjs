@@ -3,7 +3,7 @@ import { uuid, deny, exact } from '../../lib/business/protocol.mjs';
 import { valid } from '../../lib/matching/model.ts';
 export async function match(db, actor, payload) {
   if (!uuid(actor?.id) || !uuid(actor.sid)) deny();
-  const routine = ['jobs', 'save'].includes(payload?.action)
+  const routine = ['spaces', 'jobs', 'save'].includes(payload?.action)
     ? 'matching'
     : 'match_results';
   return JSON.parse(
@@ -20,6 +20,7 @@ export async function dispatch(db, actor, cmd) {
   const invalid = () => deny('invalid', 400);
   if (action !== 'matching') invalid();
   const fields = {
+    spaces: [],
     jobs: ['org'],
     save: ['org', 'job', 'spec', 'request', 'revision'],
     compare: ['spec'],

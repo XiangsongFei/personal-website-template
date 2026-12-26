@@ -6,6 +6,7 @@ import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 type LocalEnv = UsersEnv & {
+  USERS_S11_MODE?: string;
   USERS_S10_MODE?: string;
   USERS_S9_MODE?: string;
   USERS_S8_MODE?: string;
@@ -83,4 +84,8 @@ export function enterpriseEnabled(env: LocalEnv) {
 
 export function inboxEnabled(env: LocalEnv) {
   return enterpriseEnabled(env) && env.USERS_S10_MODE === 'synthetic-only';
+}
+
+export function matchEnabled(env: LocalEnv) {
+  return inboxEnabled(env) && env.USERS_S11_MODE === 'synthetic-only';
 }
