@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   dimensions,
   empty,
@@ -14,6 +14,7 @@ import {
   type Match,
 } from '../../../lib/matching/model';
 import { feedback, useText } from '../talent/shared';
+import { useUnsaved } from '../talent/unsaved';
 import { Editor } from './editor';
 import { Evidence } from './evidence';
 import { request, useLive } from './live';
@@ -26,6 +27,7 @@ export function Workspace({
   initial: string;
 }) {
   const t = useText();
+  const changedRef = useRef(false);
   const [selected, choose] = useState(initial);
   const { data: orgs, error } = useLive<Organization[]>(scope, {
     action: 'spaces',
@@ -59,7 +61,8 @@ export function Workspace({
             'Access is rechecked on reconnect. Reselect a draft if needed.',
           )}
         </p>
-      ) : !orgs ? (
+      ) : null}
+      {!orgs ? (
         <p>{t('核对身份…', 'Checking access…')}</p>
       ) : (
         <>
@@ -68,7 +71,17 @@ export function Workspace({
             <select
               data-space
               value={selected}
-              onChange={(e) => choose(e.target.value)}
+              onChange={(e) => {
+                if (
+                  !changedRef.current ||
+                  window.confirm(
+                    t('放弃未保存的条件？', 'Discard unsaved criteria?'),
+                  )
+                ) {
+                  changedRef.current = false;
+                  choose(e.target.value);
+                }
+              }}
             >
               <option value="">
                 {t('个人 · 对照我的授权资料', 'Personal · compare my profile')}
@@ -93,7 +106,12 @@ export function Workspace({
               )}
             </p>
           ) : org ? (
-            <Company key={org.id} org={org} scope={scope} />
+            <Company
+              key={org.id}
+              changedRef={changedRef}
+              org={org}
+              scope={scope}
+            />
           ) : (
             <Personal scope={scope} />
           )}
@@ -102,7 +120,15 @@ export function Workspace({
     </div>
   );
 }
-function Company({ org, scope }: { org: Organization; scope: string }) {
+function Company({
+  org,
+  scope,
+  changedRef,
+}: {
+  org: Organization;
+  scope: string;
+  changedRef: { current: boolean };
+}) {
   const t = useText();
   const [pending, block] = useState(false);
   const [reload, refresh] = useState(0);
@@ -116,6 +142,13 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
   const [current, select] = useState<Job>();
   const [draft, edit] = useState<Criteria>(empty);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty || pending);
+  useEffect(() => {
+    changedRef.current = dirty || pending;
+    return () => {
+      changedRef.current = false;
+    };
+  }, [changedRef, dirty, pending]);
   const [busy, setBusy] = useState(false);
   const [message, note] = useState('');
   const key = useRef('');
@@ -126,7 +159,7 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
     !jobs.some((x) => x.id === current.id && x.revision === current.revision);
   function choose(job?: Job) {
     if (
-      dirty &&
+      (dirty || pending) &&
       !window.confirm(t('放弃未保存的条件？', 'Discard unsaved criteria?'))
     )
       return;
@@ -264,7 +297,7 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
               />
             </label>
             <Editor
-              key={current?.id ?? 'new'}
+              key={current ? current.id + ':' + current.revision : 'new'}
               onPending={(v) => {
                 block(v);
                 note('');
@@ -287,6 +320,9 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
             </button>
           </fieldset>
         </details>
+      )}
+      {(dirty || pending) && (
+        <p role="status">{t('有未保存的条件。', 'Unsaved criteria.')}</p>
       )}
       {stale && (
         <p role="alert">

@@ -299,6 +299,14 @@ test(
     await g.goto(match + '?org=' + org);
     await g.locator('[data-job=new]').click();
     await g.fill('[name=job-name]', 'Orchid');
+    await g.context().setOffline(true);
+    await g
+      .getByText(/网络或服务异常/)
+      .first()
+      .waitFor();
+    await g.context().setOffline(false);
+    await g.locator('[data-job=new]').waitFor();
+    assert.equal(await g.inputValue('[name=job-name]'), 'Orchid');
     await g.selectOption('.match-prompt select', 'mock');
     await g.fill('#requirement', 'React or SQL');
     await press(g, 'parse');
