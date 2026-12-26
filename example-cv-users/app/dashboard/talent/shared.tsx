@@ -38,9 +38,9 @@ export async function rpc<T>(
         problem &&
         typeof problem === 'object' &&
         'error' in problem &&
-        problem.error === 'daily-limit'
+        (problem.error === 'daily-limit' || problem.error === 'quota')
       )
-        throw new Error('daily-limit');
+        throw new Error(problem.error);
     } else await response.arrayBuffer();
     throw new Error(String(response.status));
   }

@@ -7,11 +7,11 @@ import {
 import { uuid } from '../../lib/business/protocol.mjs';
 import { schema, operations } from './store.mjs';
 import { dispatch } from './service.mjs';
-export async function prepare(db, auth) {
+export async function prepare(db, auth, operator = false) {
   await db.sql(schema);
   await db.sql(operations);
   const ids = { ...auth.ids };
-  for (const tag of 'CDEFRGH') {
+  for (const tag of operator ? 'CDEFRGHO' : 'CDEFRGH') {
     const email = 'user-' + tag.toLowerCase() + '@example.invalid';
     const call = async (op, data) => {
       const r = await auth.fetch(

@@ -32,6 +32,10 @@ export async function login(browser, origin, tag, width = 1440) {
   await p.press('[name=password]', 'Enter');
   await p.waitForURL('**/dashboard');
   await p.waitForLoadState('networkidle');
+  if (!scope) {
+    await p.goto(origin + '/dashboard/talent');
+    await p.waitForLoadState('networkidle');
+  }
   assert.ok(scope);
   async function api(data, status = 200) {
     const r = await p.request.post(origin + '/api/talent', {
@@ -53,7 +57,9 @@ export async function login(browser, origin, tag, width = 1440) {
       {
         action,
         ...fields,
-        ...(action === 'home' ? {} : { request: randomUUID() }),
+        ...(['home', 'activity'].includes(action)
+          ? {}
+          : { request: randomUUID() }),
       },
       status,
     );

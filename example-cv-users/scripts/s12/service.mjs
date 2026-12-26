@@ -73,7 +73,8 @@ export async function dispatch(db, actor, cmd) {
     return await rpc(db, actor, p);
   } catch (e) {
     if (['PT409', '55P03', '23505'].includes(e.code)) deny('conflict', 409);
-    if (['S9002', 'S9003', 'P0013'].includes(e.code)) deny('limit', 429);
+    if (e.code === 'P0013') deny('quota', 429);
+    if (['S9002', 'S9003'].includes(e.code)) deny('limit', 429);
     if (e.code === 'S9001') deny('pending', 423);
     throw e;
   }
