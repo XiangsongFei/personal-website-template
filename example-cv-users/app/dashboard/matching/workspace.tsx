@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   dimensions,
   empty,
@@ -14,6 +14,7 @@ import {
   type Match,
 } from '../../../lib/matching/model';
 import { feedback, useText } from '../talent/shared';
+import { useUnsaved } from '../talent/unsaved';
 import { Editor } from './editor';
 import { Evidence } from './evidence';
 import { request, useLive } from './live';
@@ -26,6 +27,7 @@ export function Workspace({
   initial: string;
 }) {
   const t = useText();
+  const changedRef = useRef(false);
   const [selected, choose] = useState(initial);
   const { data: orgs, error } = useLive<Organization[]>(scope, {
     action: 'spaces',
@@ -59,7 +61,8 @@ export function Workspace({
             'Access is rechecked on reconnect. Reselect a draft if needed.',
           )}
         </p>
-      ) : !orgs ? (
+      ) : null}
+      {!orgs ? (
         <p>{t('核对身份…', 'Checking access…')}</p>
       ) : (
         <>
@@ -68,7 +71,17 @@ export function Workspace({
             <select
               data-space
               value={selected}
-              onChange={(e) => choose(e.target.value)}
+              onChange={(e) => {
+                if (
+                  !changedRef.current ||
+                  window.confirm(
+                    t('放弃未保存的条件？', 'Discard unsaved criteria?'),
+                  )
+                ) {
+                  changedRef.current = false;
+                  choose(e.target.value);
+                }
+              }}
             >
               <option value="">
                 {t('个人 · 对照我的授权资料', 'Personal · compare my profile')}
@@ -93,7 +106,12 @@ export function Workspace({
               )}
             </p>
           ) : org ? (
-            <Company key={org.id} org={org} scope={scope} />
+            <Company
+              key={org.id}
+              changedRef={changedRef}
+              org={org}
+              scope={scope}
+            />
           ) : (
             <Personal scope={scope} />
           )}
@@ -102,8 +120,17 @@ export function Workspace({
     </div>
   );
 }
-function Company({ org, scope }: { org: Organization; scope: string }) {
+function Company({
+  org,
+  scope,
+  changedRef,
+}: {
+  org: Organization;
+  scope: string;
+  changedRef: { current: boolean };
+}) {
   const t = useText();
+  const [pending, block] = useState(false);
   const [reload, refresh] = useState(0);
   const { data: jobs, error } = useLive<Job[]>(
     scope,
@@ -115,6 +142,13 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
   const [current, select] = useState<Job>();
   const [draft, edit] = useState<Criteria>(empty);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty || pending);
+  useEffect(() => {
+    changedRef.current = dirty || pending;
+    return () => {
+      changedRef.current = false;
+    };
+  }, [changedRef, dirty, pending]);
   const [busy, setBusy] = useState(false);
   const [message, note] = useState('');
   const key = useRef('');
@@ -125,10 +159,11 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
     !jobs.some((x) => x.id === current.id && x.revision === current.revision);
   function choose(job?: Job) {
     if (
-      dirty &&
+      (dirty || pending) &&
       !window.confirm(t('放弃未保存的条件？', 'Discard unsaved criteria?'))
     )
       return;
+    block(false);
     edit(job?.spec ?? empty());
     setJobName(job?.name ?? '');
     select(job);
@@ -262,7 +297,11 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
               />
             </label>
             <Editor
-              key={current?.id ?? 'new'}
+              key={current ? current.id + ':' + current.revision : 'new'}
+              onPending={(v) => {
+                block(v);
+                note('');
+              }}
               value={draft}
               change={(next) => {
                 edit(next);
@@ -274,13 +313,16 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
             <button
               className="s8-primary"
               data-action="save-job"
-              disabled={!valid(draft) || !dirty || !!stale || !jobs}
+              disabled={pending || !valid(draft) || !dirty || !!stale || !jobs}
               onClick={save}
             >
               {t('保存岗位草稿', 'Save job draft')}
             </button>
           </fieldset>
         </details>
+      )}
+      {(dirty || pending) && (
+        <p role="status">{t('有未保存的条件。', 'Unsaved criteria.')}</p>
       )}
       {stale && (
         <p role="alert">
@@ -301,7 +343,7 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
                 ? t('修改尚未保存', 'Unsaved changes')
                 : ''}
       </p>
-      {jobs && current && !stale && !dirty && (
+      {jobs && current && !pending && !stale && !dirty && (
         <Directory
           key={current.id + ':' + current.revision}
           scope={scope}
@@ -491,6 +533,7 @@ function Directory({
 }
 function Personal({ scope }: { scope: string }) {
   const t = useText();
+  const [pending, block] = useState(false);
   const [value, change] = useState<Criteria>(empty);
   const [spec, set] = useState<Criteria>();
   const [check, renew] = useState(0);
@@ -509,6 +552,10 @@ function Personal({ scope }: { scope: string }) {
         )}
       </p>
       <Editor
+        onPending={(v) => {
+          block(v);
+          set(undefined);
+        }}
         value={value}
         change={(next) => {
           change(next);
@@ -517,7 +564,7 @@ function Personal({ scope }: { scope: string }) {
       />
       <button
         className="s8-primary"
-        disabled={!valid(value)}
+        disabled={pending || !valid(value)}
         data-action="compare"
         onClick={() => {
           set(value);
@@ -533,7 +580,10 @@ function Personal({ scope }: { scope: string }) {
           <p>{t('正在读取…', 'Loading…')}</p>
         ) : data === null ? (
           <p>
-            {t('暂无有效的可检索版本。', 'No currently searchable version.')}
+            {t('暂无有效的可检索版本。', 'No currently searchable version.')}{' '}
+            <a href="/dashboard/talent">
+              {t('核对授权设置', 'Review consent')}
+            </a>
           </p>
         ) : (
           <article data-self={data.revision}>

@@ -40,6 +40,14 @@ GRANT SELECT,INSERT ON inbox.receipts TO s9_writer;
 GRANT SELECT,INSERT,UPDATE ON inbox.deliveries,inbox.preferences TO s9_writer;
 GRANT SELECT,INSERT,DELETE ON inbox.blocked TO s9_writer;
 -- Backfill only still-authorized historical links. Never reconstruct withdrawn data.
+-- A pre-S9 recipient can have a live grant without a membership tag.
+-- Map only a current projection with a corresponding proposal, never raw users.
+INSERT INTO hr.people(uid)
+ SELECT DISTINCT s.owner_auth_user_id FROM hr.intents i
+ JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision AND p.contact
+ JOIN site_data.sites s ON s.id=p.site_id
+ WHERE NOT EXISTS(SELECT FROM talent.frozen f WHERE f.site_id=s.id)
+ ON CONFLICT(uid) DO NOTHING;
 INSERT INTO inbox.deliveries(intent,recipient,read_at)
  SELECT i.id,s.owner_auth_user_id,CASE WHEN i.state<>'PENDING' THEN clock_timestamp() END
  FROM hr.intents i JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision AND p.contact

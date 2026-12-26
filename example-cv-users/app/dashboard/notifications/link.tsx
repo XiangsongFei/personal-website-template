@@ -16,10 +16,14 @@ export function InboxLink({ scope }: { scope: string }) {
         return;
       }
       try {
-        const data = await rpc<{ unread: number }>(scope, {
-          action: 'notifications',
-          payload: { action: 'badge' },
-        });
+        const data = await rpc<{ unread: number }>(
+          scope,
+          {
+            action: 'notifications',
+            payload: { action: 'badge' },
+          },
+          3500,
+        );
         if (active && seq === n) setCount(data.unread);
       } catch (error) {
         if (active && seq === n) {
@@ -29,7 +33,7 @@ export function InboxLink({ scope }: { scope: string }) {
       }
     }
     void check();
-    const timer = setInterval(check, 10000);
+    const timer = setInterval(check, 4000);
     document.addEventListener('visibilitychange', check);
     return () => {
       clearInterval(timer);

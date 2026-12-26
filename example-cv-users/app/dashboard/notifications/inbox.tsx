@@ -30,10 +30,14 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
   } | null>(null);
   const load = useCallback(async () => {
     const n = ++seq.current;
-    const data = await rpc<Data>(scope, {
-      action: 'notifications',
-      payload: { action: 'mail', page, ...(org ? { org } : {}) },
-    });
+    const data = await rpc<Data>(
+      scope,
+      {
+        action: 'notifications',
+        payload: { action: 'mail', page, ...(org ? { org } : {}) },
+      },
+      3500,
+    );
     if (seq.current === n) {
       setBox(data);
       setFailed(undefined);
@@ -43,7 +47,8 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
     let active = true;
     async function check() {
       if (!active || lock.current) return;
-      if (document.hidden) {
+      if (document.hidden || !navigator.onLine) {
+        if (!navigator.onLine) setFailed(new Error('offline'));
         seq.current++;
         setBox(undefined);
         return;
@@ -61,10 +66,14 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
     void check();
     const timer = setInterval(check, 4000);
     document.addEventListener('visibilitychange', check);
+    window.addEventListener('offline', check);
+    window.addEventListener('online', check);
     return () => {
       active = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('offline', check);
+      window.removeEventListener('online', check);
     };
   }, [load]);
   async function send(op: Operation) {
