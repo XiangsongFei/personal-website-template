@@ -164,8 +164,11 @@ export async function stack(t, { beforeRest } = {}) {
     );
   }
   await ready();
-  const sql = (query, admin = false) =>
-    docker(
+  const sql = (query, mode = false) => {
+    assert.ok([true, false, 'authenticator'].includes(mode));
+    const admin = mode === true;
+    const gateway = mode === 'authenticator';
+    return docker(
       [
         'exec',
         '-i',
@@ -189,15 +192,16 @@ export async function stack(t, { beforeRest } = {}) {
         '-h',
         admin ? '/var/run/postgresql' : '127.0.0.1',
         '-U',
-        admin ? 'supabase_admin' : 'postgres',
+        admin ? 'supabase_admin' : gateway ? 'authenticator' : 'postgres',
         '-d',
         'postgres',
         '-f',
         '-',
       ],
       query,
-      admin ? {} : { PGPASSWORD: keys.pg },
+      admin ? {} : { PGPASSWORD: gateway ? keys.rest : keys.pg },
     );
+  };
   await sql(
     `CREATE ROLE postgres LOGIN CREATEROLE NOSUPERUSER BYPASSRLS PASSWORD '${keys.pg}';
  ALTER DATABASE postgres OWNER TO postgres;
