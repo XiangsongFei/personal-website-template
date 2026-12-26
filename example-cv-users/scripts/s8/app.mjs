@@ -79,7 +79,7 @@ export async function app(port, count = 30, enterprise) {
           ...Object.fromEntries(
             Object.entries(bindings).map(([key, fn]) => [key, track(fn)]),
           ),
-          async USERS_S8_RPC(req) {
+          USERS_S8_RPC: track(async (req) => {
             try {
               const actor = auth.principal(req);
               if (
@@ -107,11 +107,14 @@ export async function app(port, count = 30, enterprise) {
               }
               return Response.json(await execute(db, actor, cmd, simulator));
             } catch (e) {
-              return failure(e);
+              const response = failure(e);
+              if (response.status === 503)
+                failures.push(new Error('Local RPC unavailable'));
+              return response;
             }
-          },
+          }),
         },
-        async outboundService(req) {
+        outboundService: track(async (req) => {
           const url = new URL(req.url);
           if (url.origin !== 'https://users.auth.example.invalid')
             throw Error('No external network');
@@ -154,7 +157,7 @@ export async function app(port, count = 30, enterprise) {
           if (response.ok && url.pathname === '/auth/v1/logout' && prior)
             await repository.revoke(prior);
           return response;
-        },
+        }),
       });
       const url = await worker.ready;
       if (url.origin !== origin) throw Error('Unexpected binding');

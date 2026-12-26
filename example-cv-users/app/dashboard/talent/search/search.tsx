@@ -81,7 +81,7 @@ export function Search({
     document.addEventListener('visibilitychange', load);
     const timer = setInterval(() => {
       if (!document.hidden) void load();
-    }, 15000);
+    }, 4000);
     return () => {
       live = false;
       clearInterval(timer);

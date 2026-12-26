@@ -370,13 +370,15 @@ export function Enterprise({ scope }: { scope: string }) {
     if (ticket === generation.current) setHome(data);
   }, [api]);
   useEffect(() => {
-    let active = true;
+    let active = true,
+      refused = false;
     async function check() {
-      if (document.hidden || lock.current) return;
+      if (refused || document.hidden || lock.current) return;
       try {
         await load();
       } catch (e) {
         if (active) {
+          refused = ['401', '403'].includes((e as Error).message);
           setHome(undefined);
           setNotice(feedback(e, t));
         }
