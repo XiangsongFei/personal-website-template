@@ -173,6 +173,54 @@ test(
     await a.getByText('Unread · 2', { exact: true }).waitFor();
     await shot(a, 'english');
     await a.getByText('中文', { exact: true }).click();
+    const tab = await a.context().newPage();
+    await tab.goto(origin + '/dashboard');
+    const badge = tab.locator('[data-inbox]');
+    await badge.filter({ hasText: '2' }).waitFor();
+    await a.uncheck('[name=badges]');
+    await a
+      .locator('fieldset:not([disabled]) input[name=badges]:not(:checked)')
+      .waitFor();
+    const stamp = performance.now();
+    for (const second of [0, 5, 15]) {
+      await tab.waitForTimeout(
+        Math.max(0, second * 1000 - (performance.now() - stamp)),
+      );
+      const value = await badge.innerText();
+      console.log(
+        'badge',
+        second,
+        Math.round(performance.now() - stamp),
+        value.includes('2'),
+      );
+      if (second === 15)
+        assert.ok(!value.includes('2') && !value.includes('—'));
+    }
+    await tab.reload();
+    await tab.getByText('联系通知', { exact: true }).waitFor();
+    await a.reload();
+    await a.locator('[data-unread="2"]').waitFor();
+    assert.equal(await a.isChecked('[name=badges]'), false);
+    await tab.goto(origin + '/account');
+    await tab.getByRole('button', { name: '退出登录' }).click();
+    await tab.waitForURL('**/login');
+    await tab.fill('[name=email]', 'user-a@example.invalid');
+    await tab.fill('[name=password]', TEST_PASSWORD);
+    await tab.press('[name=password]', 'Enter');
+    await tab.waitForURL('**/dashboard');
+    await tab.getByText('联系通知', { exact: true }).waitFor();
+    await tab.close();
+    await a.goto(mail);
+    await a.locator('[data-unread="2"]').waitFor();
+    assert.equal(await a.isChecked('[name=badges]'), false);
+    await a.check('[name=badges]');
+    await a
+      .locator('fieldset:not([disabled]) input[name=badges]:checked')
+      .waitFor();
+    await a.getByText('English', { exact: true }).click();
+    await a.getByText('Confirmed', { exact: true }).waitFor();
+    await a.getByText('中文', { exact: true }).click();
+    await a.getByText('操作已确认', { exact: true }).waitFor();
     await click(a, 'mark');
     await a.locator('[data-unread="1"]').waitFor();
     await click(a, 'readAll');

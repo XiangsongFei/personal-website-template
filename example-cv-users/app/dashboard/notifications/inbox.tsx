@@ -12,7 +12,13 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
   const t = useText();
   const [page, setPage] = useState(0);
   const [box, setBox] = useState<Data>();
-  const [notice, setNotice] = useState('');
+  const [code, setNotice] = useState('');
+  const notice =
+    code === 'confirmed'
+      ? t('操作已确认', 'Confirmed')
+      : code
+        ? feedback(new Error(code), t)
+        : '';
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Error>();
   const [confirm, setConfirm] = useState<Operation>();
@@ -81,14 +87,14 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
       });
       await load();
       setUncertain(null);
-      setNotice(t('操作已确认', 'Confirmed'));
+      setNotice('confirmed');
     } catch (e) {
       const code = (e as Error).message;
       if (
         ['400', '401', '403', '409', '423', '429', 'daily-limit'].includes(code)
       )
         setUncertain(null);
-      setNotice(feedback(e, t));
+      setNotice(code);
       setBox(undefined);
       setFailed(e as Error);
     } finally {
@@ -294,8 +300,10 @@ function Notice({
     <article key={row.id} className="s8-card" data-state={row.state}>
       <div className="s8-row">
         <small>
-          {personal && !row.read ? t('未读', 'Unread') : t('记录', 'Record')} ·{' '}
-          {row.id.slice(0, 8)}
+          {personal && !row.read
+            ? t('未读', 'Unread')
+            : t('回执短号', 'Receipt reference')}{' '}
+          · {row.id.slice(0, 8)}
         </small>
         <span className="s8-tag">
           {t(statusLabels[row.state][0], statusLabels[row.state][1])}
