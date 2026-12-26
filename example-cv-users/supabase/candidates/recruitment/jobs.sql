@@ -1,6 +1,6 @@
 CREATE FUNCTION cv_recruit.directory(u uuid,company uuid,x jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE op text:=x->>'op'; k uuid:=(x->>'id')::uuid; rec cv_recruit.jobs; wanted jsonb; no int:=coalesce((x->>'page')::int,0);
- basis uuid:=(x->>'job')::uuid; card cv_recruit.cards; permit boolean;
+ basis uuid:=(x->>'job')::uuid; permit boolean;f jsonb:=coalesce(x->'filters','{}');oldest boolean:=x->>'sort'='oldest';
 BEGIN
  IF op='jobs' THEN
   RETURN (SELECT coalesce(jsonb_agg(j),'[]') FROM (SELECT id,title,spec,rev AS revision,updated FROM cv_recruit.jobs WHERE org=company ORDER BY updated DESC,id LIMIT 50) j);
@@ -31,18 +31,25 @@ BEGIN
   RETURN '{"confirmed":true}';
  END IF;
  IF op NOT IN ('browse','match','inspect') OR no NOT BETWEEN 0 AND 1000 THEN RAISE invalid_parameter_value;END IF;
+ IF NOT cv_recruit.valid_filters(f) OR (x?'sort' AND NOT coalesce(x->>'sort' IN ('newest','oldest'),false)) THEN RAISE invalid_parameter_value;END IF;
  IF op='match' THEN
   SELECT * INTO rec FROM cv_recruit.jobs WHERE org=company AND id=basis AND rev=(x->>'jobRevision')::int;
   IF NOT FOUND THEN RAISE SQLSTATE 'PT409';END IF;
   wanted:=rec.spec;
+  IF x?'only' THEN
+   IF jsonb_typeof(x->'only')<>'array' OR NOT '["skills","roles","cities","type","years"]'::jsonb @> (x->'only')
+    THEN RAISE invalid_parameter_value; END IF;
+   SELECT jsonb_object_agg(field,CASE WHEN field='skillMode' OR (x->'only')?field THEN val
+    WHEN field='years' THEN 'null'::jsonb ELSE '[]'::jsonb END) INTO wanted FROM jsonb_each(rec.spec) dims(field,val);
+  END IF;
  ELSIF op='inspect' AND (k IS NULL OR x->>'revision' IS NULL) THEN RAISE invalid_parameter_value;
  ELSIF op='browse' AND x?'spec' THEN
   IF NOT cv_recruit.spec_ok(x->'spec') THEN RAISE invalid_parameter_value;END IF;
   wanted:=x->'spec';
  END IF;
  permit:=cv_recruit.access(u,company)<>'viewer' AND cv_recruit.permitted(u,10);
- RETURN (SELECT jsonb_build_object('items',coalesce(jsonb_agg(r.row ORDER BY stamp DESC,id) FILTER(WHERE pos<=10),'[]'),'more',count(*)>10)
-  FROM (SELECT id,stamp,row_number() OVER(ORDER BY stamp DESC,id) AS pos,jsonb_build_object(
+ RETURN (SELECT jsonb_build_object('items',coalesce(jsonb_agg(r.row ORDER BY CASE WHEN oldest THEN stamp END,stamp DESC,id) FILTER(WHERE pos<=10),'[]'),'more',count(*)>10)
+  FROM (SELECT id,stamp,row_number() OVER(ORDER BY CASE WHEN oldest THEN stamp END,stamp DESC,id) AS pos,jsonb_build_object(
    'id',id,'revision',version_no,'facts',facts,'saved',saved,'updated',stamp,
    'disclosure',CASE WHEN op='inspect' THEN details ELSE details-ARRAY['projects','education','experience'] END,
    'website',cv_recruit.visible_website(person,website_ref),
@@ -52,6 +59,7 @@ BEGIN
        WHERE cv_recruit.live(c.account) AND cv_recruit.permitted(c.account,8)
        AND (op<>'inspect' OR (c.handle=k AND c.rev=(x->>'revision')::int))
        AND (x->'saved' IS DISTINCT FROM 'true'::jsonb OR s.handle IS NOT NULL)
+       AND (f='{}' OR cv_recruit.matches_filters(f,c.facts,c.disclosure))
        AND (wanted IS NULL OR cv_recruit.fits(wanted,c.facts))
-      ORDER BY c.approved DESC,c.handle LIMIT 11 OFFSET no*10) hits) r);
+      ORDER BY CASE WHEN oldest THEN c.approved END,c.approved DESC,c.handle LIMIT 11 OFFSET no*10) hits) r);
 END $$;

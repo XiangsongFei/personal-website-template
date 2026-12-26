@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { type Criteria, valid, empty } from '../../../lib/matching/model';
 import { localProvider } from '../../../lib/agent/model';
 import { useRead, type API } from './use-api';
+import { FiltersPanel, initialSearch } from './filters';
 import { Facts, Picker } from './editor';
 import { Narrative } from './disclosure';
 import type { Details, PublicLink } from '../../../lib/recruitment/disclosure';
@@ -282,6 +283,8 @@ function Search({
     t = useText();
   const [page, go] = useState(0),
     [saved, starred] = useState(false);
+  const [criteria, apply] = useState(initialSearch),
+    [dirty, mark] = useState(false);
   const [inspect, review] = useState<{ id: string; revision: number }>();
   const [task, select] = useState(''),
     [ticket, hold] = useState<Ticket>();
@@ -294,11 +297,28 @@ function Search({
   );
   const { data, error } = useRead<{ items: Card[]; more: boolean }>(
     api,
-    inspect
-      ? { op: 'inspect', org, ...inspect }
-      : job
-        ? { op: 'match', org, job: job.id, jobRevision: job.revision, page }
-        : { op: 'browse', org, page, saved },
+    dirty
+      ? null
+      : inspect
+        ? { op: 'inspect', org, ...inspect }
+        : job
+          ? {
+              op: 'match',
+              org,
+              job: job.id,
+              jobRevision: job.revision,
+              page,
+              saved,
+              ...criteria,
+            }
+          : {
+              op: 'browse',
+              org,
+              page,
+              saved,
+              filters: criteria.filters,
+              sort: criteria.sort,
+            },
   );
   const send = stages.includes(10) && writable;
   function reset() {
@@ -330,7 +350,25 @@ function Search({
               'Compare disclosed criteria only. Check unknowns manually. No ranking.',
             )}
           </p>
-          {!job && !inspect && (
+          <div hidden={!!inspect}>
+            <FiltersPanel
+              job={job?.spec}
+              dirty={dirty}
+              invalidate={() => {
+                mark(true);
+                reset();
+              }}
+              apply={(v) => {
+                reset();
+                apply(v);
+                mark(false);
+                go(0);
+                if (!Object.keys(v.filters).length && !v.only?.length)
+                  starred(false);
+              }}
+            />
+          </div>
+          {!inspect && (
             <label>
               <input
                 type="checkbox"
@@ -346,12 +384,24 @@ function Search({
           {inspect && (
             <button onClick={reset}>{t('返回列表', 'Back to list')}</button>
           )}
-          {error ? (
+          {dirty ? (
+            <p role="status">
+              {t('筛选条件有改动，请先应用。', 'Apply your updated filters.')}
+            </p>
+          ) : error ? (
             <p role="alert">{feedback(error, t)}</p>
           ) : !data ? (
             <p>{t('核对最新授权…', 'Checking consent…')}</p>
           ) : (
             <>
+              {!inspect && (
+                <p role="status">
+                  {t('本页结果', 'On this page')} · {data.items.length} ·{' '}
+                  {data.more
+                    ? t('还有下一页', 'More results')
+                    : t('已到末页', 'Last page')}
+                </p>
+              )}
               {!data.items.length && (
                 <p>
                   {t(

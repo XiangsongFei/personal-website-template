@@ -40,6 +40,7 @@ export function install() {
     'team',
     'organizations',
     'inbox',
+    'filters',
     'jobs',
     'tasks',
     'controls',

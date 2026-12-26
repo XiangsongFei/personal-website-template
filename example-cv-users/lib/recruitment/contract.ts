@@ -1,3 +1,4 @@
+import { validFilters, validOnly } from './search.ts';
 import { validCompanyData } from './company.ts';
 import {
   detailKeys,
@@ -46,7 +47,7 @@ export const commands = {
   decline: [9, 'org id revision human'],
   changeRole: [9, 'org id revision human access'],
   remove: [9, 'org id revision human'],
-  browse: [9, 'org page spec? saved?'],
+  browse: [9, 'org page spec? saved? filters? sort?'],
   inspect: [9, 'org id revision'],
   star: [9, 'org id revision'],
   unstar: [9, 'org id'],
@@ -62,7 +63,7 @@ export const commands = {
   compare: [11, 'spec'],
   jobs: [11, 'org'],
   saveJob: [11, 'org id? title revision spec'],
-  match: [11, 'org job jobRevision page'],
+  match: [11, 'org job jobRevision page only? filters? sort? saved?'],
   tasks: [12, 'org'],
   taskDetail: [12, 'org task revision'],
   newTask: [12, 'org job jobRevision title jd'],
@@ -169,6 +170,12 @@ export function parseCommand(value: unknown): Cmd | null {
         ((c.op === 'saveDraft' || k === 'preview') && v.skillMode !== undefined)
       )
         return null;
+    } else if (k === 'filters') {
+      if (!validFilters(v)) return null;
+    } else if (k === 'only') {
+      if (!validOnly(v)) return null;
+    } else if (k === 'sort') {
+      if (v !== 'newest' && v !== 'oldest') return null;
     } else if (k === 'profile') {
       if (!validCompanyData(v)) return null;
     } else if (k === 'details' || k === 'disclosure') {

@@ -502,3 +502,95 @@ test(
     }
   },
 );
+
+test(
+  'real filtered pagination, range errors, keyboard removal and current grant on mobile',
+  { timeout: 180000 },
+  async (t) => {
+    const { f, account } = await browse(t);
+    const reviewer = await f.account('auth-review');
+    await f.sql(
+      `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`,
+    );
+    const { org } = await f.change('employer', 'createOrg', {
+      name: 'Search team',
+    });
+    await f.change('employer', 'submitOrg', { org, revision: 1 });
+    await f.change('auth-review', 'approve', { org, revision: 2, human: true });
+    for (let i = 0; i < 12; i++) {
+      const spec = {
+        roles: ['analyst'],
+        skills: ['sql'],
+        type: ['internship'],
+        cities: ['shanghai'],
+        years: i,
+      };
+      const tag = 'talent-' + i;
+      await f.change(tag, 'saveDraft', { revision: 0, spec });
+      await f.change(tag, 'publishCard', {
+        revision: 1,
+        consentVersion: 1,
+        preview: spec,
+        show: Object.keys(spec),
+        agree: true,
+        contact: false,
+        search: true,
+      });
+    }
+    const p = await account('employer', 390, true);
+    await press(p, '企业与招聘');
+    await p.selectOption('[data-team]', org);
+    await press(p, '检索与岗位');
+    const rows = p.locator('[data-person]');
+    await rows.nth(9).waitFor();
+    const ids = () =>
+      rows.evaluateAll((list) => list.map((x) => x.dataset.person));
+    const initial = await ids();
+    assert.equal(initial.length, 10);
+    await press(p, '下一页');
+    await rows.nth(1).waitFor();
+    const other = await ids();
+    assert.equal(other.length, 2);
+    assert.equal(new Set([...initial, ...other]).size, 12);
+    await press(p, '上一页');
+    await rows.nth(9).waitFor();
+    assert.deepEqual(await ids(), initial);
+    await p.fill('[name=keyword]', 'ＳＱＬ');
+    await p.getByText('高级筛选', { exact: true }).click();
+    await p.fill('[name=min]', '8');
+    await p.fill('[name=max]', '2');
+    await p.getByText(/最低年限不能大于/).waitFor();
+    assert.ok(await p.getByRole('button', { name: '应用筛选' }).isDisabled());
+    assert.equal(await rows.count(), 0);
+    await p.fill('[name=max]', '10');
+    await press(p, '应用筛选');
+    await rows.nth(2).waitFor();
+    assert.equal(await rows.count(), 3);
+    await p.getByRole('button', { name: '单独复核' }).first().click();
+    await press(p, '返回列表');
+    await rows.nth(2).waitFor();
+    assert.equal(await p.inputValue('[name=min]'), '8');
+    await f.change('talent-10', 'withdraw', { revision: 2, agree: true });
+    await rows.nth(2).waitFor({ state: 'detached' });
+    assert.equal(await rows.count(), 2);
+    const chip = p.getByRole('button', { name: /≥ 8/ });
+    await chip.focus();
+    await p.keyboard.press('Enter');
+    assert.equal(await p.inputValue('[name=min]'), '');
+    await press(p, '应用筛选');
+    await rows.nth(9).waitFor();
+    await p.screenshot({ path: output + '/search-mobile.png', fullPage: true });
+    await press(p, '清空筛选');
+    assert.equal(await p.inputValue('[name=keyword]'), '');
+    await press(p, 'English');
+    await p.getByRole('button', { name: 'Clear filters' }).waitFor();
+    assert.ok(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await p.goto(origin + '/account');
+    await p.getByRole('button', { name: /sign out|log out/i }).click();
+    await p.waitForURL('**/login');
+  },
+);
