@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { LocalNote, Steps, TaskReport, type Detail } from './task-report';
 import { type Criteria, valid, empty } from '../../../lib/matching/model';
 import { localProvider } from '../../../lib/agent/model';
 import { useRead, type API } from './use-api';
@@ -292,9 +293,7 @@ function Search({
     api,
     agent && job ? { op: 'tasks', org } : null,
   );
-  const current = tasks.data?.find(
-    (x) => x.id === task && x.job === job?.id && x.basis === job?.revision,
-  );
+  const current = tasks.data?.find((x) => x.id === task && x.job === job?.id);
   const { data, error } = useRead<{ items: Card[]; more: boolean }>(
     api,
     dirty
@@ -321,9 +320,27 @@ function Search({
             },
   );
   const send = stages.includes(10) && writable;
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!ticket) return;
+    const expires = new Date(ticket.expires).getTime();
+    const invalidate = () => {
+      if (Date.now() >= expires) {
+        hold(undefined);
+        setExpired(true);
+      }
+    };
+    const timer = setTimeout(invalidate, Math.max(0, expires - Date.now()) + 5);
+    document.addEventListener('visibilitychange', invalidate);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', invalidate);
+    };
+  }, [ticket]);
   function reset() {
     review(undefined);
     hold(undefined);
+    setExpired(false);
   }
   return (
     <>
@@ -477,6 +494,26 @@ function Search({
                     )}
                     {inspect &&
                       send &&
+                      current?.state === 'active' &&
+                      current.current_job &&
+                      job &&
+                      card.contact && (
+                        <LocalNote
+                          key={current.id + ':' + card.id + ':' + card.revision}
+                          goal={current.title}
+                          spec={job.spec}
+                        />
+                      )}
+                    {expired && inspect && (
+                      <p role="status">
+                        {t(
+                          '本次确认已过期。请重新复核。',
+                          'This approval expired. Review the profile again.',
+                        )}
+                      </p>
+                    )}
+                    {inspect &&
+                      send &&
                       card.contact &&
                       (!task ? (
                         <button
@@ -559,6 +596,7 @@ function Search({
                                     version: card.revision,
                                     human: true,
                                   });
+                                  if (receipt) setExpired(false);
                                   if (receipt)
                                     hold({
                                       ...receipt,
@@ -622,14 +660,15 @@ function Tasks({
   const edit = edits?.text;
   const stale =
     !!edits && (edits.id !== active?.id || edits.revision !== active?.revision);
-  const detail = useRead<{ jd: string }>(
+  const [taskName, rename] = useState(job.title);
+  const detail = useRead<Detail>(
     api,
     active
       ? { op: 'taskDetail', org, task: active.id, revision: active.revision }
       : null,
   );
   const generated = localProvider.describe({
-    goal: job.title,
+    goal: taskName,
     spec: job.spec,
     locale: t('zh', 'en') as 'zh' | 'en',
   });
@@ -641,20 +680,19 @@ function Tasks({
     cancelled: ['已取消', 'Cancelled'],
   };
   function switchTo(k: string) {
-    if (
-      edit !== undefined &&
-      !window.confirm(t('放弃 JD 修改？', 'Discard JD edits?'))
-    )
+    if (dirty && !window.confirm(t('放弃 JD 修改？', 'Discard JD edits?')))
       return;
     set(undefined);
+    rename(job.title);
     select(k);
   }
   const args = active
     ? { org, task: active.id, revision: active.revision }
     : null;
-  useUnsaved(edit !== undefined);
+  const dirty = edit !== undefined || (!active && taskName !== job.title);
+  useUnsaved(dirty);
   return (
-    <section data-editing={edit !== undefined}>
+    <section data-editing={dirty}>
       {stale && (
         <p role="alert">
           {t(
@@ -677,7 +715,6 @@ function Tasks({
         .map((x) => (
           <button
             key={x.id}
-            disabled={!x.current_job}
             aria-pressed={x.id === active?.id}
             onClick={() => switchTo(x.id)}
           >
@@ -685,8 +722,42 @@ function Tasks({
             {!x.current_job && t(' · 岗位已更新', ' · Job changed')}
           </button>
         ))}
+      {!active && (
+        <label>
+          {t('内部任务名称', 'Internal task name')}
+          <input
+            name="task-name"
+            maxLength={120}
+            value={taskName}
+            onChange={(e) => rename(e.target.value)}
+          />
+        </label>
+      )}
+      <Steps
+        index={
+          !active
+            ? 0
+            : active.state === 'draft'
+              ? 1
+              : active.state === 'cancelled'
+                ? -1
+                : active.executed
+                  ? 4
+                  : 2
+        }
+      />
+      {active && !active.current_job && (
+        <p role="alert">
+          {t(
+            '岗位已更新。旧任务只可查看、暂停或取消。',
+            'Job changed. Only review, pause or cancel the old task.',
+          )}
+        </p>
+      )}
+      {detail.data && <TaskReport detail={detail.data} />}
       {detail.error && <p role="alert">{feedback(detail.error, t)}</p>}
-      {(!active || (active.state === 'draft' && detail.data)) && (
+      {(!active ||
+        (active.current_job && active.state === 'draft' && detail.data)) && (
         <label>
           {t('职位说明', 'Job description')}
           <textarea
@@ -705,14 +776,14 @@ function Tasks({
       )}
       {!active ? (
         <button
-          disabled={stale || !jd.trim()}
+          disabled={stale || !jd.trim() || !taskName.trim()}
           onClick={async () => {
             const r = await api.run<{ task: string }>({
               op: 'newTask',
               org,
               job: job.id,
               jobRevision: job.revision,
-              title: job.title,
+              title: taskName,
               jd,
             });
             if (r) {
@@ -729,7 +800,7 @@ function Tasks({
             <p>
               {t('已发起意向', 'Proposals')} · {active.executed}
             </p>
-            {active.state === 'draft' && detail.data && (
+            {active.current_job && active.state === 'draft' && detail.data && (
               <>
                 <button
                   disabled={stale || !jd.trim() || edit === undefined}
@@ -763,7 +834,7 @@ function Tasks({
                 {t('暂停任务', 'Pause')}
               </button>
             )}
-            {active.state === 'paused' && (
+            {active.current_job && active.state === 'paused' && (
               <button onClick={() => api.run({ op: 'resumeTask', ...args })}>
                 {t('恢复任务', 'Resume')}
               </button>

@@ -181,3 +181,29 @@
   clip-path: inset(50%);
   overflow: hidden;
 }
+.career-copy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.careers .career-progress {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  gap: 0.4rem;
+  padding: 0;
+  counter-reset: steps;
+}
+.careers .career-progress li {
+  color: #455b50;
+  padding: 0.3rem 0.6rem;
+  background: #edf3ef;
+  border-radius: 0.35rem;
+  counter-increment: steps;
+}
+.careers .career-progress li::before {
+  content: counter(steps) ' · ';
+}
+.careers .career-progress li[aria-current='step'] {
+  background: #345b49;
+  color: white;
+}

@@ -307,6 +307,7 @@ test(
     await press(p, '本地解析');
     await interrupt('[name=title]', 'Orchid');
     await press(p, '保存岗位');
+    await p.fill('[name=task-name]', 'Custom task');
     await p.fill('.career-panel textarea', 'Draft JD');
     await interrupt('.career-panel textarea', 'Draft JD');
     await press(p, '创建任务草稿');
@@ -315,6 +316,8 @@ test(
     await p.getByRole('button', { name: '暂停任务', exact: true }).waitFor();
     await press(p, '单独复核');
     p.once('dialog', (d) => d.accept());
+    await p.getByText('邀请措辞草稿', { exact: true }).click();
+    await p.fill('[name=local-note]', 'Reference only');
     await press(p, '确认复核并申请执行票');
     const execute = p.getByRole('button', {
       name: '最终人工确认',
@@ -331,6 +334,14 @@ test(
     await press(recipient, '站内意向');
     recipient.once('dialog', (d) => d.accept());
     await press(recipient, '接受');
+    await p.getByText('任务报告与操作记录', { exact: true }).click();
+    await p.getByText('已接受 · 1', { exact: true }).waitFor();
+    assert.equal(
+      await f.sql(
+        "SELECT count(*) FROM cv_recruit.receipts WHERE result::text LIKE '%Reference only%'",
+      ),
+      '0',
+    );
     await press(p, '联系记录');
     await p.getByText(/已接受/).waitFor();
     for (const tab of [p, recipient]) {

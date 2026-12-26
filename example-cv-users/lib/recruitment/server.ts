@@ -98,6 +98,16 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd) {
       Object.hasOwn(errorMap, data?.code) ? errorMap[data.code] : 503,
     );
   if (!data || typeof data !== 'object') return deny(503);
+  const enabled = enabledStages(env);
+  if (cmd.op === 'taskDetail' && !enabled.includes(10)) data.responses = null;
+  if (
+    ['browse', 'match', 'inspect'].includes(cmd.op) &&
+    !enabled.includes(10)
+  ) {
+    for (const item of data.items) item.contact = false;
+  }
+  if (cmd.op === 'modules')
+    data.stages = data.stages.filter((n: number) => enabled.includes(n));
   return Response.json(data, { headers });
 }
 export async function recruitApi(req: Request, env: RecruitEnv) {

@@ -13,7 +13,15 @@ BEGIN
   SELECT * INTO task_row FROM cv_recruit.tasks WHERE id=task_id AND org=company AND (can_manage OR owner_id=u);
   IF NOT FOUND THEN RAISE insufficient_privilege;END IF;
   IF task_row.rev IS DISTINCT FROM (x->>'revision')::int THEN RAISE SQLSTATE 'PT409';END IF;
-  RETURN jsonb_build_object('jd',task_row.jd,'revision',task_row.rev,'executed',
+  RETURN jsonb_build_object('jd',task_row.jd,'revision',task_row.rev,
+    'history',(SELECT coalesce(jsonb_agg(h ORDER BY h.revision DESC),'[]') FROM (
+     SELECT action,stamp,(result->>'revision')::int AS revision FROM cv_recruit.receipts
+      WHERE stage=12 AND org=company AND result->>'task'=task_id::text ORDER BY stamp DESC LIMIT 20) h),
+    'responses',CASE WHEN cv_recruit.permitted(u,10) THEN
+      (SELECT coalesce(jsonb_object_agg(groups.state,groups.amount),'{}') FROM (
+       SELECT cv_recruit.current_contact(i) AS state,count(*) AS amount FROM cv_recruit.tickets k
+        JOIN cv_recruit.intents i ON i.id=k.used AND k.task=task_id WHERE i.org=company GROUP BY 1) groups)
+     END,'executed',
     (SELECT count(*) FROM cv_recruit.tickets WHERE task=task_id AND used IS NOT NULL));
  END IF;
  IF op='newTask' THEN

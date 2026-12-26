@@ -49,3 +49,4 @@ CREATE POLICY invitation_scope ON cv_recruit.team_invites TO ecv_product_writer
 
 ALTER TABLE cv_recruit.prefs ADD COLUMN rev integer NOT NULL DEFAULT 1 CHECK(rev>0);
 CREATE INDEX unread_requests ON cv_recruit.intents(recipient) WHERE NOT seen AND state='pending';
+CREATE INDEX task_timeline ON cv_recruit.receipts(org,(result->>'task'),stamp DESC) WHERE stage=12;

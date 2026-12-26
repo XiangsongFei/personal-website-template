@@ -198,6 +198,15 @@ test('explicit capacity, scoped approval, revocation, replay, restart and single
   };
   const create = () => change('c', 'execute', args);
   const [a, b] = await Promise.all([create(), create()]);
+  const detail = await post('c', { op: 'taskDetail', org, task, revision: 5 });
+  assert.deepEqual(detail.responses, { pending: 1 });
+  assert.equal(detail.history.length, 5);
+  assert.equal(detail.history[0].action, 'execute');
+  assert.doesNotMatch(
+    JSON.stringify(detail),
+    /ticket|handle|actor|email|contactable/,
+  );
+  await post('d', { op: 'taskDetail', org, task, revision: 5 }, 403);
   assert.deepEqual(a, b);
   assert.equal(await sql('SELECT count(*) FROM cv_recruit.intents'), '1');
   assert.equal((await post('b', { op: 'usage', org })).used, 3);
