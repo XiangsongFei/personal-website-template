@@ -3,7 +3,7 @@ import test from 'node:test';
 import { TEST_PASSWORD } from './auth-fixture.mjs';
 import { setup, request, EMAIL, names } from './helpers.mjs';
 
-for (const status of [400, 429, 503]) {
+for (const status of [400, 408, 429, 503]) {
   test(
     'opaque authentication failure at ' +
       status +
@@ -28,6 +28,7 @@ for (const status of [400, 429, 503]) {
       });
       assert.equal(calls, 1);
       assert.ok(result.status >= 400, 'No successful login');
+      assert.equal(result.status, status === 429 ? 429 : 503);
       assert.doesNotMatch(
         JSON.stringify(result.body),
         /SYNTHETIC_OPAQUE_BODY|<html>|SyntaxError/,
