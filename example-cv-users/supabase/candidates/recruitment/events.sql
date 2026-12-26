@@ -21,7 +21,7 @@ END $gate$;
 -- contact details, private text or Auth records are copied or mutated.
 CREATE FUNCTION cv_recruit.retire_pending() RETURNS trigger
  LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fence$
-DECLARE who uuid;
+DECLARE who uuid;firm uuid;
 BEGIN
  IF TG_WHEN<>'AFTER' OR TG_LEVEL<>'ROW' THEN RAISE insufficient_privilege;END IF;
  IF TG_NAME='recruit_suspension' AND TG_RELID='cv_product_private.s5_suspended'::regclass THEN
@@ -33,6 +33,16 @@ BEGIN
  ELSE RAISE insufficient_privilege;END IF;
  IF NOT EXISTS(SELECT FROM cv_recruit.rollout WHERE enabled) THEN RETURN NEW;END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('recruit:user:'||who,0));
+ -- A member acts under a currently eligible organization. A lapse of its
+ -- owner also breaks outstanding delegated authority, even after recovery.
+ FOR firm IN SELECT id FROM cv_recruit.orgs WHERE owner_id=who ORDER BY id LOOP
+  PERFORM pg_advisory_xact_lock(hashtextextended('recruit:org:'||firm,0));
+  UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE state='pending' AND org=firm;
+  UPDATE cv_recruit.tickets k SET expires=clock_timestamp() FROM cv_recruit.tasks t WHERE t.id=k.task
+    AND t.org=firm AND k.used IS NULL AND k.expires>clock_timestamp();
+  UPDATE cv_recruit.team_invites SET state='cancelled' WHERE state='pending' AND org=firm;
+  UPDATE cv_recruit.membership_requests SET expires=clock_timestamp() WHERE org=firm AND expires>clock_timestamp();
+ END LOOP;
  UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE state='pending' AND who IN (recipient,sender);
  UPDATE cv_recruit.tickets SET expires=clock_timestamp() WHERE used IS NULL AND expires>clock_timestamp()
     AND (actor=who OR handle IN (SELECT handle FROM cv_recruit.cards WHERE account=who));

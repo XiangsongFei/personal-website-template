@@ -241,3 +241,82 @@ test('a slow operation cannot outlive the current service allocation', async (t)
     '0',
   );
 });
+
+test('temporary owner suspension invalidates pending recruiting and team authority delegated to another member', async (t) => {
+  const f = await world(t);
+  const { org, sql, post, change, account, hit } = f;
+  const { application } = await change('admin', 'apply', { org });
+  await change('b', 'admit', {
+    org,
+    id: application,
+    human: true,
+    revision: 3,
+    access: 'admin',
+  });
+  await change('newcomer', 'openWindow', { human: true });
+  const { window } = await post('newcomer', { op: 'teamInbox' });
+  const team = await change('admin', 'inviteMember', {
+    org,
+    id: window.ref,
+    access: 'viewer',
+    human: true,
+  });
+  const applicant = await change('another', 'apply', { org });
+  await sql(
+    `INSERT INTO cv_recruit.limits VALUES('team:${org}',4,1,now()+interval '1 hour',1)`,
+  );
+  const { id: job } = await change('admin', 'saveJob', {
+    org,
+    spec: facts,
+    title: 'Delegated',
+    revision: 0,
+  });
+  const { task } = await change('admin', 'newTask', {
+    org,
+    job,
+    jobRevision: 1,
+    title: 'Delegated',
+    jd: 'Review',
+  });
+  await change('admin', 'activate', { org, task, human: true, revision: 1 });
+  const input = { org, task, human: true, id: hit.id, version: hit.revision };
+  const req = { ...input, revision: 2, request: crypto.randomUUID() };
+  const { ticket } = await change('admin', 'arm', req);
+  await change('admin', 'propose', {
+    org,
+    id: hit.id,
+    revision: hit.revision,
+    human: true,
+  });
+  const id = (await account('b')).id;
+  await sql(
+    `UPDATE cv_product_private.accounts SET security_hold=true WHERE uid='${id}'`,
+  );
+  await post('admin', { op: 'browse', org }, 403);
+  await sql(
+    `UPDATE cv_product_private.accounts SET security_hold=false WHERE uid='${id}'`,
+  );
+  assert.equal((await post('a', { op: 'inbox' })).rows[0].state, 'cancelled');
+  await change('admin', 'arm', req, 409);
+  await change('admin', 'execute', { ...input, revision: 3, ticket }, 403);
+  await change(
+    'newcomer',
+    'replyMember',
+    { org, id: team.id, decision: 'joined', human: true },
+    403,
+  );
+  await change(
+    'b',
+    'admit',
+    {
+      org,
+      id: applicant.application,
+      human: true,
+      access: 'viewer',
+      revision: 4,
+    },
+    403,
+  );
+  assert.equal(await sql('SELECT count(*) FROM cv_recruit.usage'), '2');
+  assert.equal(await sql('SELECT count(*) FROM cv_recruit.members'), '1');
+});

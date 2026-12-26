@@ -19,7 +19,7 @@ const actor = renderMinimalSave({
 })
   .install.get('authority.sql')
   .split('$actor$');
-export function install() {
+function render(upgrade) {
   if (actor.length !== 3) throw Error('Authority definition drift');
   const vocab = JSON.stringify(
     Object.fromEntries(
@@ -49,10 +49,29 @@ export function install() {
   ]
     .map(read)
     .join('\n');
-  const sql = read('20261226162341_recruitment_private')
+  const initial = read('20261226162341_recruitment_private');
+  let template = initial;
+  let definitions = routines;
+  if (upgrade) {
+    // The two trigger functions are shared verbatim with a new installation.
+    // Keep the original trigger identities and avoid adding a second listener.
+    const fences = initial.match(
+      /^CREATE FUNCTION cv_recruit\.(?:fence_rollout|leave_cohort)\(\)[\s\S]+?^END \$\$;/gm,
+    );
+    if (fences?.length !== 2) throw Error('Missing revocation functions');
+    template = read('upgrade').replace('-- @fences', () =>
+      fences
+        .join('\n')
+        .replaceAll('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'),
+    );
+    definitions = routines.replaceAll(
+      'CREATE FUNCTION cv_recruit.',
+      'CREATE OR REPLACE FUNCTION cv_recruit.',
+    );
+  }
+  const sql = template
     .replace('-- @columns', () => read('columns'))
-    .replaceAll('__PREFERENCES__', pref)
-    .replace('-- @routines', () => routines)
+    .replace('-- @routines', () => definitions)
     .replace('-- @entry', () => read('entry'))
     .replaceAll('__PROJECT__', TARGET)
     .replaceAll('__VOCAB__', vocab)
@@ -64,6 +83,12 @@ export function install() {
   if (/__\w+__|-- @/.test(sql)) throw Error('Unresolved fragments');
   return sql;
 }
+export function install() {
+  return render(false);
+}
+export function upgradeFromFirst() {
+  return render(true);
+}
 export function shutdown() {
   return read('shutdown');
 }
@@ -72,4 +97,27 @@ export function shutdown() {
 // review the new event dependencies before a rollout can be considered.
 export function revocationEvents() {
   return read('events').replaceAll('__PROJECT__', TARGET);
+}
+
+// Render an offline candidate, never connect. A stale operator must refresh
+// the actual rollout inventory before attempting a different transition.
+export function stopStage(stage, generation) {
+  if (
+    !Number.isInteger(stage) ||
+    stage < 8 ||
+    stage > 13 ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1
+  )
+    throw new RangeError('Invalid rollout basis');
+  return read('stop-stage')
+    .replaceAll('__PROJECT__', TARGET)
+    .replaceAll('__STAGE__', String(stage))
+    .replaceAll('__GEN__', String(generation));
+}
+
+// Role inspection is separate from DDL. A TRIGGER grant does not prove
+// ownership or the right to detach a trigger. Never elevate to pass this check.
+export function eventReadiness() {
+  return read('event-readiness');
 }
