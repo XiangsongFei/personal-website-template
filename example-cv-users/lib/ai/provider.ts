@@ -4,6 +4,7 @@ import {generationEvidence} from './generation-evidence.ts';
 import {mockSuggestion} from './mock.ts';
 import {ownerAiFastMeter,ownerAiMeter,type OwnerAiMeter} from './owner-wire.ts';
 import {promptFor} from './prompts.ts';
+import {diagnoseForbidden,type ForbiddenDiagnostic} from './forbidden-diagnostic.ts';
 
 export type AiProvider=(input:AiInput)=>Promise<AiResult>;
 export const mockProvider:AiProvider=productionBuild?async()=>({state:'closed'}):async input=>{
@@ -17,7 +18,8 @@ const allowedModels=['gpt-6-luna','gpt-6.2-sol','gpt-5.6-luna'] as const;
 type Model=typeof allowedModels[number];
 const safeUsage=(value:unknown,max:number):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<=max;
 // Diagnostics are bounded, categorical, and do not contain prompts, response
-// text, identifiers, headers, credentials, or raw exception messages.
+// text, identifiers, headers, credentials, or raw exception messages. The 403 detail contains only a locally
+// generated opaque attempt UUID, never an upstream or user identifier.
 const knownErrorCodes=['insufficient_quota','rate_limit_exceeded','api_key_spend_limit_exceeded',
   'invalid_api_key','invalid_request_error','invalid_parameter','unsupported_parameter',
   'unknown_parameter','model_not_found','permission_denied','billing_hard_limit_reached'] as const;
@@ -25,7 +27,7 @@ type ProviderCode=typeof knownErrorCodes[number]|'unclassified';
 type ProviderReason='input-limit'|'transport-timeout'|'transport-error'|'http-error'|'missing-body'|
   'response-size'|'incomplete'|'response-status'|'refusal'|'tier-mismatch'|'usage-missing'|
   'usage-invalid'|'response-shape'|'model-mismatch'|'suggestion-invalid'|'response-decode';
-export type AiProviderDiagnostic={reason:ProviderReason;httpStatus?:number;providerCode?:ProviderCode};
+export type AiProviderDiagnostic={reason:ProviderReason;httpStatus?:number;providerCode?:ProviderCode;forbidden?:ForbiddenDiagnostic};
 
 async function diagnosticCode(response:Response):Promise<ProviderCode>{
   // Never return arbitrary upstream strings. Bound extraction even for a
@@ -77,7 +79,7 @@ export function serializeResponseRequest(model:Model,input:AiInput,outputLimit=m
 
 export function responsesProvider(options:{model:Model;apiKey:string;transport:typeof fetch;outputLimit?:number;meter?:OwnerAiMeter;diagnostic?:(event:AiProviderDiagnostic)=>void}):AiProvider{
   const {model,apiKey,transport,outputLimit=maxOutputTokens,meter,diagnostic}=options;
-  const result=(state:AiFailure,reason:ProviderReason,extra?:Pick<AiProviderDiagnostic,'httpStatus'|'providerCode'>):AiResult=>{
+  const result=(state:AiFailure,reason:ProviderReason,extra?:Pick<AiProviderDiagnostic,'httpStatus'|'providerCode'|'forbidden'>):AiResult=>{
     // A logging failure must never change the actual outcome or settlement.
     try{diagnostic?.({reason,...extra});}catch{}
     return {state};
@@ -91,13 +93,18 @@ export function responsesProvider(options:{model:Model;apiKey:string;transport:t
     if(bytes(body)+512>maxInputTokens)return result('invalid','input-limit');
     const deadline=AbortSignal.timeout(20_000);
     let response:Response;
+    const attemptId=diagnostic?crypto.randomUUID():undefined;
     try{
       // Workerd provides manual redirect handling. Reject 3xx below without
       // ever forwarding the project key to the Location target.
       response=await transport('https://api.openai.com/v1/responses',{method:'POST',redirect:meter?'manual':'error',
-        headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},body,signal:deadline});
+        headers:{authorization:'Bearer '+apiKey,'content-type':'application/json',...(attemptId?{'X-Client-Request-Id':attemptId}:{})},body,signal:deadline});
     }catch(error){const timedOut=deadline.aborted||error instanceof Error&&error.name==='TimeoutError';return result(timedOut?'timeout':'unknown',timedOut?'transport-timeout':'transport-error');}
     if(!response.ok){
+      if(response.status===403&&attemptId){
+        const forbidden=await diagnoseForbidden(response,attemptId);
+        return result('provider-error','http-error',{httpStatus:403,forbidden});
+      }
       const providerCode=diagnostic?await diagnosticCode(response):undefined;
       if(!diagnostic)await response.body?.cancel().catch(()=>{});
       return result(response.status===429?'provider-rate':response.status>=500?'unknown':'provider-error','http-error',{httpStatus:response.status,providerCode});

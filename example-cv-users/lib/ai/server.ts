@@ -9,6 +9,7 @@ import {authorizeDraft,readDraftCommand} from '../site/introduction-server';
 import {aiFailures,aiPath,parseAiCommand,reservationTokens,type AiAccessMode,type AiFailure,type AiReceipt} from './contract';
 import {suggest,type Admission,type Reservation} from './service';
 import {mockProvider,responsesProvider,type AiProvider} from './provider';
+import {forbiddenHeader} from './forbidden-diagnostic.ts';
 import {ownerAiFastMeter,ownerAiMeter,type OwnerAiMeter,ownerAiOrigin,ownerAiRoutine,readOwnerAiCall,readOwnerAiReply} from './owner-wire';
 import {productSelected,productText} from '../site/product-text.ts';
 import {managedMode} from '../site/managed-product.ts';
@@ -151,7 +152,7 @@ export async function aiAPI(request:Request,env:UsersEnv){
       diagnostic(event){
         // Authenticated owner route only. Keep body/settlement contract
         // unchanged and avoid turning on global invocation logging.
-        const value=[event.reason,event.httpStatus,event.providerCode].filter(x=>x!==undefined).join(':');
+        const value=event.forbidden?forbiddenHeader(event.forbidden):[event.reason,event.httpStatus,event.providerCode].filter(x=>x!==undefined).join(':');
         headers.set('X-ECV-AI-Diagnostic',value);
         console.warn(JSON.stringify({event:'users_ai_provider_failure',meter:requestMeter,...event}));
       }}):

@@ -3,6 +3,7 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {watchAccountSession} from '../../lib/account/session-change';
 import {reconcileAi,submitAi} from '../../lib/ai/browser-client';
+import {forbiddenHeader,type ForbiddenDiagnostic} from '../../lib/ai/forbidden-diagnostic';
 import {aiModes,aiSections,bytes,factKeys,maxInputBytes,parseAiCommand,
   type AiFailure,type AiLanguage,type AiMode,type AiSection,type AiSuggestion,type AiTarget} from '../../lib/ai/contract';
 import {emptyFacts,exampleInput,inlineExample,mockSuggestion} from '../../lib/ai/mock';
@@ -71,6 +72,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   const [pending,setPending]=useState<PendingAiRequest>();
   const requestInProgress=useRef(false);
   const [problem,setProblem]=useState<AiFailure>();
+  const [forbidden,setForbidden]=useState<ForbiddenDiagnostic>();
   const [suggestion,setSuggestion]=useState<AiSuggestion>();
   const [copied,setCopied]=useState(false),[adopted,setAdopted]=useState(false),[conflict,setConflict]=useState(false);
   const [scenario,setScenario]=useState<'ready'|'quota'|'unavailable'>('ready');
@@ -112,7 +114,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
       controller.abort();
       if(scope)rememberAiRequest(scope);
       setPending(undefined);setConfirmed(false);setText('');setFacts(emptyFacts());
-      setProblem('workspace-changed');setSuggestion(undefined);setChecking(false);setCopied(false);setAdopted(false);
+      setProblem('workspace-changed');setForbidden(undefined);setSuggestion(undefined);setChecking(false);setCopied(false);setAdopted(false);
     }
     const stop=watchAccountSession(invalidate,true);
     const hide=()=>controller.abort();
@@ -123,7 +125,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     return ()=>{controller.abort();stop();window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',restore);};
   },[scope,ai]);
 
-  function clearResult(){setSuggestion(undefined);setConfirmed(false);setProblem(undefined);setCopied(false);setAdopted(false);setConflict(false);}
+  function clearResult(){setSuggestion(undefined);setConfirmed(false);setProblem(undefined);setForbidden(undefined);setCopied(false);setAdopted(false);setConflict(false);}
   async function submit(){
     const signal=live.current?.signal;
     if(!signal||signal.aborted||locked||requestInProgress.current||!scope||ai==='closed'||!(ai==='owner'?hasAiNotice(account):canSubmit))return;
@@ -144,7 +146,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
       if(signal.aborted)return;
       setPending(readAiRequest(scope));
       if(result.state==='ready')setSuggestion(result.data);
-      else setProblem(result.state);
+      else {setProblem(result.state);setForbidden(result.forbidden);}
     }finally{requestInProgress.current=false;if(!signal.aborted)setChecking(false);}
   }
   async function reconcile(){
@@ -292,6 +294,10 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
         onChange={event=>setConfirmed(event.target.checked)}/>{t('确认只提交上方选定内容和已核实的事实。','Submit only the selected content and confirmed facts above.')}</label>}</>}
     {pending&&!checking&&<p className="s412-ai-note">{t('关闭页面不会确认上游已停止，也不会自动重发。','Closing the page does not confirm that processing stopped. Requests are never automatically resent.')}</p>}
     {problem&&<p role="alert" className="s412-ai-error">{label(symbol[problem])}</p>}
+    {ai==='owner'&&problem==='provider-error'&&forbidden&&<div className="s412-ai-note" role="status">
+      <p>{t('供应商拒绝访问（HTTP 403）。这不是本地额度提示。请勿重复提交，联系管理员核实权限或服务区域。','Provider access refused (HTTP 403). This is not a local quota warning. Do not resubmit; ask an administrator to verify permissions or service region.')}</p>
+      <p>{t('脱敏诊断（供技术支持核对）','Redacted diagnostic (for technical support)')}: <code style={{overflowWrap:'anywhere'}}>{forbiddenHeader(forbidden)}</code></p>
+    </div>}
     </div>
     {!editor&&<div className="s412-ai-submit">{submitActions}</div>}
     </div>}

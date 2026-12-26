@@ -1,9 +1,10 @@
 import {workspaceScopeHeader} from '../editor/introduction-dto.ts';
 import {aiFailures,aiPath,parseSuggestion,selectedAiInput,type AiCommand,type AiFailure,type AiSuggestion} from './contract.ts';
 import {aiFingerprint} from './fingerprint.ts';
+import {parseForbiddenHeader,type ForbiddenDiagnostic} from './forbidden-diagnostic.ts';
 import {readAiRequest,rememberAiRequest,type PendingAiRequest} from './pending.ts';
 
-type BrowserResult={state:'ready';data:AiSuggestion}|{state:AiFailure};
+type BrowserResult={state:'ready';data:AiSuggestion}|{state:AiFailure;forbidden?:ForbiddenDiagnostic};
 const active=new Set<string>();
 
 export function forgetAiRequest(scope:string,item:PendingAiRequest){
@@ -38,7 +39,8 @@ export async function submitAi(scope:string,signal:AbortSignal,command:AiCommand
     if(!reply.ok){
       const state=aiFailures.find(value=>value===body?.state)??'unknown';
       if(!['unknown','timeout','unavailable','pending'].includes(state))forgetAiRequest(scope,item);
-      return {state};
+      const forbidden=!synthetic&&reply.status===502&&state==='provider-error'?parseForbiddenHeader(reply.headers.get('X-ECV-AI-Diagnostic')):undefined;
+      return forbidden?{state,forbidden}:{state};
     }
     const data=body?.state==='ready'&&body.requestId===item.requestId&&body.synthetic===synthetic?parseSuggestion(body.data,selectedAiInput(command)):undefined;
     if(!data)return {state:'output-invalid'};
