@@ -1,3 +1,4 @@
+import {enabled as talentEnabled,talentAPI} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
 import {privateDashboard,privateOwner} from '../lib/site/private-owner';
@@ -102,6 +103,9 @@ export default {
         // eslint-disable-next-line no-control-regex -- Decoded route paths explicitly reject ASCII control characters.
         if (/%[\da-f]{2}/i.test(pagePath) || /[\u0000-\u001f\u007f]/.test(pagePath) ||
             /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
+            return closedFileRoute();
+        if(namespace==='/api/talent')return talentAPI(request,env);
+        if(namespace.startsWith('/dashboard/talent')&&(!talentEnabled(env)||url.pathname!==namespace))
             return closedFileRoute();
         const ownerCatalog=ownerCatalogEnabled(env);
         const privateAssets=assetsEnabled(env)||ownerCatalog;
@@ -250,7 +254,7 @@ export default {
               (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
-        const rendered = await requestContext.run({ dashboard, accountWorkspace, failure, workspaceDraftScope,
+        const rendered = await requestContext.run({ dashboard, talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,

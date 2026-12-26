@@ -1,0 +1,67 @@
+import { productionBuild } from '../production-build';
+import type { UsersEnv } from '../config';
+import { createSession } from '../auth/session';
+import { authorizeDraft } from '../site/introduction-server';
+import { workspaceScopeHeader } from '../editor/introduction-dto';
+import { withCredential } from '../business/identity.mjs';
+import { BusinessError } from '../business/protocol.mjs';
+type LocalEnv = UsersEnv & { USERS_S8_MODE?: string; USERS_S8_RPC?: Fetcher };
+export function enabled(env: LocalEnv) {
+  return (
+    !productionBuild &&
+    env.USERS_MODE === 'isolated' &&
+    env.USERS_PROJECT_REF === 'isolated-users' &&
+    env.USERS_S8_MODE === 'synthetic-only' &&
+    typeof env.USERS_S8_RPC?.fetch === 'function'
+  );
+}
+export async function talentAPI(req: Request, env: LocalEnv) {
+  const headers = {
+    'Cache-Control': 'private, no-store',
+    'Content-Type': 'application/json',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  const fail = (status: number) =>
+    Response.json({ error: 'unavailable' }, { status, headers });
+  if (!enabled(env) || req.url !== env.USERS_APP_ORIGIN + '/api/talent')
+    return fail(404);
+  if (
+    req.method !== 'POST' ||
+    req.headers.get('origin') !== env.USERS_APP_ORIGIN ||
+    req.headers.get('content-type') !== 'application/json' ||
+    !req.headers.has(workspaceScopeHeader)
+  )
+    return fail(403);
+  if (!req.body || Number(req.headers.get('content-length')) > 32768)
+    return fail(413);
+  try {
+    const session = createSession(
+      env,
+      req.headers.get('cookie') ?? '',
+      'account',
+      { allowRefresh: false },
+    );
+    const { handle, scope } = await authorizeDraft(env, session);
+    if (scope !== req.headers.get(workspaceScopeHeader)) return fail(409);
+    const bytes = new Uint8Array(32768);
+    let length = 0;
+    const reader = req.body.getReader();
+    for (;;) {
+      const { done, value: part } = await reader.read();
+      if (done) break;
+      if (length + part.length > bytes.length) return fail(413);
+      bytes.set(part, length);
+      length += part.length;
+    }
+    const result: Response = await withCredential(handle, (token: string) =>
+      env.USERS_S8_RPC!.fetch('https://talent.example.invalid/command', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+        body: bytes.slice(0, length),
+      }),
+    );
+    return new Response(result.body, { status: result.status, headers });
+  } catch (error) {
+    return fail(error instanceof BusinessError ? error.status : 503);
+  }
+}
