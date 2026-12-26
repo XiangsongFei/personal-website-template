@@ -46,7 +46,17 @@ CREATE TABLE talent.projection(
  updated timestamptz NOT NULL, FOREIGN KEY(site_id,revision) REFERENCES talent.versions
 );
 CREATE INDEX talent_order ON talent.projection(updated DESC,id);
-CREATE INDEX talent_facets ON talent.projection USING gin(fields jsonb_path_ops);
+CREATE FUNCTION talent.words(data jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path='' AS $$
+ SELECT lower(normalize(string_agg(value,' ' ORDER BY key),NFKC)) FROM jsonb_each_text(data)
+$$;
+CREATE FUNCTION talent.terms(data jsonb) RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path='' AS $$
+ SELECT array_agg(key||':'||btrim(word) ORDER BY key,word)
+ FROM jsonb_each_text(data),regexp_split_to_table(lower(normalize(value,NFKC)),'[,、]') word
+ WHERE key IN ('roles','cities','skills','type','industry','remote','availability','languages','status')
+$$;
+REVOKE ALL ON FUNCTION talent.words(jsonb),talent.terms(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION talent.words(jsonb),talent.terms(jsonb) TO s8_search,ecv_s3_command_writer;
+CREATE INDEX talent_facets ON talent.projection USING gin(talent.terms(fields));
 DO $$
 DECLARE t text;
 BEGIN
