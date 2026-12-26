@@ -5,6 +5,7 @@ export type PreviewPanel = 'preview'|'saved'|'appearance'|'publication';
 
 export const requestContext = new AsyncLocalStorage<{
     dashboard?: boolean;
+    agent?: boolean;
     matching?: boolean;
     notifications?: boolean;
     enterprise?: boolean;

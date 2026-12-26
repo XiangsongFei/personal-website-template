@@ -1,0 +1,26 @@
+.recruiting .steps {
+  display: flex;
+  gap: 10px 28px;
+  flex-wrap: wrap;
+  padding-inline-start: 20px;
+}
+.recruiting .steps li {
+  padding-inline-end: 10px;
+}
+.recruiting .agent-status:not(:empty),
+.agent-approval {
+  padding: 14px;
+  margin: 16px 0;
+  background: var(--dashboard-brand-light);
+  border-left: 3px solid var(--dashboard-brand);
+}
+.recruiting [data-task] {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.recruiting .match-results details {
+  width: 100%;
+}
+.recruiting [name='jd'] {
+  line-height: 1.65;
+}
