@@ -63,6 +63,32 @@ export async function talentAPI(req: Request, env: LocalEnv) {
       bytes.set(part, length);
       length += part.length;
     }
+    let command: unknown;
+    try {
+      command = JSON.parse(
+        new TextDecoder('utf-8', { fatal: true }).decode(
+          bytes.subarray(0, length),
+        ),
+      );
+    } catch {
+      return fail(400);
+    }
+    if (!command || typeof command !== 'object' || !('action' in command))
+      return fail(400);
+    const action = command.action;
+    if (typeof action !== 'string') return fail(400);
+    const permitted = [
+      'read',
+      'sources',
+      'save',
+      'pause',
+      'revoke',
+      'withdraw',
+      'confirm',
+      'search',
+      'detail',
+    ].includes(action);
+    if (!permitted) return fail(404);
     const result: Response = await withCredential(handle, (token: string) =>
       env.USERS_S8_RPC!.fetch('https://talent.example.invalid/command', {
         method: 'POST',
