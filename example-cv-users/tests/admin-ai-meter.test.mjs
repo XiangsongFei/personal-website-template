@@ -7,6 +7,7 @@ import {renderAdminAi} from '../scripts/s36-hosted/render-admin-ai.mjs';
 import {renderMinimalSave} from '../scripts/s36-hosted/render-minimal-save.mjs';
 import {aiFingerprint} from '../lib/ai/fingerprint.ts';
 import {exampleInput} from '../lib/ai/mock.ts';
+import {parseForbiddenHeader} from '../lib/ai/forbidden-diagnostic.ts';
 import {ownerAiMeter} from '../lib/ai/owner-wire.ts';
 import {workspaceScopeHeader} from '../lib/editor/introduction-dto.ts';
 
@@ -92,6 +93,7 @@ test('Worker V41 isolates pilot audience and keeps signed reserve, finish and re
           assert.deepEqual(JSON.parse(body.input),exampleInput('translate','projects','zh'));
           assert.equal(body.tools,undefined);
           dispatches++;
+          if(failProvider==='forbidden')return Response.json({error:{code:'unsupported_country_region_territory',type:'invalid_request_error',message:'PRIVATE-SYNTHETIC-DATA'}},{status:403,headers:{'x-request-id':'PRIVATE-UPSTREAM-ID'}});
           if(failProvider)return Response.json({error:{code:'insufficient_quota',message:'PRIVATE-SYNTHETIC-DATA'}},{status:429});
           return Response.json({status:'completed',model:'gpt-6.2-sol',service_tier:'default',
             usage:{input_tokens:550,output_tokens:40},output:[{type:'message',content:[{type:'output_text',
@@ -176,6 +178,20 @@ test('Worker V41 isolates pilot audience and keeps signed reserve, finish and re
   assert.equal(dispatches,3);
   assert.equal((await suggest(all,diagnosis,'',bob)).status,409);
   assert.equal(dispatches,3);
+  failProvider='forbidden';
+  const forbiddenCommand={...input,requestId:randomUUID()};
+  const forbidden=await suggest(all,forbiddenCommand,'',bob);
+  assert.equal(forbidden.status,502);
+  assert.deepEqual(await forbidden.json(),{state:'provider-error'});
+  const detail=parseForbiddenHeader(forbidden.headers.get('X-ECV-AI-Diagnostic'));
+  assert.ok(detail);assert.equal(detail.providerCode,'unsupported_country_region_territory');
+  assert.equal(detail.bodyState,'json-error');assert.equal(detail.requestId,'present');
+  assert.doesNotMatch(forbidden.headers.get('X-ECV-AI-Diagnostic'),/PRIVATE|sk-proj/);
+  assert.equal(ledger.get(auth.ids.B+'/'+forbiddenCommand.requestId).state,'failed');
+  assert.deepEqual(events.slice(-2),['reserve','finish']);
+  assert.equal(dispatches,4);
+  assert.equal((await suggest(all,forbiddenCommand,'',bob)).status,409);
+  assert.equal(dispatches,4);
   const denied=await suggest(live,{...input,requestId:randomUUID()},'',bob);
   assert.equal(denied.status,404);
   assert.equal(denied.headers.get('X-ECV-AI-Diagnostic'),null);
