@@ -231,7 +231,7 @@ export function resetRestoredWorkspaceBaselines(scope:string){
   // Keep local edits made since dispatch while replacing saved baselines.
   const previous=entry?.scope===scope?entry:undefined;
   editsAwaitingRestoredBaseline.clear();
-  for(const module of previous?.dirtyModules??[])editsAwaitingRestoredBaseline.add(module);
+  for(const section of previous?.dirtyModules??[])editsAwaitingRestoredBaseline.add(section);
   entry=previous?.dirtyModules.length?{...previous,draft:previous.dirtyModules.reduce(
     (draft,module)=>cancelModule(draft,module,previous.draft),emptyDraft)}:undefined;
   const savedAppearance=appearancePersistence?.snapshot;

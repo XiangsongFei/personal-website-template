@@ -87,12 +87,15 @@ export function createSession(env: UsersEnv, raw = '', scope: 'account' | 'recov
             if (text.length > 262144)
                 throw Error('auth_response_size');
             if (!response.ok) {
-                let data;
+                let code: string | undefined;
                 try {
-                    data = JSON.parse(text);
+                    code = authErrorCode(JSON.parse(text), status);
                 }
-                catch { }
-                const code = authErrorCode(data, status);
+                catch (error) {
+                    if (!(error instanceof SyntaxError)) throw error;
+                    // The upstream status still applies. Never echo the response or parser details.
+                    code = 'auth_response_error';
+                }
                 return Response.json({ code: code ?? 'auth_response_error', message: 'Authentication request failed' }, { status, headers: { 'X-Supabase-Api-Version': '2024-01-01' } });
             }
             return new Response(status === 204 ? null : text, { status, headers: { 'Content-Type': 'application/json' } });
