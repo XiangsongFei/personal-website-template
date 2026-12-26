@@ -86,6 +86,14 @@ test(
     await op(b, 'new');
     for (const [key, value] of Object.entries(profile))
       await b.fill('[name=' + key + ']', value);
+    await b.context().setOffline(true);
+    await b
+      .getByText(/网络或服务异常/)
+      .first()
+      .waitFor();
+    await b.context().setOffline(false);
+    await b.locator('[name=zh]').waitFor();
+    assert.equal(await b.inputValue('[name=zh]'), profile.zh);
     await b.getByText('预览资料', { exact: true }).click();
     await shot(b, 'company');
     await op(b, 'save-company');

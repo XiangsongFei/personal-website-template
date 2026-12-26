@@ -137,7 +137,8 @@ export function useCommand(
           '429',
           'daily-limit',
           'quota',
-        ].includes(code)
+        ].includes(code) &&
+        !(fields.op === 'receipt' && ['401', '403'].includes(code))
       ) {
         hold(undefined);
         remember();

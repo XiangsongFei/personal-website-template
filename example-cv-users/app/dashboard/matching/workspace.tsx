@@ -139,6 +139,7 @@ function Company({
   );
   const [jobName, setJobName] = useState(''),
     [filter, setFilter] = useState('');
+  const [epoch, reset] = useState(0);
   const [current, select] = useState<Job>();
   const [draft, edit] = useState<Criteria>(empty);
   const [dirty, setDirty] = useState(false);
@@ -164,6 +165,7 @@ function Company({
     )
       return;
     block(false);
+    reset((n) => n + 1);
     edit(job?.spec ?? empty());
     setJobName(job?.name ?? '');
     select(job);
@@ -297,7 +299,11 @@ function Company({
               />
             </label>
             <Editor
-              key={current ? current.id + ':' + current.revision : 'new'}
+              key={
+                epoch +
+                ':' +
+                (current ? current.id + ':' + current.revision : 'new')
+              }
               onPending={(v) => {
                 block(v);
                 note('');

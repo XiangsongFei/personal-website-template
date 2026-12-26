@@ -91,6 +91,7 @@ export function Editor({
           </button>
           <button
             data-action="parse"
+            disabled={!prompt.trim()}
             onClick={() => {
               const next = parseRequirements(prompt, mode);
               setParsed(Boolean(next));

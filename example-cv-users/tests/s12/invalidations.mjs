@@ -111,3 +111,24 @@ test('a delivered and withdrawn intent permits an actual block and revokes outst
   );
   assert.equal(await db.sql('SELECT count(*) FROM hr.intents'), '1');
 });
+test('simultaneous preparation and opt-out cannot leave a revivable approval', async (t) => {
+  const { db, createTask, act, ref, send } = await taskFixture(t);
+  await db.sql('UPDATE recruiting.runtime SET enabled=true');
+  const { id: task } = await createTask();
+  await act('B', 'confirm', { task, revision: 1, human: true });
+  const [prepare, stop] = await Promise.allSettled([
+    act('B', 'prepare', {
+      task,
+      revision: 2,
+      id: ref.id,
+      version: ref.revision,
+      text: 'Demo',
+    }),
+    send('A', 'settings', { accepting: false, badges: true }),
+  ]);
+  assert.equal(stop.status, 'fulfilled');
+  if (prepare.status === 'rejected') assert.equal(prepare.reason.code, '42501');
+  await send('A', 'settings', { accepting: true, badges: true });
+  assert.equal((await act('B', 'view', { task })).proposal, undefined);
+  assert.equal(await db.sql('SELECT count(*) FROM hr.intents'), '0');
+});
