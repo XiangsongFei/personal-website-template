@@ -29,9 +29,14 @@ export function Workspace({
   const t = useText();
   const changedRef = useRef(false);
   const [selected, choose] = useState(initial);
-  const { data: orgs, error } = useLive<Organization[]>(scope, {
-    action: 'spaces',
-  });
+  const { data: orgs, error } = useLive<Organization[]>(
+    scope,
+    {
+      action: 'spaces',
+    },
+    0,
+    true,
+  );
   const org = orgs?.find((o) => o.id === selected);
   const name = (o: Organization) =>
     t(o.profile.zh, o.profile.en) || o.profile.zh || o.profile.en;
@@ -69,6 +74,7 @@ export function Workspace({
           <label className="match-mode">
             {t('当前工作区', 'Workspace')}
             <select
+              disabled={!!error}
               data-space
               value={selected}
               onChange={(e) => {
@@ -108,12 +114,13 @@ export function Workspace({
           ) : org ? (
             <Company
               key={org.id}
+              suspended={!!error}
               changedRef={changedRef}
               org={org}
               scope={scope}
             />
           ) : (
-            <Personal scope={scope} />
+            <Personal scope={scope} suspended={!!error} />
           )}
         </>
       )}
@@ -124,7 +131,9 @@ function Company({
   org,
   scope,
   changedRef,
+  suspended,
 }: {
+  suspended: boolean;
   org: Organization;
   scope: string;
   changedRef: { current: boolean };
@@ -134,7 +143,7 @@ function Company({
   const [reload, refresh] = useState(0);
   const { data: jobs, error } = useLive<Job[]>(
     scope,
-    { action: 'jobs', org: org.id },
+    suspended ? null : { action: 'jobs', org: org.id },
     reload,
   );
   const [jobName, setJobName] = useState(''),
@@ -153,12 +162,14 @@ function Company({
   const [busy, setBusy] = useState(false);
   const [message, note] = useState('');
   const key = useRef('');
+  const saving = useRef(false);
   const writable = org.role !== 'VIEWER';
   const stale =
     current &&
     jobs &&
     !jobs.some((x) => x.id === current.id && x.revision === current.revision);
   function choose(job?: Job) {
+    if (suspended || saving.current) return;
     if (
       (dirty || pending) &&
       !window.confirm(t('放弃未保存的条件？', 'Discard unsaved criteria?'))
@@ -174,7 +185,9 @@ function Company({
     setDirty(false);
   }
   async function save() {
-    if (!valid(draft) || busy || stale || !writable) return;
+    if (suspended || !valid(draft) || saving.current || stale || !writable)
+      return;
+    saving.current = true;
     setBusy(true);
     note('');
     key.current ||= crypto.randomUUID();
@@ -197,6 +210,7 @@ function Company({
     } catch (e) {
       note((e as Error).message);
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -234,7 +248,7 @@ function Company({
             )}
             <div className="s8-row">
               {writable && (
-                <button data-job="new" onClick={() => choose()}>
+                <button data-job="new" disabled={busy} onClick={() => choose()}>
                   {t('新建岗位', 'New draft')}
                 </button>
               )}
@@ -252,6 +266,7 @@ function Company({
                     <button
                       key={job.id}
                       data-job={job.id}
+                      disabled={busy}
                       aria-pressed={current?.id === job.id}
                       onClick={() => choose(job)}
                     >
@@ -279,7 +294,7 @@ function Company({
               ? t('编辑条件', 'Edit criteria')
               : t('填写岗位条件', 'Define criteria')}
           </summary>
-          <fieldset disabled={busy}>
+          <fieldset disabled={busy || suspended}>
             <label>
               {t(
                 '内部岗位名称（不参与筛选）',
@@ -537,7 +552,7 @@ function Directory({
     </section>
   );
 }
-function Personal({ scope }: { scope: string }) {
+function Personal({ scope, suspended }: { scope: string; suspended: boolean }) {
   const t = useText();
   const [pending, block] = useState(false);
   const [value, change] = useState<Criteria>(empty);
@@ -545,7 +560,7 @@ function Personal({ scope }: { scope: string }) {
   const [check, renew] = useState(0);
   const { data, error } = useLive<{ facts: Criteria; revision: number } | null>(
     scope,
-    spec ? { action: 'compare', spec } : null,
+    spec && !suspended ? { action: 'compare', spec } : null,
     check,
   );
   return (
@@ -570,7 +585,7 @@ function Personal({ scope }: { scope: string }) {
       />
       <button
         className="s8-primary"
-        disabled={pending || !valid(value)}
+        disabled={suspended || pending || !valid(value)}
         data-action="compare"
         onClick={() => {
           set(value);
@@ -580,6 +595,7 @@ function Personal({ scope }: { scope: string }) {
         {t('对照我的授权资料', 'Compare with my profile')}
       </button>
       {spec &&
+        !suspended &&
         (error ? (
           <p role="alert">{feedback(error, t)}</p>
         ) : data === undefined ? (
