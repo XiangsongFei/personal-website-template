@@ -12,7 +12,7 @@ import {customSectionTitle} from '../../lib/editor/site-text';
 import {selectEditorSection} from './editor-section-history';
 import {siteStatusTitle, type SiteViewModel} from '../../lib/site/model';
 
-export type DashboardSection = 'overview' | 'website' | 'files' | 'shares' | 'history' | 'ai' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
+export type DashboardSection = 'privacy' | 'overview' | 'website' | 'files' | 'shares' | 'history' | 'ai' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
 
 type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/files' | '/dashboard/shares' | '/dashboard/history' | '/dashboard/ai' | '/dashboard/editor?preview=publication' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
 type NavLabel = {id: string; zh: string; en: string};
@@ -100,16 +100,16 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
 }) {
   const {locale} = useUiLocale();
   const shares=useShareNavigation();
-  const {textRehearsal}=usePreviewCapabilities();
+  const {textRehearsal,talent}=usePreviewCapabilities();
   const ai=useAiMode();
-  const inEditor = section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
+  const inEditor = section !== 'privacy' && section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
 
   return <>
     {navigation.map(group => <details className="dashboard-nav-group" key={group.id} open>
       <summary><DashboardIcon kind={group.id}/><span>{locale === 'zh' ? group.zh : group.en}</span><DashboardIcon kind="chevron"/></summary>
       <ul>{group.items.map(item => {
         if(item.id==='shares'&&!shares||item.id==='files'&&textRehearsal==='owner')return null;
-        const href=item.id==='publish'&&textRehearsal&&textRehearsal!=='owner'?'/dashboard/website#release-title':item.id==='files'&&fileNavigation?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
+        const href=item.id==='privacy'&&talent?'/dashboard/talent':item.id==='publish'&&textRehearsal&&textRehearsal!=='owner'?'/dashboard/website#release-title':item.id==='files'&&fileNavigation?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
         const childActive = item.children?.some(child => child.id === section);
         const custom = customSectionTitle(draft, item.id, locale);
         const unsaved = dirtyModules.some(module => module === item.id ||
@@ -132,7 +132,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
               else {event.currentTarget.focus();onSettings?.();}
             }
             onNavigate?.();
-          }}>{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item.id==='publish'&&textRehearsal==='memory'?(locale==='zh'?'发布模拟':'Simulate publishing'):item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
+          }}>{item.id==='privacy'&&talent?(locale==='zh'?'求职与人才库':'Talent pool'):custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : item.id==='publish'&&textRehearsal==='memory'?(locale==='zh'?'发布模拟':'Simulate publishing'):item[locale]}{unsaved && <UnsavedDot/>}</NavigationLink>
             : <span className="dashboard-nav-item dashboard-nav-disabled" aria-disabled="true">{item.id === 'ai' && <DashboardIcon kind="ai"/>}{item[locale]}</span>}
           {item.children && (item.id === section || childActive) && <ul className="dashboard-nav-children">
             {item.children.map(child => <li key={child.id}><WorkspaceLink className={`dashboard-nav-item${child.id === section ? ' dashboard-nav-current' : ''}`}
