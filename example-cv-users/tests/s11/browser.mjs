@@ -299,6 +299,8 @@ test(
     await g.goto(match + '?org=' + org);
     await g.locator('[data-job=new]').click();
     await g.fill('[name=job-name]', 'Orchid');
+    await g.fill('#requirement', '   ');
+    assert.ok(await g.isDisabled('[data-action=parse]'));
     await g.context().setOffline(true);
     await g
       .getByText(/网络或服务异常/)
@@ -330,6 +332,11 @@ test(
     await g.getByText(/包含不支持/).waitFor();
     assert.ok(await g.isDisabled('[data-action=save-job]'));
     assert.equal(await g.locator('[data-match]').count(), 0);
+    g.once('dialog', (d) => d.accept());
+    await g.locator('[data-job]').filter({ hasText: 'Orchid' }).click();
+    if (!(await g.locator('#requirement').isVisible()))
+      await g.locator('.match-edit > summary').click();
+    assert.equal(await g.inputValue('#requirement'), '');
     await g.fill('#requirement', 'React 且 SQL');
     await press(g, 'parse');
     assert.equal(await g.inputValue('[data-logic]'), 'all');
