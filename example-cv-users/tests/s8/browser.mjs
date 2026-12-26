@@ -77,7 +77,7 @@ test(
       await p.waitForURL('**/login');
     }
     async function layout(p, key) {
-      for (const width of [360, 390, 768, 1024, 1440]) {
+      for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1920, 1440]) {
         await p.setViewportSize({ width, height: 900 });
         await p.evaluate(() => document.fonts.ready);
         assert.ok(
@@ -150,6 +150,7 @@ test(
       path: output + '/consent.webm',
       size: { width: 1440, height: 900 },
     });
+    await a.click('[data-step="1"]');
     await act(a, 'sources');
     await a.locator('.s8-source').filter({ hasText: name }).click();
     assert.equal(await a.inputValue('#s8-name'), name);
@@ -168,8 +169,14 @@ test(
       experience: '星光实验室',
       website: 'https://starmap.sites.example.test',
       projects: 'PrivateMarker',
-    }))
+    })) {
+      await a.click(
+        ['roles', 'type', 'cities'].includes(key)
+          ? '[data-step="0"]'
+          : '[data-step="1"]',
+      );
       await a.fill('#s8-' + key, value);
+    }
     for (const key of [
       'name',
       'roles',
@@ -181,8 +188,14 @@ test(
       'skills',
       'experience',
       'website',
-    ])
+    ]) {
+      await a.click(
+        ['roles', 'type', 'cities'].includes(key)
+          ? '[data-step="0"]'
+          : '[data-step="1"]',
+      );
       await a.check('[data-show=' + key + ']');
+    }
     await act(a, 'save');
     await state(a, 'DRAFT');
     await a.reload();
@@ -207,6 +220,25 @@ test(
     await h.locator('a[href="/dashboard/talent/search"]').click();
     await h.locator('[data-detail]').first().waitFor();
     await layout(h, 'search');
+    await h.setViewportSize({ width: 390, height: 844 });
+    await h.locator('.s8-advanced > summary').click();
+    await h.fill('[name=min]', '8');
+    await h.fill('[name=max]', '2');
+    assert.ok(await button(h, '搜索').isDisabled());
+    await h.getByRole('alert').waitFor();
+    await button(h, '清空').click();
+    await h.locator('.s8-advanced > summary').click();
+    await h.fill('[name=q]', 'ZeroMatches');
+    await button(h, '搜索').click();
+    await h.getByText(/没有匹配/).waitFor();
+    console.log(
+      '390 empty height',
+      await h.evaluate(() => document.documentElement.scrollHeight),
+    );
+    await shot(h, 'empty390');
+    await h.locator('.s8-chip').click();
+    await h.getByText(/本页 12/).waitFor();
+    await h.setViewportSize({ width: 1440, height: 900 });
     await h.fill('[name=q]', 'echo');
     await h.fill('[name=cities]', '上海');
     await h.fill('[name=skills]', 'sql');
@@ -229,8 +261,13 @@ test(
     assert.ok((await local.text()).includes(name));
     assert.ok(!(await h.locator('body').innerText()).includes('PrivateMarker'));
     await shot(h, 'detail');
+    await h.getByText('接受站内联系').waitFor();
     await act(a, 'revoke');
     await a.locator('[data-action=revoke]').waitFor({ state: 'detached' });
+    await h.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange')),
+    );
+    await h.getByText('暂不接受联系').waitFor();
     await act(a, 'pause');
     await state(a, 'PAUSED');
     const empty = () => h.getByText(/没有匹配/).waitFor();
@@ -243,13 +280,18 @@ test(
     await join();
     await find();
     await act(a, 'withdraw');
+    await button(a, '取消').click();
+    await state(a, 'ACTIVE');
+    await act(a, 'withdraw');
+    await button(a, '确认退出').click();
     await state(a, 'WITHDRAWN');
     await button(h, '搜索').click();
     await empty();
     assert.equal(await visitor(), before);
     console.log('access denial, offline, switch');
     await a.goto(talent + '/search');
-    await a.getByText(/会话过期或权限不足/).waitFor();
+    await a.getByText(/当前账户无企业检索权限/).waitFor();
+    assert.equal(await a.locator('[name=q]').count(), 0);
     await a.goto(talent);
     await state(a, 'WITHDRAWN');
     await a.route('**/api/talent', (route) => route.abort('connectionfailed'), {
