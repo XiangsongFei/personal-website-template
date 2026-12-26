@@ -631,16 +631,15 @@ export function Enterprise({ scope }: { scope: string }) {
               )}
               {ready && (
                 <div hidden={tab !== 'search'}>
-                  {tab === 'search' && (
-                    <Search
-                      key={org.id}
-                      scope={scope}
-                      context={{ org: org.id }}
-                      title={text('search')}
-                      actions={actions}
-                      refresh={refresh}
-                    />
-                  )}
+                  <Search
+                    key={org.id}
+                    paused={tab !== 'search'}
+                    scope={scope}
+                    context={{ org: org.id }}
+                    title={text('search')}
+                    actions={actions}
+                    refresh={refresh}
+                  />
                 </div>
               )}
               {ready && tab === 'saved' && (
@@ -721,7 +720,7 @@ export function Enterprise({ scope }: { scope: string }) {
         </fieldset>
       )}
       <div className="s8-note" role="status">
-        {busy ? t('处理中…', 'Working…') : notice}
+        {home && (busy ? t('处理中…', 'Working…') : notice)}
       </div>
     </div>
   );

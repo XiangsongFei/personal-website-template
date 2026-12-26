@@ -15,6 +15,12 @@ export function enabled(env: LocalEnv) {
     !productionBuild &&
     env.USERS_MODE === 'isolated' &&
     env.USERS_PROJECT_REF === 'isolated-users' &&
+    env.USERS_SUPABASE_URL === 'https://users.auth.example.invalid' &&
+    /^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}$/.test(env.USERS_APP_ORIGIN) &&
+    env.USERS_S5_MANAGED_MODE === undefined &&
+    env.USERS_PRODUCT_TEXT_MODE === undefined &&
+    env.USERS_PRODUCT_TEXT_RPC === undefined &&
+    env.USERS_PRODUCT_RPC_SECRET === undefined &&
     env.USERS_S8_MODE === 'synthetic-only' &&
     typeof env.USERS_S8_RPC?.fetch === 'function'
   );

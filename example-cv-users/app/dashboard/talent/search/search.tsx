@@ -18,12 +18,14 @@ export function Search({
   actions,
   title,
   refresh = 0,
+  paused = false,
 }: {
   scope: string;
   context?: Record<string, string>;
   actions?: (hit: Hit) => ReactNode;
   title?: string;
   refresh?: number;
+  paused?: boolean;
 }) {
   const t = useText();
   const [draft, setDraft] = useState<Filters>({});
@@ -37,6 +39,7 @@ export function Search({
   const busy = !data && !error;
   const params = JSON.stringify(context ?? {});
   useEffect(() => {
+    if (paused) return;
     let live = true,
       serial = 0;
     async function load() {
@@ -77,7 +80,8 @@ export function Search({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', load);
     };
-  }, [scope, query, filters, id, page, params, refresh]);
+  }, [scope, query, filters, id, page, params, refresh, paused]);
+  if (paused) return null;
   const name = (key: string) =>
     key === 'q'
       ? t('关键词', 'Keywords')
