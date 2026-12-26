@@ -4,7 +4,6 @@ import {randomUUID,createHash} from 'node:crypto';
 import {decodeJwt} from 'jose';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
-import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {productionFixture} from '../s5-production-db.mjs';
 import {realAuthority,TEST_KEY,TEST_OTP,TEST_PASSWORD} from '../auth-fixture.mjs';
@@ -121,6 +120,21 @@ export async function generalFixture(t,{previous=false,enablePublish=false,selfP
  }
  async function login(id,width=1440,existing){
    const c=existing??await context(width),p=await c.newPage();
+   return loginWorkspace(c,p,id);
+ }
+ async function logout({p,c},close=true){
+   await p.bringToFront();await p.goto(origin+'/account');
+   await button(p,'退出登录').click();await p.waitForURL('**/login');await p.waitForLoadState('networkidle');
+   if(close)await c.close();
+ }
+ async function restart(){
+   await worker.dispose();worker=null;await f.db.restart();await boot();
+ }
+ return {f,auth,a,login,logout,requests,calls,controls,restart,browser,context,dispatch:(...args)=>worker.dispatchFetch(...args)};
+}
+
+// Shared by both the text-only and native-file S5 browser fixtures.
+export async function loginWorkspace(c,p,id){
    await p.goto(origin+'/login');
    await p.locator('input[name=email]').fill('user-'+id+'@example.invalid');
    await p.locator('input[name=password]').fill(TEST_PASSWORD);
@@ -141,14 +155,4 @@ export async function generalFixture(t,{previous=false,enablePublish=false,selfP
    };
    await p.waitForLoadState('networkidle');
    return {c,p,scope,api,id,preview:async()=> (await api(savedPreviewPath)).body.snapshot};
- }
- async function logout({p,c},close=true){
-   await p.bringToFront();await p.goto(origin+'/account');
-   await button(p,'退出登录').click();await p.waitForURL('**/login');await p.waitForLoadState('networkidle');
-   if(close)await c.close();
- }
- async function restart(){
-   await worker.dispose();worker=null;await f.db.restart();await boot();
- }
- return {f,auth,a,login,logout,requests,calls,controls,restart,browser,context,dispatch:(...args)=>worker.dispatchFetch(...args)};
 }

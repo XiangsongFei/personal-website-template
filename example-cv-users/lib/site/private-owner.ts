@@ -20,10 +20,13 @@ const fields=new Set(['USERS_APP_ORIGIN','USERS_CURRENT_PASSWORD_POLICY','USERS_
   'USERS_RECOVERY_STATE','USERS_SUPABASE_URL','USERS_AI_AUDIENCE','USERS_AI_INLINE_FAST','USERS_AI_MODE',
   'USERS_PRIVATE_TEXT_HISTORY','USERS_PRODUCT_TEXT_MODE','USERS_OWNER_AI_OPENAI_KEY','USERS_PRODUCT_RPC_SECRET',
   'USERS_PUBLISHABLE_KEY','USERS_S5_OWNER_PIN','USERS_S5_SITE_MODE','USERS_S5_PUBLISH_MODE']);
+// General S5 may coexist with the exact native ordinary file binding pair.
+// No history, shares, alternate file adapter or pilot binding is admitted here.
+const ordinaryFileFields=new Set(['USERS_OWNER_FILE_MANAGED_MODE','USERS_PRIVATE_FILE_R2']);
 const unavailable=()=>Response.json({code:'RESULT_UNKNOWN'},{status:503});
 export const ownerPin=(uid:string)=>digest(TARGET+'\0private-review-v1\0'+uid);
 
-export function privateOwner(env:UsersEnv){
+export function privateOwnerBindings(env:UsersEnv){
   const general=env.USERS_S5_SITE_MODE==='workspace-v1'&&env.USERS_S5_OWNER_PIN===undefined;
   const selfPublish=general&&env.USERS_S5_PUBLISH_MODE==='self-publish-v1';
   const publishing=selfPublish||general&&env.USERS_S5_PUBLISH_MODE==='confirmed-v1';
@@ -31,9 +34,18 @@ export function privateOwner(env:UsersEnv){
   // contract remains exercisable only by the existing offline regression.
   const prior=!productionBuild&&env.USERS_S5_SITE_MODE===undefined&&typeof env.USERS_S5_OWNER_PIN==='string'&&
     /^[0-9a-f]{64}$/.test(env.USERS_S5_OWNER_PIN);
+  const ordinaryFiles=general&&env.USERS_OWNER_FILE_MANAGED_MODE==='v41-native-r2-v1'&&
+    typeof env.USERS_PRIVATE_FILE_R2?.get==='function'&&typeof env.USERS_PRIVATE_FILE_R2?.put==='function';
   if(env.USERS_MODE!=='production'||env.USERS_PROJECT_REF!==TARGET||env.USERS_PRODUCT_TEXT_MODE!==managedMode||
     (!general&&!prior)||(!publishing&&env.USERS_S5_PUBLISH_MODE!==undefined)||
-    Object.keys(env).some(k=>k.startsWith('USERS_')&&!fields.has(k))||!productText(env))return;
+    Object.keys(env).some(k=>k.startsWith('USERS_')&&!fields.has(k)&&!(ordinaryFiles&&ordinaryFileFields.has(k)))||!productText(env))return;
+  return {general,selfPublish,publishing,prior,ordinaryFiles};
+}
+
+export function privateOwner(env:UsersEnv){
+  const profile=privateOwnerBindings(env);
+  if(!profile)return;
+  const {general,selfPublish,publishing,prior}=profile;
   const {url:endpoint,key}=configuration(env);
   const eligible=async(uid:string)=>uuid(uid)&&await usesOwnerText(env,uid)&&
     (general||prior&&await ownerPin(uid)===env.USERS_S5_OWNER_PIN);
