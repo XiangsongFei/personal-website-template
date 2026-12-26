@@ -201,7 +201,7 @@ function Plans({ scope, version, run }: Props) {
           <option value="">{t('个人', 'Personal')}</option>
           {teams?.map((o) => (
             <option key={o.id} value={o.id}>
-              {t(o.profile.zh, o.profile.en)} · {o.role}
+              {t(o.profile.zh, o.profile.en)} · {label(o.role)}
             </option>
           ))}
         </select>
@@ -214,7 +214,8 @@ function Plans({ scope, version, run }: Props) {
         <>
           <section className="s8-overview">
             <h2 data-plan={box.plan}>
-              {label(box.plan)} · {label(box.state)}
+              {label(box.plan)}
+              {box.state !== 'FREE' && <> · {label(box.state)}</>}
             </h2>
             {box.until && box.state !== 'FREE' && (
               <p>

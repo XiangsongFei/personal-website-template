@@ -48,6 +48,14 @@ test(
       { p: r } = R;
     await a.locator('a[href="/dashboard/platform"]').click();
     await a.locator('[data-plan=free]').waitFor();
+    assert.equal(await a.locator('[data-plan=free]').innerText(), '免费');
+    await a.getByRole('button', { name: 'English' }).click();
+    await a
+      .getByRole('heading', { name: 'Plans and support', exact: true })
+      .waitFor();
+    assert.equal(await a.locator('[data-plan=free]').innerText(), 'Free');
+    await a.getByRole('button', { name: '中文' }).click();
+    await a.getByRole('heading', { name: '套餐与服务', exact: true }).waitFor();
     await layout(a, out, 'plans');
     await a.setViewportSize({ width: 390, height: 860 });
     await click(a, 'practice');
