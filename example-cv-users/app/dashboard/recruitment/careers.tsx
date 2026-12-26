@@ -1,0 +1,117 @@
+'use client';
+import { useState } from 'react';
+import { feedback, useText } from '../talent/shared';
+import { Profile } from './editor';
+import { useRead, useMutation } from './use-api';
+import { Mail, Support } from './communication';
+import { Organizations } from './organizations';
+import { JobEditor } from './hiring';
+const panels = [
+  [8, '求职资料', 'My profile'],
+  [9, '企业与招聘', 'Organizations'],
+  [10, '站内意向', 'Contact requests'],
+  [11, '本人对照', 'Self comparison'],
+  [13, '服务与反馈', 'Service & feedback'],
+] as const;
+export function Careers({
+  scope,
+  enabled,
+}: {
+  scope: string;
+  enabled: number[];
+}) {
+  const t = useText(),
+    api = useMutation(scope);
+  const [selected, set] = useState(8);
+  const { data, error } = useRead<{ stages: number[]; duty: string | null }>(
+    { ...api, version: 0 },
+    { op: 'modules' },
+  );
+  const stages = data?.stages.filter((v) => enabled.includes(v)) ?? [];
+  const tabs = panels.filter(([id]) => stages.includes(id));
+  const current = stages.includes(selected) ? selected : tabs[0]?.[0];
+  return (
+    <div className="s8 matching careers">
+      <header>
+        <a href="/dashboard">{t('返回个人工作台', 'Personal dashboard')}</a>
+        <h1>{t('求职与招聘', 'Careers and hiring')}</h1>
+        <p>
+          {t(
+            '求职授权和个人网站分别管理。所有邀请须人工确认，仅限站内。',
+            'Your career profile is independent of your website. All proposals require human confirmation and stay in the app.',
+          )}
+        </p>
+      </header>
+      {error ? (
+        <p role="alert">{feedback(error, t)}</p>
+      ) : !data ? (
+        <p>{t('正在核对权限…', 'Checking access…')}</p>
+      ) : !tabs.length ? (
+        <p>
+          {t('当前账号尚未开放此功能。', 'Not available for this account.')}
+        </p>
+      ) : (
+        <>
+          <nav aria-label={t('求职与招聘', 'Careers and hiring')}>
+            {tabs.map(([id, zh, en]) => (
+              <button
+                key={id}
+                disabled={api.busy || !!api.pending}
+                aria-pressed={id === current}
+                onClick={() => {
+                  if (id === current) return;
+                  if (
+                    document.querySelector('[data-editing=true]') &&
+                    !window.confirm(
+                      t('放弃未保存的修改？', 'Discard unsaved edits?'),
+                    )
+                  )
+                    return;
+                  api.clear();
+                  set(id);
+                }}
+              >
+                {t(zh, en)}
+              </button>
+            ))}
+          </nav>
+          <p role="status">{api.message}</p>
+          {api.pending && (
+            <div role="alert">
+              <p>
+                {t(
+                  '结果未确认。请先查询原请求，切勿重复提交。',
+                  'Outcome unknown. Check the original request before submitting again.',
+                )}
+              </p>
+              <button
+                disabled={api.busy}
+                onClick={() => api.run({ op: 'receipt' })}
+              >
+                {t('只读核对结果', 'Check receipt')}
+              </button>
+              <button disabled={api.busy} onClick={api.clear}>
+                {t('关闭核对并查看现状', 'Close and inspect current state')}
+              </button>
+            </div>
+          )}
+          <fieldset
+            disabled={api.busy || !!api.pending}
+            className="career-panel"
+          >
+            <legend>
+              {tabs.map(([id, zh, en]) => (current === id ? t(zh, en) : null))}
+            </legend>
+            {current === 8 && <Profile api={api} />}
+            {current === 9 && (
+              <Organizations api={api} stages={stages} duty={data.duty} />
+            )}
+            {current === 10 && <Mail api={api} />}
+            {current === 11 && stages.includes(8) && <JobEditor api={api} />}
+            {current === 13 && <Support api={api} duty={data.duty} />}
+          </fieldset>
+        </>
+      )}
+    </div>
+  );
+}

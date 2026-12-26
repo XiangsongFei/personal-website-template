@@ -1,6 +1,7 @@
 CREATE FUNCTION cv_recruit.current_contact(i cv_recruit.intents) RETURNS text LANGUAGE sql VOLATILE SET search_path='' AS $$
  SELECT CASE WHEN i.state<>'pending' THEN i.state WHEN i.expires<=clock_timestamp() THEN 'expired'
  WHEN NOT (cv_recruit.live(i.sender) AND cv_recruit.live(i.recipient) AND cv_recruit.verified(i.org)
+ AND cv_recruit.permitted(i.sender,8) AND cv_recruit.permitted(i.recipient,10)
  AND cv_recruit.permitted(i.sender,9) AND cv_recruit.permitted(i.sender,10) AND cv_recruit.permitted(i.recipient,8)
  AND cv_recruit.contactable(i.recipient,i.org)
  AND coalesce(cv_recruit.access(i.sender,i.org) IN ('owner','admin','hr'),false)
@@ -14,7 +15,7 @@ BEGIN
  SELECT * INTO c FROM cv_recruit.cards WHERE handle=profile AND rev=version;
  IF NOT FOUND OR c.account=u THEN RAISE insufficient_privilege;END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('recruit:user:'||c.account,0));
- IF NOT (cv_recruit.permitted(u,10) AND cv_recruit.permitted(c.account,8) AND cv_recruit.permitted(c.account,10)
+ IF NOT (cv_recruit.permitted(u,8) AND cv_recruit.permitted(u,9) AND cv_recruit.permitted(u,10) AND cv_recruit.permitted(c.account,8) AND cv_recruit.permitted(c.account,10)
    AND cv_recruit.live(c.account) AND cv_recruit.live(u) AND cv_recruit.verified(company)
    AND coalesce(cv_recruit.access(u,company) IN ('owner','admin','hr'),false)
    AND cv_recruit.contactable(c.account,company)

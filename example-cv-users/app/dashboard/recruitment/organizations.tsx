@@ -1,0 +1,515 @@
+'use client';
+import { useState } from 'react';
+import { feedback, useText } from '../talent/shared';
+import { useRead, type API } from './use-api';
+import { Limits, Sent } from './communication';
+import { Hiring } from './hiring';
+import { useUnsaved } from '../talent/unsaved';
+type Company = {
+  org: string;
+  revision: number;
+  name: string;
+  state: string;
+  role: string;
+  reason?: string;
+};
+type Member = { id: string; access: string };
+const names: Record<string, [string, string]> = {
+  owner: ['所有者', 'Owner'],
+  hr: ['招聘人员', 'Recruiter'],
+  viewer: ['只读', 'Viewer'],
+  admin: ['管理员', 'Administrator'],
+  approved: ['已认证', 'Verified'],
+  draft: ['草稿', 'Draft'],
+  pending: ['待审核', 'In review'],
+  expired: ['认证已到期', 'Verification expired'],
+  disabled: ['已停用', 'Disabled'],
+  rejected: ['已驳回', 'Rejected'],
+};
+function useLabels() {
+  const t = useText();
+  return (k: string) => t(...names[k]);
+}
+function Review({ api }: { api: API }) {
+  const t = useText();
+  const { data, error } = useRead<Company[]>(api, { op: 'reviewQueue' });
+  const [reason, edit] = useState<Record<string, string>>({});
+  return (
+    <section>
+      <h2>{t('独立审核队列', 'Verification queue')}</h2>
+      {error ? (
+        <p role="alert">{feedback(error, t)}</p>
+      ) : data?.length === 0 ? (
+        <p>{t('暂无待审申请。', 'No pending applications.')}</p>
+      ) : (
+        data?.map((o) => {
+          const key = o.org + o.revision;
+          return (
+            <article key={key} className="s8-card">
+              <h3>
+                {o.name} · v{o.revision}
+              </h3>
+              <p>
+                {t(
+                  '请在核实组织与申请人资格后操作。',
+                  'Verify the organization and the applicant before deciding.',
+                )}
+              </p>
+              <label>
+                {t('驳回原因', 'Reason for rejection')}
+                <textarea
+                  value={reason[key] ?? ''}
+                  maxLength={240}
+                  onChange={(e) => edit({ ...reason, [key]: e.target.value })}
+                />
+              </label>
+              <button
+                disabled={!reason[key]?.trim()}
+                onClick={() => {
+                  if (
+                    window.confirm(t('确认驳回？', 'Reject this application?'))
+                  )
+                    void api.run({
+                      op: 'reject',
+                      org: o.org,
+                      revision: o.revision,
+                      human: true,
+                      reason: reason[key],
+                    });
+                }}
+              >
+                {t('驳回', 'Reject')}
+              </button>
+              <button
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      t(
+                        '已独立核实，批准此版本？',
+                        'Approve this independently verified revision?',
+                      ),
+                    )
+                  )
+                    void api.run({
+                      op: 'approve',
+                      org: o.org,
+                      revision: o.revision,
+                      human: true,
+                    });
+                }}
+              >
+                {t('已核实并批准', 'Verify and approve')}
+              </button>
+            </article>
+          );
+        })
+      )}
+    </section>
+  );
+}
+function Members({ api, team }: { api: API; team: Company }) {
+  const t = useText(),
+    label = useLabels(),
+    { org, revision } = team;
+  const { data, error } = useRead<{
+    members: Member[];
+    applications: string[];
+  }>(api, { op: 'members', org });
+  const [roles, set] = useState<Record<string, string>>({});
+  function picker(id: string, initial: string) {
+    return (
+      <label>
+        {t('角色', 'Role')}
+        <select
+          value={roles[id] ?? initial}
+          onChange={(e) => set({ ...roles, [id]: e.target.value })}
+        >
+          {(team.role === 'owner'
+            ? ['viewer', 'hr', 'admin']
+            : ['viewer', 'hr']
+          ).map((r) => (
+            <option key={r} value={r}>
+              {label(r)}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  function decide(
+    op: 'admit' | 'changeRole' | 'remove' | 'decline',
+    id: string,
+    role?: string,
+  ) {
+    if (
+      window.confirm(
+        t(
+          '已核对申请编号与权限，确认此操作？',
+          'Confirm after verifying the reference and role?',
+        ),
+      )
+    )
+      void api.run({
+        op,
+        id,
+        org,
+        revision,
+        human: true,
+        ...(role ? { access: role } : {}),
+      });
+  }
+  return (
+    <section>
+      <h2>{t('成员与申请', 'Team access')}</h2>
+      <p>
+        {t(
+          '企业编号仅用于申请。请独立核对申请人提供的申请编号。',
+          'The organization ID is for requests only. Verify the application reference separately.',
+        )}
+      </p>
+      <code>{org}</code>
+      {error ? (
+        <p role="alert">{feedback(error, t)}</p>
+      ) : !data ? (
+        <p>{t('核对中…', 'Checking…')}</p>
+      ) : (
+        <>
+          {!data.applications.length && !data.members.length && (
+            <p>
+              {t(
+                '还没有其他成员或待审批申请。',
+                'No other members or outstanding applications.',
+              )}
+            </p>
+          )}
+          {data.applications.map((id) => (
+            <article key={id} className="s8-card">
+              <h3>{t('待审申请', 'Pending request')}</h3>
+              <code>{id}</code>
+              {picker(id, 'viewer')}
+              <button
+                onClick={() => decide('admit', id, roles[id] ?? 'viewer')}
+              >
+                {t('批准加入', 'Admit')}
+              </button>
+              <button onClick={() => decide('decline', id)}>
+                {t('拒绝', 'Decline')}
+              </button>
+            </article>
+          ))}
+          {data.members.map(({ id, access }) => (
+            <article className="s8-card" key={id}>
+              <h3>
+                {id.slice(0, 8)} · {label(access)}
+              </h3>
+              {(access !== 'admin' || team.role === 'owner') && (
+                <>
+                  {picker(id, access)}
+                  <button
+                    disabled={!roles[id] || roles[id] === access}
+                    onClick={() => decide('changeRole', id, roles[id])}
+                  >
+                    {t('更新角色', 'Update role')}
+                  </button>
+                  <button onClick={() => decide('remove', id)}>
+                    {t('移除成员', 'Remove member')}
+                  </button>
+                </>
+              )}
+            </article>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+export function Organizations({
+  api,
+  duty,
+  stages,
+}: {
+  api: API;
+  duty: string | null;
+  stages: number[];
+}) {
+  const t = useText(),
+    label = useLabels(),
+    [selected, select] = useState(''),
+    [name, edit] = useState(''),
+    [ref, enter] = useState(''),
+    [receipt, remember] = useState('');
+  const { data, error } = useRead<Company[]>(api, { op: 'organizations' });
+  const team = data?.find((o) => o.org === selected);
+  useUnsaved(!!name);
+  if (duty === 'review') return <Review api={api} />;
+  if (duty === 'operations')
+    return (
+      <p>
+        {t(
+          '运营身份不授予企业权限。',
+          'Operations does not grant company access.',
+        )}
+      </p>
+    );
+  return (
+    <>
+      <label>
+        {t('选择企业与身份', 'Organization and role')}
+        <select
+          data-team
+          value={selected}
+          onChange={(e) => {
+            if (
+              document.querySelector('[data-editing=true]') &&
+              !window.confirm(
+                t('放弃未保存的修改？', 'Discard unsaved changes?'),
+              )
+            )
+              return;
+            edit('');
+            select(e.target.value);
+          }}
+        >
+          <option value="">{t('申请企业身份', 'Request access')}</option>
+          {data?.map((o) => (
+            <option key={o.org} value={o.org}>
+              {o.name} · {label(o.role)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error ? (
+        <p role="alert">{feedback(error, t)}</p>
+      ) : !data ? (
+        <p>{t('核对中…', 'Checking…')}</p>
+      ) : !selected ? (
+        <section data-editing={!!name}>
+          <h2>{t('企业申请', 'Organization application')}</h2>
+          <label>
+            {t('企业名称', 'Organization name')}
+            <input
+              maxLength={90}
+              name="org"
+              value={name}
+              onChange={(e) => edit(e.target.value)}
+            />
+          </label>
+          <button
+            disabled={!name.trim()}
+            onClick={async () => {
+              const r = await api.run<{ org: string }>({
+                op: 'createOrg',
+                name,
+              });
+              if (r) {
+                edit('');
+                select(r.org);
+              }
+            }}
+          >
+            {t('创建企业草稿', 'Create draft')}
+          </button>
+          <h2>{t('申请成为成员', 'Request membership')}</h2>
+          <label>
+            {t('企业编号', 'Organization ID')}
+            <input value={ref} onChange={(e) => enter(e.target.value)} />
+          </label>
+          <button
+            disabled={!ref.trim()}
+            onClick={async () => {
+              const r = await api.run<{ application: string }>({
+                op: 'apply',
+                org: ref.trim(),
+              });
+              if (r) remember(r.application);
+            }}
+          >
+            {t('提交申请', 'Apply')}
+          </button>
+          {receipt && (
+            <p>
+              {t(
+                '请向所有者提供申请编号',
+                'Share this reference with the owner',
+              )}{' '}
+              <code>{receipt}</code>
+            </p>
+          )}
+        </section>
+      ) : !team ? (
+        <p role="alert">
+          {t(
+            '此企业的访问权限已失效。',
+            'Organization access is no longer available.',
+          )}
+        </p>
+      ) : (
+        <CompanyView key={team.org} team={team} api={api} stages={stages} />
+      )}
+    </>
+  );
+}
+function CompanyView({
+  team,
+  api,
+  stages,
+}: {
+  team: Company;
+  api: API;
+  stages: number[];
+}) {
+  const t = useText(),
+    label = useLabels(),
+    { org, revision } = team;
+  const [view, set] = useState('overview');
+  const [edit, change] = useState<{ basis: number; name: string }>();
+  useUnsaved(!!edit);
+  const owner = team.role === 'owner',
+    writable = team.role !== 'viewer';
+  const tabs = [['overview', t('概览', 'Overview')]];
+  if (team.state === 'approved') {
+    if (owner || team.role === 'admin')
+      tabs.push(['members', t('成员', 'Members')]);
+    if (stages.includes(8))
+      tabs.push(['search', t('检索与岗位', 'Search & jobs')]);
+    if (stages.includes(10) && writable)
+      tabs.push(['sent', t('联系记录', 'Contact history')]);
+  }
+  return (
+    <>
+      <section className="s8-overview">
+        <h2>{team.name}</h2>
+        {label(team.role)} · {label(team.state)} · v{revision}
+        {team.reason && (
+          <p>
+            {t('驳回原因', 'Reason')} · {team.reason}
+          </p>
+        )}
+      </section>
+      <nav>
+        {tabs.map(([id, name]) => (
+          <button
+            key={id}
+            aria-pressed={view === id}
+            onClick={() => {
+              if (view === id) return;
+              if (
+                document.querySelector('[data-editing=true]') &&
+                !window.confirm(
+                  t('放弃未保存的修改？', 'Discard unsaved changes?'),
+                )
+              )
+                return;
+              change(undefined);
+              set(id);
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
+      {view === 'overview' && (
+        <>
+          {owner && team.state !== 'disabled' && (
+            <section data-editing={!!edit}>
+              {team.state !== 'pending' && (
+                <>
+                  <label>
+                    {t('企业名称', 'Organization name')}
+                    <input
+                      maxLength={90}
+                      value={edit?.name ?? team.name}
+                      onChange={(e) =>
+                        change({
+                          basis: edit?.basis ?? revision,
+                          name: e.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                  {edit && edit.basis !== revision && (
+                    <p role="alert">
+                      {t('其他操作已更新此版本。', 'This version has changed.')}
+                    </p>
+                  )}
+                  {edit && (
+                    <button onClick={() => change(undefined)}>
+                      {t('放弃修改', 'Discard')}
+                    </button>
+                  )}
+                  <button
+                    disabled={!edit?.name.trim() || edit.basis !== revision}
+                    onClick={async () => {
+                      if (
+                        edit &&
+                        window.confirm(
+                          t(
+                            '编辑将暂停检索，并需要重新审核。继续？',
+                            'Editing suspends search and requires new approval. Continue?',
+                          ),
+                        ) &&
+                        (await api.run({
+                          op: 'editOrg',
+                          org,
+                          revision,
+                          name: edit.name,
+                        }))
+                      )
+                        change(undefined);
+                    }}
+                  >
+                    {t('保存修改', 'Save changes')}
+                  </button>
+                </>
+              )}
+              {['draft', 'rejected'].includes(team.state) && (
+                <button
+                  disabled={!!edit}
+                  onClick={() => api.run({ op: 'submitOrg', org, revision })}
+                >
+                  {t('提交审核', 'Submit for review')}
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      t(
+                        '停用后成员将失去企业访问权限。继续？',
+                        'Disable access for this organization?',
+                      ),
+                    )
+                  )
+                    void api.run({
+                      op: 'disableOrg',
+                      org,
+                      revision,
+                      human: true,
+                    });
+                }}
+              >
+                {t('停用企业', 'Disable organization')}
+              </button>
+            </section>
+          )}
+          {team.state === 'approved' && owner && stages.includes(13) && (
+            <Limits api={api} org={org} />
+          )}
+        </>
+      )}
+      {team.state === 'approved' && (
+        <>
+          {view === 'members' && (owner || team.role === 'admin') && (
+            <Members api={api} team={team} />
+          )}
+          {view === 'sent' && stages.includes(10) && writable && (
+            <Sent api={api} org={org} canWrite={writable} />
+          )}
+          {view === 'search' && stages.includes(8) && (
+            <Hiring api={api} org={org} writable={writable} stages={stages} />
+          )}
+        </>
+      )}
+    </>
+  );
+}

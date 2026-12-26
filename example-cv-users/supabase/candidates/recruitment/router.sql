@@ -2,10 +2,15 @@ CREATE FUNCTION cv_recruit.run(x jsonb) RETURNS jsonb LANGUAGE plpgsql VOLATILE 
 DECLARE u uuid:=cv_product_private.actor(false);site uuid;company uuid:=(x->>'org')::uuid;op text:=x->>'op';
  request_id uuid:=(x->>'request')::uuid; out_data jsonb;prior cv_recruit.receipts;part smallint;access_role text;
  fingerprint bytea:=sha256(convert_to(x::text,'UTF8'));
- writing boolean:=op NOT IN ('self','organizations','members','reviewQueue','browse','inspect','inbox','sent','jobs','match','compare','tasks','usage','reports','desk','receipt');
+ writing boolean:=op NOT IN ('self','organizations','members','reviewQueue','browse','inspect','inbox','sent','jobs','match','compare','tasks','taskDetail','usage','reports','desk','receipt');
 BEGIN
  IF op IS NULL OR u IS NULL OR NOT cv_recruit.live(u) THEN RAISE insufficient_privilege;END IF;
  SELECT w.site_id INTO STRICT site FROM cv_product_private.workspaces w WHERE w.owner_id=u;
+ IF op='modules' THEN
+  RETURN jsonb_build_object('stages',(SELECT coalesce(jsonb_agg(stage ORDER BY stage),'[]') FROM cv_recruit.rollout
+    WHERE cv_recruit.permitted(u,stage)),
+   'duty',(SELECT duty FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()));
+ END IF;
  IF op='receipt' THEN
   SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
   IF NOT FOUND OR NOT cv_recruit.permitted(u,prior.stage) OR
@@ -20,7 +25,7 @@ BEGIN
     'createOrg','editOrg','submitOrg','disableOrg','star','unstar','browse','inspect') THEN 9
   WHEN op IN ('propose','sent','cancelIntent','reply','block','unblock','preferences','read','inbox') THEN 10
   WHEN op IN ('match','saveJob','jobs','compare') THEN 11
-  WHEN op IN ('tasks','newTask','editTask','activate','stopTask','resumeTask','cancelTask','arm','execute') THEN 12
+  WHEN op IN ('tasks','taskDetail','newTask','editTask','activate','stopTask','resumeTask','cancelTask','arm','execute') THEN 12
   WHEN op IN ('usage','reports','report','resolve','desk') THEN 13
  END;
  IF part IS NULL THEN RAISE invalid_parameter_value;END IF;
@@ -38,7 +43,7 @@ BEGIN
   IF company IS NULL OR access_role IS NULL OR NOT cv_recruit.verified(company) OR NOT cv_recruit.permitted(u,9)
    OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=u)
    OR access_role='viewer' AND op NOT IN ('browse','inspect','jobs','match')
-   OR op IN ('arm','execute') AND (NOT cv_recruit.permitted(u,8) OR NOT cv_recruit.permitted(u,10))
+   OR op IN ('arm','execute','propose') AND (NOT cv_recruit.permitted(u,8) OR NOT cv_recruit.permitted(u,10))
    OR part=12 AND op NOT IN ('stopTask','cancelTask') AND NOT cv_recruit.permitted(u,11)
     THEN RAISE insufficient_privilege;END IF;
  END IF;
@@ -49,6 +54,16 @@ BEGIN
    IF prior.org IS NOT NULL AND access_role IS NULL AND op NOT IN ('block','unblock','apply') THEN RAISE insufficient_privilege;END IF;
    IF op IN ('approve','reject','resolve') AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
        AND duty=CASE WHEN op='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
+   IF op='arm' THEN
+    IF NOT EXISTS(SELECT FROM cv_recruit.tickets k JOIN cv_recruit.tasks t ON t.id=k.task
+      JOIN cv_recruit.jobs j ON j.id=t.job AND j.rev=t.job_rev JOIN cv_recruit.cards c ON c.handle=k.handle AND c.rev=k.rev
+      WHERE k.id=(prior.result->>'ticket')::uuid AND k.actor=u AND k.used IS NULL AND k.expires>clock_timestamp()
+        AND t.state='active' AND t.rev=k.basis AND t.org=company AND (t.owner_id=u OR access_role IN ('admin','owner'))
+        AND c.contact AND cv_recruit.live(c.account) AND cv_recruit.permitted(c.account,8) AND cv_recruit.permitted(c.account,10)
+        AND cv_recruit.contactable(c.account,company)
+        AND k.generations=(SELECT array_agg(generation ORDER BY stage) FROM cv_recruit.rollout WHERE stage BETWEEN 8 AND 12))
+      THEN RAISE SQLSTATE 'PT409';END IF;
+   END IF;
    RETURN prior.result;
   END IF;
  END IF;

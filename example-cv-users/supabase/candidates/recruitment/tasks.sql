@@ -4,10 +4,17 @@ DECLARE op text:=x->>'op';task_id uuid:=(x->>'task')::uuid;task_row cv_recruit.t
  versions bigint[];cap cv_recruit.limits;bucket text:='team:'||company;
 BEGIN
  IF op='tasks' THEN
-  RETURN (SELECT coalesce(jsonb_agg(q),'[]') FROM (SELECT t.id,t.title,t.rev AS revision,t.state,t.job,t.job_rev AS basis,t.jd,
+  RETURN (SELECT coalesce(jsonb_agg(q),'[]') FROM (SELECT t.id,t.title,t.rev AS revision,t.state,t.job,t.job_rev AS basis,
    t.job_rev=j.rev AS current_job,(SELECT count(*) FROM cv_recruit.tickets k WHERE k.task=t.id AND used IS NOT NULL) AS executed
    FROM cv_recruit.tasks t JOIN cv_recruit.jobs j ON j.id=t.job
    WHERE t.org=company AND (can_manage OR t.owner_id=u) ORDER BY t.id LIMIT 100) q);
+ END IF;
+ IF op='taskDetail' THEN
+  SELECT * INTO task_row FROM cv_recruit.tasks WHERE id=task_id AND org=company AND (can_manage OR owner_id=u);
+  IF NOT FOUND THEN RAISE insufficient_privilege;END IF;
+  IF task_row.rev IS DISTINCT FROM (x->>'revision')::int THEN RAISE SQLSTATE 'PT409';END IF;
+  RETURN jsonb_build_object('jd',task_row.jd,'revision',task_row.rev,'executed',
+    (SELECT count(*) FROM cv_recruit.tickets WHERE task=task_id AND used IS NOT NULL));
  END IF;
  IF op='newTask' THEN
   SELECT * INTO job FROM cv_recruit.jobs WHERE id=(x->>'job')::uuid AND org=company AND rev=(x->>'jobRevision')::int;

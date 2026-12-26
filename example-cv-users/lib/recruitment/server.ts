@@ -1,0 +1,164 @@
+import { decodeJwt } from 'jose';
+import { productionBuild } from '../production-build';
+import { TARGET, type UsersEnv } from '../config';
+import { createSession } from '../auth/session';
+import { authorizeDraft } from '../site/introduction-server';
+import { productText } from '../site/product-text';
+import {
+  managedOrigin,
+  managedMode,
+  managedSigner,
+  readManagedResult,
+} from '../site/managed-product';
+import { workspaceScopeHeader } from '../editor/introduction-dto';
+import { withCredential } from '../business/identity.mjs';
+import { BusinessError } from '../business/protocol.mjs';
+import { parseCommand, permits, type Cmd } from './contract';
+export type RecruitEnv = UsersEnv & { USERS_RECRUITMENT_STAGES?: string };
+export function enabledStages(env: RecruitEnv): number[] {
+  const config = env.USERS_RECRUITMENT_STAGES;
+  if (
+    !productionBuild ||
+    !config ||
+    !/^([89]|1[0-3])(,([89]|1[0-3])){0,5}$/.test(config) ||
+    env.USERS_MODE !== 'production' ||
+    env.USERS_PRODUCT_TEXT_MODE !== managedMode ||
+    !productText(env) ||
+    Object.keys(env).some((k) => /^USERS_S(?:8|9|1[0-3])_/.test(k))
+  )
+    return [];
+  const stages = config.split(',').map(Number);
+  return new Set(stages).size === stages.length ? stages : [];
+}
+const headers = {
+  'Cache-Control': 'private, no-store',
+  'CDN-Cache-Control': 'no-store',
+  'Cloudflare-CDN-Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+};
+function deny(status: number) {
+  return Response.json({ unavailable: true }, { status, headers });
+}
+const wire = 'recruitment_v1';
+const errorMap: Record<string, number> = {
+  '42501': 403,
+  '22023': 400,
+  PT429: 429,
+  PT409: 409,
+  '23505': 409,
+  '55P03': 409,
+  '40P01': 409,
+};
+async function send(env: RecruitEnv, token: string, cmd: Cmd) {
+  const claims = decodeJwt(token);
+  if (
+    claims.role !== 'authenticated' ||
+    claims.iss !== managedOrigin + '/auth/v1' ||
+    claims.aud !== 'authenticated' ||
+    claims.is_anonymous !== false ||
+    claims.client_id
+  )
+    return deny(403);
+  const payload = JSON.stringify({
+    v: 1,
+    project: TARGET,
+    uid: claims.sub,
+    sid: claims.session_id,
+    iat: claims.iat,
+    at: Math.floor(Date.now() / 1000),
+    nonce: crypto.randomUUID(),
+    op: wire,
+    args: cmd,
+  });
+  if (new TextEncoder().encode(payload).length > 16384) return deny(413);
+  const proof = await managedSigner(env.USERS_PRODUCT_RPC_SECRET!)(payload);
+  const response = await fetch(
+    managedOrigin + '/rest/v1/rpc/ecv_recruitment_v1',
+    {
+      method: 'POST',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(6500),
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Profile': 'public',
+        'Accept-Profile': 'public',
+        apikey: env.USERS_PUBLISHABLE_KEY!,
+        Authorization: 'Bearer ' + token,
+      },
+      body: JSON.stringify({ payload, proof }),
+    },
+  );
+  const data = await readManagedResult(
+    response,
+    response.status === 200 ? 131072 : 4096,
+  );
+  if (response.status !== 200)
+    return deny(
+      Object.hasOwn(errorMap, data?.code) ? errorMap[data.code] : 503,
+    );
+  if (!data || typeof data !== 'object') return deny(503);
+  return Response.json(data, { headers });
+}
+export async function recruitApi(req: Request, env: RecruitEnv) {
+  const enabled = enabledStages(env);
+  if (!enabled.length || req.url !== env.USERS_APP_ORIGIN + '/api/recruitment')
+    return deny(404);
+  if (
+    req.method !== 'POST' ||
+    req.headers.get('origin') !== env.USERS_APP_ORIGIN ||
+    req.headers.get('content-type') !== 'application/json' ||
+    !req.headers.has(workspaceScopeHeader) ||
+    req.headers.get('sec-fetch-site') === 'cross-site'
+  )
+    return deny(403);
+  if (!req.body || Number(req.headers.get('content-length')) > 16384)
+    return deny(413);
+  try {
+    const session = createSession(
+      env,
+      req.headers.get('cookie') ?? '',
+      'account',
+      { allowRefresh: false },
+    );
+    const { handle, scope } = await authorizeDraft(env, session);
+    if (scope !== req.headers.get(workspaceScopeHeader)) return deny(403);
+    const reader = req.body.getReader(),
+      raw = new Uint8Array(16384);
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (size + value.byteLength > raw.length) return deny(413);
+        raw.set(value, size);
+        size += value.byteLength;
+      }
+    } finally {
+      await reader.cancel();
+    }
+    let cmd: Cmd | null;
+    try {
+      cmd = parseCommand(
+        JSON.parse(
+          new TextDecoder('utf-8', { fatal: true }).decode(
+            raw.subarray(0, size),
+          ),
+        ),
+      );
+    } catch {
+      return deny(400);
+    }
+    if (!cmd) return deny(400);
+    if (
+      !permits(enabled, cmd.op) ||
+      (cmd.org && !enabled.includes(9) && cmd.op === 'usage')
+    )
+      return deny(404);
+    return await withCredential(handle, (token: string) =>
+      send(env, token, cmd!),
+    );
+  } catch (e) {
+    return deny(e instanceof BusinessError ? e.status : 503);
+  }
+}

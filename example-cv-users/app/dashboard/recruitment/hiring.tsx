@@ -1,0 +1,680 @@
+'use client';
+import { useState } from 'react';
+import { type Criteria, valid, empty } from '../../../lib/matching/model';
+import { localProvider } from '../../../lib/agent/model';
+import { useRead, type API } from './use-api';
+import { Facts, Picker } from './editor';
+import { Evidence } from '../matching/evidence';
+import { useText, feedback } from '../talent/shared';
+import { useUnsaved } from '../talent/unsaved';
+
+type Job = {
+  id: string;
+  revision: number;
+  spec: Criteria;
+  title: string;
+  updated: string;
+};
+type Card = {
+  id: string;
+  revision: number;
+  facts: Criteria;
+  saved: boolean;
+  contact: boolean;
+};
+type Task = {
+  id: string;
+  title: string;
+  revision: number;
+  state: string;
+  job: string;
+  basis: number;
+  current_job: boolean;
+  executed: number;
+};
+type Ticket = {
+  task: string;
+  revision: number;
+  id: string;
+  version: number;
+  ticket: string;
+  expires: string;
+};
+type Team = { api: API; org: string; writable: boolean; stages: number[] };
+export function JobEditor({
+  api,
+  org,
+  item,
+  save,
+}: {
+  api: API;
+  org?: string;
+  item?: Job;
+  save?: (id: string) => void;
+}) {
+  const t = useText();
+  const [title, rename] = useState(item?.title ?? ''),
+    [spec, set] = useState(item?.spec ?? empty()),
+    [compare, check] = useState<Criteria>();
+  const [pending, block] = useState(false),
+    [dirty, mark] = useState(false);
+  const self = useRead<{ current: Criteria | null }>(
+    api,
+    compare ? { op: 'compare', spec: compare } : null,
+  );
+  useUnsaved(!!org && (dirty || pending));
+  return (
+    <section data-editing={!!org && (dirty || pending)}>
+      <h2>
+        {org
+          ? t('岗位条件', 'Job requirements')
+          : t('对照本人授权版本', 'Compare with my current profile')}
+      </h2>
+      {org && (
+        <label>
+          {t('内部岗位名称', 'Internal job title')}
+          <input
+            name="title"
+            maxLength={80}
+            value={title}
+            onChange={(e) => {
+              rename(e.target.value);
+              mark(true);
+            }}
+          />
+        </label>
+      )}
+      <Picker
+        job
+        value={spec}
+        block={(b) => {
+          block(b);
+          check(undefined);
+        }}
+        onChange={(v) => {
+          set(v);
+          mark(true);
+          check(undefined);
+        }}
+      />
+      {pending && (
+        <p>
+          {t('请先解析或清空文字条件。', 'Parse or clear the prompt first.')}
+        </p>
+      )}
+      {org ? (
+        <button
+          disabled={!title.trim() || !valid(spec) || pending || !dirty}
+          onClick={async () => {
+            const updated = await api.run<{ id: string }>({
+              op: 'saveJob',
+              org,
+              ...(item ? { id: item.id } : {}),
+              revision: item?.revision ?? 0,
+              spec,
+              title,
+            });
+            if (updated) {
+              mark(false);
+              save?.(updated.id);
+            }
+          }}
+        >
+          {t('保存岗位', 'Save job')}
+        </button>
+      ) : (
+        <>
+          <button
+            disabled={!valid(spec) || pending}
+            onClick={() => check(spec)}
+          >
+            {t('开始对照', 'Compare')}
+          </button>
+          {compare &&
+            (self.error ? (
+              <p role="alert">{feedback(self.error, t)}</p>
+            ) : self.data?.current ? (
+              <Evidence spec={compare} facts={self.data.current} personal />
+            ) : self.data ? (
+              <a href="/dashboard/recruitment">
+                {t('暂无授权版本，前往求职资料', 'Review profile consent')}
+              </a>
+            ) : (
+              <p>{t('读取中…', 'Loading…')}</p>
+            ))}
+        </>
+      )}
+    </section>
+  );
+}
+export function Hiring(team: Team) {
+  const { api, org, stages, writable } = team,
+    t = useText();
+  const canJob = stages.includes(11),
+    agent = canJob && stages.includes(12) && writable;
+  const { data: jobs, error } = useRead<Job[]>(
+    api,
+    canJob ? { op: 'jobs', org } : null,
+  );
+  const [id, choose] = useState(''),
+    [edit, open] = useState(false),
+    [query, filter] = useState('');
+  const job = jobs?.find((x) => x.id === id);
+  function select(value: string, editing = false) {
+    if (
+      document.querySelector('[data-editing=true]') &&
+      !window.confirm(t('放弃未保存的修改？', 'Discard unsaved changes?'))
+    )
+      return;
+    choose(value);
+    open(editing);
+  }
+  return (
+    <>
+      {canJob && (
+        <section>
+          <h2>{t('团队岗位', 'Team jobs')}</h2>
+          {error && <p role="alert">{feedback(error, t)}</p>}
+          <label>
+            {t('查找岗位', 'Find a job')}
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => filter(e.target.value)}
+            />
+          </label>
+          <div className="s8-row">
+            <button onClick={() => select('')}>
+              {t('全部可见人才', 'All visible profiles')}
+            </button>
+            {writable && (
+              <button onClick={() => select('', true)}>
+                {t('新建岗位', 'New job')}
+              </button>
+            )}
+            {jobs
+              ?.filter((x) =>
+                x.title.toLowerCase().includes(query.trim().toLowerCase()),
+              )
+              .map((x) => (
+                <button
+                  key={x.id}
+                  data-job={x.id}
+                  aria-pressed={id === x.id}
+                  onClick={() => select(x.id)}
+                >
+                  {x.title} · v{x.revision} ·{' '}
+                  {new Date(x.updated).toLocaleDateString()}
+                </button>
+              ))}
+          </div>
+          {job && (
+            <>
+              <Facts data={job.spec} />
+              <p>
+                {job.spec.skillMode === 'any'
+                  ? t('技能满足任一项', 'Any skill')
+                  : t('技能需全部符合', 'All skills')}
+              </p>
+              {writable && !edit && (
+                <button onClick={() => select(id, true)}>
+                  {t('编辑条件', 'Edit criteria')}
+                </button>
+              )}
+            </>
+          )}
+        </section>
+      )}
+      {canJob && edit && writable && (!id || job) ? (
+        <JobEditor
+          key={id || 'new'}
+          api={api}
+          org={org}
+          item={job}
+          save={(v) => {
+            filter('');
+            choose(v);
+            open(false);
+          }}
+        />
+      ) : (
+        (!id || job) &&
+        !error && (
+          <Search
+            key={(job?.id ?? 'all') + ':' + (job?.revision ?? 0)}
+            team={team}
+            job={job}
+            agent={agent}
+          />
+        )
+      )}
+    </>
+  );
+}
+function Search({
+  team,
+  job,
+  agent,
+}: {
+  team: Team;
+  job?: Job;
+  agent: boolean;
+}) {
+  const { api, org, writable, stages } = team,
+    t = useText();
+  const [page, go] = useState(0),
+    [saved, starred] = useState(false);
+  const [inspect, review] = useState<{ id: string; revision: number }>();
+  const [task, select] = useState(''),
+    [ticket, hold] = useState<Ticket>();
+  const tasks = useRead<Task[]>(
+    api,
+    agent && job ? { op: 'tasks', org } : null,
+  );
+  const current = tasks.data?.find(
+    (x) => x.id === task && x.job === job?.id && x.basis === job?.revision,
+  );
+  const { data, error } = useRead<{ items: Card[]; more: boolean }>(
+    api,
+    inspect
+      ? { op: 'inspect', org, ...inspect }
+      : job
+        ? { op: 'match', org, job: job.id, jobRevision: job.revision, page }
+        : { op: 'browse', org, page, saved },
+  );
+  const send = stages.includes(10) && writable;
+  function reset() {
+    review(undefined);
+    hold(undefined);
+  }
+  return (
+    <>
+      {job && agent && (
+        <Tasks
+          team={team}
+          job={job}
+          active={current}
+          list={tasks.data}
+          error={tasks.error}
+          select={(k) => {
+            select(k);
+            reset();
+          }}
+        />
+      )}
+      <section>
+        <h2>{t('当前授权人才', 'Currently authorized profiles')}</h2>
+        <p>
+          {t(
+            '仅按公开的求职条件对照。未知项请人工核实，不做排名。',
+            'Compare disclosed criteria only. Check unknowns manually. No ranking.',
+          )}
+        </p>
+        {!job && !inspect && (
+          <label>
+            <input
+              type="checkbox"
+              checked={saved}
+              onChange={(e) => {
+                starred(e.target.checked);
+                go(0);
+              }}
+            />
+            {t('仅收藏', 'Saved only')}
+          </label>
+        )}
+        {inspect && (
+          <button onClick={reset}>{t('返回列表', 'Back to list')}</button>
+        )}
+        {error ? (
+          <p role="alert">{feedback(error, t)}</p>
+        ) : !data ? (
+          <p>{t('核对最新授权…', 'Checking consent…')}</p>
+        ) : (
+          <>
+            {!data.items.length && (
+              <p>
+                {t(
+                  '没有可见结果，或授权已失效。',
+                  'No visible results or consent has expired.',
+                )}
+              </p>
+            )}
+            {data.items.map((card) => {
+              const ref = { org, id: card.id, revision: card.revision };
+              const approved =
+                ticket &&
+                current &&
+                ticket.task === current.id &&
+                ticket.revision === current.revision &&
+                ticket.version === card.revision &&
+                ticket.id === card.id;
+              return (
+                <article
+                  key={card.id}
+                  className="s8-card"
+                  data-person={card.id}
+                >
+                  <h3>
+                    {t('匿名人才', 'Anonymous profile')} · {card.id.slice(0, 8)}
+                  </h3>
+                  <Facts data={card.facts} />
+                  {job && (
+                    <details open={!!inspect}>
+                      <summary>{t('逐项依据', 'Evidence')}</summary>
+                      <Evidence spec={job.spec} facts={card.facts} />
+                    </details>
+                  )}
+                  <p>
+                    {card.contact
+                      ? t('可申请站内联系', 'In-app proposal available')
+                      : t('当前不可联系', 'Contact unavailable')}
+                  </p>
+                  {!inspect && (
+                    <button
+                      onClick={() =>
+                        review({ id: card.id, revision: card.revision })
+                      }
+                    >
+                      {t('单独复核', 'Review individually')}
+                    </button>
+                  )}
+                  {writable && (
+                    <button
+                      onClick={() =>
+                        api.run(
+                          card.saved
+                            ? { op: 'unstar', id: card.id, org }
+                            : { op: 'star', ...ref },
+                        )
+                      }
+                    >
+                      {card.saved
+                        ? t('取消收藏', 'Remove bookmark')
+                        : t('收藏', 'Bookmark')}
+                    </button>
+                  )}
+                  {inspect &&
+                    send &&
+                    card.contact &&
+                    (!task ? (
+                      <button
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              t(
+                                '确认向当前人才发起一次站内意向？',
+                                'Create one in-app proposal for this profile?',
+                              ),
+                            )
+                          )
+                            void api.run({
+                              op: 'propose',
+                              human: true,
+                              ...ref,
+                            });
+                        }}
+                      >
+                        {t('发起站内意向', 'Propose contact')}
+                      </button>
+                    ) : (
+                      current?.state === 'active' &&
+                      current.current_job && (
+                        <>
+                          {approved ? (
+                            <>
+                              <p>
+                                {t('本次确认截止', 'Approval expires')} ·{' '}
+                                {new Date(ticket.expires).toLocaleString()}
+                              </p>
+                              <button
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      t(
+                                        '确认此次对象与依据，发起一次站内意向？',
+                                        'Confirm this recipient and send one in-app proposal?',
+                                      ),
+                                    )
+                                  )
+                                    void api
+                                      .run({
+                                        op: 'execute',
+                                        org,
+                                        task,
+                                        revision: ticket.revision,
+                                        ticket: ticket.ticket,
+                                        id: card.id,
+                                        version: card.revision,
+                                        human: true,
+                                      })
+                                      .then(() => hold(undefined));
+                                }}
+                              >
+                                {t('最终人工确认', 'Final human confirmation')}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={async () => {
+                                if (
+                                  !window.confirm(
+                                    t(
+                                      '已逐项复核？下一步仍需单独确认。',
+                                      'Evidence checked? One further confirmation is required.',
+                                    ),
+                                  )
+                                )
+                                  return;
+                                const receipt = await api.run<Ticket>({
+                                  op: 'arm',
+                                  org,
+                                  task,
+                                  revision: current.revision,
+                                  id: card.id,
+                                  version: card.revision,
+                                  human: true,
+                                });
+                                if (receipt)
+                                  hold({
+                                    ...receipt,
+                                    id: card.id,
+                                    version: card.revision,
+                                  });
+                              }}
+                            >
+                              {t(
+                                '确认复核并申请执行票',
+                                'Confirm review and prepare approval',
+                              )}
+                            </button>
+                          )}
+                        </>
+                      )
+                    ))}
+                </article>
+              );
+            })}
+            {!inspect && (
+              <div className="s8-row">
+                <button disabled={!page} onClick={() => go(page - 1)}>
+                  {t('上一页', 'Previous')}
+                </button>
+                {page + 1}
+                <button disabled={!data.more} onClick={() => go(page + 1)}>
+                  {t('下一页', 'Next')}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </>
+  );
+}
+function Tasks({
+  team,
+  job,
+  list,
+  active,
+  select,
+  error,
+}: {
+  team: Team;
+  job: Job;
+  list?: Task[];
+  active?: Task;
+  select: (k: string) => void;
+  error?: Error;
+}) {
+  const { api, org } = team,
+    t = useText();
+  const [edit, set] = useState<string>();
+  const detail = useRead<{ jd: string }>(
+    api,
+    active
+      ? { op: 'taskDetail', org, task: active.id, revision: active.revision }
+      : null,
+  );
+  const generated = localProvider.describe({
+    goal: job.title,
+    spec: job.spec,
+    locale: t('zh', 'en') as 'zh' | 'en',
+  });
+  const jd = edit ?? detail.data?.jd ?? generated;
+  const states: Record<string, [string, string]> = {
+    draft: ['待确认', 'Draft'],
+    active: ['执行中', 'Active'],
+    paused: ['已暂停', 'Paused'],
+    cancelled: ['已取消', 'Cancelled'],
+  };
+  function switchTo(k: string) {
+    if (
+      edit !== undefined &&
+      !window.confirm(t('放弃 JD 修改？', 'Discard JD edits?'))
+    )
+      return;
+    set(undefined);
+    select(k);
+  }
+  const args = active
+    ? { org, task: active.id, revision: active.revision }
+    : null;
+  useUnsaved(edit !== undefined);
+  return (
+    <section data-editing={edit !== undefined}>
+      <h2>{t('招聘助手', 'Recruiting assistant')}</h2>
+      <p>
+        {t(
+          '按本地规则生成 JD。逐人复核和二次确认后，才可发起一次站内意向。需要组织核准额度。',
+          'Rule-based JD draft. Individual review and final confirmation are required for each request. Approved team limits apply.',
+        )}
+      </p>
+      {error && <p role="alert">{feedback(error, t)}</p>}
+      <button onClick={() => switchTo('')}>{t('新任务', 'New task')}</button>
+      {list
+        ?.filter((x) => x.job === job.id)
+        .map((x) => (
+          <button
+            key={x.id}
+            disabled={!x.current_job}
+            aria-pressed={x.id === active?.id}
+            onClick={() => switchTo(x.id)}
+          >
+            {x.title} · {t(...states[x.state])} · v{x.revision}
+            {!x.current_job && t(' · 岗位已更新', ' · Job changed')}
+          </button>
+        ))}
+      {detail.error && <p role="alert">{feedback(detail.error, t)}</p>}
+      {(!active || (active.state === 'draft' && detail.data)) && (
+        <label>
+          {t('职位说明', 'Job description')}
+          <textarea
+            rows={6}
+            value={jd}
+            maxLength={4000}
+            onChange={(e) => set(e.target.value)}
+          />
+        </label>
+      )}
+      {!active ? (
+        <button
+          disabled={!jd.trim()}
+          onClick={async () => {
+            const r = await api.run<{ task: string }>({
+              op: 'newTask',
+              org,
+              job: job.id,
+              jobRevision: job.revision,
+              title: job.title,
+              jd,
+            });
+            if (r) {
+              set(undefined);
+              select(r.task);
+            }
+          }}
+        >
+          {t('创建任务草稿', 'Create task draft')}
+        </button>
+      ) : (
+        args && (
+          <>
+            <p>
+              {t('已发起意向', 'Proposals')} · {active.executed}
+            </p>
+            {active.state === 'draft' && detail.data && (
+              <>
+                <button
+                  disabled={!jd.trim() || edit === undefined}
+                  onClick={async () => {
+                    if (await api.run({ op: 'editTask', ...args, jd }))
+                      set(undefined);
+                  }}
+                >
+                  {t('保存说明', 'Save description')}
+                </button>
+                <button
+                  disabled={edit !== undefined}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        t(
+                          '已人工核对条件及说明，确认启动？',
+                          'Approve these criteria and the JD?',
+                        ),
+                      )
+                    )
+                      void api.run({ op: 'activate', ...args, human: true });
+                  }}
+                >
+                  {t('确认启动', 'Approve and activate')}
+                </button>
+              </>
+            )}
+            {active.state === 'active' && (
+              <button onClick={() => api.run({ op: 'stopTask', ...args })}>
+                {t('暂停任务', 'Pause')}
+              </button>
+            )}
+            {active.state === 'paused' && (
+              <button onClick={() => api.run({ op: 'resumeTask', ...args })}>
+                {t('恢复任务', 'Resume')}
+              </button>
+            )}
+            {active.state !== 'cancelled' && (
+              <button
+                onClick={() => {
+                  if (window.confirm(t('确定取消任务？', 'Cancel this task?')))
+                    void api.run({ op: 'cancelTask', ...args, human: true });
+                }}
+              >
+                {t('取消任务', 'Cancel task')}
+              </button>
+            )}
+          </>
+        )
+      )}
+    </section>
+  );
+}

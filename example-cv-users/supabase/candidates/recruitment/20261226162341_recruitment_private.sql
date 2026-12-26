@@ -31,6 +31,13 @@ GRANT ecv_product_writer,ecv_product_request TO postgres WITH ADMIN FALSE,INHERI
 GRANT USAGE,CREATE ON SCHEMA cv_recruit TO ecv_product_writer,ecv_product_request;
 CREATE TABLE cv_recruit.rollout(stage smallint PRIMARY KEY CHECK(stage BETWEEN 8 AND 13),
  enabled boolean NOT NULL DEFAULT false, everyone boolean NOT NULL DEFAULT false, generation bigint NOT NULL DEFAULT 1);
+CREATE FUNCTION cv_recruit.fence_rollout() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $$
+BEGIN
+ PERFORM pg_advisory_xact_lock(3303,5);
+ NEW.generation:=OLD.generation+1;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER change_fence BEFORE UPDATE ON cv_recruit.rollout FOR EACH ROW EXECUTE FUNCTION cv_recruit.fence_rollout();
 INSERT INTO cv_recruit.rollout(stage) SELECT generate_series(8,13);
 CREATE TABLE cv_recruit.cohort(stage smallint REFERENCES cv_recruit.rollout,account uuid REFERENCES cv_product_private.accounts,
  PRIMARY KEY(stage,account));

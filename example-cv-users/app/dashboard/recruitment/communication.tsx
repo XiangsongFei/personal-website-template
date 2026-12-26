@@ -1,0 +1,335 @@
+'use client';
+import { useState } from 'react';
+import { useText, feedback } from '../talent/shared';
+import { type API, useRead } from './use-api';
+
+const dictionary: Record<string, [string, string]> = {
+  open: ['待处理', 'Open'],
+  review: ['处理中', 'In review'],
+  closed: ['已结束', 'Closed'],
+  access: ['权限', 'Access'],
+  company: ['企业', 'Company'],
+  consent: ['资料授权', 'Consent'],
+  contact: ['招聘联系', 'Contact'],
+  pending: ['待回应', 'Pending'],
+  accepted: ['已接受', 'Accepted'],
+  declined: ['已拒绝', 'Declined'],
+  ignored: ['已忽略', 'Ignored'],
+  cancelled: ['已取消', 'Cancelled'],
+  expired: ['已到期', 'Expired'],
+  approve: ['审核通过', 'Approved'],
+  reject: ['已驳回', 'Rejected'],
+  disableOrg: ['已停用企业', 'Disabled organization'],
+  resolve: ['处理工单', 'Reviewed case'],
+};
+function useLabels() {
+  const t = useText();
+  return (k: string) => (dictionary[k] ? t(...dictionary[k]) : k);
+}
+type Intent = {
+  id: string;
+  org: string;
+  state: string;
+  created: string;
+  company?: string;
+  seen: boolean;
+};
+type Inbox = {
+  rows: Intent[];
+  unread: number;
+  preferences: { accepting: boolean; badge: boolean };
+  blocked: string[];
+};
+export function Mail({ api }: { api: API }) {
+  const t = useText(),
+    label = useLabels();
+  const { data, error } = useRead<Inbox>(api, { op: 'inbox' });
+  if (error) return <p role="alert">{feedback(error, t)}</p>;
+  if (!data) return <p>{t('读取中…', 'Loading…')}</p>;
+  const { accepting, badge } = data.preferences;
+  return (
+    <section>
+      <h2>
+        {t('站内意向', 'Requests')}{' '}
+        {badge && data.unread > 0 && (
+          <span className="s8-tag">
+            {data.unread} {t('未读', 'unread')}
+          </span>
+        )}
+      </h2>
+      <label>
+        <input
+          type="checkbox"
+          checked={accepting}
+          onChange={() => {
+            if (
+              accepting &&
+              !window.confirm(
+                t(
+                  '停止接收将取消待回应意向。继续？',
+                  'Cancel pending requests and stop receiving new ones?',
+                ),
+              )
+            )
+              return;
+            void api.run({ op: 'preferences', accepting: !accepting, badge });
+          }}
+        />
+        {t(
+          '接收意向（仍需个人资料单独授权）',
+          'Receive requests subject to profile consent',
+        )}
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={badge}
+          onChange={() =>
+            api.run({ op: 'preferences', accepting, badge: !badge })
+          }
+        />
+        {t('显示未读数量', 'Show unread count')}
+      </label>
+      {!data.rows.length && <p>{t('暂无站内意向。', 'No requests yet.')}</p>}
+      {data.rows.map((row) => (
+        <article className="s8-card" key={row.id}>
+          <h3>
+            {row.company || t('企业不可用', 'Organization unavailable')} ·{' '}
+            {label(row.state)}
+          </h3>
+          <p>{new Date(row.created).toLocaleString()}</p>
+          {row.state === 'pending' && (
+            <>
+              {!row.seen && (
+                <button onClick={() => api.run({ op: 'read', id: row.id })}>
+                  {t('标为已读', 'Mark as read')}
+                </button>
+              )}
+              {['accepted', 'declined', 'ignored'].map((decision) => (
+                <button
+                  key={decision}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        t(
+                          '确认回应？不会共享个人联系方式。',
+                          'Confirm this response? No contact details will be shared.',
+                        ),
+                      )
+                    )
+                      void api.run({ op: 'reply', decision, id: row.id });
+                  }}
+                >
+                  {decision === 'accepted'
+                    ? t('接受', 'Accept')
+                    : decision === 'declined'
+                      ? t('拒绝', 'Decline')
+                      : t('忽略', 'Ignore')}
+                </button>
+              ))}
+            </>
+          )}
+          {!data.blocked.includes(row.org) && (
+            <button
+              onClick={() => {
+                if (
+                  window.confirm(
+                    t(
+                      '拒收该企业并取消待回应意向？',
+                      'Block this organization and cancel pending requests?',
+                    ),
+                  )
+                )
+                  void api.run({ op: 'block', org: row.org });
+              }}
+            >
+              {t('拒收此企业', 'Block')}
+            </button>
+          )}
+        </article>
+      ))}
+      {data.blocked.map((org) => (
+        <button key={org} onClick={() => api.run({ op: 'unblock', org })}>
+          {t('解除拒收', 'Unblock')} · {org.slice(0, 8)}
+        </button>
+      ))}
+    </section>
+  );
+}
+export function Sent({
+  api,
+  org,
+  canWrite,
+}: {
+  api: API;
+  org: string;
+  canWrite: boolean;
+}) {
+  const t = useText(),
+    label = useLabels();
+  const { data, error } = useRead<Intent[]>(api, { op: 'sent', org });
+  return (
+    <section>
+      <h2>{t('联系记录', 'Request history')}</h2>
+      {error ? (
+        <p role="alert">{feedback(error, t)}</p>
+      ) : !data ? (
+        <p>{t('读取中…', 'Loading…')}</p>
+      ) : !data.length ? (
+        <p>{t('暂无记录。', 'No history.')}</p>
+      ) : (
+        data.map((row) => (
+          <article key={row.id}>
+            {row.id.slice(0, 8)} · {label(row.state)} ·{' '}
+            {new Date(row.created).toLocaleString()}
+            {row.state === 'pending' && canWrite && (
+              <button
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      t(
+                        '撤回这条本人发起的意向？',
+                        'Withdraw this request you initiated?',
+                      ),
+                    )
+                  )
+                    void api.run({ op: 'cancelIntent', org, id: row.id });
+                }}
+              >
+                {t('撤回', 'Withdraw')}
+              </button>
+            )}
+          </article>
+        ))
+      )}
+    </section>
+  );
+}
+type Report = { id: string; subject: string; revision: number; state: string };
+type Usage = {
+  provisioned: boolean;
+  limit: number;
+  used: number;
+  active: number;
+  slots: number;
+  expires: string;
+};
+export function Limits({ api, org }: { api: API; org?: string }) {
+  const t = useText(),
+    { data, error } = useRead<Usage>(api, {
+      op: 'usage',
+      ...(org ? { org } : {}),
+    });
+  return (
+    <section>
+      <h2>
+        {org
+          ? t('企业服务额度', 'Organization limits')
+          : t('个人服务额度', 'Personal limits')}
+      </h2>
+      {error ? (
+        <p role="alert">{feedback(error, t)}</p>
+      ) : !data ? (
+        <p>{t('读取中…', 'Loading…')}</p>
+      ) : data.provisioned ? (
+        <>
+          <p>
+            {t('本月已用', 'Monthly usage')} {data.used} / {data.limit} ·{' '}
+            {t('剩余', 'Remaining')} {Math.max(0, data.limit - data.used)}
+          </p>
+          {org && (
+            <p>
+              {t('活动任务', 'Active tasks')} {data.active} / {data.slots}
+            </p>
+          )}
+          <p>
+            {t('截止', 'Expires')} {new Date(data.expires).toLocaleString()}
+          </p>
+        </>
+      ) : (
+        <p>
+          {t(
+            '暂无已核准额度。此处不提供付费购买。',
+            'No approved allocation. Purchases are not available.',
+          )}
+        </p>
+      )}
+    </section>
+  );
+}
+export function Support({ api, duty }: { api: API; duty: string | null }) {
+  const t = useText(),
+    label = useLabels();
+  const own = useRead<Report[]>(api, { op: 'reports' });
+  const desk = useRead<{
+    cases: Report[];
+    history: { action: string; stamp: string }[];
+  }>(api, duty === 'operations' ? { op: 'desk' } : null);
+  const [subject, choose] = useState('access');
+  return (
+    <>
+      <Limits api={api} />
+      <section>
+        <h2>{t('提交服务问题', 'Report an issue')}</h2>
+        <label>
+          {t('类别', 'Category')}
+          <select value={subject} onChange={(e) => choose(e.target.value)}>
+            {['access', 'company', 'consent', 'contact'].map((k) => (
+              <option key={k} value={k}>
+                {label(k)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button onClick={() => api.run({ op: 'report', subject })}>
+          {t('提交问题类别', 'Submit category')}
+        </button>
+        {own.error && <p role="alert">{feedback(own.error, t)}</p>}
+        {own.data?.map((r) => (
+          <p key={r.id}>
+            {r.id.slice(0, 8)} · {label(r.subject)} · {label(r.state)}
+          </p>
+        ))}
+      </section>
+      {desk.error && <p role="alert">{feedback(desk.error, t)}</p>}
+      {desk.data && (
+        <section>
+          <h2>{t('运营处理', 'Operations')}</h2>
+          {desk.data.cases.map((c) => (
+            <article key={c.id}>
+              {label(c.subject)} · {label(c.state)}
+              {c.state !== 'closed' &&
+                ['review', 'closed'].map((decision) => (
+                  <button
+                    key={decision}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          t('确认变更工单状态？', 'Change this case status?'),
+                        )
+                      )
+                        void api.run({
+                          op: 'resolve',
+                          human: true,
+                          decision,
+                          id: c.id,
+                          revision: c.revision,
+                        });
+                    }}
+                  >
+                    {label(decision)}
+                  </button>
+                ))}
+            </article>
+          ))}
+          <h3>{t('最近操作', 'Recent actions')}</h3>
+          {desk.data.history.map((r, i) => (
+            <p key={i}>
+              {label(r.action)} · {new Date(r.stamp).toLocaleString()}
+            </p>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}

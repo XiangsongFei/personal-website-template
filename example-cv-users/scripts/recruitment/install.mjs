@@ -25,7 +25,7 @@ export function install() {
       Object.entries(terms).map(([k, v]) => [k, Object.keys(v)]),
     ),
   );
-  if (!/^[a-zA-Z"{}:,\[\]]+$/.test(vocab)) throw Error('Unexpected taxonomy');
+  if (!/^[a-zA-Z"{}:,[\]]+$/.test(vocab)) throw Error('Unexpected taxonomy');
   const routines = [
     'checks',
     'profile',

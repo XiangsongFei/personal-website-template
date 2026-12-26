@@ -216,3 +216,66 @@ test('explicit capacity, scoped approval, revocation, replay, restart and single
   await change('c', 'stopTask', { org, task, revision: 5 });
   await change('c', 'cancelTask', { org, task, revision: 6, human: true });
 });
+
+test('individual cohort gates apply to both sides and old tickets never revive', async (t) => {
+  const f = await setup(t),
+    { sql, post, org, account, change } = f;
+  await publish(f);
+  const c = (await post('b', { op: 'browse', org })).items[0];
+  const a = await account('a'),
+    b = await account('b');
+  const arg = { org, id: c.id, revision: c.revision, human: true };
+  await sql(
+    `INSERT INTO cv_recruit.cohort VALUES(8,'${a.id}'); UPDATE cv_recruit.rollout SET everyone=false WHERE stage=8`,
+  );
+  await change('b', 'propose', arg, 403);
+  await sql(
+    `INSERT INTO cv_recruit.cohort VALUES(8,'${b.id}');INSERT INTO cv_recruit.limits VALUES('team:${org}',5,1,now()+interval '1 hour',1)`,
+  );
+  const { id: job } = await change('b', 'saveJob', {
+    org,
+    spec: facts,
+    title: 'A',
+    revision: 0,
+  });
+  const { task } = await change('b', 'newTask', {
+    org,
+    job,
+    jobRevision: 1,
+    title: 'Sample',
+    jd: '需'.repeat(3900),
+  });
+  assert.ok(!Object.hasOwn((await post('b', { op: 'tasks', org }))[0], 'jd'));
+  await change('b', 'activate', { org, task, revision: 1, human: true });
+  const arm = {
+    org,
+    task,
+    id: c.id,
+    version: c.revision,
+    human: true,
+    revision: 2,
+    request: crypto.randomUUID(),
+  };
+  const receipt = await change('b', 'arm', arm);
+  assert.deepEqual(await change('b', 'arm', arm), receipt);
+  await sql(
+    'UPDATE cv_recruit.rollout SET enabled=false WHERE stage=8;UPDATE cv_recruit.rollout SET enabled=true WHERE stage=8',
+  );
+  await change('b', 'arm', arm, 409);
+  await change(
+    'b',
+    'execute',
+    {
+      ...arm,
+      request: crypto.randomUUID(),
+      ticket: receipt.ticket,
+      revision: 3,
+    },
+    403,
+  );
+  await change('b', 'propose', arg);
+  await sql(
+    `INSERT INTO cv_recruit.cohort VALUES(10,'${b.id}'); UPDATE cv_recruit.rollout SET everyone=false WHERE stage=10`,
+  );
+  assert.equal((await post('b', { op: 'sent', org }))[0].state, 'cancelled');
+});

@@ -256,7 +256,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   </div>;
 }
 
-export function Dashboard({site,fileNavigation,savedPreview,productText,enterprise,inboxScope,agent,platform,matching}: {platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
+export function Dashboard({recruitment,site,fileNavigation,savedPreview,productText,enterprise,inboxScope,agent,platform,matching}: {recruitment?:boolean;platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
   const {locale} = useUiLocale();
   const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
@@ -280,6 +280,7 @@ export function Dashboard({site,fileNavigation,savedPreview,productText,enterpri
         <p>{text('编辑简历，管理你的个人网站与账户。', 'Edit your resume and manage your personal website and account.')}</p></div>
       <WorkspaceLink className="dashboard-action dashboard-action-primary" href="/dashboard/editor#profile">{text('继续编辑', 'Continue editing')}<DashboardIcon kind="arrow"/></WorkspaceLink>
     </section>
+    {recruitment&&<a className="dashboard-action" href="/dashboard/recruitment">{text("求职与招聘","Careers and hiring")} →</a>}
     {platform&&<a className="dashboard-action" href="/dashboard/platform">{text("套餐与服务","Plans and support")} →</a>}
     {agent&&<a className="dashboard-action" href="/dashboard/agent">{text('招聘助手','Recruiting assistant')} →</a>}
     {matching&&<a className="dashboard-action" href="/dashboard/matching">{text('岗位对照','Job comparison')} →</a>}
