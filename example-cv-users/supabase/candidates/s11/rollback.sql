@@ -9,9 +9,11 @@ DO $$BEGIN
  IF EXISTS(SELECT FROM matching.runtime WHERE enabled) OR EXISTS(SELECT FROM matching.jobs) OR EXISTS(SELECT FROM matching.revisions)
  THEN RAISE insufficient_privilege; END IF;
 END $$;
+DROP FUNCTION IF EXISTS site_api.match_results(jsonb);
 DROP FUNCTION IF EXISTS site_api.matching(jsonb);
 DROP FUNCTION IF EXISTS matching.facts(text[],text);
 DROP FUNCTION IF EXISTS matching.keep(jsonb,jsonb,jsonb);
+DROP FUNCTION IF EXISTS matching.require_role(uuid,uuid,boolean);
 DROP FUNCTION matching.validate_spec(jsonb);
 DROP TABLE matching.revisions,matching.jobs,matching.terms,matching.runtime;
 DROP SCHEMA matching;
