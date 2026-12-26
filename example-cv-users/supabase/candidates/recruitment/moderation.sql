@@ -16,7 +16,8 @@ BEGIN
  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
  IF item.rev IS DISTINCT FROM (x->>'revision')::int THEN RAISE SQLSTATE 'PT409';END IF;
  SELECT * INTO original FROM cv_recruit.intents WHERE id=item.intent AND recipient=item.author;
- IF NOT FOUND OR original.sender=u OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=original.sender)
+ IF NOT FOUND OR original.sender=u OR
+    (op<>'releaseHold' AND EXISTS(SELECT FROM cv_recruit.staff WHERE account=original.sender))
  OR EXISTS(SELECT FROM cv_recruit.orgs WHERE id=original.org AND owner_id=u)
  OR EXISTS(SELECT FROM cv_recruit.members WHERE org=original.org AND account=u)
  THEN RAISE insufficient_privilege;END IF;

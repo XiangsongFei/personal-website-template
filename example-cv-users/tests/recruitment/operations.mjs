@@ -162,3 +162,42 @@ test('moderation requires current organization and contact rollout except a huma
     '0',
   );
 });
+
+for (const expiry of ['1 hour', '-1 minute'])
+  test(
+    'independent operator can lift a case hold after an actor changes role: ' +
+      expiry,
+    async (t) => {
+      const { account, sql, change, post, id } = await scenario(t);
+      const { id: claim } = await change('a', 'report', {
+        subject: 'contact',
+        id,
+      });
+      await change('s', 'resolve', {
+        id: claim,
+        human: true,
+        revision: 1,
+        decision: 'review',
+      });
+      const op = { id: claim, reason: 'safety', human: true, revision: 2 };
+      await change('s', 'holdOrg', op);
+      const b = await account('b');
+      const other = await account('other-operator');
+      await sql(
+        `INSERT INTO cv_recruit.staff VALUES('${b.id}','operations',now()+interval '${expiry}'),('${other.id}','operations',now()+interval '2 hours')`,
+      );
+      await change('b', 'releaseHold', { ...op, revision: 3 }, 403);
+      await change('other-operator', 'releaseHold', { ...op, revision: 3 });
+      assert.equal((await post('s', { op: 'desk' })).metrics.onHold, 0);
+      assert.equal(
+        (await post('a', { op: 'inbox' })).rows[0].state,
+        'cancelled',
+      );
+      assert.equal(
+        await sql(
+          'SELECT count(*) FROM cv_recruit.restrictions WHERE released IS NOT NULL',
+        ),
+        '1',
+      );
+    },
+  );
