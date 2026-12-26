@@ -74,6 +74,9 @@ export async function app(port, count = 30, enterprise) {
           USERS_PUBLICATION_PUBLIC_MODE: 'j6-candidate',
           USERS_S8_MODE: 'synthetic-only',
           ...(enterprise ? { USERS_S9_MODE: 'synthetic-only' } : {}),
+          ...(enterprise?.notifications
+            ? { USERS_S10_MODE: 'synthetic-only' }
+            : {}),
         },
         serviceBindings: {
           ...Object.fromEntries(
@@ -97,7 +100,8 @@ export async function app(port, count = 30, enterprise) {
               }
               if (
                 enterprise &&
-                ['search', 'detail', 'enterprise'].includes(cmd?.action)
+                (['search', 'detail', 'enterprise'].includes(cmd?.action) ||
+                  (enterprise.notifications && cmd?.action === 'notifications'))
               )
                 return Response.json(await enterprise.dispatch(db, actor, cmd));
               if (['search', 'detail'].includes(cmd?.action)) {

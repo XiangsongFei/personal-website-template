@@ -7,7 +7,7 @@ import {
 import { uuid } from '../../lib/business/protocol.mjs';
 import { schema, operations } from './store.mjs';
 import { dispatch } from './service.mjs';
-async function prepare(db, auth) {
+export async function prepare(db, auth) {
   await db.sql(schema);
   await db.sql(operations);
   const ids = { ...auth.ids };

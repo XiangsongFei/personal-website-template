@@ -1,3 +1,4 @@
+import { InboxLink } from '../notifications/link';
 import { requestContext } from '../../../lib/context';
 import { VerifiedWorkspace } from '../../_components/verified-workspace';
 import { DashboardShell } from '../../_components/dashboard';
@@ -10,7 +11,9 @@ export default function EnterprisePage() {
   return (
     <VerifiedWorkspace>
       <DashboardShell section="enterprise">
+        {ctx.notifications && <InboxLink scope={ctx.workspaceDraftScope} />}
         <Enterprise
+          notifications={ctx.notifications}
           key={ctx.workspaceDraftScope}
           scope={ctx.workspaceDraftScope}
         />

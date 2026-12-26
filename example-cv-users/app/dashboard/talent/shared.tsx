@@ -32,13 +32,34 @@ export async function rpc<T>(
   });
   if (!response.ok) {
     // Finish the bounded local error response without displaying its contents.
-    await response.arrayBuffer();
+    if (response.status === 429) {
+      const problem = await response.json();
+      if (
+        problem &&
+        typeof problem === 'object' &&
+        'error' in problem &&
+        problem.error === 'daily-limit'
+      )
+        throw new Error('daily-limit');
+    } else await response.arrayBuffer();
     throw new Error(String(response.status));
   }
   return response.json();
 }
 export function feedback(error: unknown, t: ReturnType<typeof useText>) {
   switch ((error as Error).message) {
+    case 'daily-limit':
+      return t(
+        '本次联系达到频率限制，请稍后再试。',
+        'Contact limit reached. Try later.',
+      );
+    case '423':
+      return t('已有待回应的邀请。', 'An invitation is already pending.');
+    case '429':
+      return t(
+        '联系冷却中，请在上次发起十分钟后再试。',
+        'Wait ten minutes after the last invitation.',
+      );
     case '409':
       return t(
         '版本或账户已变化，请刷新后重新核对。',

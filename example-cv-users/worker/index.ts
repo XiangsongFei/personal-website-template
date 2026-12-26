@@ -1,4 +1,4 @@
-import {enabled as talentEnabled,talentAPI,enterpriseEnabled} from '../lib/talent/server';
+import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
 import {privateDashboard,privateOwner} from '../lib/site/private-owner';
@@ -108,6 +108,7 @@ export default {
             const visitor=new URL('https://'+url.pathname.slice(9)+'.sites.example.test/');
             return await publicPublication(new Request(visitor,{headers:{Accept:'text/html'}}),visitor,env)??closedFileRoute();
         }
+        if(namespace.startsWith('/dashboard/notifications')&&(!inboxEnabled(env)||url.pathname!=='/dashboard/notifications'))return closedFileRoute();
         if(namespace.startsWith('/dashboard/enterprise')&&(!enterpriseEnabled(env)||url.pathname!==namespace))return closedFileRoute();
         if(namespace==='/api/talent')return talentAPI(request,env);
         if(namespace.startsWith('/dashboard/talent')&&(!talentEnabled(env)||url.pathname!==namespace))
@@ -259,7 +260,7 @@ export default {
               (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
-        const rendered = await requestContext.run({ dashboard, enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
+        const rendered = await requestContext.run({ dashboard, notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,

@@ -6,6 +6,7 @@ import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 type LocalEnv = UsersEnv & {
+  USERS_S10_MODE?: string;
   USERS_S9_MODE?: string;
   USERS_S8_MODE?: string;
   USERS_S8_RPC?: Fetcher;
@@ -78,6 +79,7 @@ export async function talentAPI(req: Request, env: LocalEnv) {
     const action = command.action;
     if (typeof action !== 'string') return fail(400);
     const permitted =
+      (action === 'notifications' && inboxEnabled(env)) ||
       (action === 'enterprise' && enterpriseEnabled(env)) ||
       [
         'read',
@@ -96,6 +98,18 @@ export async function talentAPI(req: Request, env: LocalEnv) {
       !enterpriseEnabled(env)
     )
       return fail(404);
+    // Legacy enterprise buttons dispatch these two commands through the inbox.
+    if (
+      action === 'enterprise' &&
+      !inboxEnabled(env) &&
+      'payload' in command &&
+      command.payload &&
+      typeof command.payload === 'object' &&
+      'action' in command.payload &&
+      (command.payload.action === 'intent' ||
+        command.payload.action === 'respond')
+    )
+      return fail(404);
     if (!permitted) return fail(404);
     const result: Response = await withCredential(handle, (token: string) =>
       env.USERS_S8_RPC!.fetch('https://talent.example.invalid/command', {
@@ -104,6 +118,26 @@ export async function talentAPI(req: Request, env: LocalEnv) {
         body: bytes.slice(0, length),
       }),
     );
+    if (
+      action === 'enterprise' &&
+      !inboxEnabled(env) &&
+      result.ok &&
+      'payload' in command &&
+      command.payload &&
+      typeof command.payload === 'object' &&
+      'action' in command.payload &&
+      (command.payload.action === 'home' ||
+        command.payload.action === 'activity')
+    ) {
+      const data = await result.json<Record<string, unknown>>();
+      return Response.json(
+        {
+          ...data,
+          [command.payload.action === 'home' ? 'requests' : 'sent']: [],
+        },
+        { headers },
+      );
+    }
     return new Response(result.body, { status: result.status, headers });
   } catch (error) {
     return fail(error instanceof BusinessError ? error.status : 503);
@@ -112,4 +146,8 @@ export async function talentAPI(req: Request, env: LocalEnv) {
 
 export function enterpriseEnabled(env: LocalEnv) {
   return enabled(env) && env.USERS_S9_MODE === 'synthetic-only';
+}
+
+export function inboxEnabled(env: LocalEnv) {
+  return enterpriseEnabled(env) && env.USERS_S10_MODE === 'synthetic-only';
 }
