@@ -357,8 +357,33 @@ export function Enterprise({
     [selected, select] = useState(''),
     [tab, setTab] = useState('overview');
   const [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState(''),
+    [code, setNotice] = useState(''),
     [refresh, changed] = useState(0);
+  const notice = !code
+    ? ''
+    : code === 'confirmed'
+      ? t('操作已确认', 'Confirmed')
+      : code === 'contact'
+        ? t(
+            '当前不能发起联系，请重新核对资格。',
+            'Contact unavailable. Check access again.',
+          )
+        : code === '409'
+          ? t(
+              '版本已变化或操作重复，请刷新核对。',
+              'Version changed or action repeated. Refresh to check.',
+            )
+          : code === '423'
+            ? t(
+                '已有待回应的邀请，请勿重复提交。',
+                'An invitation is already pending.',
+              )
+            : code === '429'
+              ? t(
+                  '联系冷却中，请在上次发起十分钟后再试。',
+                  'Wait ten minutes after your last invitation.',
+                )
+              : feedback(new Error(code), t);
   const [page, setPage] = useState(0);
   const [activity, setActivity] = useState<{
     org: string;
@@ -387,7 +412,7 @@ export function Enterprise({
         if (active) {
           refused = ['401', '403'].includes((e as Error).message);
           setHome(undefined);
-          setNotice(feedback(e, t));
+          setNotice((e as Error).message);
         }
       }
     }
@@ -426,7 +451,7 @@ export function Enterprise({
       } catch (e) {
         if (live && seq === n) {
           setActivity(undefined);
-          setNotice(feedback(e, t));
+          setNotice((e as Error).message);
         }
       }
     }
@@ -465,39 +490,17 @@ export function Enterprise({
       if (action === 'membersReply' && args.decision === 'ACCEPTED')
         choose(result.org);
       if (action === 'leave') choose('');
-      setNotice(t('操作已确认', 'Confirmed'));
+      setNotice('confirmed');
     } catch (e) {
-      setNotice(
-        (e as Error).message === '423'
-          ? t(
-              '已有待回应的邀请，请勿重复提交。',
-              'An invitation is already pending.',
-            )
-          : (e as Error).message === '429'
-            ? t(
-                '联系冷却中，请在上次发起十分钟后再试。',
-                'Wait ten minutes after your last invitation.',
-              )
-            : (e as Error).message === '409'
-              ? t(
-                  '版本已变化或操作重复，请刷新核对。',
-                  'Version conflict or duplicate. Refresh to check.',
-                )
-              : feedback(e, t),
-      );
+      setNotice((e as Error).message);
       if (action === 'intent' && (e as Error).message === '403') {
-        // Do not reveal whether a candidate blocked this organization.
-        setNotice(
-          t(
-            '当前不能发起联系，请重新核对资格。',
-            'Contact unavailable. Check access again.',
-          ),
-        );
+        // Recheck access without disclosing the candidate's block list.
+        setNotice('contact');
         try {
           await load();
         } catch (error) {
           setHome(undefined);
-          setNotice(feedback(error, t));
+          setNotice((error as Error).message);
         }
       } else if (['401', '403'].includes((e as Error).message))
         setHome(undefined);
@@ -557,7 +560,11 @@ export function Enterprise({
       {!home ? (
         <p role="alert">
           {notice || t('读取中…', 'Loading…')}{' '}
-          <a href="/dashboard/enterprise">{t('刷新', 'Reload')}</a>
+          <a href={code === '401' ? '/login' : '/dashboard'}>
+            {code === '401'
+              ? t('重新登录', 'Sign in')
+              : t('返回个人工作台', 'Personal dashboard')}
+          </a>
         </p>
       ) : (
         <fieldset disabled={busy}>
@@ -760,7 +767,12 @@ export function Enterprise({
                     <p key={s.id}>
                       {s.state === 'PENDING'
                         ? s.name || t('匿名人才', 'Anonymous')
-                        : t('记录', 'Receipt') + ' ' + s.id.slice(0, 8)}{' '}
+                        : t(
+                            '回执短号（非人才编号）',
+                            'Receipt reference (not a candidate ID)',
+                          ) +
+                          ' · ' +
+                          s.id.slice(0, 8)}{' '}
                       ·{' '}
                       {s.state === 'PENDING'
                         ? t('待回应', 'Awaiting response')
