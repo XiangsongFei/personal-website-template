@@ -153,12 +153,14 @@ function Company({
   const [busy, setBusy] = useState(false);
   const [message, note] = useState('');
   const key = useRef('');
+  const saving = useRef(false);
   const writable = org.role !== 'VIEWER';
   const stale =
     current &&
     jobs &&
     !jobs.some((x) => x.id === current.id && x.revision === current.revision);
   function choose(job?: Job) {
+    if (saving.current) return;
     if (
       (dirty || pending) &&
       !window.confirm(t('放弃未保存的条件？', 'Discard unsaved criteria?'))
@@ -174,7 +176,8 @@ function Company({
     setDirty(false);
   }
   async function save() {
-    if (!valid(draft) || busy || stale || !writable) return;
+    if (!valid(draft) || saving.current || stale || !writable) return;
+    saving.current = true;
     setBusy(true);
     note('');
     key.current ||= crypto.randomUUID();
@@ -197,6 +200,7 @@ function Company({
     } catch (e) {
       note((e as Error).message);
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -234,7 +238,7 @@ function Company({
             )}
             <div className="s8-row">
               {writable && (
-                <button data-job="new" onClick={() => choose()}>
+                <button data-job="new" disabled={busy} onClick={() => choose()}>
                   {t('新建岗位', 'New draft')}
                 </button>
               )}
@@ -252,6 +256,7 @@ function Company({
                     <button
                       key={job.id}
                       data-job={job.id}
+                      disabled={busy}
                       aria-pressed={current?.id === job.id}
                       onClick={() => choose(job)}
                     >
