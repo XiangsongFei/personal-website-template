@@ -26,7 +26,11 @@ export async function rpc<T>(scope: string, body: object): Promise<T> {
     },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    // Finish the bounded local error response without displaying its contents.
+    await response.arrayBuffer();
+    throw new Error(String(response.status));
+  }
   return response.json();
 }
 export function feedback(error: unknown, t: ReturnType<typeof useText>) {

@@ -42,6 +42,7 @@ export function Talent({
     [agree, setAgree] = useState(false);
   const [preview, setPreview] = useState(false);
   const [step, setStep] = useState(0);
+  const inFlight = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const onFailure = useEffectEvent((error: unknown) =>
     setNotice(feedback(error, t)),
@@ -173,7 +174,9 @@ export function Talent({
     });
   }
   async function run(action: string) {
-    if (!row || busy) return;
+    if (!row || busy || inFlight.current) return;
+    // React may batch multiple clicks before the disabled attribute commits.
+    inFlight.current = true;
     setBusy(true);
     setNotice('');
     try {
@@ -217,6 +220,7 @@ export function Talent({
       setNotice(feedback(e, t));
       if (['401', '403'].includes((e as Error).message)) setRow(undefined);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
