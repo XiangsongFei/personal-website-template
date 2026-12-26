@@ -12,7 +12,7 @@ export function explain(request: Criteria, authorized: Criteria) {
   for (const key of dimensions) {
     const observed = authorized[key];
     if (!request[key].length) continue;
-    if (key === 'skills') {
+    if (key === 'skills' && request.skillMode !== 'any') {
       for (const skill of request.skills)
         rows.push({
           criterion: key,
@@ -51,4 +51,4 @@ export function explain(request: Criteria, authorized: Criteria) {
 export const suggestions = (rows: Evidence[]) =>
   rows
     .filter((r) => r.criterion === 'skills' && r.state !== 'listed')
-    .map((r) => r.requested[0]);
+    .flatMap((r) => r.requested);

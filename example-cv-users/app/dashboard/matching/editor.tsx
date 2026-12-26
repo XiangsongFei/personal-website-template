@@ -106,8 +106,8 @@ export function Editor({
                   'Review each field. Nothing saved or searched.',
                 )
               : t(
-                  '包含不支持的内容，原有条件未变。请仅描述岗位、技能、工作地点、类型和经验。',
-                  'Unsupported input. Existing criteria unchanged. Use only roles, skills, preferred work locations, work type and experience.',
+                  '包含不支持或混合的逻辑，原有条件未变。请仅描述岗位、技能、工作地点、类型和经验。',
+                  'Unsupported or mixed logic. Existing criteria unchanged. Use only roles, skills, preferred work locations, work type and experience.',
                 )}
           </p>
         )}
@@ -115,6 +115,24 @@ export function Editor({
       {dimensions.map((k) => (
         <fieldset key={k} className="match-choices">
           <legend>{t(labels[k][0], labels[k][1])}</legend>
+          {k === 'skills' && (
+            <label className="skill-mode">
+              {t('技能逻辑', 'Skill logic')}
+              <select
+                data-logic
+                value={value.skillMode ?? 'all'}
+                onChange={(e) =>
+                  change({
+                    ...value,
+                    skillMode: e.target.value === 'any' ? 'any' : 'all',
+                  })
+                }
+              >
+                <option value="all">{t('全部满足 · AND', 'All · AND')}</option>
+                <option value="any">{t('任一满足 · OR', 'Any · OR')}</option>
+              </select>
+            </label>
+          )}
           {Object.entries(terms[k]).map(([code, names]) => (
             <button
               key={code}

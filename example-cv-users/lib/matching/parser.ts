@@ -11,6 +11,16 @@ export type Mode = 'rules' | 'mock';
 type Token = { word: string; field?: Dimension; code?: string };
 const glue = [
   'looking for',
+  'seeking',
+  'a minimum of',
+  'experience in',
+  'developer',
+  'developers',
+  'development',
+  '工作经验',
+  '经验要求',
+  '以上',
+  '优先考虑',
   'we need',
   'we are hiring',
   'hiring',
@@ -73,6 +83,15 @@ const glue = [
 ];
 function vocabulary(mode: Mode) {
   const words: Token[] = glue.map((word) => ({ word }));
+  words.push(
+    { word: 'data analyst', field: 'roles', code: 'analyst' },
+    { word: 'front-end', field: 'roles', code: 'frontend' },
+    { word: 'back-end', field: 'roles', code: 'backend' },
+    { word: 'full time', field: 'type', code: 'full' },
+    { word: 'part time', field: 'type', code: 'part' },
+    { word: '前端开发工程师', field: 'roles', code: 'frontend' },
+    { word: '后端开发工程师', field: 'roles', code: 'backend' },
+  );
   for (const field of dimensions)
     for (const [code, names] of Object.entries(terms[field])) {
       for (const name of names.slice(0, mode === 'mock' ? undefined : 2))
@@ -101,22 +120,46 @@ export function parseRequirements(
   )
     return null;
   const words = vocabulary(mode);
-  let rest = input.normalize('NFKC').toLowerCase().trim();
+  let rest = input
+    .normalize('NFKC')
+    .toLowerCase()
+    .trim()
+    .replace(/数据分析实习生/g, '数据分析师 实习')
+    .replace(/data analyst intern\b/g, 'analyst internship')
+    .replace(/([一二两三四五六七八九十])(?=\s*年)/gu, (_, x: string) =>
+      String('一二三四五六七八九十'.indexOf(x === '两' ? '二' : x) + 1),
+    )
+    .replace(/\s+/g, ' ');
+  if (/[/|()]/.test(rest)) return null;
   const result = empty();
+  let last: Dimension | 'years' | undefined, join: 'any' | 'all' | undefined;
+  const joins: string[] = [];
+  let count = 0;
   while (rest) {
-    const sep = /^[\s,、;。.:/，&]+/u.exec(rest);
+    const sep = /^[\s,、;。.:，]+/u.exec(rest);
     if (sep) {
+      if (join && sep[0].trim()) return null;
       rest = rest.slice(sep[0].length);
       continue;
     }
+    const operator = /^(or\b|and\b|或者|或|和|与|以及|并且|&)/u.exec(rest);
+    if (operator) {
+      if (!last || join) return null;
+      join = ['or', '或者', '或'].includes(operator[0]) ? 'any' : 'all';
+      rest = rest.slice(operator[0].length);
+      continue;
+    }
     const year =
-      /^(\d{1,2})\s*\+?\s*(?:年(?:以上)?(?:相关)?(?:工作|开发)?经验|years?\s+(?:of\s+)?(?:relevant\s+)?(?:work\s+)?experience\b)/u.exec(
+      /^(\d{1,2})\s*\+?\s*(?:年(?:及以上|以上|起)?(?:的)?(?:相关)?(?:工作|开发|行业|项目)?经验|(?:years?|yrs?)['’]?\s+(?:of\s+)?(?:relevant\s+)?(?:work\s+|professional\s+)?experience\b)/u.exec(
         rest,
       );
     if (year) {
-      if (result.years !== null || Number(year[1]) > 30) return null;
+      if (join === 'any' || result.years !== null || Number(year[1]) > 30)
+        return null;
       result.years = Number(year[1]);
       rest = rest.slice(year[0].length);
+      last = 'years';
+      join = undefined;
       continue;
     }
     const token = words.find(
@@ -126,14 +169,25 @@ export function parseRequirements(
     );
     if (!token) return null;
     const { field, code, word } = token;
-    if (field && code && !result[field].includes(code)) {
-      if (!(
-        code === 'engineer' &&
-        result.roles.some((x) => ['frontend', 'backend'].includes(x))
-      ))
+    if (field && code) {
+      if (join === 'any' && last !== field) return null;
+      if (field === 'skills') {
+        if (count++) joins.push(join ?? 'all');
+      }
+      if (
+        !result[field].includes(code) &&
+        !(
+          code === 'engineer' &&
+          result.roles.some((x) => ['frontend', 'backend'].includes(x))
+        )
+      )
         result[field].push(code);
-    }
+      last = field;
+      join = undefined;
+    } else if (join === 'any') return null;
     rest = rest.slice(word.length);
   }
+  if (join || new Set(joins).size > 1) return null;
+  if (joins[0] === 'any') result.skillMode = 'any';
   return valid(result) ? result : null;
 }

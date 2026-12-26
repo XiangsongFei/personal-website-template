@@ -42,7 +42,7 @@ BEGIN
  PERFORM matching.require_role(actor,company,op='save');
  IF op='jobs' THEN
   RETURN (SELECT coalesce(jsonb_agg(j ORDER BY j.updated DESC,j.id),'[]')
-   FROM (SELECT id,revision,spec,updated FROM matching.jobs WHERE org=company ORDER BY updated DESC,id LIMIT 50) j);
+   FROM (SELECT id,name,revision,spec,updated FROM matching.jobs WHERE org=company ORDER BY updated DESC,id LIMIT 50) j);
  END IF;
  IF op IS DISTINCT FROM 'save' OR rid IS NULL OR expected IS NULL THEN RAISE invalid_parameter_value; END IF;
  PERFORM matching.validate_spec(spec_in);
@@ -53,9 +53,9 @@ BEGIN
  END IF;
  IF target IS NULL AND expected=0 THEN
   IF (SELECT count(*) FROM matching.jobs WHERE org=company)>=50 THEN RAISE invalid_parameter_value; END IF;
-  INSERT INTO matching.jobs(org,spec,revision) VALUES(company,spec_in,1) RETURNING * INTO current_job;
+  INSERT INTO matching.jobs(org,name,spec,revision) VALUES(company,coalesce(cmd->>'name',''),spec_in,1) RETURNING * INTO current_job;
  ELSE
-  UPDATE matching.jobs SET revision=revision+1,spec=spec_in,updated=clock_timestamp()
+  UPDATE matching.jobs SET name=coalesce(cmd->>'name',name),revision=revision+1,spec=spec_in,updated=clock_timestamp()
    WHERE org=company AND id=target AND revision=expected RETURNING * INTO current_job;
   IF NOT FOUND THEN RAISE SQLSTATE 'PT409'; END IF;
  END IF;

@@ -142,6 +142,12 @@ test(
       !(await a.locator('.matching').innerText()).includes('PrivateMarker'),
     );
     await shot(a, 'personal-390');
+    await a.fill('#requirement', 'React 或 SQL');
+    await press(a, 'parse');
+    await press(a, 'compare');
+    await a.locator('[data-self="2"] [data-evidence=listed]').waitFor();
+    assert.equal(await a.locator('[data-self] [data-evidence]').count(), 1);
+    assert.equal(await a.locator('[data-logic]').inputValue(), 'any');
     console.log('self');
     await d.selectOption('[data-space]', org);
     await d.locator('[data-job=new]').waitFor();
@@ -289,6 +295,35 @@ test(
     await d.getByText(/企业资格或成员权限已失效/).waitFor();
     assert.equal((await ids()).length, 0);
     await shot(d, 'revoked');
+    const g = G.p;
+    await g.goto(match + '?org=' + org);
+    await g.locator('[data-job=new]').click();
+    await g.fill('[name=job-name]', 'Orchid');
+    await g.selectOption('.match-prompt select', 'mock');
+    await g.fill('#requirement', 'React or SQL');
+    await press(g, 'parse');
+    assert.equal(await g.locator('[data-logic]').inputValue(), 'any');
+    await press(g, 'save-job');
+    await g.getByText('已保存草稿').waitFor();
+    await g.reload();
+    await g.fill('input[type=search]', 'orchid');
+    await g.locator('[data-job]').filter({ hasText: 'Orchid' }).click();
+    await g
+      .getByText(/技能 OR/)
+      .first()
+      .waitFor();
+    await g.check('[data-filter=skills]');
+    await press(g, 'find');
+    await g.locator('[data-match]').first().waitFor();
+    await shot(g, 'or-results');
+    await g.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange')),
+    );
+    await G.enterprise('disable', { org, revision: 1 });
+    await g.getByText(/企业资格或成员权限已失效/).waitFor();
+    assert.equal(await g.locator('[data-match]').count(), 0);
+    const E = await login('E', 390);
+    assert.equal(await E.p.locator('[data-space] option').count(), 1);
     assert.deepEqual(errors, []);
   },
 );

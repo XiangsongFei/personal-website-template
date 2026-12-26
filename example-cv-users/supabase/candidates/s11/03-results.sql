@@ -17,7 +17,7 @@ CREATE FUNCTION matching.keep(spec jsonb,facts jsonb,selected jsonb) RETURNS boo
  LANGUAGE sql IMMUTABLE SET search_path='' AS $$
  SELECT NOT EXISTS(SELECT FROM jsonb_array_elements_text(selected) AS s(k)
  WHERE (CASE WHEN k='years' THEN (facts->>k)::int >= (spec->>k)::int
-             WHEN k='skills' THEN facts->k @> (spec->k)
+             WHEN k='skills' AND coalesce(spec->>'skillMode','all')='all' THEN facts->k @> (spec->k)
              ELSE (facts->k) ?| ARRAY(SELECT jsonb_array_elements_text(spec->k)) END) IS NOT TRUE)
 $$;
 ALTER FUNCTION matching.facts(text[],text) OWNER TO s9_writer;

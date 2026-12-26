@@ -52,7 +52,13 @@ export function Workspace({
         </div>
       </header>
       {error ? (
-        <p role="alert">{feedback(error, t)}</p>
+        <p role="alert">
+          {feedback(error, t)}{' '}
+          {t(
+            '联网后自动重验，必要时重新选择岗位。',
+            'Access is rechecked on reconnect. Reselect a draft if needed.',
+          )}
+        </p>
       ) : !orgs ? (
         <p>{t('核对身份…', 'Checking access…')}</p>
       ) : (
@@ -104,6 +110,8 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
     { action: 'jobs', org: org.id },
     reload,
   );
+  const [jobName, setJobName] = useState(''),
+    [filter, setFilter] = useState('');
   const [current, select] = useState<Job>();
   const [draft, edit] = useState<Criteria>(empty);
   const [dirty, setDirty] = useState(false);
@@ -122,6 +130,7 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
     )
       return;
     edit(job?.spec ?? empty());
+    setJobName(job?.name ?? '');
     select(job);
     key.current = '';
     note('');
@@ -139,9 +148,11 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
         job: current?.id ?? null,
         request: key.current,
         revision: current?.revision ?? 0,
+        name: jobName.trim(),
         spec: draft,
       });
-      select({ ...result, spec: draft, updated: '' });
+      select({ ...result, name: jobName.trim(), spec: draft, updated: '' });
+      setFilter('');
       key.current = '';
       setDirty(false);
       refresh((n) => n + 1);
@@ -168,27 +179,57 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
           <p>{t('正在读取…', 'Loading…')}</p>
         ) : (
           <>
+            <label>
+              {t('搜索内部岗位', 'Find a draft')}
+              <input
+                type="search"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </label>
+            {org.role === 'VIEWER' && (
+              <p>
+                {t(
+                  '当前为只读成员，不能保存修改。',
+                  'Read-only membership. Editing is unavailable.',
+                )}
+              </p>
+            )}
             <div className="s8-row">
               {writable && (
                 <button data-job="new" onClick={() => choose()}>
                   {t('新建岗位', 'New draft')}
                 </button>
               )}
-              {jobs.map((job) => {
-                const k = job.spec.roles.length ? 'roles' : 'skills';
-                const term = terms[k][job.spec[k][0]];
-                return (
-                  <button
-                    key={job.id}
-                    data-job={job.id}
-                    aria-pressed={current?.id === job.id}
-                    onClick={() => choose(job)}
-                  >
-                    {t(term[0], term[1])} · {job.id.slice(0, 6)} · v
-                    {job.revision}
-                  </button>
-                );
-              })}
+              {jobs
+                .filter((j) =>
+                  [j.name, j.id, ...j.spec.roles.flatMap((c) => terms.roles[c])]
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(filter.trim().toLowerCase()),
+                )
+                .map((job) => {
+                  const k = job.spec.roles.length ? 'roles' : 'skills';
+                  const term = terms[k][job.spec[k][0]];
+                  return (
+                    <button
+                      key={job.id}
+                      data-job={job.id}
+                      aria-pressed={current?.id === job.id}
+                      onClick={() => choose(job)}
+                    >
+                      {job.name || t(term[0], term[1])} · {job.id.slice(0, 6)} ·
+                      v{job.revision}
+                      <br />
+                      <time dateTime={job.updated}>
+                        {t('更新于', 'Updated')}{' '}
+                        {new Date(job.updated).toLocaleString(
+                          t('zh-CN', 'en-US'),
+                        )}
+                      </time>
+                    </button>
+                  );
+                })}
             </div>
             {!jobs.length && <p>{t('暂无岗位草稿。', 'No saved drafts.')}</p>}
           </>
@@ -202,6 +243,24 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
               : t('填写岗位条件', 'Define criteria')}
           </summary>
           <fieldset disabled={busy}>
+            <label>
+              {t(
+                '内部岗位名称（不参与筛选）',
+                'Internal name (not used for filtering)',
+              )}
+              <input
+                type="text"
+                name="job-name"
+                maxLength={80}
+                value={jobName}
+                onChange={(e) => {
+                  setJobName(e.target.value);
+                  setDirty(true);
+                  key.current = '';
+                  note('');
+                }}
+              />
+            </label>
             <Editor
               key={current?.id ?? 'new'}
               value={draft}
@@ -296,8 +355,8 @@ function Directory({
       </h2>
       <p>
         {t(
-          '按最近授权排序。默认包含信息未知的资料。勾选后，只显示该项有明确符合依据的资料。技能需全部列出，其他多选为任一。',
-          'Latest consent first. Unknown fields are included by default. Select a filter to require explicit evidence. All selected skills and any listed option in each other group must match.',
+          '按最近授权排序。默认包含信息未知的资料。勾选后，只显示该项有明确符合依据的资料。按当前技能逻辑筛选，其他多选为任一。',
+          'Latest consent first. Unknown fields are included by default. Select a filter to require explicit evidence. Use the selected skill logic. Other groups match any listed option.',
         )}
       </p>
       {review ? (
@@ -322,7 +381,13 @@ function Directory({
                     );
                   }}
                 />
-                {t(labels[k][0], labels[k][1])} ·{' '}
+                {t(labels[k][0], labels[k][1])}{' '}
+                {k === 'skills'
+                  ? spec.skillMode === 'any'
+                    ? 'OR'
+                    : 'AND'
+                  : ''}{' '}
+                ·{' '}
                 {k === 'years'
                   ? spec.years
                   : spec[k]
@@ -372,7 +437,14 @@ function Directory({
                     {t('人才代号', 'Profile')} · {row.id.slice(0, 8)} · v
                     {row.revision}
                   </small>
-                  <Evidence spec={spec} facts={row.facts} />
+                  {review ? (
+                    <Evidence spec={spec} facts={row.facts} />
+                  ) : (
+                    <details>
+                      <summary>{t('查看逐项依据', 'Show evidence')}</summary>
+                      <Evidence spec={spec} facts={row.facts} />
+                    </details>
+                  )}
                   {review ? (
                     <p>
                       {t(

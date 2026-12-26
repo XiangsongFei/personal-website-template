@@ -29,7 +29,15 @@ export async function dispatch(db, actor, cmd) {
   };
   if (typeof p?.action !== 'string' || !Object.hasOwn(fields, p.action))
     invalid();
-  exact(p, ['action', ...fields[p.action]]);
+  const named = p.action === 'save' && 'name' in p;
+  exact(p, ['action', ...fields[p.action], ...(named ? ['name'] : [])]);
+  if (
+    named &&
+    (typeof p.name !== 'string' ||
+      p.name.length > 80 ||
+      /[\p{Cc}\p{Cf}@]/u.test(p.name))
+  )
+    invalid();
   if ('spec' in p && !valid(p.spec)) invalid();
   for (const k of ['org', 'id', 'job', 'request'])
     if (

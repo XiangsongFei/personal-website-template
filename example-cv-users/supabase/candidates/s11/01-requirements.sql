@@ -17,7 +17,7 @@ CREATE TABLE matching.terms(kind text NOT NULL CHECK(kind IN ('skills','roles','
  code text NOT NULL CHECK(code ~ '^[a-z]+$'),aliases text[] NOT NULL CHECK(cardinality(aliases)>0), PRIMARY KEY(kind,code));
 CREATE TABLE matching.jobs(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),org uuid NOT NULL REFERENCES hr.organizations,
- revision integer NOT NULL CHECK(revision>0),spec jsonb NOT NULL CHECK(jsonb_typeof(spec)='object' AND octet_length(spec::text)<=2048),
+ name text NOT NULL DEFAULT '' CHECK(char_length(name)<=80 AND name !~ '[[:cntrl:]]'),revision integer NOT NULL CHECK(revision>0),spec jsonb NOT NULL CHECK(jsonb_typeof(spec)='object' AND octet_length(spec::text)<=2048),
  updated timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE INDEX matching_org_time ON matching.jobs(org,updated DESC,id);
 CREATE TABLE matching.revisions(job uuid REFERENCES matching.jobs,revision integer,editor uuid NOT NULL REFERENCES hr.people,
@@ -31,13 +31,14 @@ DO $$ DECLARE rel text; BEGIN
  END LOOP;
 END $$;
 GRANT SELECT ON matching.runtime,matching.terms TO s9_writer;
-GRANT SELECT,INSERT,UPDATE(spec,revision,updated) ON matching.jobs TO s9_writer;
+GRANT SELECT,INSERT,UPDATE(name,spec,revision,updated) ON matching.jobs TO s9_writer;
 GRANT SELECT,INSERT ON matching.revisions TO s9_writer;
 CREATE FUNCTION matching.validate_spec(input jsonb) RETURNS void LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE field text; a jsonb;
 BEGIN
  IF jsonb_typeof(input) IS DISTINCT FROM 'object' OR NOT input ?& ARRAY['roles','skills','cities','type','years']
- OR input-ARRAY['roles','skills','cities','type','years']<>'{}'::jsonb
+ OR input-ARRAY['roles','skills','cities','type','years','skillMode']<>'{}'::jsonb
+ OR (input ? 'skillMode' AND NOT coalesce(input->>'skillMode' IN ('all','any'),false))
  OR (input->'years'<>'null' AND (jsonb_typeof(input->'years')<>'number' OR input->>'years' !~ '^([0-9]|[12][0-9]|30)$'))
  THEN RAISE invalid_parameter_value; END IF;
  FOREACH field IN ARRAY ARRAY['roles','skills','cities','type'] LOOP

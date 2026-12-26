@@ -54,7 +54,10 @@ export const terms: Record<Dimension, Record<string, Term>> = {
     contract: ['合同', 'Contract'],
   },
 };
-export type Criteria = Record<Dimension, string[]> & { years: number | null };
+export type Criteria = Record<Dimension, string[]> & {
+  years: number | null;
+  skillMode?: 'any' | 'all';
+};
 export const empty = (): Criteria => ({
   roles: [],
   skills: [],
@@ -66,7 +69,10 @@ export function valid(value: unknown): value is Criteria {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const spec = value as Criteria;
   return (
-    Object.keys(spec).length === 5 &&
+    Object.keys(spec).length === (Object.hasOwn(spec, 'skillMode') ? 6 : 5) &&
+    (!Object.hasOwn(spec, 'skillMode') ||
+      spec.skillMode === 'any' ||
+      spec.skillMode === 'all') &&
     dimensions.every(
       (k) =>
         Array.isArray(spec[k]) &&
@@ -82,6 +88,7 @@ export function valid(value: unknown): value is Criteria {
   );
 }
 export type Job = {
+  name?: string;
   id: string;
   revision: number;
   spec: Criteria;

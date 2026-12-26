@@ -22,7 +22,11 @@ export function Evidence({
   const skills = suggestions(rows);
   function words(k: Criterion, values: string[]) {
     if (k === 'years') return values.join('') + t(' 年', ' years');
-    return values.map((v) => t(terms[k][v][0], terms[k][v][1])).join(' / ');
+    return values
+      .map((v) => t(terms[k][v][0], terms[k][v][1]))
+      .join(
+        k === 'skills' && spec.skillMode === 'any' ? t(' 或 ', ' OR ') : ' / ',
+      );
   }
   return (
     <>
