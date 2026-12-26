@@ -40,20 +40,29 @@ export function Search({
       serial = 0;
     async function load() {
       const n = ++serial;
-      if (document.hidden) {
+      if (document.hidden || !navigator.onLine) {
+        if (!navigator.onLine) setError(new Error('offline'));
         setData(undefined);
         return;
       }
       try {
         const extra = JSON.parse(params);
         const result = id
-          ? await rpc<Hit | null>(scope, { action: 'detail', id, ...extra })
-          : await rpc<Results>(scope, {
-              action: 'search',
-              filters,
-              page,
-              ...extra,
-            });
+          ? await rpc<Hit | null>(
+              scope,
+              { action: 'detail', id, ...extra },
+              3500,
+            )
+          : await rpc<Results>(
+              scope,
+              {
+                action: 'search',
+                filters,
+                page,
+                ...extra,
+              },
+              3500,
+            );
         if (live && serial === n) {
           setError(undefined);
           setData({
@@ -74,6 +83,8 @@ export function Search({
     }
     void load();
     document.addEventListener('visibilitychange', load);
+    window.addEventListener('offline', load);
+    window.addEventListener('online', load);
     const timer = setInterval(() => {
       if (!document.hidden) void load();
     }, 15000);
@@ -81,6 +92,8 @@ export function Search({
       live = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', load);
+      window.removeEventListener('offline', load);
+      window.removeEventListener('online', load);
     };
   }, [scope, query, filters, id, page, params]);
   const name = (key: string) =>
