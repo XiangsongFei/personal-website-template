@@ -162,3 +162,22 @@
   outline: 3px solid #9d6913;
   outline-offset: 2px;
 }
+.career-count {
+  display: inline-flex;
+  min-width: 1.35rem;
+  min-height: 1.35rem;
+  justify-content: center;
+  align-items: center;
+  padding: 0.05rem 0.28rem;
+  border-radius: 1rem;
+  background: #345b49;
+  color: white;
+  margin-inline-start: 0.45rem;
+}
+.career-visual-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}

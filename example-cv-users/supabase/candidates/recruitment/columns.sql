@@ -46,3 +46,6 @@ CREATE POLICY window_scope ON cv_recruit.invite_windows TO ecv_product_writer
  USING((SELECT cv_product_private.actor(false)) IS NOT NULL) WITH CHECK((SELECT cv_product_private.actor(false)) IS NOT NULL);
 CREATE POLICY invitation_scope ON cv_recruit.team_invites TO ecv_product_writer
  USING((SELECT cv_product_private.actor(false)) IS NOT NULL) WITH CHECK((SELECT cv_product_private.actor(false)) IS NOT NULL);
+
+ALTER TABLE cv_recruit.prefs ADD COLUMN rev integer NOT NULL DEFAULT 1 CHECK(rev>0);
+CREATE INDEX unread_requests ON cv_recruit.intents(recipient) WHERE NOT seen AND state='pending';

@@ -188,6 +188,24 @@ test(
     await press(b, '发起站内意向');
     await press(a, '站内意向');
     await a.getByText(/Orchid · 待回应/).waitFor();
+    const tab = await a.context().newPage();
+    tab.setDefaultTimeout(14500);
+    await tab.goto(origin + '/dashboard/recruitment');
+    const badge = tab.locator('[data-unread="1"]');
+    await badge.waitFor();
+    await a.uncheck('[name=badge]');
+    await a.locator('[name=badge]:not(:checked)').waitFor();
+    await badge.waitFor({ state: 'detached' });
+    await tab.reload();
+    await tab
+      .locator('[data-choice=skills-sql]')
+      .waitFor({ state: 'attached' });
+    assert.equal(await badge.count(), 0);
+    await a.check('[name=badge]');
+    await badge.waitFor();
+    await press(a, '全部标为已读');
+    await badge.waitFor({ state: 'detached' });
+    await tab.close();
     a.once('dialog', (d) => d.accept());
     await press(a, '拒绝');
     await a.getByText(/Orchid · 已拒绝/).waitFor();

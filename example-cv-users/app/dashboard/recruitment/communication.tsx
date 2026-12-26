@@ -33,20 +33,58 @@ type Intent = {
   created: string;
   company?: string;
   seen: boolean;
+  expires: string;
+  own?: boolean;
 };
 type Inbox = {
   rows: Intent[];
+  more: boolean;
   unread: number;
-  preferences: { accepting: boolean; badge: boolean };
+  preferences: { accepting: boolean; badge: boolean; revision: number };
   blocked: string[];
 };
+function PageButtons({
+  page,
+  go,
+  more,
+}: {
+  page: number;
+  go: (n: number) => void;
+  more: boolean;
+}) {
+  const t = useText();
+  if (!page && !more) return null;
+  return (
+    <div className="s8-row">
+      <button disabled={!page} onClick={() => go(page - 1)}>
+        {t('上一页', 'Previous')}
+      </button>
+      <span>
+        {t('页码', 'Page')} {page + 1}
+      </span>
+      <button disabled={!more} onClick={() => go(page + 1)}>
+        {t('下一页', 'Next')}
+      </button>
+    </div>
+  );
+}
 export function Mail({ api }: { api: API }) {
   const t = useText(),
     label = useLabels();
-  const { data, error } = useRead<Inbox>(api, { op: 'inbox' });
+  const [page, go] = useState(0);
+  const [pending, stage] = useState<Inbox['preferences']>();
+  async function update(next: Inbox['preferences']) {
+    stage(next);
+    try {
+      await api.run({ op: 'preferences', ...next });
+    } finally {
+      stage(undefined);
+    }
+  }
+  const { data, error } = useRead<Inbox>(api, { op: 'inbox', page });
   if (error) return <p role="alert">{feedback(error, t)}</p>;
   if (!data) return <p>{t('读取中…', 'Loading…')}</p>;
-  const { accepting, badge } = data.preferences;
+  const { accepting, badge, revision } = pending ?? data.preferences;
   return (
     <section>
       <h2>
@@ -60,6 +98,7 @@ export function Mail({ api }: { api: API }) {
       <label>
         <input
           type="checkbox"
+          name="accepting"
           checked={accepting}
           onChange={() => {
             if (
@@ -72,7 +111,11 @@ export function Mail({ api }: { api: API }) {
               )
             )
               return;
-            void api.run({ op: 'preferences', accepting: !accepting, badge });
+            void update({
+              revision,
+              accepting: !accepting,
+              badge,
+            });
           }}
         />
         {t(
@@ -83,13 +126,17 @@ export function Mail({ api }: { api: API }) {
       <label>
         <input
           type="checkbox"
+          name="badge"
           checked={badge}
-          onChange={() =>
-            api.run({ op: 'preferences', accepting, badge: !badge })
-          }
+          onChange={() => void update({ revision, accepting, badge: !badge })}
         />
         {t('显示未读数量', 'Show unread count')}
       </label>
+      {data.unread > 0 && (
+        <button onClick={() => api.run({ op: 'readAll' })}>
+          {t('全部标为已读', 'Mark all as read')}
+        </button>
+      )}
       {!data.rows.length && <p>{t('暂无站内意向。', 'No requests yet.')}</p>}
       {data.rows.map((row) => (
         <article className="s8-card" key={row.id}>
@@ -100,6 +147,10 @@ export function Mail({ api }: { api: API }) {
           <p>{new Date(row.created).toLocaleString()}</p>
           {row.state === 'pending' && (
             <>
+              <p>
+                {t('到期', 'Expires')} ·{' '}
+                {new Date(row.expires).toLocaleString()}
+              </p>
               {!row.seen && (
                 <button onClick={() => api.run({ op: 'read', id: row.id })}>
                   {t('标为已读', 'Mark as read')}
@@ -148,6 +199,7 @@ export function Mail({ api }: { api: API }) {
           )}
         </article>
       ))}
+      <PageButtons page={page} go={go} more={data.more} />
       {data.blocked.map((org) => (
         <button key={org} onClick={() => api.run({ op: 'unblock', org })}>
           {t('解除拒收', 'Unblock')} · {org.slice(0, 8)}
@@ -167,7 +219,12 @@ export function Sent({
 }) {
   const t = useText(),
     label = useLabels();
-  const { data, error } = useRead<Intent[]>(api, { op: 'sent', org });
+  const [page, go] = useState(0);
+  const { data, error } = useRead<{ items: Intent[]; more: boolean }>(api, {
+    op: 'sent',
+    org,
+    page,
+  });
   return (
     <section>
       <h2>{t('联系记录', 'Request history')}</h2>
@@ -175,14 +232,14 @@ export function Sent({
         <p role="alert">{feedback(error, t)}</p>
       ) : !data ? (
         <p>{t('读取中…', 'Loading…')}</p>
-      ) : !data.length ? (
+      ) : !data.items.length ? (
         <p>{t('暂无记录。', 'No history.')}</p>
       ) : (
-        data.map((row) => (
+        data.items.map((row) => (
           <article key={row.id}>
             {row.id.slice(0, 8)} · {label(row.state)} ·{' '}
             {new Date(row.created).toLocaleString()}
-            {row.state === 'pending' && canWrite && (
+            {row.state === 'pending' && row.own && canWrite && (
               <button
                 onClick={() => {
                   if (
@@ -202,6 +259,7 @@ export function Sent({
           </article>
         ))
       )}
+      {data && <PageButtons page={page} go={go} more={data.more} />}
     </section>
   );
 }

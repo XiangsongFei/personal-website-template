@@ -31,7 +31,13 @@ export function Careers({
   const tabs = panels.filter(
     ([id]) => stages.includes(id) && (id !== 11 || stages.includes(8)),
   );
-  const current = stages.includes(selected) ? selected : tabs[0]?.[0];
+  const current = tabs.some(([id]) => id === selected)
+    ? selected
+    : tabs[0]?.[0];
+  const badge = useRead<{ unread: number }>(
+    api,
+    stages.includes(10) && current !== 10 ? { op: 'badge' } : null,
+  );
   return (
     <div className="s8 matching careers">
       <header>
@@ -57,6 +63,7 @@ export function Careers({
             {tabs.map(([id, zh, en]) => (
               <button
                 key={id}
+                aria-label={t(zh, en)}
                 disabled={api.busy || !!api.pending}
                 aria-pressed={id === current}
                 onClick={() => {
@@ -73,6 +80,19 @@ export function Careers({
                 }}
               >
                 {t(zh, en)}
+                {id === 10 && !!badge.data?.unread && (
+                  <span
+                    data-unread={badge.data.unread}
+                    className="career-count"
+                    role="status"
+                  >
+                    {' '}
+                    {badge.data.unread}
+                    <span className="career-visual-label">
+                      {t('未读', 'unread')}
+                    </span>
+                  </span>
+                )}
               </button>
             ))}
           </nav>
