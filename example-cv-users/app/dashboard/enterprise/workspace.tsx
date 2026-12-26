@@ -74,18 +74,22 @@ function Profile({ value }: { value: Company }) {
     </dl>
   );
 }
+type Edit = { owner?: string; profile: Company; basis?: number };
 function Editor({
+  edit,
   org,
   run,
   mark,
 }: {
   org?: Org;
   run: Run;
-  mark: (dirty: boolean) => void;
+  edit?: Edit;
+  mark: (edit?: Edit) => void;
 }) {
   const { t } = useCopy();
-  const [profile, set] = useState(org?.profile ?? blank);
-  const [basis, rebase] = useState(org?.revision);
+  const previous = edit?.owner === org?.id ? edit : undefined;
+  const [profile, set] = useState(previous?.profile ?? org?.profile ?? blank);
+  const [basis, rebase] = useState(previous?.basis ?? org?.revision);
   const outdated = basis !== org?.revision;
   const [preview, show] = useState(false);
   const valid = validCompany(profile);
@@ -113,7 +117,7 @@ function Editor({
             onClick={() => {
               set(org?.profile ?? blank);
               rebase(org?.revision);
-              mark(false);
+              mark(undefined);
             }}
           >
             {t('放弃修改并重新读取', 'Discard edits and reload')}
@@ -131,7 +135,11 @@ function Editor({
               value: profile[k],
               maxLength: long ? 800 : 120,
               onChange: (e: { target: { value: string } }) => (
-                mark(true),
+                mark({
+                  owner: org?.id,
+                  profile: { ...profile, [k]: e.target.value },
+                  basis,
+                }),
                 set({ ...profile, [k]: e.target.value })
               ),
             };
@@ -385,7 +393,8 @@ export function Enterprise({
 }) {
   const { t, text, name } = useCopy();
   const [savedKey, advance] = useState(0);
-  const [dirty, mark] = useState(false);
+  const [draft, mark] = useState<Edit>();
+  const dirty = !!draft;
   useUnsaved(dirty);
   const [expanded, expand] = useState(false);
   const [home, setHome] = useState<Home>(),
@@ -439,7 +448,21 @@ export function Enterprise({
   const load = useCallback(async () => {
     const ticket = ++generation.current;
     const data = await api<Home>({ action: 'home' });
-    if (ticket === generation.current) setHome(data);
+    if (ticket === generation.current) {
+      setHome(data);
+      mark((previous) =>
+        previous?.owner &&
+        !data.orgs.some(
+          (o) =>
+            o.id === previous.owner &&
+            o.role === 'OWNER' &&
+            !['DISABLED', 'PENDING'].includes(o.status),
+        )
+          ? undefined
+          : previous,
+      );
+      setNotice((last) => (last === 'offline' ? '' : last));
+    }
   }, [api]);
   useEffect(() => {
     let active = true,
@@ -452,7 +475,8 @@ export function Enterprise({
         if (active) {
           refused = ['401', '403'].includes((e as Error).message);
           setHome(undefined);
-          setNotice((e as Error).message);
+          if (refused) mark(undefined);
+          setNotice(refused ? (e as Error).message : 'offline');
         }
       }
     }
@@ -517,7 +541,7 @@ export function Enterprise({
       )
     )
       return;
-    mark(false);
+    mark(undefined);
     if (saved) advance((x) => x + 1);
     expand(false);
     select(id);
@@ -557,8 +581,10 @@ export function Enterprise({
           setHome(undefined);
           setNotice((error as Error).message);
         }
-      } else if (['401', '403'].includes((e as Error).message))
+      } else if (['401', '403'].includes((e as Error).message)) {
+        mark(undefined);
         setHome(undefined);
+      }
     } finally {
       lock.current = false;
       changed((n) => n + 1);
@@ -662,7 +688,7 @@ export function Enterprise({
             </button>
           </div>
           {!org && tab === 'create' ? (
-            <Editor run={run} mark={mark} />
+            <Editor run={run} edit={draft} mark={mark} />
           ) : !org ? (
             <>
               {home.queue.map((x) => (
@@ -761,6 +787,7 @@ export function Enterprise({
                     key={org.id + ':' + savedKey}
                     org={org}
                     run={run}
+                    edit={draft}
                     mark={mark}
                   />
                 ) : (
