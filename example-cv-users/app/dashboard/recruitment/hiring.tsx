@@ -260,7 +260,7 @@ export function Hiring(team: Team) {
           (!id || job) &&
           (!error || !!jobs) && (
             <Search
-              key={(job?.id ?? 'all') + ':' + (job?.revision ?? 0)}
+              key={job?.id ?? 'all'}
               team={team}
               job={job}
               agent={agent}
@@ -286,6 +286,7 @@ function Search({
     [saved, starred] = useState(false);
   const [criteria, apply] = useState(initialSearch),
     [dirty, mark] = useState(false);
+  const [basis, resetBasis] = useState(job?.revision);
   const [inspect, review] = useState<{ id: string; revision: number }>();
   const [task, select] = useState(''),
     [ticket, hold] = useState<Ticket>();
@@ -321,6 +322,15 @@ function Search({
   );
   const send = stages.includes(10) && writable;
   const [expired, setExpired] = useState(false);
+  // Preserve only local text on a job revision change. Old search, approval
+  // and paging context must be discarded before the next paint.
+  if (basis !== job?.revision) {
+    resetBasis(job?.revision);
+    reset();
+    apply(initialSearch());
+    go(0);
+    mark(false);
+  }
   useEffect(() => {
     if (!ticket) return;
     const expires = new Date(ticket.expires).getTime();
@@ -350,6 +360,7 @@ function Search({
           <Tasks
             team={team}
             job={job}
+            waiting={!!task && !current}
             active={current}
             list={tasks.data}
             error={tasks.error}
@@ -369,19 +380,19 @@ function Search({
           </p>
           <div hidden={!!inspect}>
             <FiltersPanel
+              key={job?.revision ?? 0}
               job={job?.spec}
               dirty={dirty}
               invalidate={() => {
                 mark(true);
                 reset();
               }}
-              apply={(v) => {
+              apply={(v, clear) => {
                 reset();
                 apply(v);
                 mark(false);
                 go(0);
-                if (!Object.keys(v.filters).length && !v.only?.length)
-                  starred(false);
+                if (clear) starred(false);
               }}
             />
           </div>
@@ -640,6 +651,7 @@ function Tasks({
   job,
   list,
   active,
+  waiting,
   select,
   error,
 }: {
@@ -647,6 +659,7 @@ function Tasks({
   job: Job;
   list?: Task[];
   active?: Task;
+  waiting: boolean;
   select: (k: string) => void;
   error?: Error;
 }) {
@@ -656,11 +669,17 @@ function Tasks({
     id?: string;
     revision?: number;
     text: string;
+    jobRevision: number;
   }>();
   const edit = edits?.text;
+  const [custom, rename] = useState<{ title: string; jobRevision: number }>();
+  const taskName = custom?.title ?? job.title;
   const stale =
-    !!edits && (edits.id !== active?.id || edits.revision !== active?.revision);
-  const [taskName, rename] = useState(job.title);
+    (!!edits &&
+      (edits.id !== active?.id ||
+        edits.revision !== active?.revision ||
+        edits.jobRevision !== job.revision)) ||
+    (!!custom && custom.jobRevision !== job.revision);
   const detail = useRead<Detail>(
     api,
     active
@@ -683,7 +702,7 @@ function Tasks({
     if (dirty && !window.confirm(t('放弃 JD 修改？', 'Discard JD edits?')))
       return;
     set(undefined);
-    rename(job.title);
+    rename(undefined);
     select(k);
   }
   const args = active
@@ -709,7 +728,17 @@ function Tasks({
         )}
       </p>
       {error && <p role="alert">{feedback(error, t)}</p>}
-      <button onClick={() => switchTo('')}>{t('新任务', 'New task')}</button>
+      {waiting && (
+        <p role="status">
+          {t(
+            '正在核对刚才的任务，请勿重复创建。',
+            'Checking the selected task. Do not create it again.',
+          )}
+        </p>
+      )}
+      <button disabled={waiting} onClick={() => switchTo('')}>
+        {t('新任务', 'New task')}
+      </button>
       {list
         ?.filter((x) => x.job === job.id)
         .map((x) => (
@@ -722,14 +751,17 @@ function Tasks({
             {!x.current_job && t(' · 岗位已更新', ' · Job changed')}
           </button>
         ))}
-      {!active && (
+      {!active && !waiting && (
         <label>
           {t('内部任务名称', 'Internal task name')}
           <input
             name="task-name"
             maxLength={120}
             value={taskName}
-            onChange={(e) => rename(e.target.value)}
+            readOnly={stale}
+            onChange={(e) =>
+              rename({ title: e.target.value, jobRevision: job.revision })
+            }
           />
         </label>
       )}
@@ -756,25 +788,28 @@ function Tasks({
       )}
       {detail.data && <TaskReport detail={detail.data} />}
       {detail.error && <p role="alert">{feedback(detail.error, t)}</p>}
-      {(!active ||
-        (active.current_job && active.state === 'draft' && detail.data)) && (
+      {(stale ||
+        (!active && !waiting) ||
+        (active?.current_job && active.state === 'draft' && detail.data)) && (
         <label>
           {t('职位说明', 'Job description')}
           <textarea
             rows={6}
             value={jd}
+            readOnly={stale}
             maxLength={4000}
             onChange={(e) =>
               set({
                 id: active?.id,
                 revision: active?.revision,
                 text: e.target.value,
+                jobRevision: job.revision,
               })
             }
           />
         </label>
       )}
-      {!active ? (
+      {waiting ? null : !active ? (
         <button
           disabled={stale || !jd.trim() || !taskName.trim()}
           onClick={async () => {
@@ -788,6 +823,7 @@ function Tasks({
             });
             if (r) {
               set(undefined);
+              rename(undefined);
               select(r.task);
             }
           }}

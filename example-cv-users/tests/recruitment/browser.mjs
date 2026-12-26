@@ -8,7 +8,7 @@ const output = process.env.NIGHT_SHOTS ?? '.runtime/recruitment';
 mkdirSync(output, { recursive: true });
 const press = (p, name) => p.getByRole('button', { name, exact: true }).click();
 
-export async function browse(t) {
+export async function browse(t, observe) {
   const f = await setup(t);
   await f.open();
   const browser = await chromium.launch({
@@ -80,21 +80,12 @@ export async function browse(t) {
       delete out['set-cookie'];
       delete out['content-encoding'];
       delete out['content-length'];
-      for (const line of response.headers.getSetCookie()) {
-        const [item] = line.split(';'),
-          i = item.indexOf('=');
-        await ctx.addCookies([
-          {
-            name: item.slice(0, i),
-            value: item.slice(i + 1),
-            url: origin,
-            secure: true,
-            httpOnly: true,
-            sameSite: 'Lax',
-            ...(line.includes('Max-Age=0;') ? { expires: 1 } : {}),
-          },
-        ]);
-      }
+      // Playwright splits a multi-line set-cookie value into response
+      // headers for Chromium. The browser enforces Path, lifetime and flags.
+      const lines = response.headers.getSetCookie();
+      if (lines.length) out['set-cookie'] = lines.join('\n');
+      if (observe && url.pathname === '/api/recruitment' && method === 'POST')
+        await observe(req.postDataJSON().op, response.status);
       const body = Buffer.from(await response.arrayBuffer());
       await route.fulfill({ status: response.status, headers: out, body });
     });
@@ -105,6 +96,16 @@ export async function browse(t) {
     await page.fill('[name=password]', creds.password);
     await page.press('[name=password]', 'Enter');
     await page.waitForURL('**/dashboard');
+    const jar = (await ctx.cookies(origin)).filter((c) =>
+      c.name.startsWith('__Host-ecv-users-session'),
+    );
+    assert.ok(jar.length > 0);
+    for (const cookie of jar) {
+      assert.ok(cookie.httpOnly && cookie.secure);
+      assert.equal(cookie.path, '/');
+      assert.equal(cookie.sameSite, 'Lax');
+      assert.ok(cookie.expires > Date.now() / 1000);
+    }
     await page.locator('a[href="/dashboard/recruitment"]').click();
     if (hasProfile) {
       await page
@@ -233,6 +234,12 @@ test(
       await p.goto(origin + '/account');
       await press(p, '退出登录');
       await p.waitForURL('**/login');
+      assert.equal(
+        (await p.context().cookies(origin)).filter((c) =>
+          c.name.startsWith('__Host-ecv-users-session'),
+        ).length,
+        0,
+      );
       // A redirect followed by the browser escapes Playwright's route handler.
       // Observe the actual protected response manually, then route its destination.
       redirects.delete(p);
@@ -731,5 +738,124 @@ test(
       await press(tab, '退出登录');
       await tab.waitForURL('**/login');
     }
+  },
+);
+async function workspace(t, observe) {
+  const { f, account } = await browse(t, observe);
+  const reviewer = await f.account('approver');
+  await f.sql(
+    `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`,
+  );
+  const { org } = await f.change('editor', 'createOrg', { name: 'Workspace' });
+  await f.change('editor', 'submitOrg', { org, revision: 1 });
+  await f.change('approver', 'approve', { org, revision: 2, human: true });
+  await f.sql(
+    `INSERT INTO cv_recruit.limits VALUES('team:${org}',5,1,now()+interval '1 hour',1)`,
+  );
+  const spec = {
+    roles: ['analyst'],
+    skills: ['sql'],
+    cities: [],
+    type: [],
+    years: null,
+  };
+  const { id: job } = await f.change('editor', 'saveJob', {
+    org,
+    title: 'New role',
+    spec,
+    revision: 0,
+  });
+  const p = await account('editor', 1280, true);
+  const open = async (page) => {
+    await press(page, '企业与招聘');
+    await page.selectOption('[data-team]', org);
+    await press(page, '检索与岗位');
+    await page.locator('[data-job="' + job + '"]').click();
+    await page.locator('input[name=task-name]').waitFor();
+  };
+  await open(p);
+  return { p, f, job, open, org };
+}
+test(
+  'a delayed new-task readback cannot present a second create action',
+  { timeout: 100000 },
+  async (t) => {
+    const hold = Promise.withResolvers(),
+      started = Promise.withResolvers();
+    let created = false;
+    const { p, f } = await workspace(t, async (op, status) => {
+      if (op === 'newTask' && status === 200) created = true;
+      if (created && op === 'tasks' && status === 200) {
+        started.resolve();
+        await hold.promise;
+      }
+    });
+    await p.fill('[name=task-name]', 'Single charge');
+    await press(p, '创建任务草稿');
+    try {
+      await started.promise;
+      assert.equal(
+        await p
+          .getByRole('button', { name: '创建任务草稿', exact: true })
+          .count(),
+        0,
+      );
+      assert.equal(
+        await p
+          .getByRole('button', { name: '新任务', exact: true })
+          .isEnabled(),
+        false,
+      );
+    } finally {
+      hold.resolve();
+    }
+    await p.getByRole('button', { name: '确认启动', exact: true }).waitFor();
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.tasks'), '1');
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '1');
+    await p.goto(origin + '/account');
+    await press(p, '退出登录');
+    await p.waitForURL('**/login');
+  },
+);
+test(
+  'another tab updates a job without discarding local JD edits or changing the favorites filter',
+  { timeout: 100000 },
+  async (t) => {
+    const { p, job, open } = await workspace(t);
+    await p.fill('.career-panel textarea', 'Unsaved local copy');
+    const other = await p.context().newPage();
+    other.setDefaultTimeout(16000);
+    await other.goto(origin + '/dashboard/recruitment');
+    await open(other);
+    await press(other, '编辑条件');
+    await other.fill('[name=title]', 'Changed in second tab');
+    await press(other, '保存岗位');
+    await other
+      .locator('[data-job="' + job + '"]')
+      .filter({ hasText: 'v2' })
+      .waitFor();
+    await p
+      .locator('[data-job="' + job + '"]')
+      .filter({ hasText: 'v2' })
+      .waitFor();
+    assert.equal(
+      await p.inputValue('.career-panel textarea'),
+      'Unsaved local copy',
+    );
+    assert.ok(
+      await p.getByRole('button', { name: '创建任务草稿' }).isDisabled(),
+    );
+    await press(other, '全部可见人才');
+    const saved = other.getByLabel('仅收藏');
+    await saved.check();
+    await other.getByText('高级筛选', { exact: true }).click();
+    await other.selectOption('[name=sort]', 'oldest');
+    await press(other, '应用筛选');
+    assert.ok(await saved.isChecked());
+    await other.close();
+    p.once('dialog', (d) => d.accept());
+    await p.goto(origin + '/account');
+    await press(p, '退出登录');
+    await p.waitForURL('**/login');
   },
 );

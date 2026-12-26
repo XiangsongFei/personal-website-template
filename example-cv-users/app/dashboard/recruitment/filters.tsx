@@ -28,7 +28,7 @@ export function FiltersPanel({
   job,
   dirty,
 }: {
-  apply: (s: Selection) => void;
+  apply: (s: Selection, clear?: boolean) => void;
   invalidate: () => void;
   job?: Criteria;
   dirty: boolean;
@@ -86,7 +86,7 @@ export function FiltersPanel({
     edit({});
     order('newest');
     choose([]);
-    apply({ ...initialSearch(), ...(job ? { only: [] } : {}) });
+    apply({ ...initialSearch(), ...(job ? { only: [] } : {}) }, true);
   }
   return (
     <div className="selection-panel">

@@ -65,3 +65,54 @@ test('an explicitly reserved port never falls back to a different port', async (
     await close(occupied);
   }
 });
+test(
+  'pre-ready requests are closed and a failed runtime releases its actual port',
+  { timeout: 20000 },
+  async (t) => {
+    const opts = await options(t);
+    const { get } = await import('node:https');
+    const { readFile } = await import('node:fs/promises');
+    const { localSocketClosed } =
+      await import('../scripts/s49/native-services.mjs');
+    let port,
+      disposed = false;
+    await assert.rejects(
+      openS49UsersWorker({
+        ...opts,
+        makeRuntime(config) {
+          port = Number(new URL(config.bindings.USERS_APP_ORIGIN).port);
+          return {
+            ready: (async () => {
+              const ca = await readFile(join(opts.root, 'worker-local.pem'));
+              const code = await new Promise((resolve, reject) => {
+                const req = get(
+                  {
+                    host: '127.0.0.1',
+                    port,
+                    ca,
+                    servername: 'localhost',
+                    path: '/',
+                    agent: false,
+                  },
+                  (r) => {
+                    r.resume();
+                    r.once('end', () => resolve(r.statusCode));
+                  },
+                );
+                req.once('error', reject);
+              });
+              assert.equal(code, 503);
+              throw new Error('deliberate startup interruption');
+            })(),
+            async dispose() {
+              disposed = true;
+            },
+          };
+        },
+      }),
+      /deliberate startup interruption/,
+    );
+    assert.equal(disposed, true);
+    assert.ok(await localSocketClosed({ host: '127.0.0.1', port }));
+  },
+);
