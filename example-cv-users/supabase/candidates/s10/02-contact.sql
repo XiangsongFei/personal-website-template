@@ -43,6 +43,12 @@ DECLARE
  prior inbox.receipts; prop hr.intents; person uuid; level text; result jsonb; counter int;
 BEGIN
  IF NOT EXISTS(SELECT FROM inbox.runtime WHERE enabled) THEN RAISE insufficient_privilege; END IF;
+ IF op='badge' THEN
+  IF EXISTS(SELECT FROM inbox.preferences WHERE recipient=who AND NOT badges) THEN RETURN '{"unread":0}'::jsonb; END IF;
+  SELECT count(*) INTO counter FROM inbox.deliveries d JOIN hr.intents i ON d.intent=i.id
+   WHERE d.recipient=who AND d.read_at IS NULL AND inbox.state_of(i)='PENDING';
+  RETURN jsonb_build_object('unread',counter);
+ END IF;
  IF op='mail' THEN RETURN inbox.list_for(who,target,(cmd->>'page')::int); END IF;
  IF op NOT IN ('intent','respond','withdraw','settings','mark','readAll','block','unblock') OR key_id IS NULL THEN RAISE invalid_parameter_value; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('s10:key:'||who||':'||key_id,0));

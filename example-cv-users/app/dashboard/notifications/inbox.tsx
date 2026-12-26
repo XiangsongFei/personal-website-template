@@ -124,6 +124,16 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
           'Synthetic requests only. Accepting shares no email or phone. Blocking or opting out cancels affected pending requests.',
         )}
       </p>
+      {uncertain && !busy && (
+        <button
+          data-do="reconcile"
+          onClick={() => {
+            if (uncertain) void send(uncertain.op);
+          }}
+        >
+          {t('以原请求核对', 'Reconcile same request')}
+        </button>
+      )}
       {failed && !box ? (
         <div role="alert">
           {feedback(failed, t)}{' '}
@@ -132,15 +142,6 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
               ? t('重新登录', 'Sign in')
               : t('工作台', 'Dashboard')}
           </a>
-          {uncertain && (
-            <button
-              onClick={() => {
-                if (uncertain) void send(uncertain.op);
-              }}
-            >
-              {t('以原请求核对', 'Reconcile same request')}
-            </button>
-          )}
         </div>
       ) : !box ? (
         <p>{t('读取中…', 'Loading…')}</p>

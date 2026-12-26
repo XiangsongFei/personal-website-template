@@ -19,6 +19,7 @@ export async function notifications(db, { id, sid }, payload) {
   );
 }
 const shapes = {
+  badge: [],
   mail: ['page'],
   mark: ['id'],
   readAll: [],
@@ -42,7 +43,13 @@ export async function dispatch(db, actor, cmd) {
   exact(p, [
     'action',
     ...shapes[p.action],
-    ...(read ? ('org' in p ? ['org'] : []) : ['request']),
+    ...(read
+      ? 'org' in p
+        ? ['org']
+        : []
+      : p.action === 'badge'
+        ? []
+        : ['request']),
   ]);
   for (const key of ['org', 'request', 'id'])
     if (key in p && !uuid(p[key])) invalid();

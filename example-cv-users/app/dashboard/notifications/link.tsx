@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { rpc, useText } from '../talent/shared';
-import type { Inbox } from '../../../lib/notifications/model';
+
 export function InboxLink({ scope }: { scope: string }) {
   const t = useText();
   const [count, setCount] = useState<number | null>(null);
@@ -9,24 +9,30 @@ export function InboxLink({ scope }: { scope: string }) {
     let active = true,
       seq = 0;
     async function check() {
+      if (!active) return;
       const n = ++seq;
       if (document.hidden) {
         setCount(null);
         return;
       }
       try {
-        const data = await rpc<Inbox>(scope, {
+        const data = await rpc<{ unread: number }>(scope, {
           action: 'notifications',
-          payload: { action: 'mail', page: 0 },
+          payload: { action: 'badge' },
         });
-        if (active && seq === n) setCount(data.badges ? data.unread : 0);
-      } catch {
-        if (active && seq === n) setCount(null);
+        if (active && seq === n) setCount(data.unread);
+      } catch (error) {
+        if (active && seq === n) {
+          setCount(null);
+          if (['401', '403'].includes((error as Error).message)) active = false;
+        }
       }
     }
     void check();
+    const timer = setInterval(check, 10000);
     document.addEventListener('visibilitychange', check);
     return () => {
+      clearInterval(timer);
       active = false;
       document.removeEventListener('visibilitychange', check);
     };
