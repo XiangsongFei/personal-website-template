@@ -5,7 +5,11 @@ import { authorizeDraft } from '../site/introduction-server';
 import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
-type LocalEnv = UsersEnv & { USERS_S8_MODE?: string; USERS_S8_RPC?: Fetcher };
+type LocalEnv = UsersEnv & {
+  USERS_S9_MODE?: string;
+  USERS_S8_MODE?: string;
+  USERS_S8_RPC?: Fetcher;
+};
 export function enabled(env: LocalEnv) {
   return (
     !productionBuild &&
@@ -64,4 +68,8 @@ export async function talentAPI(req: Request, env: LocalEnv) {
   } catch (error) {
     return fail(error instanceof BusinessError ? error.status : 503);
   }
+}
+
+export function enterpriseEnabled(env: LocalEnv) {
+  return enabled(env) && env.USERS_S9_MODE === 'synthetic-only';
 }

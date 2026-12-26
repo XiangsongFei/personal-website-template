@@ -47,6 +47,7 @@ export type Profile = {
   simulator: boolean;
 };
 export type Hit = {
+  saved?: boolean;
   id: string;
   fields: Values;
   contact: boolean;

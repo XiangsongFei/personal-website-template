@@ -17,11 +17,13 @@ export function Search({
   context,
   actions,
   title,
+  refresh = 0,
 }: {
   scope: string;
   context?: Record<string, string>;
   actions?: (hit: Hit) => ReactNode;
   title?: string;
+  refresh?: number;
 }) {
   const t = useText();
   const [draft, setDraft] = useState<Filters>({});
@@ -75,7 +77,7 @@ export function Search({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', load);
     };
-  }, [scope, query, filters, id, page, params]);
+  }, [scope, query, filters, id, page, params, refresh]);
   const name = (key: string) =>
     key === 'q'
       ? t('关键词', 'Keywords')

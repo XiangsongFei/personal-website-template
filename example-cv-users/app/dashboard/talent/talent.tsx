@@ -23,7 +23,13 @@ const states = {
   PAUSED: ['已暂停', 'Paused'],
   WITHDRAWN: ['已退出', 'Withdrawn'],
 } as const;
-export function Talent({ scope }: { scope: string }) {
+export function Talent({
+  scope,
+  enterprise,
+}: {
+  scope: string;
+  enterprise?: boolean;
+}) {
   const t = useText();
   const [row, setRow] = useState<Profile>();
   const [draft, setDraft] = useState<Draft>(empty);
@@ -295,6 +301,11 @@ export function Talent({ scope }: { scope: string }) {
           <small>EXAMPLE CV · {t('合成体验', 'Synthetic preview')}</small>
           <h1>{t('求职与人才库', 'Talent pool')}</h1>
         </div>
+        {enterprise && (
+          <a href="/dashboard/enterprise">
+            {t('企业工作台与邀请', 'Enterprise & invitations')} →
+          </a>
+        )}
         {row.simulator && (
           <a href="/dashboard/talent/search">
             {t('模拟企业检索', 'Simulated HR search')} →
