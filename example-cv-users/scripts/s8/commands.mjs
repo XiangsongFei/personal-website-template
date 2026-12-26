@@ -146,7 +146,12 @@ export function failure(error) {
   if (status === 503)
     console.error('S8 database unavailable', error.code ?? error.name);
   return Response.json(
-    { error: status === 422 ? error.code : 'unavailable' },
+    {
+      error:
+        status === 422 || (status === 429 && error.code === 'daily-limit')
+          ? error.code
+          : 'unavailable',
+    },
     { status },
   );
 }

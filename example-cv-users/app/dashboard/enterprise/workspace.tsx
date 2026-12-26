@@ -485,7 +485,22 @@ export function Enterprise({
                 )
               : feedback(e, t),
       );
-      if (['401', '403'].includes((e as Error).message)) setHome(undefined);
+      if (action === 'intent' && (e as Error).message === '403') {
+        // Do not reveal whether a candidate blocked this organization.
+        setNotice(
+          t(
+            '当前不能发起联系，请重新核对资格。',
+            'Contact unavailable. Check access again.',
+          ),
+        );
+        try {
+          await load();
+        } catch (error) {
+          setHome(undefined);
+          setNotice(feedback(error, t));
+        }
+      } else if (['401', '403'].includes((e as Error).message))
+        setHome(undefined);
     } finally {
       lock.current = false;
       changed((n) => n + 1);
@@ -515,7 +530,9 @@ export function Enterprise({
     'overview',
     'profile',
     ...(org?.status === 'DISABLED' ? [] : ['members']),
-    ...(ready ? ['search', 'saved', ...(org?.role==='VIEWER'?[]:['sent'])] : []),
+    ...(ready
+      ? ['search', 'saved', ...(org?.role === 'VIEWER' ? [] : ['sent'])]
+      : []),
     ...(org?.status === 'DISABLED' ? [] : ['settings']),
   ];
   return (

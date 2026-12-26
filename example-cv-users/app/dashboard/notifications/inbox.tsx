@@ -84,7 +84,9 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
       setNotice(t('操作已确认', 'Confirmed'));
     } catch (e) {
       const code = (e as Error).message;
-      if (['400', '401', '403', '409', '423', '429'].includes(code))
+      if (
+        ['400', '401', '403', '409', '423', '429', 'daily-limit'].includes(code)
+      )
         setUncertain(null);
       setNotice(feedback(e, t));
       setBox(undefined);
