@@ -4,29 +4,33 @@ BEGIN
  IF op='organizations' THEN
   RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object('org',a.id,'name',a.label,'state',CASE WHEN a.state='approved'
     AND NOT cv_recruit.verified(a.id) THEN 'expired' ELSE a.state END,'revision',a.rev,
+    'profile',CASE WHEN a.owner_id=u THEN a.profile ELSE a.profile-'responsibility' END,'expires',a.expires,
     'role',CASE WHEN a.owner_id=u THEN 'owner' ELSE m.access END,'reason',CASE WHEN a.owner_id=u THEN a.reason END)
     ORDER BY a.label,a.id),'[]') FROM cv_recruit.orgs a LEFT JOIN cv_recruit.members m ON a.id=m.org AND m.account=u
     WHERE a.owner_id=u OR m.account=u);
  END IF;
  IF op='reviewQueue' THEN
   IF NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND duty='review' AND expires>clock_timestamp()) THEN RAISE insufficient_privilege;END IF;
-  RETURN (SELECT coalesce(jsonb_agg(q),'[]') FROM (SELECT id AS org,label AS name,rev AS revision FROM cv_recruit.orgs
-    WHERE state='pending' AND cv_recruit.access(u,id) IS NULL ORDER BY id LIMIT 30) q);
+  RETURN (SELECT coalesce(jsonb_agg(q),'[]') FROM (SELECT id AS org,label AS name,rev AS revision,profile FROM cv_recruit.orgs
+    WHERE state='pending' AND cv_recruit.access(u,id) IS NULL ORDER BY id LIMIT 15) q);
  END IF;
  IF EXISTS(SELECT FROM cv_recruit.staff WHERE account=u) AND op NOT IN ('approve','reject') THEN RAISE insufficient_privilege; END IF;
  IF op IN ('createOrg','editOrg') AND (jsonb_typeof(x->'name') IS DISTINCT FROM 'string' OR
     length(btrim(x->>'name')) NOT BETWEEN 1 AND 90 OR x->>'name'~'[[:cntrl:]@]') THEN RAISE invalid_parameter_value;END IF;
+ IF op IN ('createOrg','editOrg') AND x?'profile' AND NOT cv_recruit.org_profile_ok(x->'profile') THEN RAISE invalid_parameter_value;END IF;
  IF op='createOrg' THEN
   IF (SELECT count(*) FROM cv_recruit.orgs WHERE owner_id=u)>=12 THEN RAISE SQLSTATE 'PT429';END IF;
-  INSERT INTO cv_recruit.orgs(owner_id,label) VALUES(u,btrim(x->>'name')) RETURNING * INTO o;
+  INSERT INTO cv_recruit.orgs(owner_id,label,profile) VALUES(u,btrim(x->>'name'),coalesce(x->'profile','{}')) RETURNING * INTO o;
   RETURN jsonb_build_object('org',o.id,'revision',o.rev);
  END IF;
  SELECT * INTO o FROM cv_recruit.orgs WHERE id=company;
  IF NOT FOUND OR o.state='disabled' THEN RAISE insufficient_privilege; END IF;
  lvl:=cv_recruit.access(u,company);
  IF op='members' THEN
-  IF NOT coalesce(lvl IN ('owner','admin'),false) THEN RAISE insufficient_privilege;END IF;
-  RETURN jsonb_build_object('members',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',m.id,'access',m.access)),'[]')
+  IF NOT cv_recruit.verified(company) OR NOT coalesce(lvl IN ('owner','admin'),false) THEN RAISE insufficient_privilege;END IF;
+  RETURN jsonb_build_object('sent',(SELECT coalesce(jsonb_agg(i),'[]') FROM
+   (SELECT id,access,expires,CASE WHEN state='pending' AND expires<=clock_timestamp() THEN 'expired' ELSE state END AS state
+     FROM cv_recruit.team_invites WHERE org=company ORDER BY created DESC LIMIT 30) i),'members',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',m.id,'access',m.access)),'[]')
    FROM cv_recruit.members m WHERE org=company),'applications',(SELECT coalesce(jsonb_agg(id),'[]')
    FROM cv_recruit.membership_requests WHERE org=company AND expires>clock_timestamp()));
  END IF;
@@ -52,11 +56,12 @@ BEGIN
   IF lvl IS DISTINCT FROM 'owner' OR op='editOrg' AND o.state='pending'
    OR op='submitOrg' AND o.state NOT IN ('draft','rejected')
    OR op='disableOrg' AND x->'human' IS DISTINCT FROM 'true'::jsonb THEN RAISE insufficient_privilege;END IF;
-  IF op='editOrg' THEN o.label:=btrim(x->>'name'); END IF;
+  IF op='editOrg' THEN o.label:=btrim(x->>'name');o.profile:=coalesce(x->'profile',o.profile); END IF;
   o.state:=CASE op WHEN 'editOrg' THEN 'draft' WHEN 'submitOrg' THEN 'pending' ELSE 'disabled' END;
   o.reason:=NULL;o.expires:=NULL;
   PERFORM cv_recruit.invalidate(NULL,company,true);
   DELETE FROM cv_recruit.membership_requests WHERE org=company;
+  UPDATE cv_recruit.team_invites SET state='cancelled' WHERE org=company AND state='pending';
  ELSE
   IF NOT coalesce(lvl IN ('owner','admin'),false) OR NOT cv_recruit.verified(company)
     OR x->'human' IS DISTINCT FROM 'true'::jsonb THEN RAISE insufficient_privilege;END IF;
@@ -66,15 +71,18 @@ BEGIN
    DELETE FROM cv_recruit.membership_requests WHERE org=company AND id=target AND expires>clock_timestamp() RETURNING applicant INTO person;
    IF NOT FOUND OR NOT cv_recruit.live(person) OR person IN (u,o.owner_id)
      OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=person) THEN RAISE insufficient_privilege;END IF;
-   IF op='admit' THEN INSERT INTO cv_recruit.members(org,account,access) VALUES(company,person,new_access); END IF;
+   IF op='admit' THEN
+    UPDATE cv_recruit.team_invites SET state='cancelled' WHERE org=company AND recipient=person AND state='pending';
+    INSERT INTO cv_recruit.members(org,account,access) VALUES(company,person,new_access); END IF;
   ELSIF op IN ('changeRole','remove') THEN
    SELECT account,access INTO person,old_access FROM cv_recruit.members WHERE org=company AND id=target;
    IF NOT FOUND OR person=u OR old_access='admin' AND lvl<>'owner' THEN RAISE insufficient_privilege;END IF;
    PERFORM cv_recruit.invalidate(person,company,true);
+   UPDATE cv_recruit.team_invites SET state='cancelled' WHERE org=company AND sender=person AND state='pending';
    IF op='changeRole' THEN UPDATE cv_recruit.members SET access=new_access WHERE org=company AND account=person;
    ELSE DELETE FROM cv_recruit.members WHERE org=company AND account=person; END IF;
   ELSE RAISE invalid_parameter_value;END IF;
  END IF;
- UPDATE cv_recruit.orgs SET label=o.label,rev=rev+1,state=o.state,reason=o.reason,expires=o.expires WHERE id=company;
+ UPDATE cv_recruit.orgs SET label=o.label,profile=o.profile,rev=rev+1,state=o.state,reason=o.reason,expires=o.expires WHERE id=company;
  RETURN jsonb_build_object('org',company,'revision',o.rev+1,'state',o.state);
 END $$;

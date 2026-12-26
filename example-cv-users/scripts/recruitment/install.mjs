@@ -37,6 +37,7 @@ export function install() {
     'checks',
     'disclosure',
     'profile',
+    'team',
     'organizations',
     'inbox',
     'jobs',

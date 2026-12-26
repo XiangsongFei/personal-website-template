@@ -24,3 +24,25 @@ BEGIN
 END $site$;
 REVOKE ALL ON FUNCTION cv_recruit.site_link(uuid) FROM PUBLIC,anon,authenticated,service_role,authenticator;
 GRANT EXECUTE ON FUNCTION cv_recruit.site_link(uuid) TO ecv_product_writer;
+ALTER TABLE cv_recruit.orgs ADD COLUMN profile jsonb NOT NULL DEFAULT '{}'
+ CHECK(jsonb_typeof(profile)='object' AND octet_length(profile::text)<=5200);
+CREATE TABLE cv_recruit.invite_windows(account uuid PRIMARY KEY REFERENCES cv_product_private.accounts,
+ ref uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),expires timestamptz NOT NULL);
+CREATE TABLE cv_recruit.team_invites(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),org uuid NOT NULL REFERENCES cv_recruit.orgs,
+ sender uuid NOT NULL REFERENCES cv_product_private.accounts,recipient uuid NOT NULL REFERENCES cv_product_private.accounts,
+ access text NOT NULL CHECK(access IN ('admin','hr','viewer')),created timestamptz NOT NULL DEFAULT clock_timestamp(),
+ expires timestamptz NOT NULL DEFAULT clock_timestamp()+interval '1 day',state text NOT NULL DEFAULT 'pending'
+ CHECK(state IN ('pending','joined','declined','cancelled','expired')),CHECK(sender<>recipient));
+CREATE UNIQUE INDEX unique_team_pending ON cv_recruit.team_invites(org,recipient) WHERE state='pending';
+CREATE INDEX team_received ON cv_recruit.team_invites(recipient,created DESC);
+ALTER TABLE cv_recruit.invite_windows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cv_recruit.invite_windows FORCE ROW LEVEL SECURITY;
+ALTER TABLE cv_recruit.team_invites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cv_recruit.team_invites FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON cv_recruit.invite_windows,cv_recruit.team_invites FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT SELECT,INSERT,UPDATE ON cv_recruit.invite_windows,cv_recruit.team_invites TO ecv_product_writer;
+GRANT DELETE ON cv_recruit.invite_windows TO ecv_product_writer;
+CREATE POLICY window_scope ON cv_recruit.invite_windows TO ecv_product_writer
+ USING((SELECT cv_product_private.actor(false)) IS NOT NULL) WITH CHECK((SELECT cv_product_private.actor(false)) IS NOT NULL);
+CREATE POLICY invitation_scope ON cv_recruit.team_invites TO ecv_product_writer
+ USING((SELECT cv_product_private.actor(false)) IS NOT NULL) WITH CHECK((SELECT cv_product_private.actor(false)) IS NOT NULL);

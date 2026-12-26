@@ -435,3 +435,70 @@ test(
     await p.waitForURL('**/login');
   },
 );
+
+test(
+  'membership opt-in, reviewed company, member acceptance, no access across roles and immediate exit',
+  { timeout: 160000 },
+  async (t) => {
+    const { f, account } = await browse(t);
+    const o = await account('member-owner', 1280);
+    const c = await account('member-colleague', 390);
+    await press(o, '企业与招聘');
+    await o.fill('input[name=org]', 'Greenway');
+    await o.getByText('企业资料与招聘职责', { exact: true }).click();
+    await o.fill('[name=company-zh]', '绿野');
+    await o.fill('[name=company-en]', 'Greenway');
+    await o.fill('[name=company-city]', '上海');
+    await o.fill('[name=company-about]', 'Research');
+    await o.fill('[name=company-responsibility]', 'Hiring lead');
+    await press(o, '创建企业草稿');
+    await press(o, '提交审核');
+    await o
+      .getByText(/待审核 · v2/)
+      .first()
+      .waitFor();
+    const reviewer = await f.account('approver');
+    await f.sql(
+      `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`,
+    );
+    const p = await account('approver', 768, true);
+    await press(p, '企业与招聘');
+    await p.getByText('企业资料与招聘职责', { exact: true }).click();
+    await p.getByText(/Hiring lead/).waitFor();
+    p.once('dialog', (d) => d.accept());
+    await press(p, '已核实并批准');
+    await press(o, '成员');
+    await press(c, '企业与招聘');
+    await press(c, '生成邀请编号');
+    const code = await c.locator('[data-invite-ref]').innerText();
+    await o.fill('[name=invite-reference]', code);
+    await o.selectOption('[name=invite-role]', 'hr');
+    o.once('dialog', (d) => d.accept());
+    await press(o, '发起成员邀请');
+    await c.locator('[data-invite]').waitFor();
+    await c.screenshot({ path: output + '/invitation.png', fullPage: true });
+    c.once('dialog', (d) => d.accept());
+    await press(c, '接受邀请');
+    const next = c
+      .locator('[data-team] option')
+      .filter({ hasText: /Greenway/ });
+    await next.waitFor({ state: 'attached' });
+    await c.selectOption('[data-team]', await next.getAttribute('value'));
+    assert.equal(
+      await c.getByRole('button', { name: '成员', exact: true }).count(),
+      0,
+    );
+    assert.equal(await c.getByText(/Hiring lead/).count(), 0);
+    await c.getByRole('button', { name: '检索与岗位', exact: true }).waitFor();
+    c.once('dialog', (d) => d.accept());
+    await press(c, '退出此企业');
+    await c.getByText(/此企业的访问权限已失效/).waitFor();
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.members'), '0');
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.intents'), '0');
+    for (const tab of [p, c, o]) {
+      await tab.goto(origin + '/account');
+      await press(tab, '退出登录');
+      await tab.waitForURL('**/login');
+    }
+  },
+);

@@ -2,7 +2,7 @@ CREATE FUNCTION cv_recruit.run(x jsonb) RETURNS jsonb LANGUAGE plpgsql VOLATILE 
 DECLARE u uuid:=cv_product_private.actor(false);site uuid;company uuid:=(x->>'org')::uuid;op text:=x->>'op';
  request_id uuid:=(x->>'request')::uuid; out_data jsonb;prior cv_recruit.receipts;part smallint;access_role text;
  fingerprint bytea:=sha256(convert_to(x::text,'UTF8'));
- writing boolean:=op NOT IN ('self','source','website','consentLog','organizations','members','reviewQueue','browse','inspect','inbox','sent','jobs','match','compare','tasks','taskDetail','usage','reports','desk','receipt');
+ writing boolean:=op NOT IN ('self','source','website','consentLog','teamInbox','organizations','members','reviewQueue','browse','inspect','inbox','sent','jobs','match','compare','tasks','taskDetail','usage','reports','desk','receipt');
 BEGIN
  IF op IS NULL OR u IS NULL OR NOT cv_recruit.live(u) THEN RAISE insufficient_privilege;END IF;
  SELECT w.site_id INTO STRICT site FROM cv_product_private.workspaces w WHERE w.owner_id=u;
@@ -19,11 +19,11 @@ BEGIN
       AND duty=CASE WHEN prior.action='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
   ELSIF prior.action IN ('editOrg','submitOrg','disableOrg') THEN
    IF NOT EXISTS(SELECT FROM cv_recruit.orgs WHERE id=prior.org AND owner_id=u) THEN RAISE insufficient_privilege;END IF;
-  ELSIF prior.org IS NOT NULL AND prior.action NOT IN ('apply','block','unblock') THEN
+  ELSIF prior.org IS NOT NULL AND prior.action NOT IN ('apply','replyMember','leave','block','unblock') THEN
    access_role:=cv_recruit.access(u,prior.org);
    IF NOT cv_recruit.permitted(u,9) OR NOT cv_recruit.verified(prior.org)
     OR NOT coalesce(access_role IN ('hr','admin','owner'),false)
-    OR (prior.action IN ('changeRole','remove','admit','decline') AND access_role='hr')
+    OR (prior.action IN ('changeRole','remove','admit','decline','inviteMember') AND access_role='hr')
     THEN RAISE insufficient_privilege;END IF;
   END IF;
   -- Existence and status only. Never restore an approval, message or profile.
@@ -31,7 +31,7 @@ BEGIN
  END IF;
  part:=CASE
   WHEN op IN ('self','source','website','consentLog','saveDraft','publishCard','revokeContact','pause','withdraw') THEN 8
-  WHEN op IN ('organizations','reviewQueue','members','approve','reject','apply','admit','decline','changeRole','remove',
+  WHEN op IN ('teamInbox','openWindow','closeWindow','inviteMember','replyMember','leave','organizations','reviewQueue','members','approve','reject','apply','admit','decline','changeRole','remove',
     'createOrg','editOrg','submitOrg','disableOrg','star','unstar','browse','inspect') THEN 9
   WHEN op IN ('propose','sent','cancelIntent','reply','block','unblock','preferences','read','inbox') THEN 10
   WHEN op IN ('match','saveJob','jobs','compare') THEN 11
@@ -61,7 +61,7 @@ BEGIN
   SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
   IF FOUND THEN
    IF prior.fingerprint<>fingerprint THEN RAISE SQLSTATE 'PT409';END IF;
-   IF prior.org IS NOT NULL AND access_role IS NULL AND op NOT IN ('block','unblock','apply','approve','reject','disableOrg') THEN RAISE insufficient_privilege;END IF;
+   IF prior.org IS NOT NULL AND access_role IS NULL AND op NOT IN ('block','unblock','apply','approve','reject','disableOrg','replyMember','leave') THEN RAISE insufficient_privilege;END IF;
    IF op IN ('approve','reject','resolve') AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
        AND duty=CASE WHEN op='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
    IF op='arm' THEN
@@ -80,6 +80,7 @@ BEGIN
  IF cv_product_private.actor(false) IS DISTINCT FROM u THEN RAISE insufficient_privilege;END IF;
  IF part=8 THEN out_data:=cv_recruit.profile(u,site,x);
  ELSIF op IN ('browse','inspect','star','unstar') OR part=11 THEN out_data:=cv_recruit.directory(u,company,x);
+ ELSIF op IN ('teamInbox','openWindow','closeWindow','inviteMember','replyMember','leave') THEN out_data:=cv_recruit.team(u,company,x);
  ELSIF part=9 THEN out_data:=cv_recruit.organization(u,company,x);
  ELSIF part=10 THEN out_data:=cv_recruit.inbox(u,company,x);
  ELSIF part=12 THEN out_data:=cv_recruit.assist(u,company,x);

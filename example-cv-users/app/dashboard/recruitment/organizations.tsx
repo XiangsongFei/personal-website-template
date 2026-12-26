@@ -1,4 +1,9 @@
 'use client';
+import { CompanyProfile, MemberInvites, TeamInbox, companyData } from './team';
+import {
+  type CompanyData,
+  validCompanyData,
+} from '../../../lib/recruitment/company';
 import { useState } from 'react';
 import { feedback, useText } from '../talent/shared';
 import { useRead, type API } from './use-api';
@@ -12,6 +17,8 @@ type Company = {
   state: string;
   role: string;
   reason?: string;
+  profile: CompanyData;
+  expires?: string;
 };
 type Member = { id: string; access: string };
 const names: Record<string, [string, string]> = {
@@ -49,6 +56,7 @@ function Review({ api }: { api: API }) {
               <h3>
                 {o.name} · v{o.revision}
               </h3>
+              <CompanyProfile data={o.profile} />
               <p>
                 {t(
                   '请在核实组织与申请人资格后操作。',
@@ -114,6 +122,7 @@ function Members({ api, team }: { api: API; team: Company }) {
   const { data, error } = useRead<{
     members: Member[];
     applications: string[];
+    sent: { id: string; access: string; expires: string; state: string }[];
   }>(api, { op: 'members', org });
   const [roles, set] = useState<Record<string, string>>({});
   function picker(id: string, initial: string) {
@@ -174,6 +183,12 @@ function Members({ api, team }: { api: API; team: Company }) {
         <p>{t('核对中…', 'Checking…')}</p>
       ) : (
         <>
+          <MemberInvites
+            api={api}
+            org={org}
+            owner={team.role === 'owner'}
+            sent={data.sent}
+          />
           {!data.applications.length && !data.members.length && (
             <p>
               {t(
@@ -235,12 +250,14 @@ export function Organizations({
   const t = useText(),
     label = useLabels(),
     [selected, select] = useState(''),
+    [profile, update] = useState<CompanyData>({}),
     [name, edit] = useState(''),
     [ref, enter] = useState(''),
     [receipt, remember] = useState('');
   const { data, error } = useRead<Company[]>(api, { op: 'organizations' });
   const team = data?.find((o) => o.org === selected);
-  useUnsaved(!!name);
+  const dirty = !!name || Object.keys(companyData(profile)).length > 0;
+  useUnsaved(dirty);
   if (duty === 'review') return <Review api={api} />;
   if (duty === 'operations')
     return (
@@ -269,6 +286,7 @@ export function Organizations({
               )
                 return;
               edit('');
+              update({});
               select(e.target.value);
             }}
           >
@@ -283,7 +301,7 @@ export function Organizations({
         {!data ? (
           <p>{t('核对中…', 'Checking…')}</p>
         ) : !selected ? (
-          <section data-editing={!!name}>
+          <section data-editing={dirty}>
             <h2>{t('企业申请', 'Organization application')}</h2>
             <label>
               {t('企业名称', 'Organization name')}
@@ -294,15 +312,18 @@ export function Organizations({
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
+            <CompanyProfile data={profile} edit={update} />
             <button
-              disabled={!name.trim()}
+              disabled={!name.trim() || !validCompanyData(companyData(profile))}
               onClick={async () => {
                 const r = await api.run<{ org: string }>({
                   op: 'createOrg',
                   name,
+                  profile: companyData(profile),
                 });
                 if (r) {
                   edit('');
+                  update({});
                   select(r.org);
                 }
               }}
@@ -335,6 +356,7 @@ export function Organizations({
                 <code>{receipt}</code>
               </p>
             )}
+            <TeamInbox api={api} />
           </section>
         ) : !team ? (
           <p role="alert">
@@ -363,7 +385,11 @@ function CompanyView({
     label = useLabels(),
     { org, revision } = team;
   const [view, set] = useState('overview');
-  const [edit, change] = useState<{ basis: number; name: string }>();
+  const [edit, change] = useState<{
+    basis: number;
+    name: string;
+    profile: CompanyData;
+  }>();
   useUnsaved(!!edit);
   const owner = team.role === 'owner',
     writable = team.role !== 'viewer';
@@ -381,6 +407,30 @@ function CompanyView({
       <section className="s8-overview">
         <h2>{team.name}</h2>
         {label(team.role)} · {label(team.state)} · v{revision}
+        {team.expires && (
+          <p>
+            {t('认证截止', 'Verified until')} ·{' '}
+            {new Date(team.expires).toLocaleString()}
+          </p>
+        )}
+        <CompanyProfile data={team.profile} />
+        {!owner && team.state !== 'disabled' && (
+          <button
+            onClick={() => {
+              if (
+                window.confirm(
+                  t(
+                    '退出企业后将立即失去权限。继续？',
+                    'Leave this organization and lose access immediately?',
+                  ),
+                )
+              )
+                void api.run({ op: 'leave', org, human: true });
+            }}
+          >
+            {t('退出此企业', 'Leave organization')}
+          </button>
+        )}
         {team.reason && (
           <p>
             {t('驳回原因', 'Reason')} · {team.reason}
@@ -424,10 +474,21 @@ function CompanyView({
                         change({
                           basis: edit?.basis ?? revision,
                           name: e.target.value,
+                          profile: edit?.profile ?? team.profile,
                         })
                       }
                     />
                   </label>
+                  <CompanyProfile
+                    data={edit?.profile ?? team.profile}
+                    edit={(profile) =>
+                      change({
+                        basis: edit?.basis ?? revision,
+                        name: edit?.name ?? team.name,
+                        profile,
+                      })
+                    }
+                  />
                   {edit && edit.basis !== revision && (
                     <p role="alert">
                       {t('其他操作已更新此版本。', 'This version has changed.')}
@@ -439,7 +500,11 @@ function CompanyView({
                     </button>
                   )}
                   <button
-                    disabled={!edit?.name.trim() || edit.basis !== revision}
+                    disabled={
+                      !edit?.name.trim() ||
+                      edit.basis !== revision ||
+                      !validCompanyData(companyData(edit.profile))
+                    }
                     onClick={async () => {
                       if (
                         edit &&
@@ -454,6 +519,7 @@ function CompanyView({
                           org,
                           revision,
                           name: edit.name,
+                          profile: companyData(edit.profile),
                         }))
                       )
                         change(undefined);

@@ -1,3 +1,4 @@
+import { validCompanyData } from './company.ts';
 import {
   detailKeys,
   sourceMap,
@@ -26,8 +27,14 @@ export const commands = {
   withdraw: [8, 'revision agree'],
   revokeContact: [8, 'revision'],
   organizations: [9, ''],
-  createOrg: [9, 'name'],
-  editOrg: [9, 'org revision name'],
+  createOrg: [9, 'name profile?'],
+  teamInbox: [9, ''],
+  openWindow: [9, 'human'],
+  closeWindow: [9, 'human'],
+  inviteMember: [9, 'org id access human'],
+  replyMember: [9, 'org id decision human'],
+  leave: [9, 'org human'],
+  editOrg: [9, 'org revision name profile?'],
   submitOrg: [9, 'org revision'],
   disableOrg: [9, 'org revision human'],
   reviewQueue: [9, ''],
@@ -81,6 +88,7 @@ export const reads: readonly Op[] = [
   'website',
   'consentLog',
   'organizations',
+  'teamInbox',
   'members',
   'reviewQueue',
   'browse',
@@ -161,6 +169,8 @@ export function parseCommand(value: unknown): Cmd | null {
         ((c.op === 'saveDraft' || k === 'preview') && v.skillMode !== undefined)
       )
         return null;
+    } else if (k === 'profile') {
+      if (!validCompanyData(v)) return null;
     } else if (k === 'details' || k === 'disclosure') {
       if (!validDetails(v)) return null;
     } else if (k === 'sources') {
@@ -202,7 +212,9 @@ export function parseCommand(value: unknown): Cmd | null {
         !(
           c.op === 'reply'
             ? ['accepted', 'declined', 'ignored']
-            : ['review', 'closed']
+            : c.op === 'replyMember'
+              ? ['joined', 'declined']
+              : ['review', 'closed']
         ).includes(v)
       )
         return null;
