@@ -335,3 +335,21 @@
     gap: 4px;
   }
 }
+.s8-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.s8-description summary {
+  list-style: none;
+}
+.s8-description :is(.s8-expand, .s8-collapse) {
+  display: inline-block;
+  padding: 10px 0;
+  color: var(--dashboard-brand-dark);
+  text-decoration: underline;
+}
+.s8-description[open] .s8-expand,
+.s8-description[open] .s8-clamp,
+.s8-description:not([open]) .s8-collapse {
+  display: none;
+}
