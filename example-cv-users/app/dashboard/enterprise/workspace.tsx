@@ -13,6 +13,7 @@ import {
 } from '../../../lib/enterprise/model';
 import type { Hit } from '../../../lib/talent/model';
 import { Card, rpc, feedback, useText } from '../talent/shared';
+import { useUnsaved } from '../talent/unsaved';
 import { Search } from '../talent/search/search';
 const copy: Record<string, [string, string]> = {
   OWNER: ['所有者', 'Owner'],
@@ -72,9 +73,19 @@ function Profile({ value }: { value: Company }) {
     </dl>
   );
 }
-function Editor({ org, run }: { org?: Org; run: Run }) {
+function Editor({
+  org,
+  run,
+  mark,
+}: {
+  org?: Org;
+  run: Run;
+  mark: (dirty: boolean) => void;
+}) {
   const { t } = useCopy();
   const [profile, set] = useState(org?.profile ?? blank);
+  const [basis, rebase] = useState(org?.revision);
+  const outdated = basis !== org?.revision;
   const [preview, show] = useState(false);
   const valid = validCompany(profile);
   const complete = keys.every((k) => k === 'website' || profile[k].trim());
@@ -91,6 +102,23 @@ function Editor({ org, run }: { org?: Org; run: Run }) {
           'Synthetic data only. All fields except website are needed for review. Editing a verified company suspends access until reviewed again.',
         )}
       </p>
+      {outdated && (
+        <p role="alert">
+          {t(
+            '其他成员已更新企业资料。请保留本页修改，再重新读取。',
+            'Company changed. Copy your edits before reloading.',
+          )}
+          <button
+            onClick={() => {
+              set(org?.profile ?? blank);
+              rebase(org?.revision);
+              mark(false);
+            }}
+          >
+            {t('放弃修改并重新读取', 'Discard edits and reload')}
+          </button>
+        </p>
+      )}
       {preview ? (
         <Profile value={profile} />
       ) : (
@@ -101,8 +129,10 @@ function Editor({ org, run }: { org?: Org; run: Run }) {
               name: k,
               value: profile[k],
               maxLength: long ? 800 : 120,
-              onChange: (e: { target: { value: string } }) =>
-                set({ ...profile, [k]: e.target.value }),
+              onChange: (e: { target: { value: string } }) => (
+                mark(true),
+                set({ ...profile, [k]: e.target.value })
+              ),
             };
             return (
               <label key={k}>
@@ -132,7 +162,7 @@ function Editor({ org, run }: { org?: Org; run: Run }) {
         <button
           data-op="save-company"
           className="s8-primary"
-          disabled={!valid}
+          disabled={!valid || outdated}
           onClick={() =>
             run(org ? 'edit' : 'create', {
               profile,
@@ -146,7 +176,9 @@ function Editor({ org, run }: { org?: Org; run: Run }) {
           <button
             data-op="submit"
             disabled={
-              !complete || keys.some((k) => profile[k] !== org.profile[k])
+              outdated ||
+              !complete ||
+              keys.some((k) => profile[k] !== org.profile[k])
             }
             onClick={() =>
               run('submit', { org: org.id, revision: org.revision })
@@ -345,6 +377,9 @@ function Invitation({
 }
 export function Enterprise({ scope }: { scope: string }) {
   const { t, text, name } = useCopy();
+  const [savedKey, advance] = useState(0);
+  const [dirty, mark] = useState(false);
+  useUnsaved(dirty);
   const [expanded, expand] = useState(false);
   const [home, setHome] = useState<Home>(),
     [selected, select] = useState(''),
@@ -386,7 +421,12 @@ export function Enterprise({ scope }: { scope: string }) {
   const lock = useRef(false),
     generation = useRef(0);
   const api = useCallback(
-    <T,>(payload: Data) => rpc<T>(scope, { action: 'enterprise', payload }),
+    <T,>(payload: Data) =>
+      rpc<T>(
+        scope,
+        { action: 'enterprise', payload },
+        ['home', 'activity'].includes(String(payload.action)) ? 3500 : 12000,
+      ),
     [scope],
   );
   const load = useCallback(async () => {
@@ -430,7 +470,7 @@ export function Enterprise({ scope }: { scope: string }) {
       seq = 0;
     async function update() {
       const n = ++seq;
-      if (document.hidden) {
+      if (document.hidden || !navigator.onLine) {
         setActivity(undefined);
         return;
       }
@@ -451,13 +491,27 @@ export function Enterprise({ scope }: { scope: string }) {
     void update();
     const timer = setInterval(update, 4000);
     document.addEventListener('visibilitychange', update);
+    window.addEventListener('offline', update);
+    window.addEventListener('online', update);
     return () => {
       live = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('offline', update);
+      window.removeEventListener('online', update);
     };
   }, [api, selected, page, ready, tab, refresh, t]);
-  function choose(id: string, view = 'overview') {
+  function choose(id: string, view = 'overview', saved = false) {
+    if (
+      !saved &&
+      dirty &&
+      !window.confirm(
+        t('放弃未保存的企业资料？', 'Discard unsaved company edits?'),
+      )
+    )
+      return;
+    mark(false);
+    if (saved) advance((x) => x + 1);
     expand(false);
     select(id);
     setTab(view);
@@ -478,7 +532,8 @@ export function Enterprise({ scope }: { scope: string }) {
         request: crypto.randomUUID(),
       });
       await load();
-      if (['create', 'edit'].includes(action)) choose(result.org, 'profile');
+      if (['create', 'edit'].includes(action))
+        choose(result.org, 'profile', true);
       if (['submit', 'disable'].includes(action)) choose(result.org);
       if (action === 'membersReply' && args.decision === 'ACCEPTED')
         choose(result.org);
@@ -516,7 +571,9 @@ export function Enterprise({ scope }: { scope: string }) {
     'overview',
     'profile',
     ...(org?.status === 'DISABLED' ? [] : ['members']),
-    ...(ready ? ['search', 'saved', 'sent'] : []),
+    ...(ready
+      ? ['search', 'saved', ...(org?.role === 'VIEWER' ? [] : ['sent'])]
+      : []),
     ...(org?.status === 'DISABLED' ? [] : ['settings']),
   ];
   return (
@@ -528,6 +585,7 @@ export function Enterprise({ scope }: { scope: string }) {
           </small>
           <h1>{t('企业工作台', 'Enterprise')}</h1>
         </div>
+        <a href="/dashboard">{t('个人工作台', 'Personal workspace')}</a>
         <a href="/dashboard/talent">
           ← {t('个人 · 求职与人才库', 'Personal · Talent pool')}
         </a>
@@ -587,7 +645,7 @@ export function Enterprise({ scope }: { scope: string }) {
             </button>
           </div>
           {!org && tab === 'create' ? (
-            <Editor run={run} />
+            <Editor run={run} mark={mark} />
           ) : !org ? (
             <>
               {home.queue.map((x) => (
@@ -682,7 +740,12 @@ export function Enterprise({ scope }: { scope: string }) {
               {tab === 'profile' &&
                 (org.role === 'OWNER' &&
                 !['DISABLED', 'PENDING'].includes(org.status) ? (
-                  <Editor key={org.id + org.revision} org={org} run={run} />
+                  <Editor
+                    key={org.id + ':' + savedKey}
+                    org={org}
+                    run={run}
+                    mark={mark}
+                  />
                 ) : (
                   <Profile value={org.profile} />
                 ))}

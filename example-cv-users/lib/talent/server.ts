@@ -77,17 +77,25 @@ export async function talentAPI(req: Request, env: LocalEnv) {
       return fail(400);
     const action = command.action;
     if (typeof action !== 'string') return fail(400);
-    const permitted = [
-      'read',
-      'sources',
-      'save',
-      'pause',
-      'revoke',
-      'withdraw',
-      'confirm',
-      'search',
-      'detail',
-    ].includes(action);
+    const permitted =
+      (action === 'enterprise' && enterpriseEnabled(env)) ||
+      [
+        'read',
+        'sources',
+        'save',
+        'pause',
+        'revoke',
+        'withdraw',
+        'confirm',
+        'search',
+        'detail',
+      ].includes(action);
+    if (
+      (action === 'search' || action === 'detail') &&
+      'org' in command &&
+      !enterpriseEnabled(env)
+    )
+      return fail(404);
     if (!permitted) return fail(404);
     const result: Response = await withCredential(handle, (token: string) =>
       env.USERS_S8_RPC!.fetch('https://talent.example.invalid/command', {
