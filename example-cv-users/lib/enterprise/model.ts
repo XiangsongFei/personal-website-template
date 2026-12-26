@@ -18,6 +18,7 @@ export type Company = Record<keyof typeof companyFields, string>;
 export const roles = ['ADMIN', 'HR', 'VIEWER'] as const;
 export type Role = (typeof roles)[number] | 'OWNER';
 export type Org = {
+  reason: string | null;
   id: string;
   revision: number;
   profile: Company;

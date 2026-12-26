@@ -69,3 +69,38 @@
     flex-basis: 100%;
   }
 }
+.hr .hr-compact {
+  display: none;
+}
+@media (max-width: 720px) {
+  .hr .hr-compact {
+    display: block;
+    width: 100%;
+    text-align: start;
+  }
+  .hr .hr-fold {
+    display: none;
+  }
+  .hr .hr-summary {
+    margin-block: 8px;
+    padding: 10px 14px;
+  }
+  .hr .hr-summary h2 {
+    font-size: 16px;
+    margin: 2px 0;
+  }
+  .hr nav {
+    gap: 4px;
+  }
+  .hr nav button {
+    margin: 0;
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  .hr header h1 {
+    font-size: 20px;
+  }
+  .hr .s8-search header small {
+    display: none;
+  }
+}

@@ -7,6 +7,9 @@ DO $$BEGIN
  OR EXISTS(SELECT FROM hr.runtime WHERE enabled) THEN RAISE insufficient_privilege; END IF;
 END $$;
 
+ALTER TABLE hr.organizations ADD COLUMN rejection_reason text
+ CHECK (rejection_reason IS NULL OR (status='REJECTED' AND length(btrim(rejection_reason)) BETWEEN 1 AND 500));
+
 CREATE FUNCTION hr.home(who uuid) RETURNS jsonb LANGUAGE sql SET search_path='' AS $$
  WITH mine AS (
   SELECT o.*,hr.role_for(o.id,who) AS level FROM hr.organizations o
@@ -18,7 +21,7 @@ CREATE FUNCTION hr.home(who uuid) RETURNS jsonb LANGUAGE sql SET search_path='' 
  'tag',(SELECT tag FROM hr.people WHERE uid=who),
  'orgs',coalesce((SELECT jsonb_agg(jsonb_build_object(
   'id',o.id,'profile',o.profile,'role',level,'status',CASE WHEN status='VERIFIED' AND NOT ready THEN 'EXPIRED' ELSE status END,
-  'revision',revision,'expires',valid_until,'members',(SELECT jsonb_agg(jsonb_build_object('tag',p.tag,'role',hr.role_for(o.id,p.uid)) ORDER BY p.tag)
+  'reason',CASE WHEN level='OWNER' THEN rejection_reason END,'revision',revision,'expires',valid_until,'members',(SELECT jsonb_agg(jsonb_build_object('tag',p.tag,'role',hr.role_for(o.id,p.uid)) ORDER BY p.tag)
    FROM hr.people p WHERE p.uid=o.owner_id OR EXISTS(SELECT FROM hr.members m WHERE m.org=o.id AND m.uid=p.uid)),
   'invitations',CASE WHEN level IN ('ADMIN','OWNER') THEN coalesce((SELECT jsonb_agg(jsonb_build_object('tag',p.tag,'role',i.role,'state',
    CASE WHEN i.expires<=clock_timestamp() AND state='PENDING' THEN 'EXPIRED' ELSE state END) ORDER BY i.expires DESC)
@@ -79,7 +82,10 @@ BEGIN
    IF operation_name='submit' AND (company.status NOT IN ('DRAFT','REJECTED') OR EXISTS(
       SELECT FROM jsonb_each_text(company.profile) WHERE key<>'website' AND trim(value)='')) THEN RAISE invalid_parameter_value; END IF;
    IF operation_name='edit' AND company.status='PENDING' THEN RAISE insufficient_privilege; END IF;
-   UPDATE hr.organizations SET status=CASE operation_name WHEN 'approve' THEN 'VERIFIED' WHEN 'reject' THEN 'REJECTED'
+   IF operation_name='reject' AND (jsonb_typeof(cmd->'reason') IS DISTINCT FROM 'string' OR
+      length(trim(cmd->>'reason')) NOT BETWEEN 1 AND 500 OR cmd->>'reason' ~ '^[[:space:]]*$')
+     THEN RAISE invalid_parameter_value; END IF;
+   UPDATE hr.organizations SET rejection_reason=CASE WHEN operation_name='reject' THEN trim(cmd->>'reason') END,status=CASE operation_name WHEN 'approve' THEN 'VERIFIED' WHEN 'reject' THEN 'REJECTED'
     WHEN 'submit' THEN 'PENDING' WHEN 'disable' THEN 'DISABLED' ELSE 'DRAFT' END,
     profile=CASE WHEN operation_name='edit' THEN data ELSE profile END,
     valid_until=CASE WHEN operation_name='approve' THEN clock_timestamp()+interval '7 days' END,
@@ -112,10 +118,13 @@ BEGIN
    RETURN jsonb_build_object('saved',coalesce((SELECT jsonb_agg(item ORDER BY item.added DESC) FROM (
     SELECT p.id,p.fields,p.revision,p.contact,b.added FROM hr.bookmarks b JOIN talent.projection p ON p.id=b.talent_id
     WHERE b.org=target ORDER BY b.added DESC,p.id LIMIT 13 OFFSET ((cmd->>'page')::int*12)) item),'[]'),
-    'sent',coalesce((SELECT jsonb_agg(item ORDER BY item.created DESC) FROM (
-     SELECT i.id,i.talent_id,p.fields->>'name' AS name,i.created,
-     CASE WHEN i.expires<=clock_timestamp() THEN 'EXPIRED' ELSE i.state END AS state
-     FROM hr.intents i JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision AND p.contact
+    -- Terminal receipts survive revocation. No talent identifier or profile content is retained in the response.
+    'sent',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(to_jsonb(item)) ORDER BY item.created DESC) FROM (
+     SELECT i.id,i.created,
+      CASE WHEN i.state='PENDING' AND i.expires>clock_timestamp() THEN p.fields->>'name' END AS name,
+      CASE WHEN i.state<>'PENDING' THEN i.state WHEN i.expires<=clock_timestamp() THEN 'EXPIRED'
+       WHEN p.id IS NULL THEN 'CANCELLED' ELSE 'PENDING' END AS state
+     FROM hr.intents i LEFT JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision AND p.contact
      WHERE i.org=target ORDER BY i.created DESC LIMIT 30) item),'[]'));
   ELSIF operation_name IN ('saveTalent','unsave','intent') AND level IN ('OWNER','ADMIN','HR') THEN
    SELECT * INTO card FROM talent.projection WHERE id=(cmd->>'id')::uuid;
@@ -125,8 +134,10 @@ BEGIN
    ELSE
     IF NOT card.contact OR EXISTS(SELECT FROM site_data.sites WHERE id=card.site_id AND owner_auth_user_id=who)
      THEN RAISE insufficient_privilege; END IF;
-    IF EXISTS(SELECT FROM hr.intents WHERE org=target AND talent_id=card.id AND
-      (created>clock_timestamp()-interval '10 minutes' OR (state='PENDING' AND expires>clock_timestamp()))) THEN RAISE SQLSTATE 'PT409'; END IF;
+    IF EXISTS(SELECT FROM hr.intents WHERE org=target AND talent_id=card.id AND state='PENDING'
+        AND revision=card.revision AND expires>clock_timestamp()) THEN RAISE SQLSTATE 'S9001'; END IF;
+    IF EXISTS(SELECT FROM hr.intents WHERE org=target AND talent_id=card.id
+        AND created>clock_timestamp()-interval '10 minutes') THEN RAISE SQLSTATE 'S9002'; END IF;
     INSERT INTO hr.intents(org,sender,talent_id,revision) VALUES(target,who,card.id,card.revision);
    END IF;
   ELSE RAISE insufficient_privilege; END IF;

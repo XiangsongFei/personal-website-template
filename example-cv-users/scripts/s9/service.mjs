@@ -8,7 +8,7 @@ const shapes = {
   edit: ['org', 'revision', 'profile'],
   submit: ['org', 'revision'],
   approve: ['org', 'revision'],
-  reject: ['org', 'revision'],
+  reject: ['org', 'revision', 'reason'],
   disable: ['org', 'revision'],
   invite: ['org', 'role', 'tag'],
   role: ['org', 'role', 'tag'],
@@ -43,6 +43,13 @@ export async function dispatch(db, actor, cmd) {
     ]);
     for (const k of ['org', 'id', 'request'])
       if (k in payload && !uuid(payload[k])) bad();
+    if (
+      action === 'reject' &&
+      (typeof payload.reason !== 'string' ||
+        !payload.reason.trim() ||
+        payload.reason.length > 500)
+    )
+      bad();
     if ('role' in payload && !roles.includes(payload.role)) bad();
     if (
       'tag' in payload &&
@@ -77,6 +84,10 @@ export async function dispatch(db, actor, cmd) {
       bad();
     return await command(db, actor, payload);
   } catch (e) {
+    if (e.reason === 'S9001') deny('pending', 423);
+    if (e.reason === 'S9002') deny('cooldown', 429);
+    if (e.code === '23505' && cmd?.payload?.action === 'invite')
+      deny('pending', 423);
     if (['23505', '55P03'].includes(e.code)) deny('conflict', 409);
     throw e;
   }

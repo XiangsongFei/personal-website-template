@@ -69,6 +69,9 @@ test('tenant bookmarks, current consent, cooldown, expiry, withdrawal and recove
   assert.equal((await activity()).saved[0].contact, false);
   await edit('withdraw', 3);
   assert.equal((await activity()).saved.length, 0);
+  const historic = (await activity()).sent.find((row) => row.id === id);
+  assert.equal(historic.state, 'DECLINED');
+  assert.deepEqual(Object.keys(historic).sort(), ['created', 'id', 'state']);
   assert.equal(
     await directory(db, actors.B, org, { action: 'detail', id: hit.id }),
     null,

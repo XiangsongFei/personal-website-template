@@ -10,7 +10,12 @@ test('create, reject, resubmit, verify, invalidate and disable', async (t) => {
     code: '42501',
   });
   assert.equal((await run('R', 'home')).queue.length, 1);
-  await run('R', 'reject', { org, revision: 2 });
+  await assert.rejects(
+    run('R', 'reject', { org, revision: 2, reason: '   ' }),
+    { code: '22023' },
+  );
+  await run('R', 'reject', { org, revision: 2, reason: 'Explain the role' });
+  assert.equal((await run('B', 'home')).orgs[0].reason, 'Explain the role');
   await run('B', 'edit', { org, revision: 3, profile });
   await run('B', 'submit', { org, revision: 4 });
   await run('R', 'approve', { org, revision: 5 });

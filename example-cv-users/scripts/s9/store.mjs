@@ -16,12 +16,22 @@ function session({ id, sid }) {
  SET LOCAL request.jwt.claims='{"sub":"${id}","session_id":"${sid}"}';`;
 }
 export async function command(db, actor, cmd) {
-  return JSON.parse(
-    await db.sql(
-      session(actor) + `SELECT site_api.enterprise(${jsonSQL(cmd)});COMMIT;`,
-      's5_gateway',
-    ),
-  );
+  try {
+    return JSON.parse(
+      await db.sql(
+        session(actor) + `SELECT site_api.enterprise(${jsonSQL(cmd)});COMMIT;`,
+        's5_gateway',
+      ),
+    );
+  } catch (e) {
+    // Keep the original conflict contract and provide a machine-readable reason.
+    if (['S9001', 'S9002'].includes(e.code))
+      throw Object.assign(Error('Contact conflict'), {
+        code: 'PT409',
+        reason: e.code,
+      });
+    throw e;
+  }
 }
 export function directorySQL(actor, org, cmd) {
   if (!uuid(org)) deny();

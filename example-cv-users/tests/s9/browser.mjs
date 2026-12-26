@@ -94,6 +94,8 @@ test(
     await waitState(b, 'PENDING');
     assert.equal(await b.locator('[data-panel=search]').count(), 0);
     const r = await login('R');
+    assert.ok(await r.locator('[data-op=reject]').isDisabled());
+    await r.fill('[name=reason]', '请补充招聘说明');
     await op(r, 'reject');
     await r.locator('[data-ticket=review]').waitFor({ state: 'detached' });
     async function enter(p) {
@@ -102,6 +104,8 @@ test(
     }
     await enter(b);
     await waitState(b, 'REJECTED');
+    await b.getByText(/请补充招聘说明/).waitFor();
+    await shot(b, 'rejection');
     await panel(b, 'profile');
     await b.fill('[name=about]', 'Synthetic revised studio');
     await op(b, 'save-company');
@@ -152,6 +156,7 @@ test(
     await a.click('[data-step="1"]');
     await a.fill('#s8-name', synthetic);
     await a.check('[data-show=name]');
+    await a.locator('[data-more=summary]>summary').click();
     await a.fill('#s8-projects', 'DO_NOT_DISCLOSE');
     await a.click('[data-action=save]');
     await state(a, 'DRAFT');

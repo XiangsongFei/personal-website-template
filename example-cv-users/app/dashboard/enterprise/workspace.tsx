@@ -267,6 +267,7 @@ function Invitation({
   run: Run;
 }) {
   const { t, text, name } = useCopy();
+  const [reason, setReason] = useState('');
   const review = kind === 'review';
   return (
     <section key={item.id || item.org} data-ticket={kind}>
@@ -281,7 +282,18 @@ function Invitation({
         {name(item.profile)} {item.role && text(item.role)}
       </h3>
       {review ? (
-        <Profile value={item.profile} />
+        <>
+          <Profile value={item.profile} />
+          <label>
+            {t('驳回原因（驳回时必填）', 'Reason required for rejection')}
+            <textarea
+              name="reason"
+              maxLength={500}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+        </>
       ) : (
         <p>
           {t('有效期至', 'Expires')} {new Date(item.expires).toLocaleString()}
@@ -294,8 +306,13 @@ function Invitation({
               <button
                 key={op}
                 data-op={op}
+                disabled={op === 'reject' && !reason.trim()}
                 onClick={() =>
-                  run(op, { org: item.org, revision: item.revision })
+                  run(op, {
+                    org: item.org,
+                    revision: item.revision,
+                    ...(op === 'reject' ? { reason: reason.trim() } : {}),
+                  })
                 }
               >
                 {op === 'approve'
@@ -328,6 +345,7 @@ function Invitation({
 }
 export function Enterprise({ scope }: { scope: string }) {
   const { t, text, name } = useCopy();
+  const [expanded, expand] = useState(false);
   const [home, setHome] = useState<Home>(),
     [selected, select] = useState(''),
     [tab, setTab] = useState('overview');
@@ -365,7 +383,7 @@ export function Enterprise({ scope }: { scope: string }) {
       }
     }
     void check();
-    const timer = setInterval(check, 15000);
+    const timer = setInterval(check, 4000);
     document.addEventListener('visibilitychange', check);
     return () => {
       active = false;
@@ -404,7 +422,7 @@ export function Enterprise({ scope }: { scope: string }) {
       }
     }
     void update();
-    const timer = setInterval(update, 15000);
+    const timer = setInterval(update, 4000);
     document.addEventListener('visibilitychange', update);
     return () => {
       live = false;
@@ -413,6 +431,7 @@ export function Enterprise({ scope }: { scope: string }) {
     };
   }, [api, selected, page, ready, tab, refresh, t]);
   function choose(id: string, view = 'overview') {
+    expand(false);
     select(id);
     setTab(view);
     setPage(0);
@@ -440,12 +459,22 @@ export function Enterprise({ scope }: { scope: string }) {
       setNotice(t('操作已确认', 'Confirmed'));
     } catch (e) {
       setNotice(
-        (e as Error).message === '409'
+        (e as Error).message === '423'
           ? t(
-              '版本冲突、重复操作或联系冷却中，请刷新核对。',
-              'Conflict, duplicate or contact cooldown. Refresh to check.',
+              '已有待回应的邀请，请勿重复提交。',
+              'An invitation is already pending.',
             )
-          : feedback(e, t),
+          : (e as Error).message === '429'
+            ? t(
+                '联系冷却中，请在上次发起十分钟后再试。',
+                'Wait ten minutes after your last invitation.',
+              )
+            : (e as Error).message === '409'
+              ? t(
+                  '版本已变化或操作重复，请刷新核对。',
+                  'Version conflict or duplicate. Refresh to check.',
+                )
+              : feedback(e, t),
       );
       if (['401', '403'].includes((e as Error).message)) setHome(undefined);
     } finally {
@@ -506,7 +535,19 @@ export function Enterprise({ scope }: { scope: string }) {
         </p>
       ) : (
         <fieldset disabled={busy}>
-          <div className="s8-row hr-tools">
+          {org && (
+            <button
+              className="hr-compact"
+              onClick={() => expand(!expanded)}
+              aria-expanded={expanded}
+            >
+              {name(org.profile)} · {t('切换身份', 'Switch')}{' '}
+              {expanded ? '−' : '+'}
+            </button>
+          )}
+          <div
+            className={'s8-row hr-tools' + (org && !expanded ? ' hr-fold' : '')}
+          >
             <label>
               {t('当前身份', 'Workspace')}
               <select
@@ -581,7 +622,7 @@ export function Enterprise({ scope }: { scope: string }) {
             </>
           ) : (
             <>
-              <section className="s8-overview">
+              <section className="s8-overview hr-summary">
                 <small>{text(org.role)}</small>
                 <h2>{name(org.profile)}</h2>
                 <span data-company-state={org.status}>
@@ -589,6 +630,11 @@ export function Enterprise({ scope }: { scope: string }) {
                 </span>{' '}
                 · v{org.revision}{' '}
                 {org.expires && ' · ' + new Date(org.expires).toLocaleString()}
+                {org.reason && (
+                  <p data-reason>
+                    {t('驳回原因', 'Review reason')} · {org.reason}
+                  </p>
+                )}
                 {!ready && (
                   <p>
                     {t(
@@ -676,7 +722,10 @@ export function Enterprise({ scope }: { scope: string }) {
                   <h2>{t('最近的模拟意向', 'Recent proposals')}</h2>
                   {items?.sent.map((s) => (
                     <p key={s.id}>
-                      {s.name || t('匿名人才', 'Anonymous')} ·{' '}
+                      {s.state === 'PENDING'
+                        ? s.name || t('匿名人才', 'Anonymous')
+                        : t('记录', 'Receipt') + ' ' + s.id.slice(0, 8)}{' '}
+                      ·{' '}
                       {s.state === 'PENDING'
                         ? t('待回应', 'Awaiting response')
                         : text(s.state)}
