@@ -1,0 +1,35 @@
+.inbox {
+  max-width: 850px;
+}
+.inbox .s8-card {
+  display: block;
+}
+.inbox .s8-card h2 {
+  margin: 12px 0;
+}
+.inbox .s8-check {
+  padding: 6px 0;
+}
+.inbox .inbox-confirm {
+  border-color: var(--dashboard-danger);
+}
+.inbox .s8-tag {
+  font-size: 13px;
+}
+.inbox [role='alert'] {
+  color: var(--dashboard-danger);
+}
+.inbox [role='status'] {
+  color: var(--dashboard-brand-dark);
+}
+@media (max-width: 600px) {
+  .inbox .s8-row button {
+    flex-grow: 1;
+  }
+  .inbox .s8-row {
+    gap: 6px;
+  }
+  .inbox h2 {
+    font-size: 18px;
+  }
+}

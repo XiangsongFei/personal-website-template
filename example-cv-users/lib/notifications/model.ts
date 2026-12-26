@@ -7,7 +7,7 @@ export type Receipt = {
   created: string;
   state: Status;
   expires: string;
-  read: boolean;
+  read?: boolean;
   company: string;
   companyEn: string;
   name?: string;

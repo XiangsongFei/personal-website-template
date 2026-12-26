@@ -1,3 +1,4 @@
+import { InboxLink } from '../notifications/link';
 import { requestContext } from '../../../lib/context';
 import { VerifiedWorkspace } from '../../_components/verified-workspace';
 import { DashboardShell } from '../../_components/dashboard';
@@ -10,6 +11,9 @@ export default function TalentPage() {
   return (
     <VerifiedWorkspace>
       <DashboardShell section="privacy">
+        {context.notifications && (
+          <InboxLink scope={context.workspaceDraftScope} />
+        )}
         <Talent
           key={context.workspaceDraftScope}
           enterprise={context.enterprise}
