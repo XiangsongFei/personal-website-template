@@ -8,15 +8,36 @@ import { fixture } from './fixture.mjs';
 test('bilingual AND/OR and ambiguous expressions', () => {
   for (const mode of ['rules', 'mock']) {
     for (const text of [
+      'React OR SQL',
       'React or SQL',
+      'Ｒｅａｃｔ　ＯＲ　ＳＱＬ',
+      'React 或是 SQL',
       'React 或 SQL',
       'React或者SQL',
       'React OR SQL or Python',
     ])
       assert.equal(parseRequirements(text, mode).skillMode, 'any');
-    for (const text of ['React and SQL', 'React 和 SQL'])
+    for (const text of [
+      'React 且 SQL',
+      'React且SQL',
+      'React 和 SQL',
+      'React 与 SQL',
+      'React and SQL',
+      'React AND SQL',
+      'React 并且 SQL',
+      'React 及 SQL',
+      'React 以及 SQL',
+      'React ＆ SQL',
+      'Ｒｅａｃｔ　且　ＳＱＬ',
+      'React  \n AND  SQL',
+    ])
       assert.equal(parseRequirements(text, mode).skillMode ?? 'all', 'all');
     for (const text of [
+      'React 且 SQL 或 CSS',
+      'React 且 或 SQL',
+      'React or SQL 且 Go',
+      'React 与 (SQL 或 Java)',
+      'React 且',
       'React or',
       'React or SQL and CSS',
       'React / SQL',
@@ -78,6 +99,8 @@ test('React only, SQL only, both, undisclosed: save, reread, personal and enterp
     ['React or SQL', 'mock', true],
     ['React and SQL', 'rules', false],
     ['React和SQL', 'mock', false],
+    ['React且SQL', 'rules', false],
+    ['React 且 SQL', 'mock', false],
   ]) {
     const spec = {
       ...parseRequirements(text, mode),
@@ -91,6 +114,7 @@ test('React only, SQL only, both, undisclosed: save, reread, personal and enterp
     );
     assert.deepEqual(job.spec, spec);
     assert.equal(job.name, name);
+    if (!any) assert.equal(Object.hasOwn(job.spec, 'skillMode'), false);
     const selected = await call('B', {
       action: 'find',
       org,

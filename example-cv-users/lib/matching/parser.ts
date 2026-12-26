@@ -142,10 +142,11 @@ export function parseRequirements(
       rest = rest.slice(sep[0].length);
       continue;
     }
-    const operator = /^(or\b|and\b|或者|或|和|与|以及|并且|&)/u.exec(rest);
+    const operator =
+      /^(or\b|and\b|或者|或是|或|和|与|以及|并且|且|及|并|&)/u.exec(rest);
     if (operator) {
       if (!last || join) return null;
-      join = ['or', '或者', '或'].includes(operator[0]) ? 'any' : 'all';
+      join = ['or', '或者', '或是', '或'].includes(operator[0]) ? 'any' : 'all';
       rest = rest.slice(operator[0].length);
       continue;
     }

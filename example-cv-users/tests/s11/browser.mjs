@@ -316,6 +316,29 @@ test(
     await press(g, 'find');
     await g.locator('[data-match]').first().waitFor();
     await shot(g, 'or-results');
+    await g.locator('.match-edit > summary').click();
+    await g.fill('#requirement', 'React 且 SQL 或 Go');
+    await press(g, 'parse');
+    await g.getByText(/包含不支持/).waitFor();
+    assert.ok(await g.isDisabled('[data-action=save-job]'));
+    assert.equal(await g.locator('[data-match]').count(), 0);
+    await g.fill('#requirement', 'React 且 SQL');
+    await press(g, 'parse');
+    assert.equal(await g.inputValue('[data-logic]'), 'all');
+    await press(g, 'save-job');
+    await g.getByText('已保存草稿').waitFor();
+    await g.reload();
+    await g.locator('[data-job]').filter({ hasText: 'Orchid' }).click();
+    await g
+      .getByText(/技能 AND/)
+      .first()
+      .waitFor();
+    await g.check('[data-filter=skills]');
+    await press(g, 'find');
+    await g.getByText(/没有匹配结果/).waitFor();
+    await shot(g, 'and-results');
+    await g.getByRole('button', { name: '清空筛选' }).click();
+    await g.locator('[data-match]').first().waitFor();
     await g.evaluate(() =>
       document.dispatchEvent(new Event('visibilitychange')),
     );

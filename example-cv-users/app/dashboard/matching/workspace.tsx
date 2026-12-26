@@ -104,6 +104,7 @@ export function Workspace({
 }
 function Company({ org, scope }: { org: Organization; scope: string }) {
   const t = useText();
+  const [pending, block] = useState(false);
   const [reload, refresh] = useState(0);
   const { data: jobs, error } = useLive<Job[]>(
     scope,
@@ -129,6 +130,7 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
       !window.confirm(t('放弃未保存的条件？', 'Discard unsaved criteria?'))
     )
       return;
+    block(false);
     edit(job?.spec ?? empty());
     setJobName(job?.name ?? '');
     select(job);
@@ -263,6 +265,10 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
             </label>
             <Editor
               key={current?.id ?? 'new'}
+              onPending={(v) => {
+                block(v);
+                note('');
+              }}
               value={draft}
               change={(next) => {
                 edit(next);
@@ -274,7 +280,7 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
             <button
               className="s8-primary"
               data-action="save-job"
-              disabled={!valid(draft) || !dirty || !!stale || !jobs}
+              disabled={pending || !valid(draft) || !dirty || !!stale || !jobs}
               onClick={save}
             >
               {t('保存岗位草稿', 'Save job draft')}
@@ -301,7 +307,7 @@ function Company({ org, scope }: { org: Organization; scope: string }) {
                 ? t('修改尚未保存', 'Unsaved changes')
                 : ''}
       </p>
-      {jobs && current && !stale && !dirty && (
+      {jobs && current && !pending && !stale && !dirty && (
         <Directory
           key={current.id + ':' + current.revision}
           scope={scope}
@@ -491,6 +497,7 @@ function Directory({
 }
 function Personal({ scope }: { scope: string }) {
   const t = useText();
+  const [pending, block] = useState(false);
   const [value, change] = useState<Criteria>(empty);
   const [spec, set] = useState<Criteria>();
   const [check, renew] = useState(0);
@@ -509,6 +516,10 @@ function Personal({ scope }: { scope: string }) {
         )}
       </p>
       <Editor
+        onPending={(v) => {
+          block(v);
+          set(undefined);
+        }}
         value={value}
         change={(next) => {
           change(next);
@@ -517,7 +528,7 @@ function Personal({ scope }: { scope: string }) {
       />
       <button
         className="s8-primary"
-        disabled={!valid(value)}
+        disabled={pending || !valid(value)}
         data-action="compare"
         onClick={() => {
           set(value);
@@ -533,7 +544,10 @@ function Personal({ scope }: { scope: string }) {
           <p>{t('正在读取…', 'Loading…')}</p>
         ) : data === null ? (
           <p>
-            {t('暂无有效的可检索版本。', 'No currently searchable version.')}
+            {t('暂无有效的可检索版本。', 'No currently searchable version.')}{' '}
+            <a href="/dashboard/talent">
+              {t('核对授权设置', 'Review consent')}
+            </a>
           </p>
         ) : (
           <article data-self={data.revision}>

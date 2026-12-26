@@ -14,8 +14,10 @@ import { useText } from '../talent/shared';
 export function Editor({
   value,
   change,
+  onPending,
 }: {
   value: Criteria;
+  onPending: (blocked: boolean) => void;
   change: (next: Criteria) => void;
 }) {
   const t = useText();
@@ -53,6 +55,7 @@ export function Editor({
           placeholder={example}
           onChange={(e) => {
             setPrompt(e.target.value);
+            onPending(!!e.target.value.trim());
             setParsed(undefined);
           }}
         />
@@ -68,6 +71,7 @@ export function Editor({
             value={mode}
             onChange={(e) => {
               setMode(e.target.value as Mode);
+              onPending(!!prompt.trim());
               setParsed(undefined);
             }}
           >
@@ -79,6 +83,7 @@ export function Editor({
           <button
             onClick={() => {
               setPrompt(example);
+              onPending(true);
               setParsed(undefined);
             }}
           >
@@ -89,6 +94,7 @@ export function Editor({
             onClick={() => {
               const next = parseRequirements(prompt, mode);
               setParsed(Boolean(next));
+              onPending(!next);
               if (next) {
                 setError(false);
                 change(next);
@@ -98,6 +104,24 @@ export function Editor({
             {t('解析到下方条件', 'Fill editable criteria')}
           </button>
         </div>
+        {prompt.trim() && parsed !== true && (
+          <p>
+            {t(
+              '下方为原有条件。请先解析，或',
+              'Existing criteria are shown below. Parse first or ',
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setPrompt('');
+                setParsed(undefined);
+                onPending(false);
+              }}
+            >
+              {t('清空输入并使用手工条件', 'Clear input and edit manually')}
+            </button>
+          </p>
+        )}
         {parsed !== undefined && (
           <p role="status" className={parsed ? '' : 's8-warn'}>
             {parsed
