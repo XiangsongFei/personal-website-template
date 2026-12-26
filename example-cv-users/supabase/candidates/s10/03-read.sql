@@ -19,7 +19,7 @@ BEGIN
  SELECT coalesce(jsonb_agg(jsonb_build_object('org',b.org,'company',o.profile->>'zh','companyEn',o.profile->>'en') ORDER BY b.blocked_at DESC),'[]')
  INTO blocked FROM inbox.blocked b JOIN hr.organizations o ON o.id=b.org WHERE b.recipient=who AND target IS NULL;
  SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',r.id,'org',r.org,'company',r.zh,'companyEn',r.en,
-  'state',r.state,'created',r.created,'expires',r.expires,'read',r.read_at IS NOT NULL OR r.state<>'PENDING',
+  'state',r.state,'created',r.created,'expires',r.expires,'read',CASE WHEN target IS NULL THEN r.read_at IS NOT NULL OR r.state<>'PENDING' END,
   'name',CASE WHEN target IS NOT NULL AND r.state='PENDING' THEN r.person_name END)) ORDER BY r.created DESC,r.id)
  INTO batch FROM (
   SELECT i.id,i.org,i.created,i.expires,inbox.state_of(i) AS state,o.profile->>'zh' zh,o.profile->>'en' en,

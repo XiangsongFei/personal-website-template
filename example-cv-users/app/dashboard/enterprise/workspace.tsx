@@ -29,6 +29,7 @@ const copy: Record<string, [string, string]> = {
   DECLINED: ['已拒绝', 'Declined'],
   IGNORED: ['已忽略', 'Ignored'],
   CANCELLED: ['已取消', 'Cancelled'],
+  WITHDRAWN: ['企业已撤回', 'Withdrawn by company'],
   overview: ['概览', 'Overview'],
   profile: ['企业资料', 'Company'],
   members: ['成员与权限', 'Members'],
@@ -343,7 +344,13 @@ function Invitation({
     </section>
   );
 }
-export function Enterprise({ scope }: { scope: string }) {
+export function Enterprise({
+  scope,
+  notifications,
+}: {
+  scope: string;
+  notifications?: boolean;
+}) {
   const { t, text, name } = useCopy();
   const [expanded, expand] = useState(false);
   const [home, setHome] = useState<Home>(),
@@ -508,7 +515,7 @@ export function Enterprise({ scope }: { scope: string }) {
     'overview',
     'profile',
     ...(org?.status === 'DISABLED' ? [] : ['members']),
-    ...(ready ? ['search', 'saved', 'sent'] : []),
+    ...(ready ? ['search', 'saved', ...(org?.role==='VIEWER'?[]:['sent'])] : []),
     ...(org?.status === 'DISABLED' ? [] : ['settings']),
   ];
   return (
@@ -722,6 +729,16 @@ export function Enterprise({ scope }: { scope: string }) {
               {ready && tab === 'sent' && (
                 <section>
                   <h2>{t('最近的模拟意向', 'Recent proposals')}</h2>
+                  {notifications && org.role !== 'VIEWER' && (
+                    <a
+                      href={
+                        '/dashboard/notifications?org=' +
+                        encodeURIComponent(org.id)
+                      }
+                    >
+                      {t('联系记录与撤回', 'History & withdrawal')} →
+                    </a>
+                  )}
                   {items?.sent.map((s) => (
                     <p key={s.id}>
                       {s.state === 'PENDING'
