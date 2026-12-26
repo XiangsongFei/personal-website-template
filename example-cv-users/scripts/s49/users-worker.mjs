@@ -9,7 +9,7 @@ import {pipeline} from 'node:stream/promises';
 import {uuid} from '../../lib/business/protocol.mjs';
 import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../../lib/pdf-share/contract.ts';
 import {runtime} from '../../tests/runtime.mjs';
-import {freeLocalPort,localSocketClosed} from './native-services.mjs';
+import {localSocketClosed} from './native-services.mjs';
 import {readStrictLocalIdentity,strictLocalTls} from './local-tls.mjs';
 
 function routeLabel(path,method){
@@ -56,10 +56,8 @@ async function completeBody(stream){
 
 export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDispatched,authorizeTextRpc,share,responseAudit,completeResponses=false,makeRuntime=runtime,listenPort,dispatch}){
   const auditedCapture=strictLocalTls||completeResponses;
-  const port=listenPort??await freeLocalPort();
-  assert.ok(Number.isSafeInteger(port)&&port>1024&&port<=65535);
-  const origin='https://localhost:'+port;
-  const shareOrigin=share?'https://127.0.0.1:'+port:undefined;
+  let port,origin,shareOrigin,mf;
+  if(listenPort!=null)assert.ok(Number.isSafeInteger(listenPort)&&listenPort>1024&&listenPort<=65535);
   let tls;
   if(strictLocalTls)tls=readStrictLocalIdentity();
   else{
@@ -71,7 +69,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
     tls={key:readFileSync(key),cert:readFileSync(certificate)};
   }
   let assets;
-  const mf=makeRuntime({bindings:{
+  const createWorker=()=>makeRuntime({bindings:{
     USERS_CURRENT_PASSWORD_POLICY:'ON',USERS_MODE:'isolated',USERS_PROJECT_REF:'isolated-users',
     USERS_SUPABASE_URL:'https://users.auth.example.invalid',USERS_PUBLISHABLE_KEY:auth.publishableKey,
     USERS_APP_ORIGIN:origin,USERS_PRIVATE_ASSETS_MODE:'candidate',
@@ -86,6 +84,7 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
   let internal;
   const sockets=new WeakMap();
   const listener=createServer({key:tls.key,cert:tls.cert},async(incoming,out)=>{
+    if(!internal){out.writeHead(503,{'Cache-Control':'no-store',Connection:'close'});out.end();return;}
     const socket=incoming.socket;
     const state=sockets.get(socket)??{active:0,finished:0};
     sockets.set(socket,state);
@@ -195,13 +194,25 @@ export async function openS49UsersWorker({root,auth,budget,recordHttp,recordDisp
     });
   }
   try{
+    // Hold the actual loopback socket while constructing the runtime. Probing
+    // then releasing a free port raced other listeners in parallel CI.
+    listener.listen(listenPort??0,'127.0.0.1');
+    await once(listener,'listening');
+    port=listener.address().port;
+    assert.ok(Number.isSafeInteger(port)&&port>1024&&port<=65535);
+    origin='https://localhost:'+port;
+    shareOrigin=share?'https://127.0.0.1:'+port:undefined;
+    mf=createWorker();
     internal=await mf.ready;
     assert.equal(internal.hostname,'127.0.0.1');
-    listener.listen(port,'127.0.0.1');
-    await once(listener,'listening');
   }catch(error){
-    listener.close();
-    await mf.dispose();
+    listener.closeAllConnections();
+    const cleanup=await Promise.allSettled([
+      listener.listening&&new Promise((resolve,reject)=>listener.close(e=>e?reject(e):resolve())),
+      mf?.dispose(),
+    ]);
+    const failed=cleanup.filter(item=>item.status==='rejected');
+    if(failed.length)throw new AggregateError([error,...failed.map(item=>item.reason)],'Worker setup and cleanup failed');
     throw error;
   }
   return {
