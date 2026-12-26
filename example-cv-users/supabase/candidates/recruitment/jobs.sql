@@ -1,6 +1,6 @@
 CREATE FUNCTION cv_recruit.directory(u uuid,company uuid,x jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE op text:=x->>'op'; k uuid:=(x->>'id')::uuid; rec cv_recruit.jobs; wanted jsonb; no int:=coalesce((x->>'page')::int,0);
- basis uuid:=(x->>'job')::uuid; recipient uuid;permit boolean;f jsonb:=coalesce(x->'filters','{}');oldest boolean:=x->>'sort'='oldest';
+ basis uuid:=(x->>'job')::uuid; recipient uuid;permit boolean;results jsonb;f jsonb:=coalesce(x->'filters','{}');oldest boolean:=x->>'sort'='oldest';
 BEGIN
  IF op='jobs' THEN
   RETURN (SELECT coalesce(jsonb_agg(j),'[]') FROM (SELECT id,title,spec,rev AS revision,updated FROM cv_recruit.jobs WHERE org=company ORDER BY updated DESC,id LIMIT 50) j);
@@ -51,18 +51,35 @@ BEGIN
   wanted:=x->'spec';
  END IF;
  permit:=cv_recruit.access(u,company)<>'viewer' AND cv_recruit.permitted(u,10);
- RETURN (SELECT jsonb_build_object('items',coalesce(jsonb_agg(r.row ORDER BY CASE WHEN oldest THEN stamp END,stamp DESC,id) FILTER(WHERE pos<=10),'[]'),'more',count(*)>10)
-  FROM (SELECT id,stamp,row_number() OVER(ORDER BY CASE WHEN oldest THEN stamp END,stamp DESC,id) AS pos,jsonb_build_object(
+ -- Read the current stage scope once, with the same default-deny logic as
+ -- permitted(account,8). Neither a missing stage nor an absent cohort matches.
+ WITH audience AS MATERIALIZED (
+    SELECT everyone FROM cv_recruit.rollout WHERE stage=8 AND enabled
+  ) SELECT coalesce(jsonb_agg(r.row ORDER BY CASE WHEN oldest THEN stamp END,stamp DESC,id),'[]')
+  INTO results FROM (SELECT id,stamp,jsonb_build_object(
    'id',id,'revision',version_no,'facts',facts,'saved',saved,'updated',stamp,
    'disclosure',CASE WHEN op='inspect' THEN details ELSE details-ARRAY['projects','education','experience'] END,
    'website',cv_recruit.visible_website(person,website_ref),
    'contact',permit AND contact AND person<>u AND cv_recruit.permitted(person,10) AND cv_recruit.contactable(person,company)) AS row
     FROM (SELECT c.handle AS id,c.rev AS version_no,c.facts,c.disclosure AS details,c.website AS website_ref,c.account AS person,c.approved AS stamp,c.contact,s.handle IS NOT NULL AS saved
       FROM cv_recruit.cards c LEFT JOIN cv_recruit.saved s ON s.handle=c.handle AND s.org=company
-       WHERE cv_recruit.live(c.account) AND cv_recruit.permitted(c.account,8)
+       WHERE cv_recruit.live(c.account)
+       AND EXISTS(SELECT FROM audience g WHERE g.everyone OR
+         EXISTS(SELECT FROM cv_recruit.cohort a WHERE a.stage=8 AND a.account=c.account))
        AND (op<>'inspect' OR (c.handle=k AND c.rev=(x->>'revision')::int))
        AND (x->'saved' IS DISTINCT FROM 'true'::jsonb OR s.handle IS NOT NULL)
        AND (f='{}' OR cv_recruit.matches_filters(f,c.facts,c.disclosure))
        AND (wanted IS NULL OR cv_recruit.fits(wanted,c.facts))
-      ORDER BY CASE WHEN oldest THEN c.approved END,c.approved DESC,c.handle LIMIT 11 OFFSET no*10) hits) r);
+      ORDER BY CASE WHEN oldest THEN c.approved END,c.approved DESC,c.handle LIMIT 11 OFFSET no*10) hits) r;
+ -- A route lookup may have waited on a concurrent S5 operation. Use a
+ -- fresh statement snapshot for every returned handle and the lookahead.
+ -- Reject the whole page on revocation rather than reporting a stale count.
+ IF EXISTS(
+   SELECT FROM jsonb_array_elements(results) hit
+    LEFT JOIN cv_recruit.cards c ON c.handle=(hit->>'id')::uuid AND c.rev=(hit->>'revision')::integer
+    WHERE c.handle IS NULL OR NOT cv_recruit.live(c.account) OR NOT cv_recruit.permitted(c.account,8)
+     OR hit->'contact'='true' AND (NOT c.contact OR NOT cv_recruit.permitted(c.account,10)
+       OR NOT cv_recruit.contactable(c.account,company)))
+ THEN RAISE SQLSTATE 'PT409';END IF;
+ RETURN jsonb_build_object('items',results-10,'more',jsonb_array_length(results)>10);
 END $$;

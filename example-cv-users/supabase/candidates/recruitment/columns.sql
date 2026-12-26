@@ -68,3 +68,25 @@ REVOKE ALL ON cv_recruit.restrictions FROM PUBLIC,anon,authenticated,authenticat
 GRANT SELECT,INSERT,UPDATE(released) ON cv_recruit.restrictions TO ecv_product_writer;
 CREATE POLICY case_control ON cv_recruit.restrictions TO ecv_product_writer USING((SELECT cv_product_private.actor(false)) IS NOT NULL)
  WITH CHECK((SELECT cv_product_private.actor(false)) IS NOT NULL);
+
+-- Change only the original caller check. A local policy adjustment requires
+-- explicit review instead of replacement by this installer.
+DO $policies$
+BEGIN
+ IF (SELECT count(*) FROM pg_policy p WHERE p.polrelid IN ('cv_recruit.cards'::regclass,
+    'cv_recruit.saved'::regclass,'cv_recruit.cohort'::regclass) AND p.polname='internal'
+    AND p.polcmd='*' AND p.polpermissive AND p.polroles=ARRAY['ecv_product_writer'::regrole::oid]
+    AND pg_get_expr(p.polqual,p.polrelid)='(cv_product_private.actor(false) IS NOT NULL)'
+    AND pg_get_expr(p.polwithcheck,p.polrelid)='(cv_product_private.actor(false) IS NOT NULL)')<>3
+  THEN RAISE insufficient_privilege;END IF;
+END $policies$;
+
+-- Actor verification concerns the signed caller, not the current card.
+-- Resolve it once per statement as on the private draft policy. Keep the
+-- original write checks, per-person eligibility, and final caller check.
+ALTER POLICY internal ON cv_recruit.cards
+ USING ((SELECT cv_product_private.actor(false)) IS NOT NULL);
+ALTER POLICY internal ON cv_recruit.saved
+ USING ((SELECT cv_product_private.actor(false)) IS NOT NULL);
+ALTER POLICY internal ON cv_recruit.cohort
+ USING ((SELECT cv_product_private.actor(false)) IS NOT NULL);

@@ -101,6 +101,10 @@ BEGIN
   INSERT INTO cv_recruit.receipts(actor,request,stage,org,action,fingerprint,result)
    VALUES(u,request_id,part,company,op,fingerprint,out_data);
  END IF;
+ IF op IN ('browse','match','inspect') AND (cv_product_private.actor(false) IS DISTINCT FROM u OR
+    NOT cv_recruit.live(u) OR NOT cv_recruit.permitted(u,8) OR NOT cv_recruit.permitted(u,9)
+    OR NOT cv_recruit.verified(company) OR cv_recruit.access(u,company) IS DISTINCT FROM access_role
+    OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=u)) THEN RAISE insufficient_privilege;END IF;
  IF octet_length(out_data::text)>131072 THEN RAISE SQLSTATE 'PT503';END IF;
  RETURN out_data;
 EXCEPTION WHEN no_data_found OR too_many_rows THEN RAISE insufficient_privilege;

@@ -361,3 +361,72 @@ test('request lookup follows original applicant, operator, owner or recipient an
   await verify('r', 'approve', { org, revision: 8, human: true });
   await verify('b', 'disableOrg', { org, revision: 9, human: true });
 });
+
+test('search, lookahead, saved filters and inspection require the same active per-candidate stage grant', async (t) => {
+  const f = await setup(t);
+  const { sql, post, org, account, change } = f;
+  const b = await account('b');
+  const people = [];
+  for (let i = 0; i < 12; i++) {
+    const tag = 'viewer-boundary-' + i,
+      a = await account(tag);
+    const spec = { ...facts, years: i };
+    await change(tag, 'saveDraft', { spec, revision: 0 });
+    await change(tag, 'publishCard', {
+      consentVersion: 1,
+      show: Object.keys(spec),
+      preview: spec,
+      revision: 1,
+      agree: true,
+      search: true,
+      contact: true,
+    });
+    people.push(a.id);
+  }
+  const load = (more = {}) =>
+    post('b', { op: 'browse', org, page: 0, ...more });
+  const initial = await load();
+  assert.equal(initial.more, true);
+  const hidden = initial.items[0];
+  const target = { org, id: hidden.id, revision: hidden.revision };
+  await change('b', 'star', target);
+  const { id: job } = await change('b', 'saveJob', {
+    org,
+    title: 'Scope check',
+    revision: 0,
+    spec: { ...facts, years: null },
+  });
+  const match = { op: 'match', org, job, jobRevision: 1, page: 0 };
+  await sql(`INSERT INTO cv_recruit.cohort(stage,account) SELECT 8,account FROM cv_recruit.cards WHERE (facts->>'years')::int<10;
+ INSERT INTO cv_recruit.cohort VALUES(8,'${b.id}');
+ UPDATE cv_recruit.rollout SET everyone=false WHERE stage=8`);
+  const choices = await load();
+  assert.equal(choices.items.length, 10);
+  assert.equal(choices.more, false);
+  assert.equal(
+    choices.items.some((row) => row.id === target.id),
+    false,
+  );
+  assert.deepEqual(await post('b', match), choices);
+  for (const filter of [{ min: 10 }, { min: 11, max: 11 }]) {
+    assert.deepEqual(await load({ filters: filter }), {
+      items: [],
+      more: false,
+    });
+  }
+  assert.deepEqual(await load({ page: 1 }), { items: [], more: false });
+  assert.deepEqual(await load({ saved: true }), { items: [], more: false });
+  assert.deepEqual(await post('b', { op: 'inspect', ...target }), {
+    items: [],
+    more: false,
+  });
+  await change('b', 'star', target, 403);
+  await sql(`INSERT INTO cv_recruit.cohort VALUES(8,'${people[10]}')`);
+  assert.equal((await load()).more, true);
+  assert.equal((await load({ page: 1 })).items.length, 1);
+  await sql(
+    `DELETE FROM cv_recruit.cohort WHERE stage=8 AND account='${b.id}'`,
+  );
+  await post('b', { op: 'browse', org, page: 0 }, 403);
+  await post('b', match, 403);
+});

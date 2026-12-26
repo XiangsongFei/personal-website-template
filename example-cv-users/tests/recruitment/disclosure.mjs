@@ -184,13 +184,8 @@ test('selective references are owner-only, revisions cannot expand a live projec
   );
   assert.equal((await f.post('a', source)).items[0].value, 'New private name');
 });
-test('only a matching live S5 public route can be explicitly shown and later versions do not inherit consent', async (t) => {
-  const f = await fixture(t);
-  await f.open();
-  const org = await team(f),
-    a = await f.account('a');
+async function routeFixture(f, a) {
   const key = (randomId) => "'" + randomId + "'";
-  assert.equal((await f.post('a', { op: 'website' })).link, null);
   // Minimal synthetic tables for the actual V70 route predicate. No site is published.
   const ddl = readFileSync('supabase/candidates/s5-p74/03-reader.sql', 'utf8');
   const proof = ddl.slice(
@@ -209,6 +204,14 @@ test('only a matching live S5 public route can be explicitly shown and later ver
  INSERT INTO cv_product_private.s5_domains VALUES(${key(a.id)},${key(a.site)},'orchid','reserved');
  INSERT INTO cv_product_private.s5_addresses VALUES(${key(a.id)},${key(a.site)},'orchid','reserved',1);
  INSERT INTO cv_product_private.s5_confirmations VALUES(${key(a.site)},${key(a.id)},'orchid',1,'reserved',gen_random_uuid(),gen_random_uuid(),'{"accept":true,"notice":"public-link-noindex-v1"}');`);
+}
+test('only a matching live S5 public route can be explicitly shown and later versions do not inherit consent', async (t) => {
+  const f = await fixture(t);
+  await f.open();
+  const org = await team(f),
+    a = await f.account('a');
+  assert.equal((await f.post('a', { op: 'website' })).link, null);
+  await routeFixture(f, a);
   const link = (await f.post('a', { op: 'website' })).link;
   assert.equal(link.url, 'https://sites.example-cv.com/orchid');
   assert.equal((await f.post('o', { op: 'website' })).link, null);
@@ -242,3 +245,70 @@ test('only a matching live S5 public route can be explicitly shown and later ver
   assert.equal((await f.post('a', { op: 'website' })).link.revision, 2);
   assert.equal(await view(), null);
 });
+
+for (const action of ['withdraw', 'revokeContact', 'preferences']) {
+  test(
+    'a delayed detail must reject a projection superseded by ' + action,
+    async (t) => {
+      const f = await fixture(t);
+      await f.open();
+      const org = await team(f),
+        a = await f.account('a');
+      await routeFixture(f, a);
+      const { link } = await f.post('a', { op: 'website' });
+      await f.change('a', 'saveDraft', {
+        spec: facts,
+        revision: 0,
+        details: consent.disclosure,
+      });
+      await f.post('a', {
+        ...consent,
+        contact: true,
+        show: [...consent.show, 'website'],
+        website: link,
+      });
+      const [row] = (await f.post('o', { op: 'browse', org })).items;
+      assert.equal(row.contact, true);
+      assert.deepEqual(row.website, link);
+      const read = { op: 'inspect', org, id: row.id, revision: row.revision };
+      const locked = async (waiting) => {
+        for (let i = 0; i < 12; i++) {
+          const selected = await f.sql(
+            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND classid=3303 AND objid=55 AND granted=" +
+              (waiting ? 'false' : 'true'),
+          );
+          if (Number(selected) > 0) return;
+          await new Promise((r) => setTimeout(r, 35));
+        }
+        assert.fail(
+          waiting ? 'detail did not block on route' : 'no S5 interlock',
+        );
+      };
+      const barrier = f.sql(
+        'BEGIN;SELECT pg_advisory_xact_lock(3303,55);SELECT pg_sleep(3);COMMIT;',
+      );
+      await locked(false);
+      const result = Promise.allSettled([f.post('o', read, 409), barrier]);
+      await locked(true);
+      const args =
+        action === 'preferences'
+          ? { revision: 0, accepting: false, badge: true }
+          : action === 'withdraw'
+            ? { revision: 2, agree: true }
+            : { revision: 2 };
+      await f.change('a', action, args);
+      await locked(true);
+      const [detail, released] = await result;
+      if (released.status === 'rejected') throw released.reason;
+      if (detail.status === 'rejected') throw detail.reason;
+      assert.equal(detail.value.code, 'PT409');
+      assert.doesNotMatch(
+        JSON.stringify(detail.value),
+        /Mei|orchid|Writing tools/,
+      );
+      const after = await f.post('o', read);
+      if (action === 'preferences') assert.equal(after.items[0].contact, false);
+      else assert.equal(after.items.length, 0);
+    },
+  );
+}
