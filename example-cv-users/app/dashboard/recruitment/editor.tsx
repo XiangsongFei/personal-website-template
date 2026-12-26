@@ -229,18 +229,42 @@ export function Profile({ api }: { api: API }) {
           </button>
         )}
       </section>
-      {data.draft && !edits && (
-        <Consent
-          key={revision}
-          revision={revision}
-          draft={data.draft}
-          api={api}
-        />
+      {data.approved && data.approvedRevision !== revision && (
+        <p role="status">
+          {t(
+            '私人草稿已改变。当前授权版本保持不变。',
+            'Your draft has changed. The approved version remains visible.',
+          )}
+        </p>
       )}
-      <section data-editing={!!edits}>
-        <h2>
+      {data.draft && !edits && (
+        <details
+          key={revision}
+          className="career-group"
+          open={!data.approved || data.approvedRevision !== revision}
+        >
+          <summary>
+            {data.approved
+              ? t('重新选择展示范围', 'Review disclosure settings')
+              : t('加入前预览', 'Preview before joining')}
+          </summary>
+          <Consent
+            key={revision}
+            revision={revision}
+            draft={data.draft}
+            api={api}
+          />
+        </details>
+      )}
+      <details
+        className="career-group"
+        key={'edit-' + revision}
+        data-editing={!!edits}
+        open={!data.draft || !!edits}
+      >
+        <summary>
           {t('私人求职草稿', 'Private career draft')} · v{revision}
-        </h2>
+        </summary>
         <Picker
           value={value}
           onChange={(spec) =>
@@ -272,7 +296,7 @@ export function Profile({ api }: { api: API }) {
             {t('放弃修改', 'Discard changes')}
           </button>
         )}
-      </section>
+      </details>
     </>
   );
 }

@@ -93,3 +93,29 @@
 .careers [hidden] {
   display: none !important;
 }
+
+.careers details.career-group {
+  border: 1px solid #dce5df;
+  border-radius: 12px;
+  margin-block: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--panel, #fff);
+}
+.careers details.career-group > summary {
+  display: list-item;
+  min-height: 44px;
+  line-height: 1.4;
+  padding-block: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.careers details.career-group > summary:focus-visible {
+  outline: 3px solid #9d6913;
+  outline-offset: 2px;
+}
+.careers details.career-group section {
+  margin: 0;
+  padding: 0.5rem 0;
+  border: none;
+  box-shadow: none;
+}

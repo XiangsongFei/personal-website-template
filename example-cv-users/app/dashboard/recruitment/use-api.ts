@@ -29,25 +29,53 @@ async function request<T>(
 export function useMutation(scope: string) {
   const t = useText(),
     lock = useRef(false);
+  // Never persist a command or its approval. Recovery is a scoped read only.
+  const slot = 'careers:unconfirmed:' + scope;
+  const [storageFailed, storageError] = useState(false);
+  const remember = (id: string) => {
+    try {
+      if (id) window.sessionStorage.setItem(slot, id);
+      else window.sessionStorage.removeItem(slot);
+    } catch {
+      storageError(true);
+    }
+  };
   const [version, change] = useState(0),
     [busy, setBusy] = useState(false),
     [result, setResult] = useState(''),
-    [pending, hold] = useState('');
+    [pending, hold] = useState(() => {
+      if (typeof window === 'undefined') return '';
+      try {
+        const previous = window.sessionStorage.getItem(slot);
+        return previous &&
+          /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(previous)
+          ? previous
+          : '';
+      } catch {
+        return 'storage-unavailable';
+      }
+    });
   async function run<T = Record<string, unknown>>(cmd: Cmd) {
     if (lock.current || (pending && cmd.op !== 'receipt')) return;
     const id = cmd.op === 'receipt' ? pending : crypto.randomUUID();
     lock.current = true;
     setBusy(true);
+    remember(id);
     setResult('');
     try {
       const response = await request<T>(scope, { ...cmd, request: id });
       setResult(cmd.op === 'receipt' ? 'recorded' : 'saved');
+      remember('');
       hold('');
       return response;
     } catch (e) {
       const reason = (e as Error).message;
-      if (!['401', '403', '400', '404', '409', '429'].includes(reason))
+      if (
+        cmd.op === 'receipt' ||
+        !['401', '403', '400', '404', '409', '429'].includes(reason)
+      )
         hold(id);
+      else remember('');
       setResult(reason);
     } finally {
       lock.current = false;
@@ -84,7 +112,9 @@ export function useMutation(scope: string) {
     busy,
     message,
     pending,
+    storageFailed,
     clear: () => {
+      remember('');
       hold('');
       setResult('');
     },

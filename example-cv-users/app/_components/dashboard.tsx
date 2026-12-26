@@ -13,7 +13,7 @@ import {customSectionTitle} from '../../lib/editor/site-text';
 import {selectEditorSection} from './editor-section-history';
 import {siteStatusTitle, type SiteViewModel} from '../../lib/site/model';
 
-export type DashboardSection = 'platform' | 'agent' | 'matching' | 'notifications' | 'enterprise' | 'privacy' | 'overview' | 'website' | 'files' | 'shares' | 'history' | 'ai' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
+export type DashboardSection = 'recruitment' | 'platform' | 'agent' | 'matching' | 'notifications' | 'enterprise' | 'privacy' | 'overview' | 'website' | 'files' | 'shares' | 'history' | 'ai' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
 
 type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/files' | '/dashboard/shares' | '/dashboard/history' | '/dashboard/ai' | '/dashboard/editor?preview=publication' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
 type NavLabel = {id: string; zh: string; en: string};
@@ -103,7 +103,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
   const shares=useShareNavigation();
   const {textRehearsal,talent}=usePreviewCapabilities();
   const ai=useAiMode();
-  const inEditor = section !== 'platform' && section !== 'agent' && section !== 'matching' && section !== 'notifications' && section !== 'enterprise' && section !== 'privacy' && section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
+  const inEditor = section !== 'recruitment' && section !== 'platform' && section !== 'agent' && section !== 'matching' && section !== 'notifications' && section !== 'enterprise' && section !== 'privacy' && section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
 
   return <>
     {navigation.map(group => <details className="dashboard-nav-group" key={group.id} open>
@@ -165,7 +165,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   const dirtyModules = workspace?.dirtyModules ?? [];
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const custom = customSectionTitle(draft, section, locale);
-  const sectionLabel = section === 'platform'?text('套餐与服务','Plans and support'): section === 'agent'?text('招聘助手','Recruiting assistant'): section === 'matching'?text('岗位对照','Job comparison'):section === 'notifications'?text('联系通知','Contact inbox'):section === 'enterprise'?text('企业工作台','Enterprise'): section === 'privacy' ? text('求职与人才库','Talent pool') : section === 'password' ? text('修改密码', 'Change password')
+  const sectionLabel = section === 'recruitment'?text('求职与招聘','Careers and hiring'):section === 'platform'?text('套餐与服务','Plans and support'): section === 'agent'?text('招聘助手','Recruiting assistant'): section === 'matching'?text('岗位对照','Job comparison'):section === 'notifications'?text('联系通知','Contact inbox'):section === 'enterprise'?text('企业工作台','Enterprise'): section === 'privacy' ? text('求职与人才库','Talent pool') : section === 'password' ? text('修改密码', 'Change password')
     : navigation.flatMap(group => group.items).find(item => item.id === section)?.[locale];
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);

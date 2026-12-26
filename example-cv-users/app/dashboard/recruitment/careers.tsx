@@ -28,7 +28,9 @@ export function Careers({
     { op: 'modules' },
   );
   const stages = data?.stages.filter((v) => enabled.includes(v)) ?? [];
-  const tabs = panels.filter(([id]) => stages.includes(id));
+  const tabs = panels.filter(
+    ([id]) => stages.includes(id) && (id !== 11 || stages.includes(8)),
+  );
   const current = stages.includes(selected) ? selected : tabs[0]?.[0];
   return (
     <div className="s8 matching careers">
@@ -75,7 +77,18 @@ export function Careers({
             ))}
           </nav>
           <p role="status">{api.message}</p>
-          {api.pending && (
+          {(api.storageFailed || api.pending === 'storage-unavailable') && (
+            <div role="alert">
+              {t(
+                '浏览器无法保存核对编号，请先核查业务记录。',
+                'Cannot retain a reference in this tab. Check the history first.',
+              )}
+              {api.pending === 'storage-unavailable' && (
+                <button onClick={api.clear}>{t('已知悉', 'Understood')}</button>
+              )}
+            </div>
+          )}
+          {api.pending && api.pending !== 'storage-unavailable' && (
             <div role="alert">
               <p>
                 {t(

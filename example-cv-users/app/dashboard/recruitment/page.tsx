@@ -11,7 +11,7 @@ export default function CareersPage() {
     return null;
   return (
     <VerifiedWorkspace>
-      <DashboardShell section="privacy">
+      <DashboardShell section="recruitment">
         <Careers
           key={ctx.workspaceDraftScope}
           scope={ctx.workspaceDraftScope}

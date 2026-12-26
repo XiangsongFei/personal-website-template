@@ -18,6 +18,7 @@ export async function browse(t) {
     ],
   });
   const errors = [];
+  let drop = false;
   const redirects = new WeakMap();
   t.after(async () => {
     await browser.close();
@@ -60,6 +61,16 @@ export async function browse(t) {
           location: response.headers.get('location'),
         });
       }
+      if (
+        drop &&
+        url.pathname === '/api/recruitment' &&
+        req.postDataJSON()?.op === 'report'
+      ) {
+        drop = false;
+        assert.equal(response.status, 200);
+        await response.arrayBuffer();
+        return route.abort('connectionfailed');
+      }
       const out = Object.fromEntries(response.headers);
       delete out['set-cookie'];
       delete out['content-encoding'];
@@ -93,7 +104,15 @@ export async function browse(t) {
     await page.locator('input[data-choice=skills-react]').waitFor();
     return page;
   };
-  return { f, browser, account, redirects };
+  return {
+    f,
+    browser,
+    account,
+    redirects,
+    loseReceipt: () => {
+      drop = true;
+    },
+  };
 }
 async function layout(page, name) {
   for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
@@ -130,6 +149,10 @@ test(
     await a.check('[name=agree]');
     await a.click('[data-action=approve]');
     await a.getByRole('heading', { name: '已授权', exact: true }).waitFor();
+    assert.equal(await a.locator('details.career-group[open]').count(), 0);
+    await a.locator('details.career-group > summary').first().press('Enter');
+    assert.equal(await a.isChecked('[name=agree]'), false);
+    await a.locator('details.career-group > summary').first().press('Enter');
     await layout(a, 'consent');
     await press(a, 'English');
     await a.getByRole('heading', { name: 'Active', exact: true }).waitFor();
@@ -297,5 +320,33 @@ test(
       await press(tab, '退出登录');
       await tab.waitForURL('**/login');
     }
+  },
+);
+
+test(
+  'a committed request whose reply was lost survives reload without executing the action again',
+  { timeout: 70000 },
+  async (t) => {
+    const { f, account, loseReceipt } = await browse(t);
+    const p = await account('reporter', 390);
+    await press(p, '服务与反馈');
+    loseReceipt();
+    await press(p, '提交问题类别');
+    const reconcile = p.getByRole('button', { name: '只读核对结果' });
+    await reconcile.waitFor();
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.reports'), '1');
+    await p.reload();
+    await reconcile.click();
+    await p.getByText(/已找到原操作记录/).waitFor();
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.reports'), '1');
+    assert.equal(
+      await f.sql(
+        "SELECT count(*) FROM cv_recruit.receipts WHERE action='report'",
+      ),
+      '1',
+    );
+    await p.goto(origin + '/account');
+    await press(p, '退出登录');
+    await p.waitForURL('**/login');
   },
 );
