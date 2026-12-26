@@ -36,10 +36,14 @@ export function useResource<T>(
         }
       }, 3500);
       try {
-        const data = await rpc<T>(scope, {
-          action: service,
-          payload: JSON.parse(payload),
-        });
+        const data = await rpc<T>(
+          scope,
+          {
+            action: service,
+            payload: JSON.parse(payload),
+          },
+          3500,
+        );
         if (live && n === serial) record({ key, data });
       } catch (e) {
         if (live && n === serial) record({ key, error: e as Error });
@@ -64,10 +68,38 @@ export function useResource<T>(
   }, [scope, key, payload, service]);
   return snapshot?.key === key ? snapshot : { key };
 }
-export function useCommand(scope: string, service: Service) {
+export function useCommand(
+  scope: string,
+  service: Service,
+  organization?: string,
+) {
   const t = useText(),
     lock = useRef(false);
-  const [pending, hold] = useState<Input>(),
+  // Keep just an opaque request id per workspace and tab. Never store a
+  // proposal, an approval, a user profile or an executable mutation.
+  const slot =
+    service === 'agent' && organization
+      ? 'agent-request:' + scope + ':' + organization
+      : '';
+  function remember(value?: string) {
+    if (!slot) return;
+    try {
+      if (value) sessionStorage.setItem(slot, value);
+      else sessionStorage.removeItem(slot);
+    } catch {
+      warn(true);
+    }
+  }
+  const [storageWarning, warn] = useState(false);
+  const [pending, hold] = useState<Input | undefined>(() => {
+      if (!slot || typeof window === 'undefined') return;
+      try {
+        const request = sessionStorage.getItem(slot);
+        if (request) return { op: 'receipt', org: organization, request };
+      } catch {
+        return { storageUnavailable: true };
+      }
+    }),
     [busy, setBusy] = useState(false),
     [version, bump] = useState(0),
     [status, set] = useState('');
@@ -78,12 +110,18 @@ export function useCommand(scope: string, service: Service) {
     set('');
     const cmd = { ...fields, request: fields.request ?? crypto.randomUUID() };
     hold(cmd);
+    if (slot) remember(String(cmd.request));
     try {
       const receipt = await rpc<{ id?: string; state?: string }>(scope, {
         action: service,
         payload: cmd,
       });
+      if (fields.op === 'receipt' && !receipt.id) {
+        set('unknown');
+        return;
+      }
       hold(undefined);
+      remember();
       set('ok');
       return receipt;
     } catch (e) {
@@ -100,8 +138,10 @@ export function useCommand(scope: string, service: Service) {
           'daily-limit',
           'quota',
         ].includes(code)
-      )
+      ) {
         hold(undefined);
+        remember();
+      }
       set(code);
     } finally {
       lock.current = false;
@@ -111,15 +151,37 @@ export function useCommand(scope: string, service: Service) {
   }
   const message = busy
     ? t('正在核对…', 'Checking…')
-    : status === 'ok'
-      ? t('操作已确认', 'Confirmed')
-      : status === 'quota'
+    : storageWarning && !status
+      ? t(
+          '浏览器无法保存核对编号。',
+          'Browser storage unavailable for reconciliation.',
+        )
+      : status === 'unknown'
         ? t(
-            '当前套餐额度或并发已达上限。',
-            'Plan quota or active task limit reached.',
+            '暂无回执，请先核查任务历史，勿重复提交。',
+            'No receipt yet. Check task history before any new action.',
           )
-        : status
-          ? feedback(new Error(status), t)
-          : '';
-  return { run, version, busy, pending, message };
+        : status === 'ok'
+          ? t('操作已确认', 'Confirmed')
+          : status === 'quota'
+            ? t(
+                '当前套餐额度或并发已达上限。',
+                'Plan quota or active task limit reached.',
+              )
+            : status
+              ? feedback(new Error(status), t)
+              : '';
+  return {
+    run,
+    version,
+    busy,
+    pending,
+    message,
+    noReceipt: status === 'unknown',
+    clear: () => {
+      hold(undefined);
+      remember();
+      set('');
+    },
+  };
 }

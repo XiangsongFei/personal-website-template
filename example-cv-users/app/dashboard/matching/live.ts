@@ -20,10 +20,16 @@ export function useLive<T>(scope: string, payload: object | null, refresh = 0) {
       const n = ++serial;
       pending = false;
       if (document.hidden || !navigator.onLine) {
-        set({
+        // Keep only workspace navigation mounted so a network change does not
+        // discard local edits. Never keep a job list, comparison or evidence.
+        set((previous) => ({
           key,
-          error: navigator.onLine ? undefined : new Error('offline'),
-        });
+          data:
+            body === '{"action":"spaces"}' && previous?.key === key
+              ? previous.data
+              : undefined,
+          error: new Error('offline'),
+        }));
         return;
       }
       pending = true;
@@ -35,7 +41,11 @@ export function useLive<T>(scope: string, payload: object | null, refresh = 0) {
         }
       }, 3500);
       try {
-        const data = await request<T>(scope, JSON.parse(body));
+        const data = await rpc<T>(
+          scope,
+          { action: 'matching', payload: JSON.parse(body) },
+          3500,
+        );
         if (active && n === serial) set({ key, data });
       } catch (e) {
         if (active && n === serial) set({ key, error: e as Error });

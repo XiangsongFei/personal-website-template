@@ -83,6 +83,7 @@ BEGIN
   PERFORM site_api.enterprise_v9(cmd);
   SELECT * INTO STRICT prop FROM hr.intents WHERE org=target AND talent_id=item AND sender=who AND state='PENDING'
     AND revision=(cmd->>'revision')::int AND expires>clock_timestamp() ORDER BY created DESC LIMIT 1;
+  INSERT INTO hr.people(uid) VALUES(person) ON CONFLICT(uid) DO NOTHING;
   INSERT INTO inbox.deliveries(intent,recipient) VALUES(prop.id,person);
   result:=result||jsonb_build_object('id',prop.id,'org',target);
  ELSIF op IN ('withdraw','respond') THEN
@@ -141,6 +142,10 @@ DECLARE result jsonb; who uuid:=hr.actor(); target uuid:=(cmd->>'org')::uuid; le
 BEGIN
  IF cmd->>'action' IN ('intent','respond') THEN RETURN site_api.notifications(cmd); END IF;
  result:=site_api.enterprise_v9(cmd);
+ IF NOT EXISTS(SELECT FROM inbox.runtime WHERE enabled) THEN
+  IF cmd->>'action'='home' THEN RETURN jsonb_set(result,'{requests}','[]'); END IF;
+  IF cmd->>'action'='activity' THEN RETURN jsonb_set(result,'{sent}','[]'); END IF;
+ END IF;
  IF cmd->>'action'='activity' THEN
   level:=hr.role_for(target,who);
   result:=jsonb_set(result,'{sent}',coalesce((SELECT jsonb_agg(jsonb_build_object('id',r.id,'created',r.created,'state',r.state))
