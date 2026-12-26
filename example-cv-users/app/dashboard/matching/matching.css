@@ -105,3 +105,26 @@
     padding: 12px;
   }
 }
+.matching .match-choices button {
+  margin: 4px 6px 4px 0;
+  min-height: 44px;
+}
+.matching .match-choices button:last-child {
+  margin-right: 0;
+}
+.matching .match-prompt textarea {
+  min-height: 7em;
+}
+.matching .s8-row {
+  row-gap: 10px;
+}
+.matching .match-results .s8-card {
+  border-top: 3px solid var(--dashboard-brand);
+  padding: 18px;
+}
+.matching .match-evidence [data-evidence='listed'] span {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: var(--dashboard-brand-light);
+}
