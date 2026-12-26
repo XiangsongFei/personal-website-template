@@ -11,7 +11,7 @@ export const jointApp = (port, count = 30, matching) =>
       await organizations(db, auth);
       await install(db);
       await db.sql('UPDATE inbox.runtime SET enabled=true');
-      if (matching) await matching.prepare(db);
+      if (matching) await matching.prepare(db, auth);
     },
     dispatch(db, actor, cmd) {
       if (
