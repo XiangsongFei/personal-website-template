@@ -40,7 +40,7 @@ DECLARE
  bucket text:=CASE WHEN company IS NULL THEN 'personal:'||who ELSE 'team:'||company END;
  rid uuid:=(cmd->>'request')::uuid;fingerprint bytea:=sha256(convert_to(cmd::text,'UTF8'));prior platform.receipts;
  manager boolean:=company IS NULL;staff boolean;is_reviewer boolean;chosen platform.plans;payment platform.orders;
- sub platform.subscriptions;answer jsonb;is_admin_op boolean:=op IN ('desk','freeze','restore','disableOrg','resolve');
+ sub platform.subscriptions;answer jsonb;is_admin_op boolean:=op IN ('desk','freeze','restore','disableOrg','resolve','configure');
 BEGIN
  SELECT operator_id=who INTO staff FROM platform.runtime WHERE enabled;
  IF NOT FOUND OR staff IS NULL THEN RAISE insufficient_privilege; END IF;
@@ -81,6 +81,7 @@ BEGIN
   IF op='order' THEN
    SELECT * INTO chosen FROM platform.plans WHERE code=cmd->>'plan' AND price>0 AND (company IS NOT NULL OR code<>'enterprise');
    IF NOT FOUND OR chosen.code=(platform.current_plan(bucket)).code THEN RAISE invalid_parameter_value; END IF;
+   IF cmd ? 'planRevision' AND (cmd->>'planRevision')::int IS DISTINCT FROM chosen.revision THEN RAISE SQLSTATE 'PT409'; END IF;
    INSERT INTO platform.orders(scope,purchaser,plan,amount) VALUES(bucket,who,chosen.code,chosen.price) RETURNING * INTO payment;
   ELSIF op IN ('pay','refund','void') THEN
    SELECT * INTO payment FROM platform.orders WHERE id=item AND scope=bucket AND purchaser=who FOR UPDATE;

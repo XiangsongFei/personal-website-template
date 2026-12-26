@@ -74,6 +74,9 @@ export async function app(port, count = 30, enterprise) {
           USERS_PUBLICATION_PUBLIC_MODE: 'j6-candidate',
           USERS_S8_MODE: 'synthetic-only',
           ...(enterprise ? { USERS_S9_MODE: 'synthetic-only' } : {}),
+          ...(enterprise?.matching?.agent?.platform
+            ? { USERS_S13_MODE: 'synthetic-only' }
+            : {}),
           ...(enterprise?.matching?.agent
             ? { USERS_S12_MODE: 'synthetic-only' }
             : {}),
@@ -102,6 +105,17 @@ export async function app(port, count = 30, enterprise) {
               } catch {
                 return Response.json({ error: 'invalid' }, { status: 400 });
               }
+              if (
+                enterprise?.matching?.agent?.platform &&
+                cmd?.action === 'platform'
+              )
+                return Response.json(
+                  await enterprise.matching.agent.platform.dispatch(
+                    db,
+                    actor,
+                    cmd,
+                  ),
+                );
               if (enterprise?.matching?.agent && cmd?.action === 'agent')
                 return Response.json(
                   await enterprise.matching.agent.dispatch(db, actor, cmd),

@@ -7,6 +7,7 @@ import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 type LocalEnv = UsersEnv & {
   USERS_S12_MODE?: string;
+  USERS_S13_MODE?: string;
   USERS_S11_MODE?: string;
   USERS_S10_MODE?: string;
   USERS_S9_MODE?: string;
@@ -93,4 +94,8 @@ export function matchEnabled(env: LocalEnv) {
 
 export function agentEnabled(env: LocalEnv) {
   return matchEnabled(env) && env.USERS_S12_MODE === 'synthetic-only';
+}
+
+export function platformEnabled(env: LocalEnv) {
+  return agentEnabled(env) && env.USERS_S13_MODE === 'synthetic-only';
 }

@@ -19,6 +19,7 @@ CREATE TABLE platform.plans(
  allowance int NOT NULL CHECK(allowance BETWEEN 1 AND 1000),slots int NOT NULL CHECK(slots BETWEEN 1 AND 25),
  breakdown boolean NOT NULL,unit_points int NOT NULL CHECK(unit_points BETWEEN 1 AND 100));
 INSERT INTO platform.plans VALUES('free',0,4,1,false,2),('pro',30,20,3,true,2),('enterprise',120,80,8,true,1);
+ALTER TABLE platform.plans ADD COLUMN revision integer NOT NULL DEFAULT 1;
 CREATE TABLE platform.orders(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),scope text NOT NULL, purchaser uuid NOT NULL REFERENCES hr.people,
  plan text NOT NULL REFERENCES platform.plans,amount integer NOT NULL CHECK(amount>0),
@@ -54,6 +55,7 @@ DO $$DECLARE rel text;BEGIN
  END LOOP;
 END $$;
 GRANT SELECT ON platform.runtime,platform.plans TO s9_writer;
+GRANT UPDATE(price,allowance,slots,unit_points,revision) ON platform.plans TO s9_writer;
 GRANT SELECT,INSERT ON platform.receipts,platform.usage TO s9_writer;
 GRANT SELECT,INSERT,UPDATE(state,paid_at,refunded_at) ON platform.orders TO s9_writer;
 GRANT SELECT,INSERT,UPDATE(source_id,expires,ending,ended_at) ON platform.subscriptions TO s9_writer;

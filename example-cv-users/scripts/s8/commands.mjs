@@ -148,7 +148,8 @@ export function failure(error) {
   return Response.json(
     {
       error:
-        status === 422 || (status === 429 && error.code === 'daily-limit')
+        status === 422 ||
+        (status === 429 && ['quota', 'daily-limit'].includes(error.code))
           ? error.code
           : 'unavailable',
     },

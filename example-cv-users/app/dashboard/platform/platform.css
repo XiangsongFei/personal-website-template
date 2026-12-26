@@ -1,0 +1,78 @@
+.platform {
+  max-width: 1080px;
+}
+.platform .demo {
+  border-inline-start: 3px solid #b08c43;
+  padding: 12px;
+  background: #fff8e9;
+  color: #594725;
+}
+.platform .tiers,
+.platform-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  gap: 14px;
+}
+.platform .tiers .s8-card {
+  margin: 0;
+  padding: 20px;
+}
+.platform .tiers .s8-card button {
+  margin-top: auto;
+}
+.platform .platform-row {
+  padding: 14px 0;
+  border-top: 1px solid var(--dashboard-line);
+  overflow-wrap: anywhere;
+}
+.platform-stats article {
+  background: var(--dashboard-brand-light);
+  padding: 16px;
+  border-radius: 8px;
+}
+.platform-stats strong {
+  display: block;
+  font-size: 26px;
+}
+.platform :is(select, input[type='number']) {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  min-height: 44px;
+  max-width: 100%;
+  font: inherit;
+  font-size: 16px;
+  background: white;
+  color: inherit;
+  border: 1px solid var(--dashboard-control-line);
+  border-radius: 5px;
+}
+.platform :is(label, summary) {
+  display: block;
+  padding-block: 8px;
+}
+.platform nav {
+  margin-top: 18px;
+}
+.platform button {
+  margin-inline: 4px;
+  overflow-wrap: anywhere;
+}
+.platform [role='status']:not(:empty) {
+  padding: 12px;
+  background: var(--dashboard-brand-light);
+}
+.platform [role='alert'] {
+  color: var(--dashboard-danger);
+}
+@media (max-width: 600px) {
+  .platform-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .platform-stats article {
+    padding: 10px;
+  }
+  .platform .platform-row button {
+    margin: 5px;
+  }
+}

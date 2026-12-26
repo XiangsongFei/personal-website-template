@@ -54,6 +54,11 @@ BEGIN
   IF NOT FOUND THEN RAISE SQLSTATE 'PT409'; END IF;
   UPDATE hr.invites SET state='CANCELLED' WHERE org=target AND state='PENDING';
   UPDATE hr.intents SET state='CANCELLED' WHERE org=target AND state='PENDING';
+ ELSIF op='configure' THEN
+  UPDATE platform.plans SET price=(cmd->>'price')::int,allowance=(cmd->>'allowance')::int,
+   slots=(cmd->>'slots')::int,unit_points=(cmd->>'unitPoints')::int,revision=revision+1
+   WHERE code=cmd->>'plan' AND revision=version_no;
+  IF NOT FOUND THEN RAISE SQLSTATE 'PT409'; END IF;
  ELSIF op='resolve' THEN
   IF cmd->>'state' NOT IN ('REVIEW','RESOLVED','DISMISSED') OR length(btrim(cmd->>'response')) NOT BETWEEN 1 AND 500
    THEN RAISE invalid_parameter_value; END IF;
