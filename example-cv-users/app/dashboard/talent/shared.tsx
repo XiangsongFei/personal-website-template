@@ -15,10 +15,14 @@ export function useText() {
     [locale],
   );
 }
-export async function rpc<T>(scope: string, body: object): Promise<T> {
+export async function rpc<T>(
+  scope: string,
+  body: object,
+  timeout = 12000,
+): Promise<T> {
   const response = await fetch('/api/talent', {
     method: 'POST',
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(timeout),
     cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',

@@ -10,6 +10,12 @@ END $$;
 ALTER TABLE hr.organizations ADD COLUMN rejection_reason text
  CHECK (rejection_reason IS NULL OR (status='REJECTED' AND length(btrim(rejection_reason)) BETWEEN 1 AND 500));
 
+ALTER TABLE hr.events ADD COLUMN fingerprint bytea;
+CREATE FUNCTION hr.available(person uuid) RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
+ SELECT NOT EXISTS(SELECT FROM talent.frozen f JOIN site_data.sites s ON s.id=f.site_id WHERE s.owner_auth_user_id=person)
+$$;
+ALTER FUNCTION hr.available(uuid) OWNER TO s9_writer;
+REVOKE ALL ON FUNCTION hr.available(uuid) FROM PUBLIC;
 CREATE FUNCTION hr.home(who uuid) RETURNS jsonb LANGUAGE sql SET search_path='' AS $$
  WITH mine AS (
   SELECT o.*,hr.role_for(o.id,who) AS level FROM hr.organizations o
@@ -29,7 +35,7 @@ CREATE FUNCTION hr.home(who uuid) RETURNS jsonb LANGUAGE sql SET search_path='' 
  ) ORDER BY o.updated DESC,o.id) FROM accessible o),'[]'),
  'incoming',coalesce((SELECT jsonb_agg(jsonb_build_object('id',i.id,'org',i.org,'profile',o.profile,'role',i.role,'expires',i.expires))
    FROM hr.invites i JOIN hr.organizations o ON o.id=i.org WHERE i.recipient=who AND i.state='PENDING' AND i.expires>clock_timestamp()
-   AND o.status<>'DISABLED'),'[]'),
+   AND hr.available(i.sender) AND o.status<>'DISABLED'),'[]'),
  'queue',coalesce((SELECT jsonb_agg(jsonb_build_object('org',id,'profile',profile,'revision',revision) ORDER BY updated)
    FROM hr.organizations WHERE status='PENDING' AND owner_id<>who AND hr.role_for(id,who) IS NULL
    AND EXISTS(SELECT FROM hr.runtime WHERE reviewer=who)),'[]'),
@@ -37,7 +43,7 @@ CREATE FUNCTION hr.home(who uuid) RETURNS jsonb LANGUAGE sql SET search_path='' 
   FROM hr.intents i JOIN hr.organizations o ON o.id=i.org JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision
   JOIN site_data.sites s ON s.id=p.site_id WHERE s.owner_auth_user_id=who AND p.contact AND i.state<>'CANCELLED'
   AND i.expires>clock_timestamp() AND o.status='VERIFIED' AND o.valid_until>clock_timestamp()
-  AND hr.role_for(o.id,i.sender) IN ('OWNER','ADMIN','HR')),'[]'))
+  AND hr.available(i.sender) AND hr.role_for(o.id,i.sender) IN ('OWNER','ADMIN','HR')),'[]'))
 $$;
 
 CREATE FUNCTION site_api.enterprise(cmd jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
@@ -45,7 +51,7 @@ DECLARE
  who uuid:=hr.actor(); operation_name text:=cmd->>'action'; target uuid:=(cmd->>'org')::uuid;
  token_id uuid:=(cmd->>'request')::uuid; other uuid; new_role text:=cmd->>'role';
  company hr.organizations; level text; previous text; invitation hr.invites; intent hr.intents;
- card talent.projection; data jsonb:=cmd->'profile'; approved boolean;
+ prior hr.events; fingerprint_in bytea; card talent.projection; data jsonb:=cmd->'profile'; approved boolean;
 BEGIN
  IF operation_name='home' THEN RETURN hr.home(who); END IF;
  IF operation_name IN ('create','edit') AND (
@@ -63,14 +69,14 @@ BEGIN
   IF operation_name='membersReply' THEN
    SELECT * INTO invitation FROM hr.invites WHERE org=target AND recipient=who AND id=(cmd->>'id')::uuid
     AND state='PENDING' AND expires>clock_timestamp() FOR UPDATE;
-   IF NOT FOUND OR level IS NOT NULL OR cmd->>'decision' NOT IN ('ACCEPTED','DECLINED') THEN RAISE insufficient_privilege; END IF;
+   IF NOT FOUND OR NOT hr.available(invitation.sender) OR level IS NOT NULL OR cmd->>'decision' NOT IN ('ACCEPTED','DECLINED') THEN RAISE insufficient_privilege; END IF;
    IF cmd->>'decision'='ACCEPTED' THEN INSERT INTO hr.members VALUES(target,who,invitation.role); END IF;
    UPDATE hr.invites SET state=cmd->>'decision' WHERE id=invitation.id;
   ELSIF operation_name='respond' THEN
    SELECT i.* INTO intent FROM hr.intents i JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision
     JOIN site_data.sites s ON s.id=p.site_id WHERE i.org=target AND i.id=(cmd->>'id')::uuid AND s.owner_auth_user_id=who
     AND i.state='PENDING' AND i.expires>clock_timestamp() AND p.contact;
-   IF NOT FOUND OR NOT approved OR NOT coalesce(hr.role_for(target,intent.sender) IN ('OWNER','ADMIN','HR'),false)
+   IF NOT FOUND OR NOT approved OR NOT hr.available(intent.sender) OR NOT coalesce(hr.role_for(target,intent.sender) IN ('OWNER','ADMIN','HR'),false)
      OR cmd->>'decision' NOT IN ('ACCEPTED','DECLINED','IGNORED') THEN RAISE insufficient_privilege; END IF;
    UPDATE hr.intents SET state=cmd->>'decision' WHERE id=intent.id;
   ELSIF operation_name IN ('approve','reject','edit','submit','disable') THEN
@@ -124,11 +130,19 @@ BEGIN
       CASE WHEN i.state='PENDING' AND i.expires>clock_timestamp() THEN p.fields->>'name' END AS name,
       CASE WHEN i.state<>'PENDING' THEN i.state WHEN i.expires<=clock_timestamp() THEN 'EXPIRED'
        WHEN p.id IS NULL THEN 'CANCELLED' ELSE 'PENDING' END AS state
-     FROM hr.intents i LEFT JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision AND p.contact
-     WHERE i.org=target ORDER BY i.created DESC LIMIT 30) item),'[]'));
+     FROM hr.intents i LEFT JOIN talent.projection p ON p.id=i.talent_id AND p.revision=i.revision AND p.contact AND hr.available(i.sender)
+     WHERE i.org=target AND (level IN ('OWNER','ADMIN') OR (level='HR' AND i.sender=who)) ORDER BY i.created DESC LIMIT 30) item),'[]'));
   ELSIF operation_name IN ('saveTalent','unsave','intent') AND level IN ('OWNER','ADMIN','HR') THEN
    SELECT * INTO card FROM talent.projection WHERE id=(cmd->>'id')::uuid;
    IF NOT FOUND OR card.revision IS DISTINCT FROM (cmd->>'revision')::int THEN RAISE SQLSTATE 'PT409'; END IF;
+   IF operation_name IN ('saveTalent','unsave') THEN
+    fingerprint_in:=sha256(convert_to(cmd::text,'UTF8'));
+    SELECT * INTO prior FROM hr.events WHERE uid=who AND request_id=token_id;
+    IF FOUND THEN
+     IF prior.fingerprint IS DISTINCT FROM fingerprint_in THEN RAISE SQLSTATE 'PT409'; END IF;
+     RETURN jsonb_build_object('org',target);
+    END IF;
+   END IF;
    IF operation_name='saveTalent' THEN INSERT INTO hr.bookmarks(org,talent_id) VALUES(target,card.id);
    ELSIF operation_name='unsave' THEN DELETE FROM hr.bookmarks WHERE org=target AND talent_id=card.id;
    ELSE
@@ -142,7 +156,7 @@ BEGIN
    END IF;
   ELSE RAISE insufficient_privilege; END IF;
  END IF;
- INSERT INTO hr.events(uid,request_id,org,operation) VALUES(who,token_id,target,operation_name);
+ INSERT INTO hr.events(uid,request_id,org,operation,fingerprint) VALUES(who,token_id,target,operation_name,fingerprint_in);
  RETURN jsonb_build_object('org',target);
 END $$;
 ALTER FUNCTION hr.home(uuid) OWNER TO s9_writer;

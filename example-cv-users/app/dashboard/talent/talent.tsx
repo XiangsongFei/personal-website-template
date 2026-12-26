@@ -15,6 +15,7 @@ import {
   type Profile,
   type Source,
 } from '../../../lib/talent/model';
+import { useUnsaved } from './unsaved';
 import { Card, rpc, feedback, useText } from './shared';
 const states = {
   NOT_JOINED: ['未加入', 'Not joined'],
@@ -40,6 +41,10 @@ export function Talent({
     ? feedback(new Error(message.slice(6)), t)
     : ((
         {
+          stale: t(
+            '其他页面已更新，请保留本页内容并刷新核对。',
+            'Another tab saved changes. Copy your edits before reloading.',
+          ),
           save: t('已保存私人草稿。', 'Private draft saved.'),
           withdraw: t('已退出，私人草稿保留。', 'Left the pool. Draft kept.'),
           pause: t('展示已暂停', 'Visibility paused'),
@@ -61,12 +66,7 @@ export function Talent({
   const recheck = useEffectEvent((p: Profile) => {
     if (row && p.revision !== row.revision) {
       if (dirty) {
-        setNotice(
-          t(
-            '其他页面已更新，请保留本页内容并刷新核对。',
-            'Another tab saved changes. Copy your edits before reloading.',
-          ),
-        );
+        setNotice('stale');
         return;
       }
       location.reload();
@@ -74,45 +74,7 @@ export function Talent({
     }
     setRow(p);
   });
-  useEffect(() => {
-    if (!dirty) return;
-    const leaving = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = true;
-    };
-    const navigate = (e: MouseEvent) => {
-      const link =
-        e.target instanceof Element
-          ? e.target.closest<HTMLAnchorElement>('a[href]')
-          : null;
-      if (
-        !link ||
-        link.target === '_blank' ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.shiftKey ||
-        e.altKey ||
-        e.button !== 0 ||
-        e.defaultPrevented
-      )
-        return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (
-        !window.confirm(t('修改未保存，确定离开？', 'Discard unsaved changes?'))
-      )
-        return;
-      // This navigation already has consent. Keep the browser guard for reload/close.
-      window.removeEventListener('beforeunload', leaving);
-      location.assign(link.href);
-    };
-    window.addEventListener('beforeunload', leaving);
-    document.addEventListener('click', navigate, true);
-    return () => {
-      window.removeEventListener('beforeunload', leaving);
-      document.removeEventListener('click', navigate, true);
-    };
-  }, [dirty, t]);
+  useUnsaved(dirty);
   function reset() {
     setSearch('');
     setContact('');
@@ -326,7 +288,13 @@ export function Talent({
     <div className="s8">
       <header className="s8-row">
         <div>
-          <small>EXAMPLE CV · {t('合成体验', 'Synthetic preview')}</small>
+          <small>
+            EXAMPLE CV ·{' '}
+            {t(
+              '个人工作台 · 合成体验',
+              'Personal workspace · Synthetic preview',
+            )}
+          </small>
           <h1>{t('求职与人才库', 'Talent pool')}</h1>
         </div>
         {enterprise && (
