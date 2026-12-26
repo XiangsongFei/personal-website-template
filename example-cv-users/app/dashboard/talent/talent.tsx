@@ -29,7 +29,18 @@ export function Talent({ scope }: { scope: string }) {
   const [draft, setDraft] = useState<Draft>(empty);
   const [sources, setSources] = useState<Source[]>();
   const [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState('');
+    [message, setNotice] = useState('');
+  const notice = message.startsWith('error:')
+    ? feedback(new Error(message.slice(6)), t)
+    : ((
+        {
+          save: t('已保存私人草稿。', 'Private draft saved.'),
+          withdraw: t('已退出，私人草稿保留。', 'Left the pool. Draft kept.'),
+          pause: t('展示已暂停', 'Visibility paused'),
+          revoke: t('已撤回联系许可', 'Contact permission revoked'),
+          confirm: t('已更新授权。', 'Consent updated.'),
+        } as Record<string, string>
+      )[message] ?? message);
   const [dirty, setDirty] = useState(false);
   const [search, setSearch] = useState(''),
     [contact, setContact] = useState(''),
@@ -39,7 +50,7 @@ export function Talent({ scope }: { scope: string }) {
   const inFlight = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const onFailure = useEffectEvent((error: unknown) =>
-    setNotice(feedback(error, t)),
+    setNotice('error:' + (error as Error).message),
   );
   const recheck = useEffectEvent((p: Profile) => {
     if (row && p.revision !== row.revision) {
@@ -64,16 +75,30 @@ export function Talent({ scope }: { scope: string }) {
       e.returnValue = true;
     };
     const navigate = (e: MouseEvent) => {
+      const link =
+        e.target instanceof Element
+          ? e.target.closest<HTMLAnchorElement>('a[href]')
+          : null;
       if (
-        e.target instanceof Element &&
-        e.target.closest('a[href]') &&
-        !e.ctrlKey &&
-        !e.metaKey &&
+        !link ||
+        link.target === '_blank' ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.altKey ||
+        e.button !== 0 ||
+        e.defaultPrevented
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (
         !window.confirm(t('修改未保存，确定离开？', 'Discard unsaved changes?'))
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      )
+        return;
+      // This navigation already has consent. Keep the browser guard for reload/close.
+      window.removeEventListener('beforeunload', leaving);
+      location.assign(link.href);
     };
     window.addEventListener('beforeunload', leaving);
     document.addEventListener('click', navigate, true);
@@ -123,7 +148,15 @@ export function Talent({ scope }: { scope: string }) {
     return (
       <div className="s8" role="status">
         {notice || t('读取中…', 'Loading…')}
-        {notice && <a href="/dashboard/talent">{t('刷新', 'Reload')}</a>}
+        {notice && (
+          <p>
+            <a href={message === 'error:401' ? '/login' : '/dashboard'}>
+              {message === 'error:401'
+                ? t('重新登录', 'Sign in')
+                : t('返回工作台', 'Back to dashboard')}
+            </a>
+          </p>
+        )}
       </div>
     );
   const active = row.status === 'ACTIVE',
@@ -198,20 +231,10 @@ export function Talent({ scope }: { scope: string }) {
         setDraft(next.draft ?? empty);
         setDirty(false);
       }
-      setNotice(
-        action === 'save'
-          ? t('已保存私人草稿。', 'Private draft saved.')
-          : action === 'withdraw'
-            ? t('已退出，私人草稿保留。', 'Left the pool. Draft kept.')
-            : action === 'pause'
-              ? t('展示已暂停', 'Visibility paused')
-              : action === 'revoke'
-                ? t('已撤回联系许可', 'Contact permission revoked')
-                : t('已更新授权。', 'Consent updated.'),
-      );
+      setNotice(action);
       reset();
     } catch (e) {
-      setNotice(feedback(e, t));
+      setNotice('error:' + (e as Error).message);
       if (['401', '403'].includes((e as Error).message)) setRow(undefined);
     } finally {
       inFlight.current = false;
@@ -290,7 +313,8 @@ export function Talent({ scope }: { scope: string }) {
       </div>
     );
   }
-  const yes = (ok: boolean) => (ok ? t('允许', 'Yes') : t('关闭', 'Off'));
+  const yes = (ok: boolean) =>
+    ok ? t('允许', 'Allowed') : t('不允许', 'Not allowed');
   const status = t(states[row.status][0], states[row.status][1]);
   return (
     <div className="s8">
@@ -361,14 +385,16 @@ export function Talent({ scope }: { scope: string }) {
           <progress max={6} value={6 - gaps.length} />
           <p>
             {t('最近更新', 'Updated')} ·{' '}
-            {row.updated ? new Date(row.updated).toLocaleString() : '—'} · v
-            {row.revision}
+            {row.updated
+              ? new Date(row.updated).toLocaleString(t('zh-CN', 'en-US'))
+              : '—'}{' '}
+            · v{row.revision}
           </p>
           {active && (
             <details>
               <summary>
                 {t('当前授权范围', 'Current disclosure')} · v{row.confirmed} ·{' '}
-                {new Date(row.published!).toLocaleString()}
+                {new Date(row.published!).toLocaleString(t('zh-CN', 'en-US'))}
               </summary>
               <Card data={row.fields!} full />
             </details>
@@ -449,7 +475,13 @@ export function Talent({ scope }: { scope: string }) {
               'Separate terms with commas. Only checked fields appear in the preview.',
             )}
           </p>
-          <div className="s8-grid">{fields.slice(0, 8).map(input)}</div>
+          <div className="s8-grid">{fields.slice(0, 3).map(input)}</div>
+          <details className="s8-extra" data-more="preferences">
+            <summary>
+              {t('行业、时间与其他意向', 'Industry, availability & more')}
+            </summary>
+            <div className="s8-grid">{fields.slice(3, 8).map(input)}</div>
+          </details>
         </section>
         <section hidden={step !== 1}>
           <small>02</small>
@@ -478,7 +510,16 @@ export function Talent({ scope }: { scope: string }) {
                   ))}
             </div>
           )}
-          <div className="s8-grid">{fields.slice(8).map(input)}</div>
+          <div className="s8-grid">{fields.slice(8, 12).map(input)}</div>
+          <details className="s8-extra" data-more="summary">
+            <summary>
+              {t(
+                '语言、教育、经历、项目与网站',
+                'Languages, education, work & links',
+              )}
+            </summary>
+            <div className="s8-grid">{fields.slice(12).map(input)}</div>
+          </details>
         </section>
         <section id="s8-consent" hidden={step !== 2}>
           <small>03</small>

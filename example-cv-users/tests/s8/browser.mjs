@@ -155,6 +155,7 @@ test(
     await a.locator('.s8-source').filter({ hasText: name }).click();
     assert.equal(await a.inputValue('#s8-name'), name);
     await a.setViewportSize({ width: 390, height: 844 });
+    await a.locator('[data-more=summary] > summary').click();
     await a.locator('#s8-skills + details summary').click();
     await button(a, 'React').click();
     await button(a, 'SQL').click();
@@ -233,14 +234,29 @@ test(
     await h.goto(talent);
     await h.locator('a[href="/dashboard/talent/search"]').click();
     await h.locator('[data-detail]').first().waitFor();
+    const ids = () =>
+      h
+        .locator('[data-detail]')
+        .evaluateAll((nodes) => nodes.map((n) => n.dataset.detail));
+    const firstPage = await ids();
+    await button(h, '下一页').click();
+    await h.getByText(/已是末页/).waitFor();
+    const secondPage = await ids();
+    assert.ok(secondPage.length > 0);
+    assert.ok(!secondPage.some((id) => firstPage.includes(id)));
+    await button(h, '上一页').click();
+    await h.getByText(/还有下一页/).waitFor();
+    assert.deepEqual(await ids(), firstPage);
     await layout(h, 'search');
     await h.setViewportSize({ width: 390, height: 844 });
+    await h.locator('.s8-filter-toggle').click();
     await h.locator('.s8-advanced > summary').click();
     await h.fill('[name=min]', '8');
     await h.fill('[name=max]', '2');
     assert.ok(await button(h, '搜索').isDisabled());
     await h.getByRole('alert').waitFor();
     await button(h, '清空').click();
+    await h.locator('.s8-filter-toggle').click();
     await h.locator('.s8-advanced > summary').click();
     await h.fill('[name=q]', 'ZeroMatches');
     await button(h, '搜索').click();
