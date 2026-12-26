@@ -19,3 +19,21 @@ test('pre-membership delivery and closed S10 legacy views', async (t) => {
   assert.deepEqual((await run('A', 'home')).requests, []);
   assert.deepEqual((await run('B', 'activity', { org, page: 0 })).sent, []);
 });
+
+import { profile } from '../s9/fixture.mjs';
+test('a withdrawn company name is absent from contact history and the block list', async (t) => {
+  const { org, run, ref, send, mail } = await setup(t);
+  await send('B', 'intent', ref);
+  await send('A', 'block', { org });
+  await run('B', 'edit', {
+    org,
+    revision: 3,
+    profile: { ...profile, zh: '未审核名称', en: 'Private draft' },
+  });
+  const history = await mail('A');
+  for (const item of [history.rows[0], history.blocked[0]]) {
+    assert.equal(item.company, '企业不可用');
+    assert.equal(item.companyEn, 'Company unavailable');
+  }
+  assert.doesNotMatch(JSON.stringify(history), /Private draft|未审核名称/);
+});
