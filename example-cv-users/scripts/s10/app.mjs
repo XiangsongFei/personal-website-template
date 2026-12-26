@@ -3,13 +3,15 @@ import { prepare as organizations } from '../s9/app.mjs';
 import { dispatch as enterprise } from '../s9/service.mjs';
 import { dispatch, install } from './store.mjs';
 
-export const jointApp = (port, count = 30) =>
+export const jointApp = (port, count = 30, matching) =>
   app(port, count, {
     notifications: true,
+    matching,
     async prepare(db, auth) {
       await organizations(db, auth);
       await install(db);
       await db.sql('UPDATE inbox.runtime SET enabled=true');
+      if (matching) await matching.prepare(db);
     },
     dispatch(db, actor, cmd) {
       if (

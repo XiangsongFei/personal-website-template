@@ -1,3 +1,4 @@
+import { CompareLink } from '../matching/link';
 import { InboxLink } from '../notifications/link';
 import { requestContext } from '../../../lib/context';
 import { VerifiedWorkspace } from '../../_components/verified-workspace';
@@ -11,6 +12,7 @@ export default function TalentPage() {
   return (
     <VerifiedWorkspace>
       <DashboardShell section="privacy">
+        {context.matching && <CompareLink />}
         {context.notifications && (
           <InboxLink scope={context.workspaceDraftScope} />
         )}

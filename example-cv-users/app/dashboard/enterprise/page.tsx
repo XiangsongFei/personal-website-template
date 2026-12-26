@@ -13,6 +13,7 @@ export default function EnterprisePage() {
       <DashboardShell section="enterprise">
         {ctx.notifications && <InboxLink scope={ctx.workspaceDraftScope} />}
         <Enterprise
+          matching={ctx.matching}
           notifications={ctx.notifications}
           key={ctx.workspaceDraftScope}
           scope={ctx.workspaceDraftScope}

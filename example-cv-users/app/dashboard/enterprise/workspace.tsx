@@ -387,8 +387,10 @@ function Invitation({
 export function Enterprise({
   scope,
   notifications,
+  matching,
 }: {
   scope: string;
+  matching?: boolean;
   notifications?: boolean;
 }) {
   const { t, text, name } = useCopy();
@@ -759,6 +761,13 @@ export function Enterprise({
                   </p>
                 )}
               </section>
+              {matching && ready && (
+                <a
+                  href={'/dashboard/matching?org=' + encodeURIComponent(org.id)}
+                >
+                  {t('岗位需求与人工复核', 'Job drafts and manual review')} →
+                </a>
+              )}
               <nav className="s8-row">
                 {panels.map((k) => (
                   <button

@@ -6,6 +6,7 @@ import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 type LocalEnv = UsersEnv & {
+  USERS_S11_MODE?: string;
   USERS_S10_MODE?: string;
   USERS_S9_MODE?: string;
   USERS_S8_MODE?: string;
@@ -79,6 +80,7 @@ export async function talentAPI(req: Request, env: LocalEnv) {
     const action = command.action;
     if (typeof action !== 'string') return fail(400);
     const permitted =
+      (action === 'matching' && matchEnabled(env)) ||
       (action === 'notifications' && inboxEnabled(env)) ||
       (action === 'enterprise' && enterpriseEnabled(env)) ||
       [
@@ -150,4 +152,8 @@ export function enterpriseEnabled(env: LocalEnv) {
 
 export function inboxEnabled(env: LocalEnv) {
   return enterpriseEnabled(env) && env.USERS_S10_MODE === 'synthetic-only';
+}
+
+export function matchEnabled(env: LocalEnv) {
+  return inboxEnabled(env) && env.USERS_S11_MODE === 'synthetic-only';
 }
