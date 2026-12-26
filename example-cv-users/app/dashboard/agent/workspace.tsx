@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useLive } from '../matching/live';
 import { Evidence } from '../matching/evidence';
+import { useUnsaved } from '../talent/unsaved';
 import { feedback, useText } from '../talent/shared';
 import {
   analysis,
@@ -52,7 +53,7 @@ export function Agent({ scope }: { scope: string }) {
           <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise')}</a>
         </div>
       </header>
-      {error ? (
+      {error && !teams ? (
         <p role="alert">{feedback(error, t)}</p>
       ) : !teams ? (
         <p>{t('加载中…', 'Loading…')}</p>
@@ -68,7 +69,7 @@ export function Agent({ scope }: { scope: string }) {
               <option value="">{t('选择企业', 'Choose')}</option>
               {teams.map((o) => (
                 <option key={o.id} value={o.id}>
-                  {t(o.profile.zh, o.profile.en)}
+                  {t(o.profile.zh, o.profile.en)} · {o.role}
                 </option>
               ))}
             </select>
@@ -94,7 +95,12 @@ function Team({ scope, org }: { scope: string; org: string }) {
   const [task, open] = useState(''),
     [goal, setGoal] = useState(''),
     [jobId, setJob] = useState('');
-  const { run, busy, pending, message, version } = useCommand(scope, 'agent');
+  const { run, busy, pending, message, version, noReceipt, clear } = useCommand(
+    scope,
+    'agent',
+    org,
+  );
+  useUnsaved(!task && !!(goal || jobId));
   const { data: jobs, error: jobError } = useLive<Job[]>(scope, {
     action: 'jobs',
     org,
@@ -123,9 +129,26 @@ function Team({ scope, org }: { scope: string; org: string }) {
         {message}
         {failure && <p role="alert">{feedback(failure, t)}</p>}
       </div>
-      {pending && !busy && (
-        <button data-retry onClick={() => apply(pending)}>
+      {pending?.storageUnavailable === true && (
+        <p role="alert">
+          {t(
+            '无法恢复浏览器核对编号，请先检查操作记录。',
+            'Cannot restore request id. Check task history first.',
+          )}{' '}
+          <button onClick={clear}>{t('知道了', 'Understood')}</button>
+        </p>
+      )}
+      {pending && !busy && !pending.storageUnavailable && (
+        <button
+          data-retry
+          onClick={() => apply({ op: 'receipt', request: pending.request })}
+        >
           {t('用原请求核对结果', 'Reconcile original request')}
+        </button>
+      )}
+      {noReceipt && (
+        <button onClick={clear}>
+          {t('关闭核对，查看记录', 'Close lookup and check history')}
         </button>
       )}
       <fieldset disabled={busy || !!pending}>
@@ -154,6 +177,12 @@ function Team({ scope, org }: { scope: string; org: string }) {
         {!task ? (
           <section>
             <h2>{t('制定招聘目标', 'Recruiting goal')}</h2>
+            <p>
+              {t(
+                '先选择岗位版本，填写任务名称，再人工核对 JD。仅可检索当前同意展示的资料。',
+                'Choose a saved job, name the task and check the JD. Only currently searchable profiles are available.',
+              )}
+            </p>
             <label>
               {t('任务名称', 'Task name')}
               <input
@@ -248,6 +277,18 @@ function TaskView({
     done = item.state === 'CANCELLED',
     draft = item.state === 'DRAFT';
   const counts = totals(item.progress);
+  useUnsaved(draft && jd !== item.jd);
+  const step = draft ? 1 : item.proposal ? 3 : item.progress.length ? 4 : 2;
+  const actions: Record<string, [string, string]> = {
+    create: ['新建', 'Created'],
+    edit: ['编辑', 'Edited'],
+    confirm: ['确认 JD', 'JD confirmed'],
+    pause: ['暂停', 'Paused'],
+    resume: ['恢复', 'Resumed'],
+    cancel: ['取消', 'Cancelled'],
+    prepare: ['待人工确认', 'Approval requested'],
+    execute: ['已发起站内意向', 'Proposal created'],
+  };
   return (
     <>
       <section className="s8-overview">
@@ -257,7 +298,9 @@ function TaskView({
         </strong>
         <ol className="steps">
           {plan.map(([zh, en], i) => (
-            <li key={i}>{t(zh, en)}</li>
+            <li key={i} aria-current={!done && step === i ? 'step' : undefined}>
+              {!done && step === i ? <strong>{t(zh, en)}</strong> : t(zh, en)}
+            </li>
           ))}
         </ol>
         {!item.spec && (
@@ -361,6 +404,19 @@ function TaskView({
           {' · '}
           {t('已发起意向', 'Proposals')} · {item.progress.length}
         </p>
+        <details>
+          <summary>{t('最近 20 次操作', 'Last 20 actions')}</summary>
+          <ol>
+            {item.history.map((row) => (
+              <li key={row.revision}>
+                v{row.revision} · {t(...actions[row.operation])} ·{' '}
+                <time dateTime={row.occurred}>
+                  {new Date(row.occurred).toLocaleString()}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </details>
         <div className="s8-row">
           {Object.entries(counts).map(([state, n]) => (
             <span className="s8-tag" data-count={state} key={state}>
@@ -487,7 +543,17 @@ function Review({
             {!selection && !pending && (
               <button
                 data-inspect
-                onClick={() => select({ id: row.id, version: row.revision })}
+                onClick={() => {
+                  check(false);
+                  write(
+                    localProvider.invite({
+                      goal: item.goal,
+                      spec: item.spec!,
+                      locale,
+                    }),
+                  );
+                  select({ id: row.id, version: row.revision });
+                }}
               >
                 {t('人工复核', 'Review')}
               </button>
@@ -534,6 +600,12 @@ function Review({
         <div className="agent-approval">
           <h3>{t('最终人工确认', 'Final human confirmation')}</h3>
           <p>{pending.text}</p>
+          <p>
+            {t('本次确认截止', 'Approval expires')}{' '}
+            <time dateTime={pending.expires}>
+              {new Date(pending.expires).toLocaleString()}
+            </time>
+          </p>
           <p>
             {t(
               '仅发起 S10 模拟站内意向，不发送文案或私人联系方式。',

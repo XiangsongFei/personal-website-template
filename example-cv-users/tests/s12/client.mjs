@@ -60,7 +60,7 @@ export async function login(browser, origin, tag, width = 1440) {
   return { p, tag, api, command, enterprise, errors };
 }
 export async function layout(page, out, label) {
-  for (const width of [320, 390, 768, 1024, 1440]) {
+  for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 920 });
     await page.evaluate(async () => {
       window.scrollTo(0, 0);

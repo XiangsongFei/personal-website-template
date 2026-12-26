@@ -3,6 +3,7 @@ import { uuid, deny, exact } from '../../lib/business/protocol.mjs';
 import { matchingApp } from '../s11/app.mjs';
 const shapes = {
   list: [],
+  receipt: ['request'],
   view: ['task'],
   create: ['goal', 'jd', 'job', 'jobRevision'],
   edit: ['jd'],
@@ -24,12 +25,16 @@ export async function dispatch(db, actor, cmd) {
     !Object.hasOwn(shapes, p.op)
   )
     bad();
-  const mutation = !['list', 'view', 'find', 'inspect'].includes(p.op);
+  const mutation = !['list', 'receipt', 'view', 'find', 'inspect'].includes(
+    p.op,
+  );
   exact(p, [
     'op',
     'org',
     ...shapes[p.op],
-    ...(['list', 'view', 'create'].includes(p.op) ? [] : ['task', 'revision']),
+    ...(['list', 'receipt', 'view', 'create'].includes(p.op)
+      ? []
+      : ['task', 'revision']),
     ...(mutation ? ['request'] : []),
   ]);
   for (const k of ['org', 'id', 'task', 'request', 'proposal', 'job'])

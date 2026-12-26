@@ -81,6 +81,7 @@ export async function talentAPI(req: Request, env: LocalEnv) {
     const action = command.action;
     if (typeof action !== 'string') return fail(400);
     const permitted =
+      (action === 'agent' && agentEnabled(env)) ||
       (action === 'matching' && matchEnabled(env)) ||
       (action === 'notifications' && inboxEnabled(env)) ||
       (action === 'enterprise' && enterpriseEnabled(env)) ||

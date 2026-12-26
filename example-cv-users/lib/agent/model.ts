@@ -16,6 +16,7 @@ export type Task = {
   state: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'CANCELLED';
   spec: Criteria | null;
   events: number;
+  history: { operation: string; revision: number; occurred: string }[];
   updated: string;
   progress: { id: string; state: string; created: string }[];
   proposal?: { id: string; text: string; expires: string; card: Match };
