@@ -164,7 +164,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   const dirtyModules = workspace?.dirtyModules ?? [];
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const custom = customSectionTitle(draft, section, locale);
-  const sectionLabel = section === 'password' ? text('修改密码', 'Change password')
+  const sectionLabel = section === 'privacy' ? text('求职与人才库','Talent pool') : section === 'password' ? text('修改密码', 'Change password')
     : navigation.flatMap(group => group.items).find(item => item.id === section)?.[locale];
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);

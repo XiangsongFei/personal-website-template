@@ -38,9 +38,8 @@ export async function app(port, count = 30) {
       } finally {
         await db.close();
       }
-      if (failures.length)
-        throw new AggregateError(failures, 'S5 service error');
     }
+    if (failures.length) throw new AggregateError(failures, 'S5 service error');
   }
   try {
     await seed(db, count);

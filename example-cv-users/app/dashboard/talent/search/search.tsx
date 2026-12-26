@@ -1,42 +1,57 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { Card, rpc, feedback, useText } from '../shared';
 import {
   options,
   labels,
   split,
+  validYears,
   type Field,
   type Hit,
 } from '../../../../lib/talent/model';
 type Filters = Record<string, string>;
 type Results = { items: Hit[]; more: boolean };
-export function Search({ scope }: { scope: string }) {
+type Query = { filters: Filters; page: number; id?: string };
+export function Search({
+  scope,
+  context,
+  actions,
+  title,
+}: {
+  scope: string;
+  context?: Record<string, string>;
+  actions?: (hit: Hit) => ReactNode;
+  title?: string;
+}) {
   const t = useText();
   const [draft, setDraft] = useState<Filters>({});
-  const [query, setQuery] = useState<{
-    filters: Filters;
-    page: number;
-    id?: string;
-  }>({ filters: {}, page: 0 });
-  const [loaded, setData] = useState<{
-    query: typeof query;
-    results: Results;
-  }>();
+  const [query, setQuery] = useState<Query>({ filters: {}, page: 0 });
+  const [loaded, setData] = useState<{ query: Query; results: Results }>();
   const data = loaded?.query === query ? loaded.results : undefined;
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<Error>();
   const { filters, page, id } = query;
+  const invalid = !validYears(draft);
+  const denied = error?.message === '403' || error?.message === '401';
+  const busy = !data && !error;
+  const params = JSON.stringify(context ?? {});
   useEffect(() => {
     let live = true,
       serial = 0;
     async function load() {
       const n = ++serial;
       setData(undefined);
-      setNotice('');
+      setError(undefined);
       if (document.hidden) return;
       try {
+        const extra = JSON.parse(params);
         const result = id
-          ? await rpc<Hit | null>(scope, { action: 'detail', id })
-          : await rpc<Results>(scope, { action: 'search', filters, page });
+          ? await rpc<Hit | null>(scope, { action: 'detail', id, ...extra })
+          : await rpc<Results>(scope, {
+              action: 'search',
+              filters,
+              page,
+              ...extra,
+            });
         if (live && serial === n)
           setData({
             query,
@@ -47,23 +62,84 @@ export function Search({ scope }: { scope: string }) {
                 : { items: [result], more: false },
           });
       } catch (e) {
-        if (live && serial === n) setNotice(feedback(e, t));
+        if (live && serial === n) setError(e as Error);
       }
     }
     void load();
     document.addEventListener('visibilitychange', load);
-    const refresh = window.setInterval(() => {
+    const timer = setInterval(() => {
       if (!document.hidden) void load();
-    }, 30000);
+    }, 15000);
     return () => {
       live = false;
-      clearInterval(refresh);
+      clearInterval(timer);
       document.removeEventListener('visibilitychange', load);
     };
-  }, [query, scope]);
-  const keys = Object.keys(options) as Field[];
+  }, [scope, query, filters, id, page, params]);
+  const name = (key: string) =>
+    key === 'q'
+      ? t('关键词', 'Keywords')
+      : key === 'min'
+        ? t('最低工作年限', 'Minimum years')
+        : key === 'max'
+          ? t('最高工作年限', 'Maximum years')
+          : labels[key as Field][t('zh', 'en') === 'zh' ? 0 : 1];
+  const primary = ['q', 'roles', 'cities', 'skills', 'type'];
+  const input = (key: string) => {
+    const terms = split(draft[key] ?? '');
+    return (
+      <div key={key}>
+        <label>
+          {name(key)}
+          <input
+            name={key}
+            type="text"
+            maxLength={160}
+            value={draft[key] ?? ''}
+            onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+          />
+        </label>
+        {options[key as Field] && (
+          <details>
+            <summary>{t('多选', 'Choose terms')}</summary>
+            {options[key as Field]!.map((word) => (
+              <button
+                type="button"
+                key={word}
+                aria-pressed={terms.includes(word)}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    [key]: (terms.includes(word)
+                      ? terms.filter((x) => x !== word)
+                      : [...terms, word]
+                    ).join(', '),
+                  })
+                }
+              >
+                {word}
+              </button>
+            ))}
+          </details>
+        )}
+      </div>
+    );
+  };
+  const apply = (next: Filters) => {
+    setDraft(next);
+    if (validYears(next)) setQuery({ filters: next, page: 0 });
+  };
+  const message =
+    error?.message === '403'
+      ? t(
+          '当前账户无企业检索权限。',
+          'This account has no enterprise search permission.',
+        )
+      : error
+        ? feedback(error, t)
+        : '';
   return (
-    <div className="s8">
+    <div className="s8 s8-search">
       <header>
         <small>
           {t('合成资料 · 仅测试', 'Synthetic records · For testing only')}
@@ -71,145 +147,150 @@ export function Search({ scope }: { scope: string }) {
         <h1>
           {id
             ? t('授权详情', 'Authorized profile')
-            : t('模拟企业检索', 'Simulated HR search')}
+            : (title ?? t('模拟企业检索', 'Simulated HR search'))}
         </h1>
-        <a href="/dashboard/talent">← {t('我的人才库', 'My profile')}</a>
+        {!id && (
+          <a href="/dashboard/talent">← {t('求职与人才库', 'Talent pool')}</a>
+        )}
       </header>
-      {id ? (
-        <p>
-          <button onClick={() => setQuery({ filters, page })}>
-            {t('返回列表', 'Back to results')}
-          </button>
+      {denied ? (
+        <p role="alert">
+          {message} <a href="/dashboard">{t('返回工作台', 'Dashboard')}</a>
         </p>
       ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setQuery({ filters: draft, page: 0 });
-          }}
-        >
-          <section>
-            <div className="s8-grid">
-              {['q', ...keys, 'min', 'max'].map((k) => {
-                const label =
-                  k === 'q'
-                    ? t('关键词', 'Keywords')
-                    : k === 'min'
-                      ? t('最低工作年限', 'Minimum years')
-                      : k === 'max'
-                        ? t('最高工作年限', 'Maximum years')
-                        : t(labels[k as Field][0], labels[k as Field][1]);
-                return (
-                  <div key={k}>
-                    <label>
-                      {label}
-                      <input
-                        type="text"
-                        name={k}
-                        value={draft[k] ?? ''}
-                        maxLength={160}
-                        onChange={(e) =>
-                          setDraft({ ...draft, [k]: e.target.value })
-                        }
-                      />
-                    </label>
-                    {options[k as Field] && (
-                      <details>
-                        <summary>{t('多选', 'Choose terms')}</summary>
-                        {options[k as Field]!.map((word) => {
-                          const current = split(draft[k] ?? '');
-                          const on = current.includes(word);
-                          return (
-                            <button
-                              key={word}
-                              type="button"
-                              aria-pressed={on}
-                              onClick={() =>
-                                setDraft({
-                                  ...draft,
-                                  [k]: (on
-                                    ? current.filter((w) => w !== word)
-                                    : [...current, word]
-                                  ).join(', '),
-                                })
-                              }
-                            >
-                              {word}
-                            </button>
-                          );
-                        })}
-                      </details>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <p>
-              {t(
-                '同一项匹配任一选词，不同项需同时满足。按最近授权排序。',
-                'Any term within a field, all fields together. Latest consent first.',
-              )}
-            </p>
-            <button className="s8-primary" type="submit">
-              {t('搜索', 'Search')}
-            </button>{' '}
-            <button
-              type="button"
-              onClick={() => {
-                setDraft({});
-                setQuery({ filters: {}, page: 0 });
+        <>
+          {id ? (
+            <button onClick={() => setQuery({ filters, page })}>
+              {t('返回列表', 'Back to results')}
+            </button>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!busy && !invalid) apply(draft);
               }}
             >
-              {t('清空', 'Clear')}
-            </button>
-          </section>
-        </form>
-      )}
-      <p role="status">
-        {notice ||
-          (!data
-            ? t('读取中…', 'Loading…')
-            : !data.items.length
-              ? t(
-                  '没有匹配结果或授权已失效',
-                  'No results or permission expired',
-                )
-              : '')}
-      </p>
-      <div className="s8-grid" data-results>
-        {data?.items.map((hit) => (
-          <div key={hit.id}>
-            <Card data={hit.fields} full={!!id} />
-            {!id && (
-              <button
-                data-detail={hit.id}
-                onClick={() => {
-                  setQuery({ ...query, id: hit.id });
-                  window.scrollTo(0, 0);
-                }}
+              <section>
+                <div className="s8-grid">{primary.map(input)}</div>
+                <details className="s8-advanced">
+                  <summary>{t('高级筛选', 'Advanced filters')}</summary>
+                  <div className="s8-grid">
+                    {[
+                      ...Object.keys(options).filter(
+                        (k) => !primary.includes(k),
+                      ),
+                      'min',
+                      'max',
+                    ].map(input)}
+                  </div>
+                </details>
+                {invalid && (
+                  <p role="alert" className="s8-warn">
+                    {t(
+                      '请输入 0–70 的整数，最低年限不得大于最高年限。',
+                      'Enter whole years from 0 to 70. Minimum cannot exceed maximum.',
+                    )}
+                  </p>
+                )}
+                <div className="s8-row">
+                  {Object.entries(filters)
+                    .filter(([, v]) => v.trim())
+                    .flatMap(([k, v]) =>
+                      (options[k as Field] ? split(v) : [v]).map((part, i) => (
+                        <button
+                          key={k + i}
+                          type="button"
+                          className="s8-chip"
+                          onClick={() =>
+                            apply({
+                              ...filters,
+                              [k]: options[k as Field]
+                                ? split(v)
+                                    .filter((x) => x !== part)
+                                    .join(', ')
+                                : '',
+                            })
+                          }
+                        >
+                          {name(k)} · {part} ×
+                        </button>
+                      )),
+                    )}
+                </div>
+                <div className="s8-actions">
+                  <button
+                    type="submit"
+                    disabled={busy || invalid}
+                    className="s8-primary"
+                  >
+                    {t('搜索', 'Search')}
+                  </button>
+                  <button type="button" onClick={() => apply({})}>
+                    {t('清空', 'Clear')}
+                  </button>
+                </div>
+              </section>
+            </form>
+          )}
+          <p role="status">
+            {message ||
+              (busy
+                ? t('读取中…', 'Loading…')
+                : !data?.items.length
+                  ? t(
+                      '没有匹配结果或授权已失效，请减少筛选条件。',
+                      'No results or expired consent. Try fewer filters.',
+                    )
+                  : !id
+                    ? t('本页 ', 'On this page ') +
+                      data.items.length +
+                      ' · ' +
+                      (data.more
+                        ? t('还有下一页', 'More results')
+                        : t('已是末页', 'Last page'))
+                    : '')}
+          </p>
+          <div className="s8-grid" data-results>
+            {data?.items.map((hit) => (
+              <Card
+                key={hit.id}
+                data={hit.fields}
+                full={!!id}
+                contact={hit.contact}
               >
-                {t('查看详情', 'View details')}
-              </button>
-            )}
+                {!id && (
+                  <button
+                    data-detail={hit.id}
+                    onClick={() => {
+                      setQuery({ ...query, id: hit.id });
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    {t('查看详情', 'View details')}
+                  </button>
+                )}
+                {actions?.(hit)}
+              </Card>
+            ))}
           </div>
-        ))}
-      </div>
-      {!id && (
-        <div className="s8-row">
-          <button
-            disabled={!page}
-            onClick={() => setQuery({ filters, page: page - 1 })}
-          >
-            {t('上一页', 'Previous')}
-          </button>
-          {page + 1}
-          <button
-            disabled={!data?.more}
-            onClick={() => setQuery({ filters, page: page + 1 })}
-          >
-            {t('下一页', 'Next')}
-          </button>
-        </div>
+          {!id && (page > 0 || data?.more) && (
+            <div className="s8-row">
+              <button
+                disabled={!page || busy}
+                onClick={() => setQuery({ filters, page: page - 1 })}
+              >
+                {t('上一页', 'Previous')}
+              </button>
+              {page + 1}
+              <button
+                disabled={!data?.more}
+                onClick={() => setQuery({ filters, page: page + 1 })}
+              >
+                {t('下一页', 'Next')}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

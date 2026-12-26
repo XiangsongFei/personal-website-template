@@ -34,7 +34,8 @@ function draft(input) {
       typeof value !== 'string' ||
       value.length > limit(key) ||
       value !== value.trim() ||
-      /[\u0000-\u0008\u000b-\u001f\ud800-\udfff]/u.test(value)
+      Array.from(value).some((ch) => ch < ' ' && ch !== '\t' && ch !== '\n') ||
+      /[\ud800-\udfff]/u.test(value)
     )
       invalid();
     if (key === 'years' && value && !/^(0|[1-6]?\d|70)$/.test(value)) invalid();

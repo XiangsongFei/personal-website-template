@@ -41,6 +41,10 @@ test('search, combined filters, stable pagination, revoked detail and closed mod
   assert.ok((await list({ q: '数据分析' })).items.length);
   assert.equal((await list({ q: 'unknownxyz' })).items.length, 0);
   await assert.rejects(list({ age: '25' }), { status: 400 });
+  await assert.rejects(list({ min: '8', max: '2' }), { status: 400 });
+  await assert.rejects(list({ min: '-1' }), { status: 400 });
+  assert.ok((await list({ max: '3' })).items.length);
+  assert.ok((await list({ min: '8' })).items.length);
   const item = first.items[0];
   const detail = () => search(db, { action: 'detail', id: item.id });
   assert.deepEqual(await detail(), item);

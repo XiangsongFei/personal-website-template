@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useEffectEvent, useRef } from 'react';
 import {
   empty,
   fields,
@@ -35,6 +35,52 @@ export function Talent({ scope }: { scope: string }) {
     [contact, setContact] = useState(''),
     [agree, setAgree] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [step, setStep] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const onFailure = useEffectEvent((error: unknown) =>
+    setNotice(feedback(error, t)),
+  );
+  const recheck = useEffectEvent((p: Profile) => {
+    if (row && p.revision !== row.revision) {
+      if (dirty) {
+        setNotice(
+          t(
+            '其他页面已更新，请保留本页内容并刷新核对。',
+            'Another tab saved changes. Copy your edits before reloading.',
+          ),
+        );
+        return;
+      }
+      location.reload();
+      return;
+    }
+    setRow(p);
+  });
+  useEffect(() => {
+    if (!dirty) return;
+    const leaving = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    const navigate = (e: MouseEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest('a[href]') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !window.confirm(t('修改未保存，确定离开？', 'Discard unsaved changes?'))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', leaving);
+    document.addEventListener('click', navigate, true);
+    return () => {
+      window.removeEventListener('beforeunload', leaving);
+      document.removeEventListener('click', navigate, true);
+    };
+  }, [dirty, t]);
   function reset() {
     setSearch('');
     setContact('');
@@ -51,20 +97,19 @@ export function Talent({ scope }: { scope: string }) {
         }
       })
       .catch((e) => {
-        if (active) setNotice(feedback(e, t));
+        if (active) onFailure(e);
       });
     const check = () => {
       if (document.hidden) return;
       rpc<Profile>(scope, { action: 'read' })
         .then((p) => {
-          if (active)
-            setRow((old) => {
-              if (old && old.revision !== p.revision) location.reload();
-              return p;
-            });
+          if (active) recheck(p);
         })
-        .catch(() => {
-          if (active) location.reload();
+        .catch((e) => {
+          if (active) {
+            if (['401', '403'].includes(e.message)) setRow(undefined);
+            onFailure(e);
+          }
         });
     };
     document.addEventListener('visibilitychange', check);
@@ -153,7 +198,13 @@ export function Talent({ scope }: { scope: string }) {
       setNotice(
         action === 'save'
           ? t('已保存私人草稿。', 'Private draft saved.')
-          : t('已更新授权。', 'Consent updated.'),
+          : action === 'withdraw'
+            ? t('已退出，私人草稿保留。', 'Left the pool. Draft kept.')
+            : action === 'pause'
+              ? t('展示已暂停', 'Visibility paused')
+              : action === 'revoke'
+                ? t('已撤回联系许可', 'Contact permission revoked')
+                : t('已更新授权。', 'Consent updated.'),
       );
       reset();
     } catch (e) {
@@ -256,18 +307,42 @@ export function Talent({ scope }: { scope: string }) {
           'Use fictional content only. Joining or leaving keeps your résumé and site intact.',
         )}
       </p>
+      <dialog ref={dialog} aria-labelledby="leave-title">
+        <h2 id="leave-title">
+          {t('确认退出人才库？', 'Leave the talent pool?')}
+        </h2>
+        <p>
+          {t(
+            '企业将无法检索你。私人简历、网站及人才草稿都将保留。',
+            'Discovery will stop. Your private résumé, site and talent draft will be kept.',
+          )}
+        </p>
+        <button onClick={() => dialog.current?.close()}>
+          {t('取消', 'Cancel')}
+        </button>
+        <button
+          className="s8-danger"
+          onClick={() => {
+            dialog.current?.close();
+            void run('withdraw');
+          }}
+        >
+          {t('确认退出', 'Confirm withdrawal')}
+        </button>
+      </dialog>
       <fieldset disabled={busy}>
         <section className="s8-overview">
           <div className="s8-row">
             <h2 data-state={row.status}>{status}</h2>
             <span>
-              {t('搜索', 'Search')} · {yes(row.search)}　
-              {t('招聘联系', 'Contact')} · {yes(row.contact)}
+              {t('企业可检索', 'Discoverable')} · {yes(row.search)}
+              {' / '}
+              {t('站内联系', 'Contact')} · {yes(row.contact)}
             </span>
           </div>
           <p>
             {t('资料完整度', 'Completeness')}{' '}
-            {Math.round(((6 - gaps.length) * 100) / 6)}%　
+            {Math.round(((6 - gaps.length) * 100) / 6)}%{' · '}
             {gaps.length
               ? t('可补充 ', 'Missing ') +
                 gaps
@@ -327,14 +402,41 @@ export function Talent({ scope }: { scope: string }) {
               <button
                 data-action="withdraw"
                 className="s8-danger"
-                onClick={() => run('withdraw')}
+                onClick={() => dialog.current?.showModal()}
               >
                 {t('退出人才库', 'Leave pool')}
               </button>
             )}
           </div>
         </section>
-        <section>
+        {row.status === 'NOT_JOINED' && (
+          <p>
+            {t(
+              '快速开始 · 先填期望岗位并勾选展示，再保存和预览。保存不会加入人才库。',
+              'Quick start · Pick a role, select Show, save and preview. Saving alone keeps your profile private.',
+            )}
+          </p>
+        )}
+        <nav className="s8-steps">
+          {[
+            t('求职意向', 'Preferences'),
+            t('展示资料', 'Profile'),
+            t('隐私授权', 'Privacy'),
+          ].map((label, i) => (
+            <button
+              key={i}
+              data-step={i}
+              aria-pressed={step === i}
+              onClick={() => {
+                setStep(i);
+                if (i !== 2) reset();
+              }}
+            >
+              {i + 1} · {label}
+            </button>
+          ))}
+        </nav>
+        <section hidden={step !== 0}>
           <small>01</small>
           <h2>{t('求职意向', 'Preferences')}</h2>
           <p>
@@ -345,7 +447,7 @@ export function Talent({ scope }: { scope: string }) {
           </p>
           <div className="s8-grid">{fields.slice(0, 8).map(input)}</div>
         </section>
-        <section>
+        <section hidden={step !== 1}>
           <small>02</small>
           <h2>{t('人才展示资料', 'Talent profile')}</h2>
           <p>
@@ -373,15 +475,8 @@ export function Talent({ scope }: { scope: string }) {
             </div>
           )}
           <div className="s8-grid">{fields.slice(8).map(input)}</div>
-          <button
-            className="s8-primary"
-            data-action="save"
-            onClick={() => run('save')}
-          >
-            {t('保存私人草稿', 'Save private draft')}
-          </button>
         </section>
-        <section>
+        <section id="s8-consent" hidden={step !== 2}>
           <small>03</small>
           <h2>{t('展示与授权', 'Visibility & consent')}</h2>
           <p>
@@ -391,13 +486,6 @@ export function Talent({ scope }: { scope: string }) {
             )}
           </p>
           {warning && <p className="s8-warn">{warning}</p>}
-          <button
-            data-action="preview"
-            disabled={dirty || !row.draft || !!problem}
-            onClick={() => setPreview(true)}
-          >
-            {t('预览已保存版本', 'Review saved version')} · v{row.revision}
-          </button>
           {preview && (
             <>
               <div className="s8-grid">
@@ -462,6 +550,31 @@ export function Talent({ scope }: { scope: string }) {
             </>
           )}
         </section>
+        {!preview && (
+          <div className="s8-actions">
+            {dirty && <small>{t('未保存', 'Unsaved')}</small>}{' '}
+            <button
+              className="s8-primary"
+              data-action="save"
+              onClick={() => run('save')}
+            >
+              {t('保存私人草稿', 'Save private draft')}
+            </button>
+            <button
+              data-action="preview"
+              disabled={dirty || !row.draft || !!problem}
+              onClick={() => {
+                setStep(2);
+                setPreview(true);
+                requestAnimationFrame(() =>
+                  document.querySelector('#s8-consent')?.scrollIntoView(),
+                );
+              }}
+            >
+              {t('预览已保存版本', 'Review saved version')} · v{row.revision}
+            </button>
+          </div>
+        )}
       </fieldset>
       <div className="s8-note" role="status">
         {busy ? t('处理中…', 'Working…') : notice}

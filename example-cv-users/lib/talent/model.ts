@@ -201,3 +201,17 @@ export function missing(v: Values) {
     ] as Field[]
   ).filter((k) => !v[k]?.trim() && !(k === 'experience' && v.projects?.trim()));
 }
+
+export function validYears(filters: { min?: unknown; max?: unknown }) {
+  const bounds = [filters.min, filters.max].map((x) =>
+    x === undefined
+      ? ''
+      : typeof x === 'string'
+        ? x.normalize('NFKC').trim()
+        : 'invalid',
+  );
+  return (
+    bounds.every((x) => x === '' || /^(?:[0-9]|[1-6]\d|70)$/.test(x)) &&
+    (!bounds[0] || !bounds[1] || Number(bounds[0]) <= Number(bounds[1]))
+  );
+}

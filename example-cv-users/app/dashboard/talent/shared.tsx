@@ -1,4 +1,5 @@
 'use client';
+import { useCallback, type ReactNode } from 'react';
 import { useUiLocale } from '../../_components/ui-locale';
 import {
   fields,
@@ -9,11 +10,15 @@ import {
 } from '../../../lib/talent/model';
 export function useText() {
   const { locale } = useUiLocale();
-  return (zh: string, en: string) => (locale === 'zh' ? zh : en);
+  return useCallback(
+    (zh: string, en: string) => (locale === 'zh' ? zh : en),
+    [locale],
+  );
 }
 export async function rpc<T>(scope: string, body: object): Promise<T> {
   const response = await fetch('/api/talent', {
     method: 'POST',
+    signal: AbortSignal.timeout(12000),
     cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
@@ -32,10 +37,11 @@ export function feedback(error: unknown, t: ReturnType<typeof useText>) {
         'Version or account changed. Reload and review.',
       );
     case '401':
+      return t('登录已过期，请重新登录。', 'Session expired. Sign in again.');
     case '403':
       return t(
-        '会话过期或权限不足，请重新登录。',
-        'Session expired or access denied. Sign in again.',
+        '当前账户没有此操作权限。',
+        'This account does not have permission.',
       );
     case '422':
     case '400':
@@ -50,7 +56,17 @@ export function feedback(error: unknown, t: ReturnType<typeof useText>) {
       );
   }
 }
-export function Card({ data, full = false }: { data: Values; full?: boolean }) {
+export function Card({
+  data,
+  full = false,
+  contact,
+  children,
+}: {
+  data: Values;
+  full?: boolean;
+  contact?: boolean;
+  children?: ReactNode;
+}) {
   const t = useText();
   const card: Field[] = ['cities', 'type', 'availability'];
   return (
@@ -94,6 +110,14 @@ export function Card({ data, full = false }: { data: Values; full?: boolean }) {
           {data.website}
         </a>
       )}
+      {contact !== undefined && (
+        <p className="s8-contact">
+          {contact
+            ? t('接受站内联系', 'Open to in-app contact')
+            : t('暂不接受联系', 'Not accepting contact')}
+        </p>
+      )}
+      {children}
     </article>
   );
 }

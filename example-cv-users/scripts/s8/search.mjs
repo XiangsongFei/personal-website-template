@@ -1,5 +1,5 @@
 import { exact, deny, uuid } from '../../lib/business/protocol.mjs';
-import { options, split } from '../../lib/talent/model.ts';
+import { options, split, validYears } from '../../lib/talent/model.ts';
 import { jsonSQL } from '../s5/postgres-repository.mjs';
 const bad = () => deny('invalid', 400);
 const literal = (x) => `(${jsonSQL(x)}#>>'{}')`;
@@ -19,7 +19,8 @@ export function query(cmd) {
       page < 0 ||
       page > 1000 ||
       !filters ||
-      filters.constructor !== Object
+      filters.constructor !== Object ||
+      !validYears(filters)
     )
       bad();
     for (const [key, raw] of Object.entries(filters)) {
