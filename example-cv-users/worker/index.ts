@@ -104,6 +104,10 @@ export default {
         if (/%[\da-f]{2}/i.test(pagePath) || /[\u0000-\u001f\u007f]/.test(pagePath) ||
             /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
             return closedFileRoute();
+        if(talentEnabled(env)&&request.method==='GET'&&!url.search&&/^\/s8-site\/[a-z][a-z0-9-]{1,46}[a-z0-9]$/.test(url.pathname)){
+            const visitor=new URL('https://'+url.pathname.slice(9)+'.sites.example.test/');
+            return await publicPublication(new Request(visitor,{headers:{Accept:'text/html'}}),visitor,env)??closedFileRoute();
+        }
         if(namespace==='/api/talent')return talentAPI(request,env);
         if(namespace.startsWith('/dashboard/talent')&&(!talentEnabled(env)||url.pathname!==namespace))
             return closedFileRoute();

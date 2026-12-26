@@ -18,7 +18,11 @@ export function Search({ scope }: { scope: string }) {
     page: number;
     id?: string;
   }>({ filters: {}, page: 0 });
-  const [data, setData] = useState<Results>();
+  const [loaded, setData] = useState<{
+    query: typeof query;
+    results: Results;
+  }>();
+  const data = loaded?.query === query ? loaded.results : undefined;
   const [notice, setNotice] = useState('');
   const { filters, page, id } = query;
   useEffect(() => {
@@ -34,13 +38,14 @@ export function Search({ scope }: { scope: string }) {
           ? await rpc<Hit | null>(scope, { action: 'detail', id })
           : await rpc<Results>(scope, { action: 'search', filters, page });
         if (live && serial === n)
-          setData(
-            !result
+          setData({
+            query,
+            results: !result
               ? { items: [], more: false }
               : 'items' in result
                 ? result
                 : { items: [result], more: false },
-          );
+          });
       } catch (e) {
         if (live && serial === n) setNotice(feedback(e, t));
       }

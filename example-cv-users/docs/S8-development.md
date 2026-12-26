@@ -23,7 +23,7 @@ lib/talent/future.ts defines disabled boundaries. S9 must validate organization 
 Run npm run typecheck and npm run build. The isolated suites use separate containers.
 
 ```sh
-node --test tests/s8-future.test.mjs tests/s8/{database,isolation,search}.mjs
+node --test tests/s8-future.test.mjs tests/s8/{database,isolation,search,closed}.mjs
 node tests/s8/performance.mjs
 npm install --prefix .runtime/s8-tools --no-audit --no-fund playwright@1.65.2
 # Requires matching installed Chromium, fonts and browser libraries. Port 38181 must be free.

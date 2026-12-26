@@ -15,11 +15,31 @@ export async function app(port, count = 30) {
   const auth = await realAuthority();
   const db = await database([auth.ids.A, auth.ids.B]);
   let worker;
+  const pending = new Set(),
+    failures = [];
+  // A page can close while dashboard appearance reads are still using psql.
+  function track(fn) {
+    return async (...args) => {
+      const task = fn(...args);
+      pending.add(task);
+      try {
+        return await task;
+      } finally {
+        pending.delete(task);
+      }
+    };
+  }
   async function close() {
     try {
       await worker?.dispose();
     } finally {
-      await db.close();
+      try {
+        await Promise.all([...pending]);
+      } finally {
+        await db.close();
+      }
+      if (failures.length)
+        throw new AggregateError(failures, 'S5 service error');
     }
   }
   try {
@@ -29,8 +49,10 @@ export async function app(port, count = 30) {
     const bindings = textPostgresBindings({
       identify: auth.principal,
       ...repository,
-      reportError: (op, e) =>
-        console.error('S5 unavailable', op, e.code ?? e.name),
+      reportError: (op, e) => {
+        failures.push(new Error(op));
+        console.error('S5 unavailable', op, e.code ?? e.name);
+      },
     });
     worker = runtime({
       port,
@@ -52,7 +74,9 @@ export async function app(port, count = 30) {
         USERS_S8_MODE: 'synthetic-only',
       },
       serviceBindings: {
-        ...bindings,
+        ...Object.fromEntries(
+          Object.entries(bindings).map(([key, fn]) => [key, track(fn)]),
+        ),
         async USERS_S8_RPC(req) {
           try {
             const actor = auth.principal(req);

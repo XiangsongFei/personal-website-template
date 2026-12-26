@@ -83,7 +83,14 @@ export function Card({ data, full = false }: { data: Values; full?: boolean }) {
           ))}
       </dl>
       {data.website && (
-        <a rel="noreferrer" target="_blank" href={data.website}>
+        <a
+          rel="noreferrer"
+          target="_blank"
+          href={
+            '/s8-site/' +
+            encodeURIComponent(data.website.slice(8).split('.')[0])
+          }
+        >
           {data.website}
         </a>
       )}

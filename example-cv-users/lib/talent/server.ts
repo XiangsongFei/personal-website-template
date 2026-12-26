@@ -42,7 +42,7 @@ export async function talentAPI(req: Request, env: LocalEnv) {
       { allowRefresh: false },
     );
     const { handle, scope } = await authorizeDraft(env, session);
-    if (scope !== req.headers.get(workspaceScopeHeader)) return fail(409);
+    if (scope !== req.headers.get(workspaceScopeHeader)) return fail(403);
     const bytes = new Uint8Array(32768);
     let length = 0;
     const reader = req.body.getReader();
