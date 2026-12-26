@@ -4,6 +4,8 @@ import { type Criteria, valid, empty } from '../../../lib/matching/model';
 import { localProvider } from '../../../lib/agent/model';
 import { useRead, type API } from './use-api';
 import { Facts, Picker } from './editor';
+import { Narrative } from './disclosure';
+import type { Details, PublicLink } from '../../../lib/recruitment/disclosure';
 import { Evidence } from '../matching/evidence';
 import { useText, feedback } from '../talent/shared';
 import { useUnsaved } from '../talent/unsaved';
@@ -16,6 +18,9 @@ type Job = {
   updated: string;
 };
 type Card = {
+  disclosure: Details;
+  website: PublicLink | null;
+  updated: string;
   id: string;
   revision: number;
   facts: Criteria;
@@ -371,10 +376,20 @@ function Search({
                     data-person={card.id}
                   >
                     <h3>
-                      {t('匿名人才', 'Anonymous profile')} ·{' '}
-                      {card.id.slice(0, 8)}
+                      {card.disclosure.name ||
+                        t('匿名人才', 'Anonymous profile')}{' '}
+                      · {card.id.slice(0, 8)}
                     </h3>
                     <Facts data={card.facts} />
+                    <Narrative
+                      data={card.disclosure}
+                      website={card.website}
+                      card
+                    />
+                    <small>
+                      {t('确认于', 'Approved')} ·{' '}
+                      {new Date(card.updated).toLocaleString()}
+                    </small>
                     {job && (
                       <details open={!!inspect}>
                         <summary>{t('逐项依据', 'Evidence')}</summary>

@@ -24,7 +24,7 @@ export async function browse(t) {
     await browser.close();
     assert.deepEqual(errors, []);
   });
-  const account = async (tag, width = 390) => {
+  const account = async (tag, width = 390, registered = false) => {
     const ctx = await browser.newContext({
       locale: 'zh-CN',
       serviceWorkers: 'block',
@@ -93,7 +93,7 @@ export async function browse(t) {
       const body = Buffer.from(await response.arrayBuffer());
       await route.fulfill({ status: response.status, headers: out, body });
     });
-    await f.login(tag);
+    await f.login(tag, !registered);
     const creds = f.credentials(tag);
     await page.goto(origin + '/login');
     await page.fill('[name=email]', creds.email);
@@ -343,6 +343,91 @@ test(
       await f.sql(
         "SELECT count(*) FROM cv_recruit.receipts WHERE action='report'",
       ),
+      '1',
+    );
+    await p.goto(origin + '/account');
+    await press(p, '退出登录');
+    await p.waitForURL('**/login');
+  },
+);
+
+test(
+  'owner chooses a private reference, switches named to anonymous and sees unchanged website scope',
+  { timeout: 120000 },
+  async (t) => {
+    const { f, account } = await browse(t);
+    const { emptyTextContent, textCommand } =
+      await import('../../lib/editor/resume-text.ts');
+    const { envelope } = await import('./native.mjs');
+    const person = await f.account('signed-profile');
+    const text = emptyTextContent('profile');
+    text.translations.zh.name = '秋岚';
+    const input = textCommand({
+      siteId: person.site,
+      section: 'profile',
+      content: text,
+      expectedRevision: 0,
+      requestId: crypto.randomUUID(),
+    });
+    const saved = await f.wire(
+      '/rpc/ecv_account_text_v1',
+      'POST',
+      await envelope(f, person, 'save_resume_text', {
+        input,
+        canonical: JSON.stringify(input),
+      }),
+      person.token,
+    );
+    assert.equal(saved.status, 200);
+    const p = await account('signed-profile', 360, true);
+    await p.getByText('选择私人简历中的内容', { exact: true }).click();
+    await p.selectOption('[name=source]', 'profile');
+    await p.click('[data-copy]');
+    await p.getByText('署名与职业概况', { exact: true }).click();
+    assert.equal(await p.inputValue('[name=candidate-name]'), '秋岚');
+    await p.fill('[name=candidate-summary]', 'Research and engineering');
+    await p.fill('[name=candidate-education]', 'Private marker');
+    await p.check('[data-choice=skills-react]');
+    await p.getByText('行业、语言及工作偏好', { exact: true }).click();
+    await p.check('[data-preference=languages-en]');
+    await p.check('[data-preference=availability-now]');
+    await p.click('[data-action=save]');
+    await p.check('[data-show=skills]');
+    await p.check('[data-show=summary]');
+    await p.getByText(/文字或网站可能显示身份/).waitFor();
+    assert.equal(await p.isDisabled('[data-action=approve]'), true);
+    await p.check('[data-show=name]');
+    await p.check('[data-show=languages]');
+    await p.check('[name=search]');
+    await p.selectOption('[name=contact]', 'off');
+    await p.check('[name=agree]');
+    await p.click('[data-action=approve]');
+    await p.getByText('已授权', { exact: true }).waitFor();
+    const current = p.locator('.careers .s8-overview');
+    assert.match(await current.innerText(), /秋岚/);
+    assert.doesNotMatch(await current.innerText(), /Private marker/);
+    await p.screenshot({ path: output + '/named.png', fullPage: true });
+    await p.getByText('重新选择展示范围', { exact: true }).click();
+    for (const key of ['name', 'summary', 'education', 'skills'])
+      assert.equal(await p.isChecked('[data-show=' + key + ']'), false);
+    await p.check('[data-show=skills]');
+    await p.check('[name=search]');
+    await p.selectOption('[name=contact]', 'off');
+    await p.check('[name=agree]');
+    await p.click('[data-action=approve]');
+    await current.getByText(/当前可检索版本 · v3/).waitFor();
+    assert.doesNotMatch(
+      await current.innerText(),
+      /秋岚|Research and engineering/,
+    );
+    await p.getByText('最近授权记录', { exact: true }).click();
+    await current
+      .getByText(/授权版本 2/)
+      .first()
+      .waitFor();
+    await p.screenshot({ path: output + '/anonymous.png', fullPage: true });
+    assert.equal(
+      await f.sql('SELECT count(*) FROM cv_product_private.revisions'),
       '1',
     );
     await p.goto(origin + '/account');

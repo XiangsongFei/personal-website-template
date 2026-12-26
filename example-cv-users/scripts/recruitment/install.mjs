@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { renderMinimalSave } from '../s36-hosted/render-minimal-save.mjs';
 import { TARGET } from '../../lib/config.ts';
+import { preferences } from '../../lib/recruitment/disclosure.ts';
 import { terms } from '../../lib/matching/model.ts';
 
 const read = (name) =>
@@ -26,8 +27,15 @@ export function install() {
     ),
   );
   if (!/^[a-zA-Z"{}:,[\]]+$/.test(vocab)) throw Error('Unexpected taxonomy');
+  const pref = JSON.stringify(
+    Object.fromEntries(
+      Object.entries(preferences).map(([k, v]) => [k, Object.keys(v)]),
+    ),
+  );
+  if (!/^[a-zA-Z"{}:,[\]]+$/.test(pref)) throw Error('Unexpected preferences');
   const routines = [
     'checks',
+    'disclosure',
     'profile',
     'organizations',
     'inbox',
@@ -39,10 +47,13 @@ export function install() {
     .map(read)
     .join('\n');
   const sql = read('20261226162341_recruitment_private')
+    .replace('-- @columns', () => read('columns'))
+    .replaceAll('__PREFERENCES__', pref)
     .replace('-- @routines', () => routines)
     .replace('-- @entry', () => read('entry'))
     .replaceAll('__PROJECT__', TARGET)
     .replaceAll('__VOCAB__', vocab)
+    .replaceAll('__PREFERENCES__', pref)
     .replaceAll(
       '__ACTOR__',
       createHash('sha256').update(actor[1]).digest('hex'),

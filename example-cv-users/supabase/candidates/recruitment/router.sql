@@ -2,7 +2,7 @@ CREATE FUNCTION cv_recruit.run(x jsonb) RETURNS jsonb LANGUAGE plpgsql VOLATILE 
 DECLARE u uuid:=cv_product_private.actor(false);site uuid;company uuid:=(x->>'org')::uuid;op text:=x->>'op';
  request_id uuid:=(x->>'request')::uuid; out_data jsonb;prior cv_recruit.receipts;part smallint;access_role text;
  fingerprint bytea:=sha256(convert_to(x::text,'UTF8'));
- writing boolean:=op NOT IN ('self','organizations','members','reviewQueue','browse','inspect','inbox','sent','jobs','match','compare','tasks','taskDetail','usage','reports','desk','receipt');
+ writing boolean:=op NOT IN ('self','source','website','consentLog','organizations','members','reviewQueue','browse','inspect','inbox','sent','jobs','match','compare','tasks','taskDetail','usage','reports','desk','receipt');
 BEGIN
  IF op IS NULL OR u IS NULL OR NOT cv_recruit.live(u) THEN RAISE insufficient_privilege;END IF;
  SELECT w.site_id INTO STRICT site FROM cv_product_private.workspaces w WHERE w.owner_id=u;
@@ -30,7 +30,7 @@ BEGIN
   RETURN jsonb_build_object('recorded',true,'operation',prior.action,'at',prior.stamp);
  END IF;
  part:=CASE
-  WHEN op IN ('self','saveDraft','publishCard','revokeContact','pause','withdraw') THEN 8
+  WHEN op IN ('self','source','website','consentLog','saveDraft','publishCard','revokeContact','pause','withdraw') THEN 8
   WHEN op IN ('organizations','reviewQueue','members','approve','reject','apply','admit','decline','changeRole','remove',
     'createOrg','editOrg','submitOrg','disableOrg','star','unstar','browse','inspect') THEN 9
   WHEN op IN ('propose','sent','cancelIntent','reply','block','unblock','preferences','read','inbox') THEN 10

@@ -1,3 +1,11 @@
+import {
+  detailKeys,
+  sourceMap,
+  validDetails,
+  validSources,
+  validPublicLink,
+  reviewDetails,
+} from './disclosure.ts';
 import { valid } from '../matching/model.ts';
 import { uuid } from '../business/protocol.mjs';
 
@@ -6,8 +14,14 @@ import { uuid } from '../business/protocol.mjs';
 export const commands = {
   modules: [0, ''],
   self: [8, ''],
-  saveDraft: [8, 'revision spec'],
-  publishCard: [8, 'revision show agree search contact consentVersion preview'],
+  source: [8, 'section'],
+  website: [8, ''],
+  consentLog: [8, ''],
+  saveDraft: [8, 'revision spec details? sources?'],
+  publishCard: [
+    8,
+    'revision show agree search contact consentVersion preview disclosure? website?',
+  ],
   pause: [8, 'revision'],
   withdraw: [8, 'revision agree'],
   revokeContact: [8, 'revision'],
@@ -63,6 +77,9 @@ export type Op = keyof typeof commands;
 export const reads: readonly Op[] = [
   'modules',
   'self',
+  'source',
+  'website',
+  'consentLog',
   'organizations',
   'members',
   'reviewQueue',
@@ -144,19 +161,35 @@ export function parseCommand(value: unknown): Cmd | null {
         ((c.op === 'saveDraft' || k === 'preview') && v.skillMode !== undefined)
       )
         return null;
+    } else if (k === 'details' || k === 'disclosure') {
+      if (!validDetails(v)) return null;
+    } else if (k === 'sources') {
+      if (!validSources(v)) return null;
+    } else if (k === 'website') {
+      if (!validPublicLink(v)) return null;
+    } else if (k === 'section') {
+      if (typeof v !== 'string' || !Object.hasOwn(sourceMap, v)) return null;
     } else if (k === 'show') {
       if (
         !Array.isArray(v) ||
         v.length < 1 ||
-        v.length > 5 ||
+        v.length > 5 + detailKeys.length + 1 ||
         new Set(v).size !== v.length ||
         !v.every((x) =>
-          ['skills', 'roles', 'years', 'type', 'cities'].includes(x),
+          [
+            'skills',
+            'roles',
+            'years',
+            'type',
+            'cities',
+            'website',
+            ...detailKeys,
+          ].includes(x),
         )
       )
         return null;
     } else if (k === 'consentVersion') {
-      if (v !== 1) return null;
+      if (v !== 1 && v !== 2) return null;
     } else if (k === 'access') {
       if (
         !['viewer', 'hr', 'admin'].includes(String(v)) ||
@@ -194,6 +227,20 @@ export function parseCommand(value: unknown): Cmd | null {
       )
         return null;
     } else return null;
+  }
+  if (c.op === 'publishCard') {
+    const show = c.show as string[];
+    const extras = show.filter((k) => detailKeys.some((v) => v === k));
+    if (show.includes('website') !== !!c.website) return null;
+    if ((extras.length || c.website) && c.consentVersion !== 2) return null;
+    const d = c.disclosure ?? {};
+    if (
+      !validDetails(d) ||
+      extras.length !== Object.keys(d).length ||
+      extras.some((k) => !Object.hasOwn(d, k)) ||
+      reviewDetails(d, validPublicLink(c.website) ? c.website : undefined)
+    )
+      return null;
   }
   return c;
 }

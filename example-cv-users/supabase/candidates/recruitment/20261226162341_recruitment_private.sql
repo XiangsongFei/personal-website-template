@@ -159,6 +159,7 @@ CREATE FUNCTION cv_recruit.contactable(person uuid,company uuid) RETURNS boolean
 $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA cv_recruit FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION cv_recruit.live(uuid),cv_recruit.contactable(uuid,uuid) TO ecv_product_writer;
+-- @columns
 SET LOCAL ROLE ecv_product_writer;
 -- @routines
 RESET ROLE;

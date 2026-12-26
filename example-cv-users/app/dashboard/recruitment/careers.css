@@ -119,3 +119,20 @@
   border: none;
   box-shadow: none;
 }
+.careers .career-text p,
+.careers [data-copy] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.careers [data-copy] {
+  text-align: left;
+  display: block;
+  width: 100%;
+}
+.careers .career-text {
+  margin: 0.75rem 0;
+  line-height: 1.6;
+}
+.careers .career-text p {
+  margin: 0.3rem 0 0.75rem;
+}

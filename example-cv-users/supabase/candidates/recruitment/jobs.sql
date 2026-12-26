@@ -43,9 +43,11 @@ BEGIN
  permit:=cv_recruit.access(u,company)<>'viewer' AND cv_recruit.permitted(u,10);
  RETURN (SELECT jsonb_build_object('items',coalesce(jsonb_agg(r.row ORDER BY stamp DESC,id) FILTER(WHERE pos<=10),'[]'),'more',count(*)>10)
   FROM (SELECT id,stamp,row_number() OVER(ORDER BY stamp DESC,id) AS pos,jsonb_build_object(
-   'id',id,'revision',version_no,'facts',facts,'saved',saved,
+   'id',id,'revision',version_no,'facts',facts,'saved',saved,'updated',stamp,
+   'disclosure',CASE WHEN op='inspect' THEN details ELSE details-ARRAY['projects','education','experience'] END,
+   'website',cv_recruit.visible_website(person,website_ref),
    'contact',permit AND contact AND person<>u AND cv_recruit.permitted(person,10) AND cv_recruit.contactable(person,company)) AS row
-    FROM (SELECT c.handle AS id,c.rev AS version_no,c.facts,c.account AS person,c.approved AS stamp,c.contact,s.handle IS NOT NULL AS saved
+    FROM (SELECT c.handle AS id,c.rev AS version_no,c.facts,c.disclosure AS details,c.website AS website_ref,c.account AS person,c.approved AS stamp,c.contact,s.handle IS NOT NULL AS saved
       FROM cv_recruit.cards c LEFT JOIN cv_recruit.saved s ON s.handle=c.handle AND s.org=company
        WHERE cv_recruit.live(c.account) AND cv_recruit.permitted(c.account,8)
        AND (op<>'inspect' OR (c.handle=k AND c.rev=(x->>'revision')::int))

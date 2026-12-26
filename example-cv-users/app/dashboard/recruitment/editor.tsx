@@ -1,6 +1,24 @@
 'use client';
 import { useState } from 'react';
 import {
+  Narrative,
+  DisclosureChoice,
+  PrivateText,
+  Preferences,
+  ConsentHistory,
+  type Content,
+} from './disclosure';
+import {
+  reviewDetails,
+  detailKeys,
+  validPublicLink,
+  validDetails,
+  type Details,
+  type PublicLink,
+  type Sources,
+  type Section,
+} from '../../../lib/recruitment/disclosure';
+import {
   type Criteria,
   dimensions,
   terms,
@@ -153,6 +171,12 @@ export function Picker({
   );
 }
 type Own = {
+  details: Details | null;
+  sources: Sources | null;
+  changed: Section[];
+  disclosure: Details | null;
+  website: PublicLink | null;
+  updated: string | null;
   revision: number;
   state: string;
   approved: Criteria | null;
@@ -170,9 +194,32 @@ const states: Record<string, [string, string]> = {
 export function Profile({ api }: { api: API }) {
   const t = useText();
   const { data, error } = useRead<Own>(api, { op: 'self' });
-  const [edits, edit] = useState<{ revision: number; spec: Criteria }>();
+  const [edits, edit] = useState<Content & { revision: number }>();
   useUnsaved(!!edits);
-  const value = edits?.spec ?? data?.draft ?? empty();
+  const draft: Content = edits ?? {
+    spec: data?.draft ?? empty(),
+    details: data?.details ?? {},
+    sources: data?.sources ?? {},
+  };
+  const value = draft.spec;
+  const clean = Object.fromEntries(
+    Object.entries(draft.details)
+      .map(([key, v]) => [key, typeof v === 'string' ? v.trim() : v])
+      .filter(([, v]) => !!v),
+  ) as Details;
+  function update(next: Content) {
+    if (data) edit({ ...next, revision: edits?.revision ?? data.revision });
+  }
+  const missing = [
+    !value.roles.length ? t('岗位', 'role') : '',
+    !value.skills.length ? t('技能', 'skills') : '',
+    !value.cities.length ? t('城市', 'city') : '',
+    !clean.summary ? t('摘要', 'summary') : '',
+    !clean.education ? t('教育', 'education') : '',
+    !clean.projects && !clean.experience
+      ? t('经历或项目', 'experience or project')
+      : '',
+  ].filter(Boolean);
   if (error) return <p role="alert">{feedback(error, t)}</p>;
   if (!data) return <p>{t('读取中…', 'Loading…')}</p>;
   const revision = data.revision,
@@ -187,6 +234,27 @@ export function Profile({ api }: { api: API }) {
             'Save career preferences privately. Joining requires separate consent. Your résumé and site stay independent.',
           )}
         </p>
+        {data.updated && (
+          <p>
+            {t('上次更新', 'Last updated')} ·{' '}
+            <time dateTime={data.updated}>
+              {new Date(data.updated).toLocaleString()}
+            </time>
+          </p>
+        )}
+        <details>
+          <summary>
+            {t('填写进度', 'Profile completion')} · {6 - missing.length}/6
+          </summary>
+          <p>
+            {t(
+              '仅提示可补充项目，与录用无关。',
+              'Optional suggestions, independent of hiring decisions.',
+            )}
+            {missing.join(' · ')}
+          </p>
+        </details>
+        <ConsentHistory api={api} />
         {data.approved && (
           <>
             <h3>
@@ -194,6 +262,7 @@ export function Profile({ api }: { api: API }) {
               {data.approvedRevision}
             </h3>
             <Facts data={data.approved} />
+            <Narrative data={data.disclosure} website={data.website} />
             <p>
               {data.contact
                 ? t('允许站内联系', 'Open to in-app contact')
@@ -237,7 +306,15 @@ export function Profile({ api }: { api: API }) {
           )}
         </p>
       )}
-      {data.draft && !edits && (
+      {data.changed.length > 0 && (
+        <p role="alert">
+          {t(
+            '私人简历已改动，展示版本未自动更新。重新引用或保留副本后再保存。',
+            'Your source changed. Review the copy before saving. The public selection has not changed.',
+          )}
+        </p>
+      )}
+      {data.draft && !edits && data.changed.length === 0 && (
         <details
           key={revision}
           className="career-group"
@@ -252,6 +329,7 @@ export function Profile({ api }: { api: API }) {
             key={revision}
             revision={revision}
             draft={data.draft}
+            details={data.details ?? {}}
             api={api}
           />
         </details>
@@ -260,17 +338,37 @@ export function Profile({ api }: { api: API }) {
         className="career-group"
         key={'edit-' + revision}
         data-editing={!!edits}
-        open={!data.draft || !!edits}
+        open={!data.draft || !!edits || !!data.changed.length}
       >
         <summary>
           {t('私人求职草稿', 'Private career draft')} · v{revision}
         </summary>
+        <PrivateText
+          api={api}
+          draft={draft}
+          change={update}
+          changed={data.changed}
+        />
         <Picker
           value={value}
-          onChange={(spec) =>
-            edit({ spec, revision: edits?.revision ?? revision })
-          }
+          onChange={(spec) => {
+            const sources = { ...draft.sources };
+            if (spec.skills !== draft.spec.skills) delete sources.skills;
+            update({ ...draft, spec, sources });
+          }}
         />
+        <Preferences
+          value={draft.details}
+          change={(details) => update({ ...draft, details })}
+        />
+        {!valid(value) && (
+          <p>
+            {t(
+              '请选择求职岗位或技能，相关年限可选 0 到 30。',
+              'Choose a role or skill. Experience is optional from 0 to 30 years.',
+            )}
+          </p>
+        )}
         {edits && (
           <p role="status">
             {stale
@@ -283,9 +381,17 @@ export function Profile({ api }: { api: API }) {
         )}
         <button
           data-action="save"
-          disabled={!edits || stale || !valid(value)}
+          disabled={!edits || stale || !valid(value) || !validDetails(clean)}
           onClick={async () => {
-            if (await api.run({ op: 'saveDraft', revision, spec: value }))
+            if (
+              await api.run({
+                op: 'saveDraft',
+                revision,
+                spec: value,
+                details: clean,
+                sources: draft.sources,
+              })
+            )
               edit(undefined);
           }}
         >
@@ -304,7 +410,9 @@ function Consent({
   api,
   revision,
   draft,
+  details,
 }: {
+  details: Details;
   api: API;
   revision: number;
   draft: Criteria;
@@ -314,6 +422,20 @@ function Consent({
     [search, allow] = useState(false),
     [contact, choose] = useState(''),
     [agree, accept] = useState(false);
+  const [verifySite, loadSite] = useState(false),
+    [site, pickSite] = useState<PublicLink>();
+  const verified = useRead<{ link: PublicLink | null }>(
+    api,
+    verifySite ? { op: 'website' } : null,
+  );
+  const staleSite =
+    !!site &&
+    (site.url !== verified.data?.link?.url ||
+      site.revision !== verified.data?.link?.revision);
+  const disclosure = Object.fromEntries(
+    detailKeys.filter((k) => show.includes(k)).map((k) => [k, details[k]]),
+  ) as Details;
+  const issue = reviewDetails(disclosure, site);
   const preview = empty();
   for (const k of dimensions) if (show.includes(k)) preview[k] = draft[k];
   if (show.includes('years')) preview.years = draft.years;
@@ -322,8 +444,8 @@ function Consent({
       <h2>{t('预览展示范围', 'Preview disclosure')}</h2>
       <p>
         {t(
-          '仅已认证企业的有效成员可按以下条件检索。仅投影选中项，不提供姓名、邮箱或电话。',
-          'Verified organizations can search only the fields below. Names, email and phone are withheld.',
+          '仅已认证企业的有效成员可查看所选内容。默认匿名，署名文字和网站可能识别你。不会提供账号邮箱和电话。',
+          'Only verified teams can view your selection. A name, text or website can identify you. Account contact details stay private.',
         )}
       </p>
       <div className="career-choices">
@@ -349,8 +471,65 @@ function Consent({
               {t(...labels[k])}
             </label>
           ))}
+        <DisclosureChoice
+          details={details}
+          show={show}
+          select={(v) => {
+            accept(false);
+            set(v);
+          }}
+        />
       </div>
+      {!verifySite ? (
+        <button onClick={() => loadSite(true)}>
+          {t('核对已发布的网站', 'Check published website')}
+        </button>
+      ) : verified.error ? (
+        <p role="alert">{feedback(verified.error, t)}</p>
+      ) : !verified.data ? (
+        <p>{t('核对中…', 'Checking…')}</p>
+      ) : verified.data.link && validPublicLink(verified.data.link) ? (
+        <label>
+          <input
+            type="checkbox"
+            data-show="website"
+            checked={!!site && !staleSite}
+            onChange={(e) => {
+              accept(false);
+              pickSite(e.target.checked ? verified.data!.link! : undefined);
+            }}
+          />
+          {t('展示这个公开网址', 'Disclose this public site')} ·{' '}
+          {verified.data.link.url}
+        </label>
+      ) : (
+        <p>{t('暂无已确认的公开网址。', 'No confirmed public site.')}</p>
+      )}
+      {staleSite && (
+        <button
+          onClick={() => {
+            pickSite(undefined);
+            accept(false);
+          }}
+        >
+          {t('网站版本变化，取消旧选择', 'Site changed. Remove old selection')}
+        </button>
+      )}
       <Facts data={preview} />
+      <Narrative data={disclosure} website={staleSite ? undefined : site} />
+      {issue && (
+        <p role="alert">
+          {issue === 'anonymous'
+            ? t(
+                '文字或网站可能显示身份。请勾选姓名，或仅使用匿名条件。',
+                'Select your name to share text or a site, or use anonymous fields only.',
+              )
+            : t(
+                '请先移除联系方式或外链。',
+                'Remove contact details and external links first.',
+              )}
+        </p>
+      )}
       <label>
         <input
           type="checkbox"
@@ -386,24 +565,33 @@ function Consent({
           onChange={(e) => accept(e.target.checked)}
         />
         {t(
-          '确认以上预览并同意第 1 版授权',
-          'Approve the preview and consent version 1',
+          '确认以上预览并同意第 2 版授权',
+          'Approve the preview and consent version 2',
         )}{' '}
         · v{revision}
       </label>
       <button
         data-action="approve"
-        disabled={!search || !contact || !agree || !valid(preview)}
+        disabled={
+          !search ||
+          !contact ||
+          !agree ||
+          !!issue ||
+          staleSite ||
+          !valid(preview)
+        }
         onClick={() =>
           api.run({
             op: 'publishCard',
-            show,
+            show: site ? [...show, 'website'] : show,
+            disclosure,
+            ...(site ? { website: site } : {}),
             revision,
             preview,
             agree,
             search,
             contact: contact === 'on',
-            consentVersion: 1,
+            consentVersion: 2,
           })
         }
       >
