@@ -36,13 +36,13 @@ export function query(cmd) {
         const words = value.split(/\s+/);
         if (words.length > 8) bad();
         for (const word of words)
-          where.push(`strpos(talent.words(fields),${literal(word)})>0`);
+          where.push(`strpos(keywords,${literal(word)})>0`);
       } else {
         if (!Object.hasOwn(options, key)) bad();
         const terms = split(value);
         if (!terms.length || terms.length > 12) bad();
         where.push(
-          `talent.terms(fields) && ARRAY[${terms.map((x) => literal(key + ':' + x)).join(',')}]`,
+          `facets && ARRAY[${terms.map((x) => literal(key + ':' + x)).join(',')}]`,
         );
       }
     }

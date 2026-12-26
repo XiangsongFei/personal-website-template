@@ -56,7 +56,11 @@ CREATE FUNCTION talent.terms(data jsonb) RETURNS text[] LANGUAGE sql IMMUTABLE P
 $$;
 REVOKE ALL ON FUNCTION talent.words(jsonb),talent.terms(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION talent.words(jsonb),talent.terms(jsonb) TO s8_search,ecv_s3_command_writer;
-CREATE INDEX talent_facets ON talent.projection USING gin(talent.terms(fields));
+-- Materialize only normalized authorized terms. Avoid reparsing every JSON row
+-- when RLS or selectivity leads the planner to prefer a sequential scan.
+ALTER TABLE talent.projection ADD COLUMN facets text[] GENERATED ALWAYS AS (talent.terms(fields)) STORED,
+ ADD COLUMN keywords text GENERATED ALWAYS AS (talent.words(fields)) STORED;
+CREATE INDEX talent_facets ON talent.projection USING gin(facets);
 DO $$
 DECLARE t text;
 BEGIN
@@ -74,7 +78,7 @@ GRANT SELECT,INSERT,DELETE ON talent.projection TO ecv_s3_command_writer;
 CREATE POLICY simulator ON talent.projection FOR SELECT TO s8_search USING (
  (SELECT enabled FROM talent.runtime WHERE singleton)
  AND NOT EXISTS(SELECT FROM talent.frozen f WHERE f.site_id=projection.site_id));
-GRANT SELECT(id,revision,fields,contact,updated) ON talent.projection TO s8_search;
+GRANT SELECT(id,revision,fields,contact,updated,facets,keywords) ON talent.projection TO s8_search;
 
 CREATE FUNCTION site_api.talent(cmd jsonb) RETURNS jsonb
  LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$

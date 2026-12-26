@@ -4,7 +4,7 @@ import { jsonSQL } from '../s5/postgres-repository.mjs';
 import { review } from '../../lib/talent/model.ts';
 export function samples(count) {
   return Array.from({ length: count }, (_, i) => {
-    const status = ['DRAFT', 'PAUSED', 'WITHDRAWN'][i % 11] ?? 'ACTIVE';
+    const status = ['DRAFT', 'PAUSED', 'WITHDRAWN'][(i * 5) % 11] ?? 'ACTIVE';
     const anonymous = i % 5 === 0;
     const roles = [
       'Frontend',
