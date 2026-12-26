@@ -55,6 +55,24 @@ test(
       await db.sql('SELECT count(*) FROM platform.subscriptions'),
       '1',
     );
+    for (const tab of [p, second]) tab.once('dialog', (d) => d.accept());
+    await Promise.all([p, second].map((tab) => tab.click('[data-op=refund]')));
+    for (const tab of [p, second]) {
+      await tab.locator('[data-order=REFUNDED]').waitFor();
+      await tab.locator('[data-plan=free]').waitFor();
+    }
+    assert.equal(
+      await db.sql(
+        "SELECT count(*) FROM platform.orders WHERE state='REFUNDED' AND refunded_at IS NOT NULL",
+      ),
+      '1',
+    );
+    assert.equal(
+      await db.sql(
+        'SELECT count(*) FROM platform.subscriptions WHERE ended_at IS NULL',
+      ),
+      '0',
+    );
     const { id: org } = (await user.enterprise('home')).orgs[0];
     const url = origin + '/dashboard/matching?org=' + org;
     await p.goto(url);

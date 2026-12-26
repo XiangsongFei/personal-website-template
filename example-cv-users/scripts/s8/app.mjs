@@ -84,6 +84,13 @@ export async function app(port, count = 30, enterprise) {
           ...(enterprise?.notifications
             ? { USERS_S10_MODE: 'synthetic-only' }
             : {}),
+          ...(enterprise?.matching?.agent?.platform?.closeInbox
+            ? { USERS_S10_MODE: 'off' }
+            : {}),
+          // Rehearse a missing dependency while keeping the real synthetic RPC installed.
+          ...(enterprise?.matching?.agent?.platform?.closeMatching
+            ? { USERS_S11_MODE: 'off' }
+            : {}),
         },
         serviceBindings: {
           ...Object.fromEntries(

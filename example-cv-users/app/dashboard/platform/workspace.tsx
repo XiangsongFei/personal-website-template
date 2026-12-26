@@ -28,25 +28,58 @@ function Confirm({
   children: ReactNode;
   id: string;
 }) {
-  const t = useText();
+  const { t, label } = useLabels();
+  const [category, reason] = useState('');
+  const decision = [
+    'freeze',
+    'restore',
+    'resolve',
+    'configure',
+    'disableOrg',
+  ].includes(String(cmd.op));
   return (
-    <button
-      type="button"
-      data-op={id}
-      onClick={() => {
-        if (
-          window.confirm(
-            t(
-              '仅在本次合成演练中执行，确认继续？',
-              'Apply only in this synthetic rehearsal?',
-            ),
-          )
-        )
-          run({ ...cmd, human: true });
-      }}
-    >
-      {children}
-    </button>
+    <>
+      {decision && (
+        <label>
+          {t('操作理由', 'Decision reason')}
+          <select
+            data-reason={id}
+            value={category}
+            onChange={(e) => reason(e.target.value)}
+          >
+            <option value="">{t('选择理由', 'Select a reason')}</option>
+            {['ACCESS', 'SAFETY', 'CONFIG', 'CASE'].map((k) => (
+              <option key={k} value={k}>
+                {label(k)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <button
+        disabled={decision && !category}
+        type="button"
+        data-op={id}
+        onClick={() => {
+          if (
+            window.confirm(
+              (decision
+                ? label(String(cmd.op)) + ' · ' + label(category) + '\n'
+                : '') +
+                t(
+                  '仅在本次合成演练中执行，确认继续？',
+                  'Apply only in this synthetic rehearsal?',
+                ),
+            )
+          ) {
+            run({ ...cmd, human: true, ...(decision ? { category } : {}) });
+            reason('');
+          }
+        }}
+      >
+        {children}
+      </button>
+    </>
   );
 }
 export function Platform({ scope }: { scope: string }) {
@@ -73,6 +106,7 @@ export function Platform({ scope }: { scope: string }) {
           )}
         </p>
         <div className="s8-row">
+          <a href="/dashboard">{t('个人工作台', 'Personal dashboard')}</a>
           <a href="/dashboard/agent">{t('招聘助手', 'Recruiting assistant')}</a>
           <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise')}</a>
         </div>
@@ -167,7 +201,7 @@ function Plans({ scope, version, run }: Props) {
           <option value="">{t('个人', 'Personal')}</option>
           {teams?.map((o) => (
             <option key={o.id} value={o.id}>
-              {t(o.profile.zh, o.profile.en)}
+              {t(o.profile.zh, o.profile.en)} · {o.role}
             </option>
           ))}
         </select>
@@ -192,6 +226,26 @@ function Plans({ scope, version, run }: Props) {
               {t('本月模拟 AI 单位', 'Monthly mock AI units')} · {box.units} /{' '}
               {activePlan.allowance}
             </p>
+            <p>
+              {t('剩余单位', 'Units left')} ·{' '}
+              {Math.max(activePlan.allowance - box.units, 0)}
+              {org && (
+                <>
+                  {' '}
+                  · {t('剩余活动任务名额', 'Task slots left')} ·{' '}
+                  {Math.max(activePlan.slots - box.active, 0)}
+                </>
+              )}
+            </p>
+            {(box.units > activePlan.allowance ||
+              box.active > activePlan.slots) && (
+              <p role="alert">
+                {t(
+                  '当前超额。旧任务仍保留，请暂停超出的任务或等待额度重置。',
+                  'Over limit. Existing tasks are retained. Pause excess tasks or wait for a quota reset.',
+                )}
+              </p>
+            )}
             <progress
               value={Math.min(box.units, activePlan.allowance)}
               max={activePlan.allowance}
@@ -227,6 +281,29 @@ function Plans({ scope, version, run }: Props) {
                   </p>
                 )}
               </>
+            )}
+            <p>
+              {t(
+                '降级立即恢复免费额度，已用量不清零，任务和历史订单保留。套餐不会授予企业认证。',
+                'Downgrading applies free limits immediately. Usage, tasks and order history remain. Plans cannot grant verification.',
+              )}
+            </p>
+            {box.manage && (
+              <details>
+                <summary>
+                  {t('最近 20 次用量变动', 'Last 20 usage entries')}
+                </summary>
+                {!box.ledger.length && (
+                  <p>{t('暂无用量。', 'No usage yet.')}</p>
+                )}
+                {box.ledger.map((row, i) => (
+                  <p key={i}>
+                    {new Date(row.created).toLocaleString()} ·{' '}
+                    {label(row.operation)} · {row.units} {t('单位', 'units')} ·{' '}
+                    {row.demo_points} {t('示例点', 'demo points')}
+                  </p>
+                ))}
+              </details>
             )}
             {box.detail && (
               <details>
@@ -322,6 +399,12 @@ function Plans({ scope, version, run }: Props) {
           {box.manage && (
             <section>
               <h2>{t('模拟订单', 'Demo orders')}</h2>
+              <p>
+                {t(
+                  '最多 25 条，包含当前套餐来源订单。状态自动刷新。',
+                  'Up to 25 orders including the current subscription. Automatically refreshed.',
+                )}
+              </p>
               {!box.orders.length && <p>{t('暂无订单。', 'No orders.')}</p>}
               {box.orders.map((order) => (
                 <div
@@ -336,6 +419,24 @@ function Plans({ scope, version, run }: Props) {
                     {order.id.slice(0, 8)} ·{' '}
                     {new Date(order.created).toLocaleString()}
                   </p>
+                  <details>
+                    <summary>{t('订单详情', 'Order details')}</summary>
+                    <p>
+                      {t('报价版本', 'Quote version')} · v{order.quote_version}
+                    </p>
+                    {order.paid_at && (
+                      <p>
+                        {t('模拟支付时间', 'Simulated payment')} ·{' '}
+                        {new Date(order.paid_at).toLocaleString()}
+                      </p>
+                    )}
+                    {order.refunded_at && (
+                      <p>
+                        {t('模拟退款时间', 'Simulated refund')} ·{' '}
+                        {new Date(order.refunded_at).toLocaleString()}
+                      </p>
+                    )}
+                  </details>
                   {order.state === 'PENDING' && (
                     <>
                       <Confirm
@@ -533,6 +634,29 @@ function Operations({ scope, version, run }: Props) {
   return (
     <>
       <h2>{t('平台运营', 'Platform operations')}</h2>
+      <nav className="s8-row">
+        <a href="#ops-cases">{t('工单', 'Cases')}</a>
+        <a href="#ops-accounts">{t('账号', 'Accounts')}</a>
+        <a href="#ops-org">{t('企业', 'Companies')}</a>
+        <a href="#ops-history">{t('历史', 'History')}</a>
+      </nav>
+      <details id="ops-history">
+        <summary>
+          {t(
+            '最近 50 次已完成的运营和认证操作',
+            'Last 50 completed operations and reviews',
+          )}
+        </summary>
+        {!data.history.length && <p>{t('暂无记录', 'No history')}</p>}
+        {data.history.map((x, i) => (
+          <p key={i} data-history={x.operation}>
+            {new Date(x.occurred).toLocaleString()} ·{' '}
+            {label(x.authority === 'REVIEW' ? 'REVIEWER' : x.authority)} ·{' '}
+            {label(x.operation)} · {label(x.category)} · {x.ref} ·{' '}
+            {t('已完成', 'Completed')}
+          </p>
+        ))}
+      </details>
       <div className="platform-stats">
         {Object.entries(data.metrics).map(([key, value]) => (
           <article key={key} data-metric={key}>
@@ -542,7 +666,7 @@ function Operations({ scope, version, run }: Props) {
         ))}
       </div>
       <section>
-        <h2>{t('人工受理', 'Case queue')}</h2>
+        <h2 id="ops-cases">{t('人工受理', 'Case queue')}</h2>
         {!data.tickets.length && <p>{t('暂无工单', 'No reports')}</p>}
         {data.tickets.map((x) => (
           <Case key={x.id + ':' + x.revision} item={x} run={run} />
@@ -550,6 +674,7 @@ function Operations({ scope, version, run }: Props) {
       </section>
       <section>
         <h2>{t('用户管理', 'Accounts')}</h2>
+        <span id="ops-accounts" />
         {data.people.map((x) => (
           <div className="platform-row" key={x.tag} data-user={x.tag}>
             {x.tag} · {x.frozen ? t('已冻结', 'Frozen') : t('可用', 'Active')}
@@ -566,7 +691,7 @@ function Operations({ scope, version, run }: Props) {
         ))}
       </section>
       <section>
-        <h2>{t('企业管理', 'Organizations')}</h2>
+        <h2 id="ops-org">{t('企业管理', 'Organizations')}</h2>
         <p>
           {t(
             '仅独立审核人员可在企业工作台审批。',

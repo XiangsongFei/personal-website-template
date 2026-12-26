@@ -23,8 +23,11 @@ BEGIN
   'state',CASE WHEN sub.scope IS NULL OR sub.ended_at IS NOT NULL THEN 'FREE' WHEN sub.expires<=statement_timestamp() THEN 'EXPIRED'
    WHEN sub.ending THEN 'ENDING' ELSE 'ACTIVE' END,
   'plans',(SELECT jsonb_agg(p ORDER BY price) FROM platform.plans p WHERE company IS NOT NULL OR code<>'enterprise'),
+  'ledger',CASE WHEN can_manage THEN (SELECT coalesce(jsonb_agg(u ORDER BY u.created DESC),'[]') FROM (
+   SELECT operation,units,demo_points,created FROM platform.usage WHERE scope=bucket AND units>0
+   ORDER BY created DESC LIMIT 20) u) ELSE '[]'::jsonb END,
   'orders',CASE WHEN can_manage THEN (SELECT coalesce(jsonb_agg(o ORDER BY o.created DESC),'[]') FROM (
-   SELECT id,plan,amount,state,created,id=sub.source_id AS current_order FROM platform.orders WHERE scope=bucket ORDER BY created DESC LIMIT 25) o)
+   SELECT id,plan,amount,state,created,paid_at,refunded_at,quote_version,id=sub.source_id AS current_order FROM platform.orders WHERE scope=bucket ORDER BY (id=sub.source_id) DESC,created DESC,id LIMIT 25) o)
    ELSE '[]'::jsonb END,
   'units',(SELECT coalesce(sum(units),0) FROM platform.usage WHERE scope=bucket AND created>=month_start),
   'active',(SELECT count(*) FROM recruiting.tasks WHERE org=company AND state='ACTIVE'),
@@ -79,10 +82,10 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('plan:'||bucket,0));
   SELECT * INTO sub FROM platform.subscriptions WHERE scope=bucket FOR UPDATE;
   IF op='order' THEN
-   SELECT * INTO chosen FROM platform.plans WHERE code=cmd->>'plan' AND price>0 AND (company IS NOT NULL OR code<>'enterprise');
+   SELECT * INTO chosen FROM platform.plans WHERE code=cmd->>'plan' AND price>0 AND (company IS NOT NULL OR code<>'enterprise') FOR SHARE;
    IF NOT FOUND OR chosen.code=(platform.current_plan(bucket)).code THEN RAISE invalid_parameter_value; END IF;
    IF cmd ? 'planRevision' AND (cmd->>'planRevision')::int IS DISTINCT FROM chosen.revision THEN RAISE SQLSTATE 'PT409'; END IF;
-   INSERT INTO platform.orders(scope,purchaser,plan,amount) VALUES(bucket,who,chosen.code,chosen.price) RETURNING * INTO payment;
+   INSERT INTO platform.orders(scope,purchaser,plan,amount,quote_version) VALUES(bucket,who,chosen.code,chosen.price,chosen.revision) RETURNING * INTO payment;
   ELSIF op IN ('pay','refund','void') THEN
    SELECT * INTO payment FROM platform.orders WHERE id=item AND scope=bucket AND purchaser=who FOR UPDATE;
    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;

@@ -26,6 +26,7 @@ CREATE TABLE platform.orders(
  state text NOT NULL DEFAULT 'PENDING' CHECK(state IN ('PENDING','PAID','REFUNDED','VOID')),
  created timestamptz NOT NULL DEFAULT clock_timestamp(),paid_at timestamptz,refunded_at timestamptz,
  CHECK((state IN ('PAID','REFUNDED'))=(paid_at IS NOT NULL)),CHECK((state='REFUNDED')=(refunded_at IS NOT NULL)));
+ALTER TABLE platform.orders ADD COLUMN quote_version integer NOT NULL CHECK(quote_version>0);
 CREATE UNIQUE INDEX one_unpaid ON platform.orders(scope) WHERE state='PENDING';
 CREATE INDEX scope_orders ON platform.orders(scope,created DESC);
 CREATE TABLE platform.subscriptions(
@@ -46,9 +47,17 @@ CREATE TABLE platform.cases(
  state text NOT NULL DEFAULT 'OPEN' CHECK(state IN ('OPEN','REVIEW','RESOLVED','DISMISSED')),
  response text NOT NULL DEFAULT '',revision integer NOT NULL DEFAULT 1,created timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE INDEX reports_by_user ON platform.cases(reporter,created DESC);
+-- Enumerated decisions only. No message body, review text, JD or credentials.
+CREATE TABLE platform.audit(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),operation text NOT NULL CHECK(operation IN
+ ('freeze','restore','disableOrg','resolve','configure')),
+ category text NOT NULL CHECK(category IN ('ACCESS','SAFETY','CONFIG','CASE','MANUAL')),
+ ref text NOT NULL CHECK(length(ref) BETWEEN 1 AND 10),
+ occurred timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE INDEX operations_recent ON platform.audit(occurred DESC);
 CREATE TABLE platform.suspensions(site_id uuid PRIMARY KEY REFERENCES site_data.sites, operator_id uuid NOT NULL REFERENCES hr.people);
 DO $$DECLARE rel text;BEGIN
- FOREACH rel IN ARRAY ARRAY['runtime','plans','orders','subscriptions','usage','receipts','cases','suspensions'] LOOP
+ FOREACH rel IN ARRAY ARRAY['runtime','plans','orders','subscriptions','usage','receipts','cases','audit','suspensions'] LOOP
   EXECUTE format('ALTER TABLE platform.%I ENABLE ROW LEVEL SECURITY',rel);
   EXECUTE format('ALTER TABLE platform.%I FORCE ROW LEVEL SECURITY',rel);
   EXECUTE format('CREATE POLICY service ON platform.%I TO s9_writer USING(true) WITH CHECK(true)',rel);
@@ -56,7 +65,7 @@ DO $$DECLARE rel text;BEGIN
 END $$;
 GRANT SELECT ON platform.runtime,platform.plans TO s9_writer;
 GRANT UPDATE(price,allowance,slots,unit_points,revision) ON platform.plans TO s9_writer;
-GRANT SELECT,INSERT ON platform.receipts,platform.usage TO s9_writer;
+GRANT SELECT,INSERT ON platform.receipts,platform.usage,platform.audit TO s9_writer;
 GRANT SELECT,INSERT,UPDATE(state,paid_at,refunded_at) ON platform.orders TO s9_writer;
 GRANT SELECT,INSERT,UPDATE(source_id,expires,ending,ended_at) ON platform.subscriptions TO s9_writer;
 GRANT SELECT,INSERT,UPDATE(state,response,revision) ON platform.cases TO s9_writer;
@@ -79,7 +88,7 @@ BEGIN
  SELECT count(*) INTO active_count FROM recruiting.tasks WHERE org=company AND state='ACTIVE';
  IF (op IN ('confirm','resume') AND active_count>=plan.slots)
   OR (op IN ('prepare','execute') AND active_count>plan.slots)
-  OR (units_now>0 AND (SELECT coalesce(sum(units),0) FROM platform.usage WHERE scope=bucket
+  OR ((units_now>0 OR op IN ('execute','resume','confirm')) AND (SELECT coalesce(sum(units),0) FROM platform.usage WHERE scope=bucket
     AND created>=date_trunc('month',statement_timestamp(),'UTC'))+units_now>plan.allowance)
  THEN RAISE SQLSTATE 'P0013'; END IF;
  INSERT INTO platform.usage VALUES(who,rid,bucket,op,units_now,units_now*plan.unit_points,clock_timestamp());

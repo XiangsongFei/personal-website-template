@@ -158,8 +158,33 @@ test(
     await c.locator('[data-execute]').waitFor();
     assert.ok(await c.isDisabled('[data-execute]'));
     assert.equal(await db.sql('SELECT count(*) FROM hr.intents'), '0');
+    const parallel = await c.context().newPage();
+    await parallel.goto(assistant);
+    await parallel.selectOption('[data-team]', org);
+    await parallel.locator('[data-task]').first().click();
+    await parallel.locator('[data-execute]').waitFor();
     await c.check('[name=human]');
-    await c.click('[data-execute]');
+    await parallel.check('[name=human]');
+    const sent = [];
+    for (const tab of [c, parallel])
+      tab.on('response', (res) => {
+        if (
+          res.url() === origin + '/api/talent' &&
+          res.request().postDataJSON()?.payload?.op === 'execute'
+        )
+          sent.push(res.status());
+      });
+    await Promise.all([parallel, c].map((tab) => tab.click('[data-execute]')));
+    await parallel.locator('[data-count=PENDING]').waitFor();
+    assert.deepEqual(sent.sort(), [200, 409]);
+    assert.equal(await db.sql('SELECT count(*) FROM hr.intents'), '1');
+    assert.equal(
+      await db.sql(
+        "SELECT count(*) FROM platform.usage WHERE operation='execute'",
+      ),
+      '1',
+    );
+    await parallel.close();
     await c.locator('[data-count=PENDING]').waitFor();
     await a.goto(origin + '/dashboard/notifications');
     await a.tap('[data-do=ACCEPTED]');
@@ -194,6 +219,8 @@ test(
     await o.getByText('Platform operations', { exact: true }).waitFor();
     await o.screenshot({ path: out + '/en.png', fullPage: true });
     await o.fill('[name=response]', 'Reviewed locally');
+    assert.ok(await o.isDisabled('[data-op=RESOLVED]'));
+    await o.selectOption('[data-reason=RESOLVED]', 'CASE');
     await confirm(o, 'RESOLVED');
     await o.getByText('Reviewed locally', { exact: true }).waitFor();
     await a.goto(portal);
@@ -205,12 +232,21 @@ test(
     assert.equal(await b.getByText('Reviewed locally').count(), 0);
     console.log('moderated');
     o.once('dialog', (d) => d.accept());
+    await o.selectOption('[data-user=C] [data-reason=freeze]', 'SAFETY');
     await o.locator('[data-user=C] [data-op=freeze]').click();
     await o.locator('[data-user=C] [data-op=restore]').waitFor();
     await C.command('agent', { op: 'list', org }, 403);
     o.once('dialog', (d) => d.accept());
+    await o.selectOption('[data-user=C] [data-reason=restore]', 'SAFETY');
     await o.locator('[data-user=C] [data-op=restore]').click();
     await o.locator('[data-user=C] [data-op=freeze]').waitFor();
+    await o.locator('#ops-history summary').click();
+    await o.locator('[data-history=restore]').waitFor();
+    assert.ok(
+      !(await o.locator('#ops-history').innerText()).includes(
+        'Reviewed locally',
+      ),
+    );
     await B.enterprise('remove', { org, tag: 'C' });
     await C.command('agent', { op: 'list', org }, 403);
     await Promise.all(clients.map(({ p }) => p.goto('about:blank')));

@@ -13,6 +13,9 @@ export type Order = {
   plan: string;
   amount: number;
   created: string;
+  paid_at: string | null;
+  refunded_at: string | null;
+  quote_version: number;
   current_order: boolean;
 };
 export type Account = {
@@ -22,6 +25,12 @@ export type Account = {
   until: string | null;
   plans: Plan[];
   orders: Order[];
+  ledger: {
+    operation: string;
+    units: number;
+    demo_points: number;
+    created: string;
+  }[];
   units: number;
   points: number;
   active: number;
@@ -41,6 +50,13 @@ export type Complaint = {
 export type Desk = {
   plans: Plan[];
   tickets: Complaint[];
+  history: {
+    operation: string;
+    category: string;
+    ref: string;
+    occurred: string;
+    authority: string;
+  }[];
   people: {
     tag: string;
     frozen: boolean;
@@ -57,6 +73,21 @@ export type Desk = {
   metrics: Record<string, number>;
 };
 export const captions: Record<string, [string, string]> = {
+  approve: ['批准认证', 'Approved'],
+  reject: ['驳回认证', 'Rejected'],
+  disable: ['所有者停用', 'Disabled'],
+  disableOrg: ['运营停用', 'Disabled by operations'],
+  restore: ['解冻', 'Restored'],
+  freeze: ['冻结', 'Frozen'],
+  resolve: ['处理工单', 'Handled case'],
+  configure: ['调整套餐', 'Plan change'],
+  MANUAL: ['人工复核', 'Manual review'],
+  SAFETY: ['安全处置', 'Safety'],
+  CONFIG: ['参数调整', 'Configuration'],
+  CASE: ['工单跟进', 'Case review'],
+  OPS: ['运营人员', 'Operator'],
+  OWNER: ['所有者', 'Owner'],
+  REVIEWER: ['审核人员', 'Reviewer'],
   free: ['免费', 'Free'],
   pro: ['专业', 'Pro'],
   enterprise: ['企业', 'Enterprise'],

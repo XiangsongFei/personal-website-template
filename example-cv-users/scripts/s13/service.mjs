@@ -49,7 +49,17 @@ export async function dispatch(db, actor, cmd) {
     !Object.hasOwn(shapes, p.op)
   )
     invalid();
+  const decision = [
+    'resolve',
+    'freeze',
+    'restore',
+    'disableOrg',
+    'configure',
+  ].includes(p.op);
+  if (decision && !['SAFETY', 'CASE', 'CONFIG', 'ACCESS'].includes(p.category))
+    invalid();
   exact(p, [
+    ...(decision ? ['category'] : []),
     'op',
     ...shapes[p.op],
     ...(customer.includes(p.op) && 'org' in p ? ['org'] : []),
@@ -103,8 +113,15 @@ export async function dispatch(db, actor, cmd) {
     throw e;
   }
 }
-export const platformApp = (port, count = 30) =>
+export const platformApp = (
+  port,
+  count = 30,
+  closeMatching = false,
+  closeInbox = false,
+) =>
   agentApp(port, count, {
+    closeMatching,
+    closeInbox,
     dispatch,
     async prepare(db) {
       for (const file of ['01-plans', '02-service', '03-operations'])

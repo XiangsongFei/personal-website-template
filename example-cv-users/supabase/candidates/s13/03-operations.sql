@@ -12,7 +12,14 @@ CREATE FUNCTION platform.desk() RETURNS jsonb LANGUAGE sql SET search_path='' AS
   (SELECT operator_id FROM platform.runtime),(SELECT reviewer FROM hr.runtime))) ORDER BY p.tag)
   FROM hr.people p JOIN site_data.sites s ON s.owner_auth_user_id=p.uid LEFT JOIN talent.frozen f ON f.site_id=s.id),
  'companies',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',o.id,'revision',o.revision,'zh',o.profile->>'zh',
-  'en',o.profile->>'en','status',o.status) ORDER BY updated DESC),'[]') FROM hr.organizations o),
+  'en',o.profile->>'en','status',CASE WHEN o.status='VERIFIED' AND o.valid_until<=statement_timestamp() THEN 'EXPIRED' ELSE o.status END) ORDER BY updated DESC),'[]') FROM hr.organizations o),
+ 'history',(SELECT coalesce(jsonb_agg(x ORDER BY x.occurred DESC),'[]') FROM (
+  SELECT * FROM (
+    SELECT operation,category,ref,occurred,'OPS' AS authority FROM platform.audit
+    UNION ALL
+    SELECT operation,'MANUAL',left(org::text,8),stamp,CASE WHEN operation='disable' THEN 'OWNER' ELSE 'REVIEW' END
+    FROM hr.events WHERE operation IN ('approve','reject','disable')
+  ) actions ORDER BY occurred DESC LIMIT 50) x),
  'tickets',(SELECT coalesce(jsonb_agg(x ORDER BY x.created DESC),'[]') FROM
   (SELECT id,subject,state,details,response,created,revision FROM platform.cases ORDER BY created DESC LIMIT 100) x),
  'plans',(SELECT jsonb_agg(p ORDER BY price) FROM platform.plans p),
@@ -49,7 +56,7 @@ BEGIN
    DELETE FROM talent.frozen WHERE site_id=target;
   END IF;
  ELSIF op='disableOrg' THEN
-  UPDATE hr.organizations SET status='DISABLED',valid_until=NULL,revision=revision+1,updated=clock_timestamp()
+  UPDATE hr.organizations SET status='DISABLED',rejection_reason=NULL,valid_until=NULL,revision=revision+1,updated=clock_timestamp()
    WHERE id=target AND status<>'DISABLED' AND revision=version_no AND owner_id<>who;
   IF NOT FOUND THEN RAISE SQLSTATE 'PT409'; END IF;
   UPDATE hr.invites SET state='CANCELLED' WHERE org=target AND state='PENDING';
@@ -66,6 +73,10 @@ BEGIN
    WHERE id=target AND reporter<>who AND revision=version_no AND state IN ('OPEN','REVIEW');
   IF NOT FOUND THEN RAISE SQLSTATE 'PT409'; END IF;
  ELSE RAISE invalid_parameter_value; END IF;
+ -- Older direct rehearsal calls used manual approval without a reason code.
+ -- The synthetic HTTP adapter requires an explicit selection.
+ INSERT INTO platform.audit(operation,category,ref)
+ VALUES(op,coalesce(cmd->>'category','MANUAL'),left(coalesce(target::text,cmd->>'plan'),8));
 END $$;
 ALTER FUNCTION platform.desk() OWNER TO s9_writer;
 ALTER FUNCTION platform.operate(uuid,jsonb) OWNER TO s9_writer;
