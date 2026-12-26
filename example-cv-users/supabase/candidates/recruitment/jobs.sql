@@ -1,0 +1,55 @@
+CREATE FUNCTION cv_recruit.directory(u uuid,company uuid,x jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
+DECLARE op text:=x->>'op'; k uuid:=(x->>'id')::uuid; rec cv_recruit.jobs; wanted jsonb; no int:=coalesce((x->>'page')::int,0);
+ basis uuid:=(x->>'job')::uuid; card cv_recruit.cards; permit boolean;
+BEGIN
+ IF op='jobs' THEN
+  RETURN (SELECT coalesce(jsonb_agg(j),'[]') FROM (SELECT id,title,spec,rev AS revision,updated FROM cv_recruit.jobs WHERE org=company ORDER BY updated DESC,id LIMIT 50) j);
+ ELSIF op='saveJob' THEN
+  IF NOT cv_recruit.spec_ok(x->'spec') OR length(btrim(coalesce(x->>'title',''))) NOT BETWEEN 1 AND 80 THEN RAISE invalid_parameter_value;END IF;
+  IF k IS NULL AND x->'revision'='0' THEN
+   IF (SELECT count(*) FROM cv_recruit.jobs WHERE org=company)>=50 THEN RAISE SQLSTATE 'PT429';END IF;
+   INSERT INTO cv_recruit.jobs(org,title,spec) VALUES(company,btrim(x->>'title'),x->'spec') RETURNING * INTO rec;
+  ELSE
+   UPDATE cv_recruit.jobs SET title=btrim(x->>'title'),spec=x->'spec',rev=rev+1,updated=clock_timestamp()
+    WHERE id=k AND org=company AND rev=(x->>'revision')::int RETURNING * INTO rec;
+   IF NOT FOUND THEN RAISE SQLSTATE 'PT409';END IF;
+   UPDATE cv_recruit.tickets SET expires=clock_timestamp() WHERE used IS NULL AND expires>clock_timestamp()
+    AND task IN (SELECT id FROM cv_recruit.tasks WHERE job=k);
+  END IF;
+  RETURN jsonb_build_object('id',rec.id,'revision',rec.rev);
+ ELSIF op='compare' THEN
+  IF NOT cv_recruit.spec_ok(x->'spec') THEN RAISE invalid_parameter_value;END IF;
+  RETURN jsonb_build_object('current',(SELECT facts FROM cv_recruit.cards WHERE account=u));
+ END IF;
+ IF NOT cv_recruit.permitted(u,8) THEN RAISE insufficient_privilege;END IF;
+ IF op IN ('star','unstar') THEN
+  IF op='star' THEN
+   IF NOT EXISTS(SELECT FROM cv_recruit.cards WHERE handle=k AND rev=(x->>'revision')::int AND cv_recruit.live(account)
+      AND cv_recruit.permitted(account,8)) THEN RAISE insufficient_privilege;END IF;
+   INSERT INTO cv_recruit.saved VALUES(company,k) ON CONFLICT DO NOTHING;
+  ELSE DELETE FROM cv_recruit.saved WHERE org=company AND handle=k; END IF;
+  RETURN '{"confirmed":true}';
+ END IF;
+ IF op NOT IN ('browse','match','inspect') OR no NOT BETWEEN 0 AND 1000 THEN RAISE invalid_parameter_value;END IF;
+ IF op='match' THEN
+  SELECT * INTO rec FROM cv_recruit.jobs WHERE org=company AND id=basis AND rev=(x->>'jobRevision')::int;
+  IF NOT FOUND THEN RAISE SQLSTATE 'PT409';END IF;
+  wanted:=rec.spec;
+ ELSIF op='inspect' AND (k IS NULL OR x->>'revision' IS NULL) THEN RAISE invalid_parameter_value;
+ ELSIF op='browse' AND x?'spec' THEN
+  IF NOT cv_recruit.spec_ok(x->'spec') THEN RAISE invalid_parameter_value;END IF;
+  wanted:=x->'spec';
+ END IF;
+ permit:=cv_recruit.access(u,company)<>'viewer' AND cv_recruit.permitted(u,10);
+ RETURN (SELECT jsonb_build_object('items',coalesce(jsonb_agg(r.row ORDER BY stamp DESC,id) FILTER(WHERE pos<=10),'[]'),'more',count(*)>10)
+  FROM (SELECT id,stamp,row_number() OVER(ORDER BY stamp DESC,id) AS pos,jsonb_build_object(
+   'id',id,'revision',version_no,'facts',facts,'saved',saved,
+   'contact',permit AND contact AND person<>u AND cv_recruit.permitted(person,10) AND cv_recruit.contactable(person,company)) AS row
+    FROM (SELECT c.handle AS id,c.rev AS version_no,c.facts,c.account AS person,c.approved AS stamp,c.contact,s.handle IS NOT NULL AS saved
+      FROM cv_recruit.cards c LEFT JOIN cv_recruit.saved s ON s.handle=c.handle AND s.org=company
+       WHERE cv_recruit.live(c.account) AND cv_recruit.permitted(c.account,8)
+       AND (op<>'inspect' OR (c.handle=k AND c.rev=(x->>'revision')::int))
+       AND (x->'saved' IS DISTINCT FROM 'true'::jsonb OR s.handle IS NOT NULL)
+       AND (wanted IS NULL OR cv_recruit.fits(wanted,c.facts))
+      ORDER BY c.approved DESC,c.handle LIMIT 11 OFFSET no*10) hits) r);
+END $$;

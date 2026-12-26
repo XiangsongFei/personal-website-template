@@ -1,0 +1,218 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture, facts } from './fixture.mjs';
+
+async function setup(t) {
+  const f = await fixture(t),
+    { post, change, account, sql, open } = f;
+  await open();
+  const reviewer = await account('r'),
+    operator = await account('o');
+  await sql(
+    `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour'),('${operator.id}','operations',now()+interval '1 hour')`,
+  );
+  const { org } = await change('b', 'createOrg', { name: 'Team' });
+  await change('b', 'submitOrg', { org, revision: 1 });
+  await post('b', { op: 'browse', org }, 403);
+  await post('b', { op: 'usage', org }, 403);
+  for (const who of ['b', 'o'])
+    await change(who, 'approve', { org, revision: 2, human: true }, 403);
+  await change('r', 'reject', {
+    org,
+    revision: 2,
+    human: true,
+    reason: 'Sector',
+  });
+  assert.equal((await post('b', { op: 'organizations' }))[0].reason, 'Sector');
+  await change('b', 'editOrg', { org, name: 'Team revised', revision: 3 });
+  await change('b', 'submitOrg', { org, revision: 4 });
+  await change('r', 'approve', { org, revision: 2, human: true }, 409);
+  await change('r', 'approve', { org, revision: 5, human: true });
+  return { ...f, org };
+}
+async function publish(
+  f,
+  tag = 'a',
+  show = ['skills', 'roles'],
+  skills = facts.skills,
+) {
+  const { post, change } = f;
+  const before = await post(tag, { op: 'self' });
+  const { revision } = await change(tag, 'saveDraft', {
+    spec: { ...facts, skills },
+    revision: before.revision,
+  });
+  await change(tag, 'publishCard', {
+    revision,
+    search: true,
+    contact: true,
+    consentVersion: 1,
+    agree: true,
+    show,
+    preview: {
+      skills: show.includes('skills') ? skills : [],
+      roles: ['frontend'],
+      years: null,
+      type: [],
+      cities: [],
+    },
+  });
+}
+async function add(f, tag, access) {
+  const { org, post, change } = f;
+  const { application: id } = await change(tag, 'apply', { org });
+  const revision = (await post('b', { op: 'organizations' }))[0].revision;
+  await change('b', 'admit', { id, org, access, revision, human: true });
+}
+test('organization, member changes, blocked contact, limited receipts and operator separation', async (t) => {
+  const f = await setup(t),
+    { org, change, post, sql } = f;
+  await publish(f);
+  await add(f, 'c', 'hr');
+  await add(f, 'd', 'viewer');
+  const hit = (await post('c', { op: 'browse', org })).items[0];
+  assert.ok(hit.contact);
+  assert.deepEqual(hit.facts.cities, []);
+  const card = { org, id: hit.id, revision: hit.revision };
+  assert.equal(
+    (await post('d', { op: 'browse', org })).items[0].contact,
+    false,
+  );
+  await change('d', 'star', card, 403);
+  const key = crypto.randomUUID();
+  await change('c', 'star', { ...card, request: key });
+  await change('c', 'star', { ...card, request: key });
+  await post('o', { op: 'browse', org }, 403);
+  const { id } = await change('c', 'propose', { ...card, human: true });
+  await change('c', 'propose', { ...card, human: true }, 409);
+  assert.equal((await post('a', { op: 'inbox' })).unread, 1);
+  await change('a', 'reply', { id, decision: 'declined' });
+  const sent = await post('c', { op: 'sent', org });
+  assert.equal(sent[0].state, 'declined');
+  assert.deepEqual(Object.keys(sent[0]).sort(), ['created', 'id', 'state']);
+  await change('a', 'block', { org });
+  await change('c', 'propose', { ...card, human: true }, 403);
+  await change('a', 'unblock', { org });
+  await change('c', 'propose', { ...card, human: true }, 429);
+  await change('a', 'withdraw', { agree: true, revision: 2 });
+  assert.deepEqual(
+    (await post('c', { op: 'browse', org, saved: true })).items,
+    [],
+  );
+  assert.deepEqual((await post('c', { op: 'inspect', ...card })).items, []);
+  const m = (await post('b', { op: 'members', org })).members.find(
+    (v) => v.access === 'hr',
+  );
+  await change('b', 'remove', { id: m.id, org, revision: 8, human: true });
+  await post('c', { op: 'browse', org }, 403);
+  await change('c', 'star', { ...card, request: key }, 403);
+  await change('b', 'disableOrg', { org, revision: 9, human: true });
+  await post('b', { op: 'browse', org }, 403);
+  const issue = await change('a', 'report', { subject: 'company' });
+  await post('r', { op: 'desk' }, 403);
+  await change('o', 'resolve', {
+    id: issue.id,
+    revision: 1,
+    decision: 'closed',
+    human: true,
+  });
+  assert.equal((await post('a', { op: 'reports' }))[0].state, 'closed');
+  assert.equal(await sql('SELECT count(*) FROM cv_recruit.intents'), '1');
+});
+test('current consent only, implicit AND, explicit OR and no hidden evidence', async (t) => {
+  const f = await setup(t),
+    { org, post, change } = f;
+  await publish(f, 'a', ['roles', 'skills'], ['react']);
+  await publish(f, 'c', ['roles', 'skills'], ['sql']);
+  await publish(f, 'd');
+  await publish(f, 'e', ['roles']);
+  const spec = { ...facts, cities: [], type: [], years: null };
+  const { id: job } = await change('b', 'saveJob', {
+    org,
+    spec,
+    title: 'Internal',
+    revision: 0,
+  });
+  const search = { op: 'match', org, job, jobRevision: 1, page: 0 };
+  assert.equal((await post('b', search)).items.length, 1);
+  await change('b', 'saveJob', {
+    org,
+    spec: { ...spec, skillMode: 'any' },
+    title: 'Any',
+    revision: 1,
+    id: job,
+  });
+  await post('b', search, 409);
+  assert.equal(
+    (await post('b', { ...search, jobRevision: 2 })).items.length,
+    3,
+  );
+  assert.deepEqual(
+    (await post('e', { op: 'compare', spec })).current.skills,
+    [],
+  );
+  await change('d', 'pause', { revision: 2 });
+  assert.equal(
+    (await post('b', { ...search, jobRevision: 2 })).items.length,
+    2,
+  );
+  await post('b', { op: 'browse', org, spec: { ...spec, age: 42 } }, 400);
+});
+test('explicit capacity, scoped approval, revocation, replay, restart and single execution', async (t) => {
+  const f = await setup(t),
+    { org, post, change, sql } = f;
+  await add(f, 'c', 'hr');
+  await publish(f);
+  const { id: job } = await change('c', 'saveJob', {
+    org,
+    spec: facts,
+    title: 'Review',
+    revision: 0,
+  });
+  const start = { org, job, jobRevision: 1, title: 'Team', jd: 'Draft' };
+  await change('c', 'newTask', start, 429);
+  await sql(
+    `INSERT INTO cv_recruit.limits VALUES('team:${org}',3,1,now()+interval '1 hour',1)`,
+  );
+  const { task } = await change('c', 'newTask', start);
+  await post('d', { op: 'tasks', org }, 403);
+  await change('c', 'activate', { task, org, revision: 1, human: false }, 400);
+  await change('c', 'activate', { task, org, revision: 1, human: true });
+  const hit = (await post('c', { op: 'browse', org })).items[0];
+  const who = { org, task, id: hit.id, version: hit.revision, human: true };
+  const first = await change('c', 'arm', { ...who, revision: 2 });
+  await change('a', 'preferences', { accepting: false, badge: true });
+  await change('a', 'preferences', { accepting: true, badge: true });
+  await change(
+    'c',
+    'execute',
+    { ...who, revision: 3, ticket: first.ticket },
+    403,
+  );
+  const last = await change('c', 'arm', { ...who, revision: 3 });
+  const args = {
+    ...who,
+    revision: 4,
+    ticket: last.ticket,
+    request: crypto.randomUUID(),
+  };
+  const create = () => change('c', 'execute', args);
+  const [a, b] = await Promise.all([create(), create()]);
+  assert.deepEqual(a, b);
+  assert.equal(await sql('SELECT count(*) FROM cv_recruit.intents'), '1');
+  assert.equal((await post('b', { op: 'usage', org })).used, 3);
+  assert.equal((await post('b', { op: 'usage' })).used, 0);
+  assert.equal((await post('a', { op: 'inbox' })).unread, 1);
+  await f.restart();
+  assert.equal(
+    (await post('c', { op: 'receipt', request: args.request })).recorded,
+    true,
+  );
+  assert.equal(await sql('SELECT count(*) FROM cv_recruit.intents'), '1');
+  await sql(
+    'UPDATE cv_recruit.rollout SET enabled=false,generation=generation+1 WHERE stage=13',
+  );
+  await post('b', { op: 'usage', org }, 403);
+  await change('c', 'stopTask', { org, task, revision: 5 });
+  await change('c', 'cancelTask', { org, task, revision: 6, human: true });
+});

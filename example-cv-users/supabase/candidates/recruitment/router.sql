@@ -1,0 +1,76 @@
+CREATE FUNCTION cv_recruit.run(x jsonb) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $run$
+DECLARE u uuid:=cv_product_private.actor(false);site uuid;company uuid:=(x->>'org')::uuid;op text:=x->>'op';
+ request_id uuid:=(x->>'request')::uuid; out_data jsonb;prior cv_recruit.receipts;part smallint;access_role text;
+ fingerprint bytea:=sha256(convert_to(x::text,'UTF8'));
+ writing boolean:=op NOT IN ('self','organizations','members','reviewQueue','browse','inspect','inbox','sent','jobs','match','compare','tasks','usage','reports','desk','receipt');
+BEGIN
+ IF op IS NULL OR u IS NULL OR NOT cv_recruit.live(u) THEN RAISE insufficient_privilege;END IF;
+ SELECT w.site_id INTO STRICT site FROM cv_product_private.workspaces w WHERE w.owner_id=u;
+ IF op='receipt' THEN
+  SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
+  IF NOT FOUND OR NOT cv_recruit.permitted(u,prior.stage) OR
+   (prior.org IS NOT NULL AND (NOT cv_recruit.verified(prior.org) OR
+    NOT coalesce(cv_recruit.access(u,prior.org) IN ('hr','admin','owner'),false))) THEN RAISE insufficient_privilege;END IF;
+  -- Existence and status only. Never restore an approval, message or profile.
+  RETURN jsonb_build_object('recorded',true,'operation',prior.action,'at',prior.stamp);
+ END IF;
+ part:=CASE
+  WHEN op IN ('self','saveDraft','publishCard','revokeContact','pause','withdraw') THEN 8
+  WHEN op IN ('organizations','reviewQueue','members','approve','reject','apply','admit','decline','changeRole','remove',
+    'createOrg','editOrg','submitOrg','disableOrg','star','unstar','browse','inspect') THEN 9
+  WHEN op IN ('propose','sent','cancelIntent','reply','block','unblock','preferences','read','inbox') THEN 10
+  WHEN op IN ('match','saveJob','jobs','compare') THEN 11
+  WHEN op IN ('tasks','newTask','editTask','activate','stopTask','resumeTask','cancelTask','arm','execute') THEN 12
+  WHEN op IN ('usage','reports','report','resolve','desk') THEN 13
+ END;
+ IF part IS NULL THEN RAISE invalid_parameter_value;END IF;
+ IF NOT cv_recruit.permitted(u,part) OR op='compare' AND NOT cv_recruit.permitted(u,8) THEN RAISE insufficient_privilege;END IF;
+ IF writing THEN
+  IF request_id IS NULL THEN RAISE invalid_parameter_value;END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('recruit:user:'||u,0));
+ ELSIF request_id IS NOT NULL THEN RAISE invalid_parameter_value; END IF;
+ IF company IS NOT NULL THEN
+  IF writing THEN PERFORM pg_advisory_xact_lock(hashtextextended('recruit:org:'||company,0)); END IF;
+  access_role:=cv_recruit.access(u,company);
+ END IF;
+ IF op IN ('browse','inspect','star','unstar','sent','propose','cancelIntent','jobs','saveJob','match') OR part=12
+  OR op='usage' AND company IS NOT NULL THEN
+  IF company IS NULL OR access_role IS NULL OR NOT cv_recruit.verified(company) OR NOT cv_recruit.permitted(u,9)
+   OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=u)
+   OR access_role='viewer' AND op NOT IN ('browse','inspect','jobs','match')
+   OR op IN ('arm','execute') AND (NOT cv_recruit.permitted(u,8) OR NOT cv_recruit.permitted(u,10))
+   OR part=12 AND op NOT IN ('stopTask','cancelTask') AND NOT cv_recruit.permitted(u,11)
+    THEN RAISE insufficient_privilege;END IF;
+ END IF;
+ IF writing THEN
+  SELECT * INTO prior FROM cv_recruit.receipts WHERE actor=u AND request=request_id;
+  IF FOUND THEN
+   IF prior.fingerprint<>fingerprint THEN RAISE SQLSTATE 'PT409';END IF;
+   IF prior.org IS NOT NULL AND access_role IS NULL AND op NOT IN ('block','unblock','apply') THEN RAISE insufficient_privilege;END IF;
+   IF op IN ('approve','reject','resolve') AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
+       AND duty=CASE WHEN op='resolve' THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
+   RETURN prior.result;
+  END IF;
+ END IF;
+ IF cv_product_private.actor(false) IS DISTINCT FROM u THEN RAISE insufficient_privilege;END IF;
+ IF part=8 THEN out_data:=cv_recruit.profile(u,site,x);
+ ELSIF op IN ('browse','inspect','star','unstar') OR part=11 THEN out_data:=cv_recruit.directory(u,company,x);
+ ELSIF part=9 THEN out_data:=cv_recruit.organization(u,company,x);
+ ELSIF part=10 THEN out_data:=cv_recruit.inbox(u,company,x);
+ ELSIF part=12 THEN out_data:=cv_recruit.assist(u,company,x);
+ ELSE out_data:=cv_recruit.operations(u,company,x);END IF;
+ IF writing THEN
+  INSERT INTO cv_recruit.receipts(actor,request,stage,org,action,fingerprint,result)
+   VALUES(u,request_id,part,company,op,fingerprint,out_data);
+ END IF;
+ IF octet_length(out_data::text)>131072 THEN RAISE SQLSTATE 'PT503';END IF;
+ RETURN out_data;
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RAISE insufficient_privilege;
+ WHEN invalid_text_representation OR check_violation OR numeric_value_out_of_range OR not_null_violation THEN RAISE invalid_parameter_value;
+END $run$;
+DO $$ DECLARE f regprocedure; BEGIN
+ FOR f IN SELECT oid::regprocedure FROM pg_proc WHERE pronamespace='cv_recruit'::regnamespace AND proowner='ecv_product_writer'::regrole LOOP
+  EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC,anon,authenticated,service_role',f);
+ END LOOP;
+END $$;
+GRANT EXECUTE ON FUNCTION cv_recruit.run(jsonb) TO ecv_product_request;
