@@ -23,3 +23,4 @@ export async function directory(db,actor,org,cmd){
  if(cmd.action==='detail')return rows[0]??null;
  return {items:rows.slice(0,12),more:rows.length>12};
 }
+export const operations="SET ecv.s9_target='isolated-organizations';\n"+candidate('02-operations.sql');
