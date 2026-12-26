@@ -13,7 +13,7 @@ import {
 import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
-import { parseCommand, permits, type Cmd } from './contract';
+import { commands, parseCommand, permits, type Cmd } from './contract';
 export type RecruitEnv = UsersEnv & { USERS_RECRUITMENT_STAGES?: string };
 export function enabledStages(env: RecruitEnv): number[] {
   const config = env.USERS_RECRUITMENT_STAGES;
@@ -99,6 +99,12 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd) {
     );
   if (!data || typeof data !== 'object') return deny(503);
   const enabled = enabledStages(env);
+  if (
+    cmd.op === 'receipt' &&
+    (!Object.hasOwn(commands, data.operation) ||
+      !permits(enabled, data.operation))
+  )
+    return deny(404);
   if (cmd.op === 'taskDetail' && !enabled.includes(10)) data.responses = null;
   if (
     ['browse', 'match', 'inspect'].includes(cmd.op) &&
@@ -162,6 +168,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     if (!cmd) return deny(400);
     if (
       !permits(enabled, cmd.op) ||
+      (cmd.op === 'report' && cmd.id && !enabled.includes(10)) ||
       (cmd.org && !enabled.includes(9) && cmd.op === 'usage')
     )
       return deny(404);

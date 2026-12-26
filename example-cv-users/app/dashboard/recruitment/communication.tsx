@@ -382,7 +382,15 @@ export function Limits({ api, org }: { api: API; org?: string }) {
     </section>
   );
 }
-function Case({ item, api }: { item: Report; api: API }) {
+function Case({
+  item,
+  api,
+  canHold,
+}: {
+  item: Report;
+  api: API;
+  canHold: boolean;
+}) {
   const t = useText(),
     label = useLabels(),
     [reason, choose] = useState(''),
@@ -451,7 +459,7 @@ function Case({ item, api }: { item: Report; api: API }) {
         </>
       )}
       {item.linked &&
-        (held || (item.state === 'review' && !item.restriction)) && (
+        (held || (canHold && item.state === 'review' && !item.restriction)) && (
           <>
             <p>
               {t(
@@ -493,7 +501,15 @@ function Case({ item, api }: { item: Report; api: API }) {
     </article>
   );
 }
-export function Support({ api, duty }: { api: API; duty: string | null }) {
+export function Support({
+  api,
+  duty,
+  canHold,
+}: {
+  api: API;
+  duty: string | null;
+  canHold: boolean;
+}) {
   const t = useText(),
     label = useLabels();
   const [page, go] = useState(0),
@@ -574,7 +590,12 @@ export function Support({ api, duty }: { api: API; duty: string | null }) {
             {desk.data.metrics.approved}
           </p>
           {desk.data.cases.map((c) => (
-            <Case key={c.id + ':' + c.revision} item={c} api={api} />
+            <Case
+              canHold={canHold}
+              key={c.id + ':' + c.revision}
+              item={c}
+              api={api}
+            />
           ))}
           <PageButtons page={page} go={go} more={desk.data.more} />
           <h3>{t('最近操作', 'Recent actions')}</h3>

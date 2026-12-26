@@ -67,3 +67,9 @@ export function install() {
 export function shutdown() {
   return read('shutdown');
 }
+
+// This DDL is intentionally separate from install(). A release operator must
+// review the new event dependencies before a rollout can be considered.
+export function revocationEvents() {
+  return read('events').replaceAll('__PROJECT__', TARGET);
+}

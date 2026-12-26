@@ -1,6 +1,9 @@
 import { stack } from './stack.mjs';
 import { enrolled, envelope } from './native.mjs';
-import { install } from '../../scripts/recruitment/install.mjs';
+import {
+  install,
+  revocationEvents,
+} from '../../scripts/recruitment/install.mjs';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 export const facts = {
@@ -10,8 +13,11 @@ export const facts = {
   years: 4,
   type: ['full'],
 };
-export const migration =
+export const baseMigration =
   "SET ecv.recruit_install='v70-closed-v1';\n" + install();
+export const reviewedEvents =
+  "SET ecv.recruit_revocation='reviewed-v1';\n" + revocationEvents();
+export const migration = baseMigration + reviewedEvents;
 export async function prerequisite(sql) {
   // The S5 suspension table and policy, exactly the subset used by this extension.
   const src = readFileSync(

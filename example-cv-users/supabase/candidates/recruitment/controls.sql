@@ -33,9 +33,9 @@ BEGIN
     (SELECT r.id,r.subject,r.state,r.rev AS revision,r.created,r.note,r.response,r.intent IS NOT NULL AS linked,
       CASE WHEN h.released IS NOT NULL THEN 'released' WHEN h.member IS NOT NULL THEN 'member' WHEN h.org IS NOT NULL THEN 'organization' END AS restriction
       FROM cv_recruit.reports r LEFT JOIN cv_recruit.restrictions h ON h.report=r.id
-      WHERE r.author<>u ORDER BY r.created DESC,r.id LIMIT 21 OFFSET page_no*20) q;
+      WHERE cv_recruit.case_allowed(u,r) ORDER BY r.created DESC,r.id LIMIT 21 OFFSET page_no*20) q;
   RETURN jsonb_build_object('cases',reports-20,'more',jsonb_array_length(reports)>20,
-    'metrics',jsonb_build_object('open',(SELECT count(*) FROM cv_recruit.reports WHERE state<>'closed' AND author<>u),
+    'metrics',jsonb_build_object('open',(SELECT count(*) FROM cv_recruit.reports r WHERE state<>'closed' AND cv_recruit.case_allowed(u,r)),
        'onHold',(SELECT count(*) FROM cv_recruit.restrictions WHERE released IS NULL),
        'approved',(SELECT count(*) FROM cv_recruit.orgs WHERE state='approved' AND expires>clock_timestamp() AND cv_recruit.verified(id))),
     'history',(SELECT coalesce(jsonb_agg(a),'[]') FROM
@@ -46,8 +46,10 @@ BEGIN
  ELSIF op='resolve' AND x->'human'='true' AND x->>'decision' IN ('closed','review') THEN
   IF x?'response' AND (jsonb_typeof(x->'response')<>'string' OR length(btrim(x->>'response')) NOT BETWEEN 1 AND 300)
     THEN RAISE invalid_parameter_value;END IF;
-  UPDATE cv_recruit.reports SET rev=rev+1,state=x->>'decision',response=coalesce(x->>'response',response)
-    WHERE id=(x->>'id')::uuid AND author<>u AND state<>'closed' AND rev=(x->>'revision')::int;
+  IF NOT EXISTS(SELECT FROM cv_recruit.reports r WHERE r.id=(x->>'id')::uuid AND cv_recruit.case_allowed(u,r))
+   THEN RAISE insufficient_privilege; END IF;
+  UPDATE cv_recruit.reports AS r SET rev=rev+1,state=x->>'decision',response=coalesce(x->>'response',response)
+    WHERE id=(x->>'id')::uuid AND cv_recruit.case_allowed(u,r) AND state<>'closed' AND rev=(x->>'revision')::int;
   IF NOT FOUND THEN RAISE SQLSTATE 'PT409';END IF;
   RETURN '{"confirmed":true}';
  END IF;

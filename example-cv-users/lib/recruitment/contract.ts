@@ -131,6 +131,11 @@ export function permits(stages: readonly number[], op: Op) {
     !stages.includes(8)
   )
     return false;
+  if (
+    ['holdOrg', 'holdSender'].includes(op) &&
+    !(stages.includes(9) && stages.includes(10))
+  )
+    return false;
   if (['arm', 'execute'].includes(op) && !stages.includes(10)) return false;
   if (
     part === 12 &&

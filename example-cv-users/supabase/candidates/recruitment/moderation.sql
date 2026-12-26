@@ -1,3 +1,9 @@
+CREATE FUNCTION cv_recruit.case_allowed(person uuid,r cv_recruit.reports) RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
+ SELECT r.author<>person AND NOT EXISTS(
+  SELECT FROM cv_recruit.intents i JOIN cv_recruit.orgs o ON o.id=i.org
+   WHERE i.id=r.intent AND (person IN (i.sender,o.owner_id)
+    OR EXISTS(SELECT FROM cv_recruit.members m WHERE m.org=i.org AND m.account=person)))
+$$;
 -- Only the originating recipient may tie a complaint to a real record.
 -- A grant to handle reports conveys neither team access nor Auth management.
 CREATE FUNCTION cv_recruit.moderate(u uuid,x jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
@@ -6,7 +12,7 @@ BEGIN
  IF x->'human' IS DISTINCT FROM 'true'::jsonb OR NOT coalesce(x->>'reason' IN ('safety','verification','consent'),false)
  OR NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND duty='operations' AND expires>clock_timestamp())
  THEN RAISE insufficient_privilege;END IF;
- SELECT * INTO item FROM cv_recruit.reports WHERE id=(x->>'id')::uuid AND author<>u AND intent IS NOT NULL FOR UPDATE;
+ SELECT r.* INTO item FROM cv_recruit.reports r WHERE r.id=(x->>'id')::uuid AND cv_recruit.case_allowed(u,r) AND intent IS NOT NULL FOR UPDATE;
  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
  IF item.rev IS DISTINCT FROM (x->>'revision')::int THEN RAISE SQLSTATE 'PT409';END IF;
  SELECT * INTO original FROM cv_recruit.intents WHERE id=item.intent AND recipient=item.author;

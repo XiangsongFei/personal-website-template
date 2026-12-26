@@ -35,3 +35,34 @@ test('compiled production Worker + native auth + PostgREST: gate, account scope,
   assert.ok([200, 303].includes(out.status), 'logout ' + out.status);
   await call({ op: 'self' }, 401);
 });
+
+test('partial Worker rollout blocks contact-linked reports, holds and receipts from inactive dependencies', async (t) => {
+  const f = await setup(t, '8,13');
+  await f.open();
+  const { visit } = await f.session('partial');
+  const apply = async (cmd, expected) => {
+    const r = await visit('/api/recruitment', cmd);
+    const data = await r.json();
+    assert.equal(r.status, expected, cmd.op + ' status ' + r.status);
+    if (expected === 404) assert.deepEqual(data, { unavailable: true });
+    return data;
+  };
+  const id = crypto.randomUUID(),
+    request = crypto.randomUUID();
+  await apply({ op: 'report', subject: 'contact', id, request }, 404);
+  for (const op of ['holdSender', 'holdOrg'])
+    await apply(
+      { op, reason: 'consent', revision: 2, human: true, id, request },
+      404,
+    );
+  await apply({ op: 'report', subject: 'consent', request }, 200);
+  assert.equal(
+    (await apply({ op: 'receipt', request }, 200)).operation,
+    'report',
+  );
+  const account = await f.login('partial', false);
+  const excluded = crypto.randomUUID();
+  await f.sql(`INSERT INTO cv_recruit.receipts(actor,request,stage,action,fingerprint,result)
+     VALUES('${account.id}','${excluded}',10,'preferences',sha256('it'::bytea),'{}')`);
+  await apply({ op: 'receipt', request: excluded }, 404);
+});

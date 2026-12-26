@@ -69,7 +69,7 @@ BEGIN
      OR new_access='admin' AND lvl<>'owner') THEN RAISE insufficient_privilege;END IF;
   IF op IN ('admit','decline') THEN
    DELETE FROM cv_recruit.membership_requests WHERE org=company AND id=target AND expires>clock_timestamp() RETURNING applicant INTO person;
-   IF NOT FOUND OR NOT cv_recruit.live(person) OR person IN (u,o.owner_id)
+   IF NOT FOUND OR NOT cv_recruit.live(person) OR NOT cv_recruit.permitted(person,9) OR person IN (u,o.owner_id)
      OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=person) THEN RAISE insufficient_privilege;END IF;
    IF op='admit' THEN
     UPDATE cv_recruit.team_invites SET state='cancelled' WHERE org=company AND recipient=person AND state='pending';

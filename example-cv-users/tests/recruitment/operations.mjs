@@ -124,3 +124,41 @@ test('no operations-only command accepts a user, organization id or price in pla
     null,
   );
 });
+
+test('moderation requires current organization and contact rollout except a human release', async (t) => {
+  const { change, sql, id } = await scenario(t);
+  const { id: caseId } = await change('a', 'report', {
+    subject: 'contact',
+    id,
+  });
+  await change('s', 'resolve', {
+    id: caseId,
+    revision: 1,
+    human: true,
+    decision: 'review',
+  });
+  const body = { id: caseId, revision: 2, human: true, reason: 'safety' };
+  for (const stage of [10, 9]) {
+    await sql(
+      'UPDATE cv_recruit.rollout SET enabled=false,everyone=false WHERE stage=' +
+        stage,
+    );
+    for (const action of ['holdSender', 'holdOrg'])
+      await change('s', action, body, 403);
+    await sql(
+      'UPDATE cv_recruit.rollout SET enabled=true,everyone=true WHERE stage=' +
+        stage,
+    );
+  }
+  await change('s', 'holdOrg', body);
+  await sql(
+    'UPDATE cv_recruit.rollout SET enabled=false,everyone=false WHERE stage IN(9,10)',
+  );
+  await change('s', 'releaseHold', { ...body, revision: 3 });
+  assert.equal(
+    await sql(
+      'SELECT count(*) FROM cv_recruit.restrictions WHERE released IS NULL',
+    ),
+    '0',
+  );
+});

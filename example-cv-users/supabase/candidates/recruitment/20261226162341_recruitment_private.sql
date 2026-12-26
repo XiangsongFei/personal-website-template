@@ -38,6 +38,11 @@ BEGIN
    (NOT NEW.enabled OR OLD.everyone AND NOT NEW.everyone) THEN
   UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE state='pending';
  END IF;
+ IF OLD.stage=9 AND OLD.enabled AND (NOT NEW.enabled OR OLD.everyone AND NOT NEW.everyone) THEN
+  UPDATE cv_recruit.invite_windows SET expires=clock_timestamp() WHERE expires>clock_timestamp();
+  UPDATE cv_recruit.membership_requests SET expires=clock_timestamp() WHERE expires>clock_timestamp();
+  UPDATE cv_recruit.team_invites SET state='cancelled' WHERE state='pending';
+ END IF;
  NEW.generation:=OLD.generation+1;
  RETURN NEW;
 END $$;
@@ -137,6 +142,11 @@ BEGIN
  IF OLD.stage BETWEEN 8 AND 12 AND EXISTS(SELECT FROM cv_recruit.rollout WHERE stage=OLD.stage AND NOT everyone) THEN
   UPDATE cv_recruit.tickets SET expires=clock_timestamp() WHERE used IS NULL AND expires>clock_timestamp()
     AND (actor=OLD.account OR handle IN (SELECT handle FROM cv_recruit.cards WHERE account=OLD.account));
+  IF OLD.stage=9 THEN
+   UPDATE cv_recruit.invite_windows SET expires=clock_timestamp() WHERE account=OLD.account AND expires>clock_timestamp();
+   UPDATE cv_recruit.membership_requests SET expires=clock_timestamp() WHERE applicant=OLD.account AND expires>clock_timestamp();
+   UPDATE cv_recruit.team_invites SET state='cancelled' WHERE state='pending' AND OLD.account IN (sender,recipient);
+  END IF;
   IF OLD.stage<=10 THEN
    UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE state='pending' AND OLD.account IN (recipient,sender);
   END IF;

@@ -78,6 +78,15 @@ BEGIN
   ELSE RAISE invalid_parameter_value;END IF;
   UPDATE cv_recruit.tasks SET rev=rev+1,jd=task_row.jd,state=task_row.state WHERE id=task_id RETURNING * INTO task_row;
  END IF;
+ IF op NOT IN ('stopTask','cancelTask','editTask') THEN
+  -- A lock wait or slow delivery can cross a limit change or expiry.
+  -- Raising here also rolls back the contact, approval and task revision.
+  IF NOT EXISTS(SELECT FROM cv_recruit.limits WHERE scope=bucket AND rev=cap.rev
+       AND expires=cap.expires AND allowance=cap.allowance AND slots=cap.slots AND expires>clock_timestamp())
+   THEN RAISE SQLSTATE 'PT429'; END IF;
+  IF NOT cv_recruit.verified(company) OR NOT cv_recruit.live(u) OR cv_product_private.actor(false) IS DISTINCT FROM u
+   THEN RAISE insufficient_privilege; END IF;
+ END IF;
  IF op IN ('newTask','arm') THEN
   INSERT INTO cv_recruit.usage(scope,actor,request,action) VALUES(bucket,u,(x->>'request')::uuid,op);
  END IF;

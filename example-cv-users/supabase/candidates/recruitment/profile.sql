@@ -52,9 +52,13 @@ BEGIN
    INTO facts FROM jsonb_each(p.data) d(k,v);
   IF NOT cv_recruit.spec_ok(facts) OR facts IS DISTINCT FROM x->'preview' THEN RAISE invalid_parameter_value; END IF;
   PERFORM cv_recruit.invalidate(u,NULL,false);
+  -- A new public approval starts a new identity cycle. Stored bookmarks
+  -- are revocable pointers only and must never join the next disclosure.
+  DELETE FROM cv_recruit.saved WHERE handle=p.handle;
+  DELETE FROM cv_recruit.cards WHERE account=u;
+  UPDATE cv_recruit.drafts SET handle=gen_random_uuid() WHERE account=u RETURNING handle INTO p.handle;
   INSERT INTO cv_recruit.cards(handle,account,rev,facts,contact,disclosure,website)
    VALUES(p.handle,u,p.rev+1,facts,(x->>'contact')::boolean,published,website_ref)
-   ON CONFLICT(handle) DO UPDATE SET rev=excluded.rev,facts=excluded.facts,contact=excluded.contact,disclosure=excluded.disclosure,website=excluded.website,approved=clock_timestamp()
    RETURNING * INTO card;
   p.state:='active';
  ELSIF op IN ('pause','withdraw','revokeContact') THEN
@@ -67,6 +71,7 @@ BEGIN
    disclosure:=ARRAY(SELECT k FROM jsonb_each(card.facts||card.disclosure) d(k,v) WHERE v NOT IN ('[]','null'));
    IF card.website IS NOT NULL THEN disclosure:=array_append(disclosure,'website');END IF;
   ELSE
+   DELETE FROM cv_recruit.saved WHERE handle=p.handle;
    DELETE FROM cv_recruit.cards WHERE account=u;
    p.state:=CASE WHEN op='pause' THEN 'paused' ELSE 'withdrawn' END;disclosure:='{}';
   END IF;

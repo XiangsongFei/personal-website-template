@@ -1,6 +1,6 @@
 CREATE FUNCTION cv_recruit.directory(u uuid,company uuid,x jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE op text:=x->>'op'; k uuid:=(x->>'id')::uuid; rec cv_recruit.jobs; wanted jsonb; no int:=coalesce((x->>'page')::int,0);
- basis uuid:=(x->>'job')::uuid; permit boolean;f jsonb:=coalesce(x->'filters','{}');oldest boolean:=x->>'sort'='oldest';
+ basis uuid:=(x->>'job')::uuid; recipient uuid;permit boolean;f jsonb:=coalesce(x->'filters','{}');oldest boolean:=x->>'sort'='oldest';
 BEGIN
  IF op='jobs' THEN
   RETURN (SELECT coalesce(jsonb_agg(j),'[]') FROM (SELECT id,title,spec,rev AS revision,updated FROM cv_recruit.jobs WHERE org=company ORDER BY updated DESC,id LIMIT 50) j);
@@ -24,6 +24,9 @@ BEGIN
  IF NOT cv_recruit.permitted(u,8) THEN RAISE insufficient_privilege;END IF;
  IF op IN ('star','unstar') THEN
   IF op='star' THEN
+   SELECT account INTO recipient FROM cv_recruit.cards WHERE handle=k;
+   IF NOT FOUND THEN RAISE insufficient_privilege;END IF;
+   PERFORM pg_advisory_xact_lock(hashtextextended('recruit:user:'||recipient,0));
    IF NOT EXISTS(SELECT FROM cv_recruit.cards WHERE handle=k AND rev=(x->>'revision')::int AND cv_recruit.live(account)
       AND cv_recruit.permitted(account,8)) THEN RAISE insufficient_privilege;END IF;
    INSERT INTO cv_recruit.saved VALUES(company,k) ON CONFLICT DO NOTHING;

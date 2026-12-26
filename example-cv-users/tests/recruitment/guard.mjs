@@ -134,3 +134,44 @@ test('shutdown leaves dated consent and private workspace intact and does not di
   await f.restart();
   await f.post('shutdown', { op: 'self' }, 403);
 });
+
+test('missing reviewed revocation support cannot be overridden by rollout switches', async (t) => {
+  const { baseMigration, reviewedEvents } = await import('./fixture.mjs');
+  const f = await stack(t, {
+    beforeRest: async ({ sql }) => {
+      await prerequisite(sql);
+      await sql(baseMigration);
+    },
+  });
+  const a = await enrolled(f, 'hook-check');
+  const submit = async () =>
+    f.wire(
+      '/rpc/ecv_recruitment_v1',
+      'POST',
+      await envelope(f, a, 'recruitment_v1', { op: 'self' }),
+      a.token,
+    );
+  await f.sql('UPDATE cv_recruit.rollout SET enabled=true,everyone=true');
+  assert.equal((await submit()).status, 403);
+  await assert.rejects(f.sql(reviewedEvents), { code: '42501' });
+  await f.sql('UPDATE cv_recruit.rollout SET enabled=false,everyone=false');
+  await assert.rejects(
+    f.sql(reviewedEvents.replace('reviewed-v1', 'unapproved')),
+    { code: '42501' },
+  );
+  await f.sql(reviewedEvents);
+  await f.sql('UPDATE cv_recruit.rollout SET enabled=true,everyone=true');
+  assert.equal((await submit()).status, 200);
+  assert.equal(
+    await f.sql(
+      "SELECT has_function_privilege('authenticated','cv_recruit.retire_pending()','EXECUTE')",
+    ),
+    'f',
+  );
+  assert.equal(
+    await f.sql(
+      "SELECT count(*) FROM pg_trigger t WHERE tgrelid='auth.users'::regclass AND tgname='ecv_owner_credential_changed' AND tgenabled='O'",
+    ),
+    '1',
+  );
+});
