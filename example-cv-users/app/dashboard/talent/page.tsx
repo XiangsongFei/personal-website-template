@@ -12,6 +12,7 @@ export default function TalentPage() {
       <DashboardShell section="privacy">
         <Talent
           key={context.workspaceDraftScope}
+          enterprise={context.enterprise}
           scope={context.workspaceDraftScope}
         />
       </DashboardShell>

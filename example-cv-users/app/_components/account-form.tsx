@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useSyncExternalStore, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useUiLocale } from './ui-locale';
 import { CodeField, PasswordField } from './form-fields';
 import { CleanupAction, Feedback, ResendLabel, useResendClock } from './account-actions';
@@ -16,9 +16,12 @@ export function ContinueVerification({needed, email}: {needed: boolean; email: s
   return <a className="text-link" href={'/verify-email?email=' + encodeURIComponent(email)}>{t('继续验证邮箱')}</a>;
 }
 type FormMode = 'signup' | 'verify' | 'login';
+// A native POST to the page would miss the authenticated JSON handler.
+const subscribeReady = () => () => undefined;
 export function AccountForm({mode}: {mode: FormMode}) {
   useEffect(()=>{try{expireDraftRecovery(window.sessionStorage);}catch{/* Storage may be blocked. */}},[]);
   const {t} = useUiLocale();
+  const ready = useSyncExternalStore(subscribeReady, () => true, () => false);
   const form = useRef<HTMLFormElement>(null);
   const locked = useRef(false);
   const [busy,setBusy] = useState(false);
@@ -89,7 +92,7 @@ export function AccountForm({mode}: {mode: FormMode}) {
     } finally {locked.current = false; setBusy(false);}
   }
   return <form ref={form} onSubmit={submit} method="post" aria-busy={busy} className="account-form">
-    <fieldset disabled={busy}>
+    <fieldset disabled={busy || !ready}>
       <div className="form-field"><label htmlFor="email">{t('邮箱')}</label>
         <input id="email" name="email" type="email" placeholder={t('请输入邮箱')} required maxLength={EMAIL_MAX_LENGTH}
           autoComplete={mode === 'verify' ? 'email' : 'username'} onChange={() => setVerificationEmail('')}/>

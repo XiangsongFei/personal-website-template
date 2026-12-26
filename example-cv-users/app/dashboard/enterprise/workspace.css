@@ -1,0 +1,106 @@
+.hr select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--dashboard-control-line);
+  background: white;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: 5px;
+}
+.hr label {
+  min-width: 0;
+  max-width: 100%;
+}
+.hr select,
+.hr label > input {
+  display: block;
+}
+.hr .hr-tools {
+  padding-block: 16px;
+  border-block: 1px solid var(--dashboard-line);
+  margin-bottom: 20px;
+  align-items: end;
+}
+.hr .hr-tools label {
+  flex: 1 1 220px;
+}
+.hr .hr-tools select {
+  width: 100%;
+  margin-top: 6px;
+}
+.hr .hr-line {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--dashboard-line);
+}
+.hr .hr-info dd {
+  max-width: 70%;
+  overflow-wrap: anywhere;
+}
+.hr .s8-search {
+  padding: 16px 0;
+}
+.hr nav button {
+  flex: 1 0 auto;
+}
+.hr [data-company] {
+  display: block;
+  width: 100%;
+  padding: 18px;
+  text-align: left;
+}
+.hr button {
+  overflow-wrap: anywhere;
+}
+.hr .hr-info {
+  margin-top: 16px;
+}
+.hr [data-op] + [data-op] {
+  margin-inline-start: 6px;
+}
+@media (max-width: 550px) {
+  .hr .hr-info > div {
+    display: block;
+  }
+  .hr .hr-info dd {
+    max-width: 100%;
+  }
+  .hr .hr-tools label {
+    flex-basis: 100%;
+  }
+}
+.hr .hr-compact {
+  display: none;
+}
+@media (max-width: 720px) {
+  .hr .hr-compact {
+    display: block;
+    width: 100%;
+    text-align: start;
+  }
+  .hr .hr-fold {
+    display: none;
+  }
+  .hr .hr-summary {
+    margin-block: 8px;
+    padding: 10px 14px;
+  }
+  .hr .hr-summary h2 {
+    font-size: 16px;
+    margin: 2px 0;
+  }
+  .hr nav {
+    gap: 4px;
+  }
+  .hr nav button {
+    margin: 0;
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  .hr header h1 {
+    font-size: 20px;
+  }
+  .hr .s8-search header small {
+    display: none;
+  }
+}

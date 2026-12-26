@@ -5,7 +5,11 @@ import { authorizeDraft } from '../site/introduction-server';
 import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
-type LocalEnv = UsersEnv & { USERS_S8_MODE?: string; USERS_S8_RPC?: Fetcher };
+type LocalEnv = UsersEnv & {
+  USERS_S9_MODE?: string;
+  USERS_S8_MODE?: string;
+  USERS_S8_RPC?: Fetcher;
+};
 export function enabled(env: LocalEnv) {
   return (
     !productionBuild &&
@@ -73,17 +77,25 @@ export async function talentAPI(req: Request, env: LocalEnv) {
       return fail(400);
     const action = command.action;
     if (typeof action !== 'string') return fail(400);
-    const permitted = [
-      'read',
-      'sources',
-      'save',
-      'pause',
-      'revoke',
-      'withdraw',
-      'confirm',
-      'search',
-      'detail',
-    ].includes(action);
+    const permitted =
+      (action === 'enterprise' && enterpriseEnabled(env)) ||
+      [
+        'read',
+        'sources',
+        'save',
+        'pause',
+        'revoke',
+        'withdraw',
+        'confirm',
+        'search',
+        'detail',
+      ].includes(action);
+    if (
+      (action === 'search' || action === 'detail') &&
+      'org' in command &&
+      !enterpriseEnabled(env)
+    )
+      return fail(404);
     if (!permitted) return fail(404);
     const result: Response = await withCredential(handle, (token: string) =>
       env.USERS_S8_RPC!.fetch('https://talent.example.invalid/command', {
@@ -96,4 +108,8 @@ export async function talentAPI(req: Request, env: LocalEnv) {
   } catch (error) {
     return fail(error instanceof BusinessError ? error.status : 503);
   }
+}
+
+export function enterpriseEnabled(env: LocalEnv) {
+  return enabled(env) && env.USERS_S9_MODE === 'synthetic-only';
 }
