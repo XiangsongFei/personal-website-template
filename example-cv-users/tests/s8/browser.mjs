@@ -196,8 +196,22 @@ test(
       );
       await a.check('[data-show=' + key + ']');
     }
-    await act(a, 'save');
+    let saves = 0;
+    const countSave = (req) => {
+      if (
+        req.url() === origin + '/api/talent' &&
+        req.postDataJSON().action === 'save'
+      )
+        saves++;
+    };
+    a.on('request', countSave);
+    await a.locator('[data-action=save]').evaluate((btn) => {
+      btn.click();
+      btn.click();
+    });
     await state(a, 'DRAFT');
+    assert.equal(saves, 1);
+    a.off('request', countSave);
     await a.reload();
     await state(a, 'DRAFT');
     assert.equal(await a.inputValue('#s8-name'), name);
