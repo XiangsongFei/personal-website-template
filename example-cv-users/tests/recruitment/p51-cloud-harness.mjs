@@ -36,6 +36,7 @@ export const section = (p, id) =>
 export const stages = [8, 9, 10, 11, 12, 13];
 export async function client(t) {
   const browser = await chromium.launch({
+    ...(process.env.RECRUITMENT_BROWSER === 'chrome' ? { channel: 'chrome' } : {}),
     args: [
       '--host-resolver-rules=MAP * ~NOTFOUND',
       '--disable-background-networking',

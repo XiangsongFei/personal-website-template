@@ -521,3 +521,30 @@ test('submission waits for the new organization version even when the readback i
   await p.getByText('New name', { exact: true }).waitFor();
   assert.ok(await p.getByRole('button', { name: '提交认证' }).isEnabled());
 });
+
+test('P51 non-owners never fetch a ledger or submit an unverified spend', async t => {
+  const open = await client(t);
+  for (const role of ['hr','admin']) {
+    const state = data(role);
+    const fallback = handler(state);
+    const job = {id:key(42),title:'Open position',revision:1,updated:new Date().toISOString(),
+      spec:{skills:['react'],roles:[],cities:[],type:[],years:null}};
+    const {p,calls}=await open({handle:async(route,cmd)=>{
+      if (cmd.op === 'jobs' || cmd.op === 'match') {
+        await route.fulfill({json:cmd.op === 'jobs'?[job]:{items:[],more:false}});
+        return true;
+      }
+      return fallback(route,cmd);
+    }});
+    await p.locator('[data-section=jobs]').click();
+    await p.locator('[data-job="'+job.id+'"]').click();
+    await p.getByText(/额度尚未核实/).waitFor();
+    await p.fill('[name=task-name]','Do not spend');
+    const create=p.getByRole('button',{name:'创建任务草稿',exact:true});
+    await create.waitFor();
+    assert.ok(await create.isDisabled());
+    assert.ok(calls.includes('jobs') && calls.includes('tasks'));
+    assert.ok(!calls.some(op=>['usage','newTask','activate','arm','execute'].includes(op)));
+    await p.close();
+  }
+});

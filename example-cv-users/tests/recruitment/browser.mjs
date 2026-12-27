@@ -9,6 +9,18 @@ const output = process.env.NIGHT_SHOTS ?? '.runtime/recruitment';
 mkdirSync(output, { recursive: true });
 const press = (p, name) => p.getByRole('button', { name, exact: true }).click();
 
+async function enterEnterprise(p) {
+  await p.locator('.workspace-switch a[href="/dashboard/enterprise"]').click();
+  await p.waitForURL(origin + '/dashboard/enterprise');
+  await p.locator('.enterprise-shell h1').waitFor();
+  assert.equal(await p.locator('.job-home,[data-staff-panel],.staff-work').count(), 0);
+}
+async function pendingCompany(p) {
+  await p.locator('.enterprise-summary').getByText('审核中',{exact:true}).waitFor();
+  assert.equal(await p.locator('[data-organization-revision]').innerText(),'v2');
+}
+const section = (p,id) => p.locator('[data-section="'+id+'"]').click();
+
 export async function browse(t, observe) {
   const f = await setup(t);
   await f.open();
@@ -195,14 +207,12 @@ test(
     await layout(a, 'consent-en');
     await press(a, '中文');
     const b = await account('app-b', 1440);
-    await press(b, '企业与招聘');
+    await enterEnterprise(b);
+    await press(b, '创建企业');
     await b.fill('input[name=org]', 'Orchid');
-    await press(b, '创建企业草稿');
-    await press(b, '提交审核');
-    await b
-      .getByText(/待审核 · v2/)
-      .first()
-      .waitFor();
+    await press(b, '保存草稿');
+    await press(b, '提交认证');
+    await pendingCompany(b);
     const reviewer = await f.account('auditor');
     await f.sql(
       `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour')`,
@@ -213,7 +223,7 @@ test(
       revision: pending.revision,
       human: true,
     });
-    await press(b, '检索与岗位');
+    await section(b,'people');
     const first = b.locator('[data-person]').first();
     await first.waitFor();
     assert.ok(!(await first.innerText()).includes('前端工程师'));
@@ -298,7 +308,8 @@ test(
       .getByRole('heading', { name: '已授权', exact: true })
       .waitFor();
     const p = await account('agent', 1280);
-    await press(p, '企业与招聘');
+    await enterEnterprise(p);
+    await press(p, '创建企业');
     await p.fill('input[name=org]', 'Aster');
     const interrupt = async (selector, text) => {
       await p.evaluate(() => window.dispatchEvent(new Event('offline')));
@@ -323,12 +334,9 @@ test(
       assert.equal(await p.inputValue(selector), text);
     };
     await interrupt('input[name=org]', 'Aster');
-    await press(p, '创建企业草稿');
-    await press(p, '提交审核');
-    await p
-      .getByText(/待审核 · v2/)
-      .first()
-      .waitFor();
+    await press(p, '保存草稿');
+    await press(p, '提交认证');
+    await pendingCompany(p);
     const reviewer = await f.account('verify');
     await f.sql(
       `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour')`,
@@ -342,7 +350,7 @@ test(
     await f.sql(
       `INSERT INTO cv_recruit.limits VALUES('team:${pending.org}',3,1,now()+interval '1 hour',1)`,
     );
-    await press(p, '检索与岗位');
+    await section(p,'jobs');
     await press(p, '新建岗位');
     await p.fill('[name=title]', 'Orchid');
     await p.fill('.career-panel textarea', 'React 或 SQL');
@@ -514,7 +522,8 @@ test(
     const { f, account } = await browse(t);
     const o = await account('member-owner', 1280);
     const c = await account('member-colleague', 390);
-    await press(o, '企业与招聘');
+    await enterEnterprise(o);
+    await press(o, '创建企业');
     await o.fill('input[name=org]', 'Greenway');
     await o.getByText('企业资料与招聘职责', { exact: true }).click();
     await o.fill('[name=company-zh]', '绿野');
@@ -522,12 +531,9 @@ test(
     await o.fill('[name=company-city]', '上海');
     await o.fill('[name=company-about]', 'Research');
     await o.fill('[name=company-responsibility]', 'Hiring lead');
-    await press(o, '创建企业草稿');
-    await press(o, '提交审核');
-    await o
-      .getByText(/待审核 · v2/)
-      .first()
-      .waitFor();
+    await press(o, '保存草稿');
+    await press(o, '提交认证');
+    await pendingCompany(o);
     const reviewer = await f.account('approver');
     await f.sql(
       `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`,
@@ -539,8 +545,11 @@ test(
     await p.getByText(/Hiring lead/).waitFor();
     p.once('dialog', (d) => d.accept());
     await press(p, '已核实并批准');
-    await press(o, '成员');
-    await press(c, '企业与招聘');
+    await o.getByText('已认证',{exact:true}).waitFor();
+    await section(o,'team');
+    await press(o, '成员与申请');
+    await enterEnterprise(c);
+    await press(c,'加入企业');
     await press(c, '生成邀请编号');
     const code = await c.locator('[data-invite-ref]').innerText();
     await o.fill('[name=invite-reference]', code);
@@ -557,14 +566,17 @@ test(
     await next.waitFor({ state: 'attached' });
     await c.selectOption('[data-team]', await next.getAttribute('value'));
     assert.equal(
-      await c.getByRole('button', { name: '成员', exact: true }).count(),
+      await c.getByRole('button', { name: '成员与申请', exact: true }).count(),
       0,
     );
     assert.equal(await c.getByText(/Hiring lead/).count(), 0);
-    await c.getByRole('button', { name: '检索与岗位', exact: true }).waitFor();
+    await c.getByRole('button', { name: '岗位', exact: true }).waitFor();
+    await section(c,'team');
+    assert.equal(await c.locator('[data-section=members]').count(),0);
+    assert.equal(await c.getByRole('button',{name:'成员与申请',exact:true}).count(),0);
     c.once('dialog', (d) => d.accept());
-    await press(c, '退出此企业');
-    await c.getByText(/此企业的访问权限已失效/).waitFor();
+    await press(c, '退出企业');
+    await c.getByText(/当前企业访问已失效/).waitFor();
     assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.members'), '0');
     assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.intents'), '0');
     for (const tab of [p, c, o]) {
@@ -610,9 +622,9 @@ test(
       });
     }
     const p = await account('employer', 390, true);
-    await press(p, '企业与招聘');
+    await enterEnterprise(p);
     await p.selectOption('[data-team]', org);
-    await press(p, '检索与岗位');
+    await section(p,'people');
     const rows = p.locator('[data-person]');
     await rows.nth(9).waitFor();
     const ids = () =>
@@ -633,8 +645,7 @@ test(
         const r = el.getBoundingClientRect();
         return (
           r.top >=
-            document.querySelector('.dashboard-header').getBoundingClientRect()
-              .bottom && r.top < innerHeight
+            Math.max(0,document.querySelector('.enterprise-top').getBoundingClientRect().bottom) && r.top < innerHeight
         );
       }),
       'returning to page one must reveal the first card',
@@ -834,9 +845,9 @@ async function workspace(t, observe) {
   });
   const p = await account('editor', 1280, true);
   const open = async (page) => {
-    await press(page, '企业与招聘');
+    await enterEnterprise(page);
     await page.selectOption('[data-team]', org);
-    await press(page, '检索与岗位');
+    await section(page,'jobs');
     await page.locator('[data-job="' + job + '"]').click();
     await page.locator('input[name=task-name]').waitFor();
   };
@@ -1003,9 +1014,9 @@ test(
     await tab.goto(origin + '/dashboard/recruitment');
     for (const p of [page, tab]) {
       p.setDefaultTimeout(14000);
-      await press(p, '企业与招聘');
+      await enterEnterprise(p);
       await p.selectOption('[data-team]', org);
-      await press(p, '检索与岗位');
+      await section(p,'jobs');
       await p.locator('[data-job="' + job + '"]').click();
       await p.getByRole('button', { name: /Restricted draft/ }).click();
       const editor = p.locator('.career-panel textarea');
@@ -1036,13 +1047,19 @@ test(
         ),
         false,
       );
+      await p.getByText(/权限已变化/).waitFor();
+      await section(p,'jobs');
+      await p.locator('[data-job="'+job+'"]').click();
+      await p.getByRole('button',{name:'新任务',exact:true}).waitFor();
       assert.ok(
         await p
           .getByRole('button', { name: '新任务', exact: true })
           .isEnabled(),
       );
       assert.equal(await p.getByText(/正在核对刚才的任务/).count(), 0);
-      await p.getByText(/无权继续查看该任务/).waitFor();
+      await p.getByText(/已清空旧任务详情/).waitFor();
+      assert.equal(await p.getByRole('button', {name:/Restricted draft/}).count(),0);
+      assert.ok(await p.getByRole('button',{name:'创建任务草稿',exact:true}).isDisabled());
     }
     await tab.close();
     await page.goto(origin + '/account');
@@ -1213,7 +1230,7 @@ test('cloud review: reconciled task creation requires a fresh choice', async (t)
   await p.fill('[name=task-name]', 'Lost receipt');
   dropTask();
   await press(p, '创建任务草稿');
-  await press(p, '只读核对结果');
+  await press(p, '核对回执');
   await p.getByText(/已找到原操作记录/).waitFor();
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.tasks'), '1');
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '1');
@@ -1254,9 +1271,9 @@ test(
     await a.click('[data-action=approve]');
     await a.getByRole('heading', { name: '已授权', exact: true }).waitFor();
     const o = await account('org-owner', 1280, true);
-    await press(o, '企业与招聘');
+    await enterEnterprise(o);
     await o.selectOption('[data-team]', org);
-    await press(o, '检索与岗位');
+    await section(o,'people');
     await press(o, '单独复核');
     o.once('dialog', (d) => d.accept());
     await press(o, '发起站内意向');
@@ -1322,12 +1339,14 @@ test('cloud review: membership reference survives a new page and shows only my m
   await f.change('owner', 'submitOrg', { org, revision: 1 });
   await f.change('review', 'approve', { org, revision: 2, human: true });
   const c = await account('member', 320);
-  await press(c, '企业与招聘');
+  await enterEnterprise(c);
+    await press(c,'加入企业');
   await c.getByLabel('企业编号', { exact: true }).fill(org);
-  await press(c, '提交申请');
+  await press(c, '申请加入');
   const ref = await c.locator('[data-application]').innerText();
   await c.reload();
-  await press(c, '企业与招聘');
+  await c.waitForURL(origin+'/dashboard/enterprise');
+  await press(c,'加入企业');
   assert.equal(await c.locator('[data-application]').innerText(), ref);
   await f.change('owner', 'admit', {
     org,
@@ -1339,9 +1358,10 @@ test('cloud review: membership reference survives a new page and shows only my m
   await c.locator('[data-application]').waitFor({ state: 'detached' });
   await c.selectOption('[data-team]', org);
   const id = (await f.post('owner', { op: 'members', org })).members[0].id;
+  await c.getByText('成员编号',{exact:true}).click();
   await c.getByText(id, { exact: true }).waitFor();
   assert.equal(
-    await c.getByRole('button', { name: '成员', exact: true }).count(),
+    await c.getByRole('button', { name: '成员与申请', exact: true }).count(),
     0,
   );
   assert.ok(
@@ -1358,10 +1378,11 @@ test('cloud review: missing capacity explains the next step without a transactio
   await f.sql(
     "UPDATE cv_recruit.limits SET expires=clock_timestamp()-interval '1 second'",
   );
-  await press(p, '创建任务草稿');
-  await p.getByText(/请联系所有者核对企业额度/).waitFor();
+  await p.getByText(/额度已到期/).waitFor();
+  assert.equal(await p.getByRole('button',{name:'创建任务草稿'}).count(),0);
+  await p.getByText('查看和停止已有任务',{exact:true}).waitFor();
   await press(p, 'English');
-  await p.getByText(/Ask the owner to check/).waitFor();
+  await p.getByText(/allocation expired/).waitFor();
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '0');
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.tasks'), '0');
   await p.screenshot({ path: output + '/capacity-en.png' });
@@ -1405,7 +1426,7 @@ test('cloud review: pending creation recovery does not disable a different job',
   await p.fill('[name=task-name]', 'Receipt pending');
   dropTask();
   await press(p, '创建任务草稿');
-  await press(p, '只读核对结果');
+  await press(p, '核对回执');
   await p.getByText(/已找到原操作记录/).waitFor();
   p.once('dialog', (d) => d.accept());
   await p.locator('[data-job="' + id + '"]').click();
@@ -1428,17 +1449,18 @@ test('cloud review: concurrent organization insertion does not detach the picker
   INSERT INTO cv_recruit.members(org,account,access) SELECT id,'${member.id}','hr' FROM companies`);
   }
   await insert(1, 12);
-  await press(p, '企业与招聘');
+  await enterEnterprise(p);
   const picker = p.locator('[data-team]');
   const id = await picker
     .locator('option')
     .filter({ hasText: 'Team 12' })
     .getAttribute('value');
   await picker.selectOption(id);
-  await press(p, '检索与岗位');
+  await section(p,'jobs');
   await insert(0, 0);
-  await p.getByRole('button', { name: '下一组企业' }).waitFor();
-  assert.equal(await picker.inputValue(), id);
+  await p.getByRole('button', { name: '下一组' }).waitFor();
+  assert.equal(await picker.getAttribute('data-current-org'), id);
+  assert.equal(await picker.locator('option[value="'+id+'"]').count(),1);
   await p.getByRole('heading', { name: 'Team 12' }).waitFor();
   await p.screenshot({ path: output + '/concurrent-membership.png' });
   await p.goto(origin + '/account');
@@ -1521,7 +1543,8 @@ test('P37 inbox distinguishes preferences from active consent and respects close
 test('P37 company guidance keeps the application optional, review independent and retry explicit', {timeout:75000},async t=>{
  const {f,account}=await browse(t);
  const p=await account('guide-owner',390);
- await press(p,'企业与招聘');
+ await enterEnterprise(p);
+    await press(p, '创建企业');
  const guide=p.locator('[data-application-guide]');
  await guide.locator('summary').press('Enter');
  assert.equal(await guide.locator('ol li').count(),3);
@@ -1530,22 +1553,23 @@ test('P37 company guidance keeps the application optional, review independent an
  assert.equal(await p.inputValue('[name=org]'),'Linden Studio');
  await guide.getByText('Before submitting',{exact:true}).waitFor();
  await p.screenshot({path:output+'/application-en.png',fullPage:true});
- await press(p,'中文');await press(p,'创建企业草稿');
- await p.getByText(/核对无误后请提交审核/).waitFor();
- await press(p,'提交审核');
- await p.getByText(/审核期间无需重复提交/).waitFor();
- assert.equal(await p.getByRole('button',{name:'检索与岗位'}).count(),0);
+ await press(p,'中文');await press(p,'保存草稿');
+ await p.getByText(/核对企业资料后，提交认证/).waitFor();
+ await press(p,'提交认证');
+ await p.getByText(/等待审核结果，无需重复提交/).waitFor();
+ assert.equal(await p.getByRole('button',{name:'岗位',exact:true}).count(),0);
  await p.screenshot({path:output+'/application-waiting.png'});
  const reviewer=await f.account('guide-review');
  await f.sql(`INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`);
  const [item]=await f.post('guide-review',{op:'reviewQueue'});
  await f.change('guide-review','reject',{org:item.org,revision:item.revision,human:true,reason:'Complete the name'});
  await p.getByText(/Complete the name/).waitFor();
- await p.getByText(/保存后再次提交审核/).waitFor();
+ await p.getByText(/按退回原因修改资料/).waitFor();
+ await press(p,'修改资料');
  await p.getByLabel('企业名称',{exact:true}).fill('Linden Studio Labs');
- p.once('dialog',d=>d.accept());await press(p,'保存修改');
- await p.getByText(/核对无误后请提交审核/).waitFor();
- await press(p,'提交审核');await p.getByText(/审核期间无需重复提交/).waitFor();
+ await press(p,'保存修改');
+ await p.getByText(/核对企业资料后，提交认证/).waitFor();
+ await press(p,'提交认证');await p.getByText(/等待审核结果，无需重复提交/).waitFor();
  assert.equal((await f.post('guide-review',{op:'reviewQueue'}))[0].name,'Linden Studio Labs');
  await p.goto(origin+'/account');await press(p,'退出登录');await p.waitForURL('**/login');
 });
@@ -1560,7 +1584,7 @@ test('P37 assistant prerequisites and a safe return from empty self comparison',
  await p.screenshot({path:output+'/comparison.png',fullPage:true});
  await guide.getByRole('button',{name:'前往求职资料'}).press('Enter');
  await p.getByRole('heading',{name:'未加入',exact:true}).waitFor();
- await press(p,'企业与招聘');
+ await enterEnterprise(p);
  const help=p.locator('[data-assistant-requirements]');
  await help.locator('summary').press('Enter');
  await help.getByText(/认证通过不会自动获得额度/).waitFor();
@@ -1815,14 +1839,14 @@ test('P51 home presents actual consent, protects edits and separates the three d
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
   await switcher.press('Enter');
   await p.waitForURL(origin+'/dashboard/enterprise');
-  await p.locator('.business-hub').waitFor();
+  await p.locator('.enterprise-shell .enterprise-entry').waitFor();
   assert.equal(await p.locator('.job-home, [data-choice], .staff-work').count(),0);
   await p.locator('a[href="/dashboard?personal=1"]').click();
   await home.locator('[data-visible=false]').waitFor();
   await p.goBack();
-  await p.locator('.business-hub').waitFor();
+  await p.locator('.enterprise-shell .enterprise-entry').waitFor();
   await p.reload();
-  await p.locator('.business-hub').waitFor();
+  await p.locator('.enterprise-shell .enterprise-entry').waitFor();
   await p.goto(origin+'/account');
   await press(p,'退出登录');
   await p.waitForURL('**/login');
