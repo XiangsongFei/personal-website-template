@@ -1,3 +1,4 @@
+import {workspaceDenial} from '../lib/recruitment/workspace-denial';
 import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
@@ -268,7 +269,9 @@ export default {
         const workspace = access && access !== 'unavailable' ? access : undefined;
         const managementDuty = workspace?.duty ?? undefined;
         if ((management && !managementDuty) || (managedEnterprise && !workspace?.enterprise)) {
-            const denied = closedFileRoute(failure || access === 'unavailable' ? 503 : 403);
+            const denied = workspaceDenial(request,
+                management ? '/dashboard/management' : '/dashboard/enterprise',
+                closedFileRoute(failure || access === 'unavailable' ? 503 : 403));
             return session ? session.apply(denied) : denied;
         }
         if (landing && managementDuty && url.search !== '?personal=1') {
