@@ -282,7 +282,10 @@ export default {
         const ownerSetup=ownerSetupEnabled(env);
         const ownerFileHistory=!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
-        const ownerReview=!!(dashboard&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
+        // Standalone consoles do not render personal publishing controls.
+        // Keep the verified workspace and signed module check above intact.
+        const personalShell = dashboard && !management && !managedEnterprise;
+        const ownerReview=!!(personalShell&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
             &&await privateDashboard(env,session,user.id,workspaceDraftScope));
         if(ownerReview&&['/dashboard/files','/dashboard/shares'].includes(pagePath))return closedFileRoute();
         const textRehearsal=ownerReview?'owner':textRehearsalEnabled(env)
