@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useUiLocale } from '../../_components/ui-locale';
 import { useText } from '../talent/shared';
 import { ReviewQueue } from './organizations';
@@ -11,6 +11,7 @@ import {
   type StaffProps,
   useStaffActions,
 } from './use-staff-access';
+import { useStaffRefresh, useStaffSessionChange } from './staff-sync';
 import './staff-console.css';
 
 type Modules = { duty: string | null; stages: number[] };
@@ -20,9 +21,8 @@ export function StaffConsole(access: StaffProps) {
   const { locale, setLocale } = useUiLocale();
   const [attempt, reset] = useState(0);
   const [available, setAvailable] = useState(true);
-  function retry() {
-    reset((n) => n + 1);
-  }
+  const retry = useCallback(() => reset((n) => n + 1), []);
+  useStaffSessionChange(retry);
   useEffect(() => {
     function suspend() {
       setAvailable(false);
@@ -118,8 +118,12 @@ function StaffSession({
   retry: () => void;
 }) {
   const t = useText();
-  const api = useMutation(access.scope, access.duty);
   const [blocked, block] = useState<Error>();
+  const epoch = useStaffRefresh();
+  const api: API = {
+    ...useMutation(access.scope, access.duty),
+    staff: { epoch, deny: block },
+  };
   const live = useRead<Modules>(api, blocked ? null : { op: 'modules' });
   // Even transient module errors must unmount every case and draft. The
   // ordinary workspace may retain editor context underneath an error.
