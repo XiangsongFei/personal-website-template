@@ -1853,3 +1853,65 @@ test('P51 home presents actual consent, protects edits and separates the three d
   await press(p,'退出登录');
   await p.waitForURL('**/login');
 });
+
+test('P86 signed member summary drives the real enterprise page without account usage or ledger data',
+  { timeout: 145000 }, async t => {
+    const calls = [];
+    const {f, account} = await browse(t,(op,status)=>calls.push([op,status]));
+    const { memberAccess } = await import('../../scripts/recruitment/member-access.mjs');
+    await f.sql("SET ecv.member_access='isolated-apply';"+memberAccess('apply'));
+    const reviewer=await f.account('p86-review');
+    await f.sql(`INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour')`);
+    const {org}=await f.change('p86-owner','createOrg',{name:'Pine and Laurel'});
+    await f.change('p86-owner','submitOrg',{org,revision:1});
+    await f.change('p86-review','approve',{org,revision:2,human:true});
+    const {application}=await f.change('p86-hr','apply',{org});
+    await f.change('p86-owner','admit',{org,id:application,revision:3,access:'hr',human:true});
+    const {id:job}=await f.change('p86-owner','saveJob',{
+      org,revision:0,title:'Web development',
+      spec:{roles:[],skills:['react'],cities:[],type:[],years:null},
+    });
+    const p=await account('p86-hr',390,true,false,null,true);
+    await p.locator('.job-home a[href="/dashboard/enterprise"]').press('Enter');
+    await p.waitForURL(origin+'/dashboard/enterprise');
+    await p.locator('[data-capacity=unallocated]').waitFor();
+    assert.equal(await p.locator('.capacity-facts').count(),0);
+    await section(p,'jobs');
+    await p.locator('[data-job="'+job+'"]').click();
+    const create = p.getByRole('button',{name:'创建任务草稿',exact:true});
+    await create.waitFor();
+    assert.ok(await create.isDisabled());
+    await f.sql(`INSERT INTO cv_recruit.limits VALUES('team:${org}',1,1,now()+interval '1 hour',1)`);
+    await p.locator('[data-capacity=ready]').waitFor();
+    assert.ok(await create.isEnabled());
+    await p.fill('[name=task-name]','User interface review');
+    await create.click();
+    await p.locator('[data-capacity=exhausted]').waitFor();
+    await p.getByText(/本月额度已用完/).waitFor();
+    p.once('dialog',d=>d.accept());
+    await press(p,'确认启动');
+    await p.getByRole('button',{name:'暂停任务',exact:true}).waitFor();
+    await p.getByText('活动名额已满。',{exact:true}).waitFor();
+    await p.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
+    await p.screenshot({path:output+'/member-full-zh-390.png'});
+    await press(p,'English');
+    await p.getByText(/Monthly units used up/).waitFor();
+    await p.setViewportSize({width:1440,height:900});
+    await p.screenshot({path:output+'/member-full-en-1440.png'});
+    await f.sql(`UPDATE cv_recruit.limits SET expires=clock_timestamp()-interval '1 second' WHERE scope='team:${org}'`);
+    await p.locator('[data-capacity=expired]').waitFor();
+    await press(p,'Pause');
+    await p.getByRole('button',{name:'Resume',exact:true}).waitFor();
+    assert.ok(await p.getByRole('button',{name:'Resume',exact:true}).isDisabled());
+    p.once('dialog',d=>d.accept());
+    await press(p,'Cancel task');
+    await p.getByText(/Cancelled/).first().waitFor();
+    assert.equal((await f.post('p86-owner',{op:'usage',org})).used,1);
+    assert.equal(calls.filter(([op])=>op==='usage').length,0);
+    assert.ok(calls.some(([op,status])=>op==='taskAccess'&&status===200));
+    assert.equal(calls.filter(([op])=>op==='newTask').length,1);
+    assert.equal(await p.locator('.capacity-facts').count(),0);
+    await p.goto(origin+'/account');
+    await press(p,'Sign out');
+    await p.waitForURL('**/login');
+  });

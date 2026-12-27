@@ -106,6 +106,7 @@ test('synthetic contract only: member messages contain no balance and are never 
     define: { 'process.env.NODE_ENV': '"production"' },
   });
   const browser = await chromium.launch({
+    ...(process.env.RECRUITMENT_BROWSER === 'chrome' ? { channel: 'chrome' } : {}),
     args: [
       '--host-resolver-rules=MAP * ~NOTFOUND',
       '--disable-background-networking',
@@ -172,6 +173,12 @@ test('expired and exhausted owner never receive a fresh spend button, nonowners 
           jobs: [],
           browse: { items: [], more: false },
         };
+        if (c.op === 'taskAccess') {
+          assert.ok(['admin','hr'].includes(role));
+          assert.equal(c.org,owner.org);
+          await r.fulfill({status:400,json:{unavailable:true}});
+          return true;
+        }
         if (!(c.op in payload)) return false;
         await r.fulfill({ json: payload[c.op] });
         return true;

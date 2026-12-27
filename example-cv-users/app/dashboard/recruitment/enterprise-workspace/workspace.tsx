@@ -1,5 +1,6 @@
 'use client';
 import { useState, useCallback, useSyncExternalStore } from 'react';
+import { validTaskAccess, type TaskAccess } from '../../../../lib/recruitment/task-access';
 import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
 import { CapacityPanel } from './capacity-panel';
@@ -113,7 +114,16 @@ export function Workspace({
     typeof usage.data?.expires === 'string' ? usage.data.expires : null,
   );
   const snapshot = metered && !usage.error ? usage.data : undefined;
-  const actions = taskCapacity(snapshot, allocationExpired);
+  // Key every read to the selected organization and its membership revision.
+  // A denied ledger is never used as a proxy for member eligibility.
+  const isMember = agent && stages.includes(13) && (role === 'admin' || role === 'hr')
+    && (panel === 'home' || panel === 'jobs');
+  const access = useRead<TaskAccess>(api, isMember ? { op: 'taskAccess', org, revision } : null);
+  const verifiedAccess = isMember && !access.error && validTaskAccess(access.data)
+    ? access.data : undefined;
+  const expiredRead = useExpiry(verifiedAccess?.validUntil);
+  const member = expiredRead ? undefined : verifiedAccess;
+  const actions = member ?? taskCapacity(snapshot, allocationExpired);
   const cap = capacity(current, snapshot, allocationExpired);
   const waiting = metered && !usage.data && !usage.error;
   const [notice, warn] = useState<'quota' | 'slots'>();
@@ -145,7 +155,8 @@ export function Workspace({
       api.resume();
       return;
     }
-    const live = taskCapacity(snapshot, Date.now());
+    const live = member && Date.parse(member.validUntil) > Date.now()
+      ? member : taskCapacity(snapshot, Date.now());
     if (
       (cmd.op === 'newTask' && !live.create) ||
       (cmd.op === 'arm' && !live.prepare) ||
@@ -161,10 +172,12 @@ export function Workspace({
     return api.run<T>(cmd);
   }
   const jobApi: API = { ...api, run };
-  if (usage.error && ['401', '403', '404'].includes(usage.error.message)) {
+  const denial = isMember && access.error && ['401', '403'].includes(access.error.message)
+    ? access.error : usage.error;
+  if (denial && ['401', '403', '404'].includes(denial.message)) {
     return (
       <div role="alert" className="enterprise-notice">
-        {usage.error.message === '401' ? (
+        {denial.message === '401' ? (
           <a href="/login">
             {t('登录已过期，请重新登录。', 'Session expired. Sign in again.')}
           </a>
@@ -289,8 +302,9 @@ export function Workspace({
           team={current}
           state={cap}
           usage={snapshot}
+          member={member}
           waiting={waiting}
-          recheck={usage.error ? api.resume : undefined}
+          recheck={usage.error || (isMember && !member && (access.error || expiredRead)) ? api.resume : undefined}
         />
       )}
       {panel === 'home' && (

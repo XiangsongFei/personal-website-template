@@ -1,12 +1,13 @@
 'use client';
+import type { TaskAccess } from '../../../../lib/recruitment/task-access';
 import { useText } from '../../talent/shared';
 import { capacity, type Organization, type Usage } from './model';
 
 type Team = Pick<Organization, 'org' | 'role' | 'revision' | 'state'>;
 type CapacityState = ReturnType<typeof capacity>;
 
-// Display-only proposal. V75 does not supply this object. A future response
-// cannot be used to enable an action or to construct an owner ledger.
+// This presentation contract carries no authority. Button permissions come
+// from the signed taskAccess response and each write is checked separately.
 export type MemberSummary = {
   org: string;
   revision: number;
@@ -88,16 +89,22 @@ export function CapacityPanel({
   team,
   state,
   usage,
+  member,
   waiting,
   recheck,
 }: {
   team: Organization;
   state: CapacityState;
   usage?: Usage;
+  member?: TaskAccess;
   waiting: boolean;
   recheck?: () => void;
 }) {
   const t = useText();
+  const notice = member?.reason === 'ready' ? 'available'
+    : member?.reason === 'slots_full' ? 'full'
+    : member?.reason === 'expired' || member?.reason === 'exhausted' ? member.reason
+    : member ? 'unavailable' : 'unknown';
   const measured =
     usage &&
     team.role === 'owner' &&
@@ -106,7 +113,7 @@ export function CapacityPanel({
     <div
       role="status"
       className="enterprise-cap"
-      data-capacity={waiting ? 'checking' : state}
+      data-capacity={waiting ? 'checking' : member?.reason ?? state}
     >
       {waiting ? (
         <span>{t('正在核对企业额度…', 'Checking team capacity…')}</span>
@@ -119,7 +126,22 @@ export function CapacityPanel({
         </span>
       ) : team.role !== 'owner' ? (
         <span>
-          <MemberNotice state="unknown" />
+          {member?.taskLimitReached ? t(
+            '已达到企业任务总数上限，不能新建任务。请联系所有者。',
+            'The organization task limit is reached. Contact the owner before creating more tasks.',
+          ) : member?.reason === 'unallocated' ? t(
+            '企业尚无核准额度，请联系所有者。仍可查看、暂停或取消已有任务。',
+            'No allocation yet. Contact the owner. You can still review, pause or cancel existing tasks.',
+          ) : <MemberNotice state={notice} />}
+          {member?.reason === 'unavailable' && member.contactOwner && (
+            <span> {t('请联系企业所有者核对。', 'Check with the organization owner.')}</span>
+          )}
+          {member && member.slotsFull && notice !== 'full' && (
+            <span> {t('活动名额已满。', 'All active slots are occupied.')}</span>
+          )}
+          {member && !member.prepare && member.execute && (
+            <span> {t('已有有效确认仍可人工执行。', 'You can still confirm a valid prepared request.')}</span>
+          )}
         </span>
       ) : measured && usage ? (
         <>

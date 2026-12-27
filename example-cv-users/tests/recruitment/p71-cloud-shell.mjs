@@ -50,6 +50,7 @@ test(
       consentVersion: 2,
     });
     const browser = await chromium.launch({
+    ...(process.env.RECRUITMENT_BROWSER === 'chrome' ? { channel: 'chrome' } : {}),
       args: [
         '--host-resolver-rules=MAP * ~NOTFOUND',
         '--no-proxy-server',

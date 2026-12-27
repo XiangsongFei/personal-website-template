@@ -207,6 +207,11 @@ test('recorded jobs retain the selected organization, not the first organization
       await r.fulfill({ json: { recorded: true, operation: 'saveJob' } });
       return true;
     }
+    if (c.op === 'taskAccess') {
+      assert.equal(c.org,key(72));
+      await r.fulfill({status:400,json:{unavailable:true}});
+      return true;
+    }
     if (c.op === 'usage' && selected) {
       assert.fail('a member must not read the owner ledger');
     }
