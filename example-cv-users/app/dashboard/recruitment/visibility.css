@@ -42,3 +42,40 @@
   .job-home nav { justify-content: space-between; gap: 4px 10px; }
 }
 .dashboard-destinations > .job-home:last-child { background: white; border-color: var(--dashboard-line); }
+
+.job-hub .profile-next ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  align-items: center;
+  list-style: none;
+  padding: 0;
+  margin: .75rem 0;
+  color: var(--dashboard-muted);
+  font-size: .875rem;
+}
+.profile-next li + li::before {
+  content: '→';
+  margin-inline-end: .35rem;
+  color: var(--dashboard-muted);
+}
+.profile-next [aria-current] { font-weight: 650; color: var(--dashboard-brand-dark); }
+.job-hub .profile-next p { margin-block: .35rem; font-size: .875rem; }
+.job-hub .profile-next .s8-primary { padding-inline: 1rem; min-height: 44px; }
+.job-hub .profile-extras { border-top: 1px solid var(--dashboard-line); padding-block: .65rem; }
+@media (max-width: 560px) {
+  .job-hub .profile-next .s8-primary { width: 100%; margin: 0; }
+  .job-hub .profile-next ol { margin-block: .5rem; gap: .2rem; font-size: .8125rem; }
+  .job-hub .profile-next li + li::before { margin-inline-end: .2rem; }
+  .job-hub .s8-overview .job-visibility > div,
+  .job-home .job-visibility > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .25rem .75rem;
+  }
+  .job-hub .s8-overview .job-visibility,
+  .job-home .job-visibility { gap: .5rem; padding: 12px; margin: .6rem 0; }
+  .job-hub .s8-overview .job-visibility dd, .job-home .job-visibility dd { margin: 0; }
+}

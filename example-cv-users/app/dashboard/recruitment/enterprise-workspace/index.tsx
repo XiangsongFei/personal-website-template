@@ -75,9 +75,10 @@ function Session({
   retry,
 }: EnterpriseProps & { retry: () => void }) {
   const [directoryVersion, reloadDirectory] = useState(0);
+  const [editorVersion, closeRecordedEditor] = useState(0);
   const api = useMutation(scope, undefined, true),
     t = useText();
-  const { data, error } = useRead<{ duty: string | null; stages: number[] }>(
+  const { data, error } = useRead<{ duty: string | null; stages: number[]; taskAccess?: boolean }>(
     api,
     { op: 'modules' },
   );
@@ -116,6 +117,18 @@ function Session({
         </button>
       </div>
     );
+  if (api.pending && denied)
+    return (
+      <div role="alert" className="enterprise-notice">
+        <p>{t(
+          '当前无法核实原操作，回执访问可能已受限。请检查账号和企业权限，勿重复提交。',
+          'The original action could not be verified. Receipt access may be restricted. Check your account and team access. Do not resubmit.',
+        )}</p>
+        {api.failure === '401'
+          ? <a href="/login">{t('重新登录', 'Sign in again')}</a>
+          : <button onClick={retry}>{t('重新检查', 'Recheck access')}</button>}
+      </div>
+    );
   if ((error && !data) || denied)
     return <Problem error={error ?? new Error(api.failure)} retry={retry} />;
   if (data === undefined)
@@ -138,13 +151,14 @@ function Session({
       <div hidden={!!error}>
         <div
           className="enterprise-feedback"
-          role={api.failure ? 'alert' : 'status'}
+          role={api.failure && !api.pending ? 'alert' : 'status'}
         >
-          {api.message}
+          {(!api.pending || api.busy) && api.message}
           {api.contactRef && (
             <span>
               {' '}
-              · {t('回执', 'Reference')} <code data-contact-ref>{api.contactRef}</code>
+              · {t('回执', 'Reference')}{' '}
+              <code data-contact-ref>{api.contactRef}</code>
             </span>
           )}
         </div>
@@ -159,13 +173,19 @@ function Session({
         {api.pending && (
           <div className="enterprise-notice" role="alert">
             <p>
-              {t(
-                '结果待核实，请先核对原请求，勿重复提交。',
-                'Outcome unknown. Verify the original action before submitting again.',
-              )}
+              {api.pending === 'storage-unavailable'
+                ? t(
+                    '浏览器无法读取回执，请先检查原有记录。',
+                    'Receipt storage is unavailable. Check existing records first.',
+                  )
+                : t(
+                    '结果待核实，请先核对回执，勿重复提交。',
+                    'Outcome unknown. Check the receipt before submitting again.',
+                  )}
             </p>
             {api.pending !== 'storage-unavailable' && (
               <button
+                className="s8-primary"
                 disabled={api.busy}
                 onClick={async () => {
                   const receipt = await api.run<{
@@ -179,6 +199,13 @@ function Session({
                     )
                   )
                     reloadDirectory((n) => n + 1);
+                  // Do not leave the old form enabled after a committed write.
+                  // Reset only that workspace, not the organization picker.
+                  if (
+                    receipt?.recorded &&
+                    ['saveJob', 'inviteMember'].includes(receipt.operation)
+                  )
+                    closeRecordedEditor((n) => n + 1);
                 }}
               >
                 {t('核对回执', 'Check receipt')}
@@ -203,6 +230,8 @@ function Session({
         >
           <Directory
             key={directoryVersion}
+            memberRead={!error && data.taskAccess === true}
+            editorVersion={editorVersion}
             api={api}
             stages={stages}
             retry={retry}
@@ -216,7 +245,16 @@ function Problem({ error, retry }: { error: Error; retry: () => void }) {
   const t = useText();
   return (
     <div role="alert" className="enterprise-notice">
-      <p>{feedback(error, t)}</p>
+      <p>
+        {error.message === 'offline'
+          ? t(
+              '网络或服务异常。恢复连接后自动核对，无需重复提交。',
+              'Connection interrupted. Access will be checked again when you reconnect. Do not resubmit.',
+            )
+          : error.message === 'rechecking'
+            ? t('正在核对企业权限…', 'Checking organization access…')
+            : feedback(error, t)}
+      </p>
       {error.message === '401' ? (
         <a href="/login">{t('登录', 'Sign in')}</a>
       ) : (
@@ -227,10 +265,14 @@ function Problem({ error, retry }: { error: Error; retry: () => void }) {
 }
 
 function Directory({
+  memberRead,
+  editorVersion,
   api,
   stages,
   retry,
 }: {
+  memberRead: boolean;
+  editorVersion: number;
   api: API;
   stages: number[];
   retry: () => void;
@@ -238,6 +280,7 @@ function Directory({
   const t = useText();
   const [page, go] = useState(0),
     [id, pick] = useState<string | null>(null);
+  const [entry, chooseEntry] = useState<'create' | 'join'>();
   const [creating, expect] = useState<string>();
   const [lastRole, rememberRole] = useState<{ org: string; role: string }>();
   const [changedRole, notifyRole] = useState<string>();
@@ -295,12 +338,15 @@ function Directory({
     api.clear();
     expect(undefined);
     notifyRole(undefined);
-    pick(next);
+    const start = next === 'create' || next === 'join' ? next : undefined;
+    chooseEntry(start);
+    pick(start ? '' : next);
   }
   function move(delta: number) {
     if (!discard(t)) return;
     api.clear();
     expect(undefined);
+    chooseEntry(undefined);
     go(page + delta);
     pick(null);
   }
@@ -337,8 +383,16 @@ function Directory({
                     )}
                   </option>
                 )}
-                <option value="">
-                  {t('创建或加入企业', 'Create or join')}
+                {!current && (
+                  <option value="" disabled>
+                    {t('创建或加入企业', 'Create or join')}
+                  </option>
+                )}
+                <option value="create">
+                  {t('创建其他企业', 'Create another organization')}
+                </option>
+                <option value="join">
+                  {t('加入其他企业', 'Join another organization')}
                 </option>
 
                 {teams.map((o) => (
@@ -362,21 +416,27 @@ function Directory({
         )}
         {changedRole && changedRole === team?.org && (
           <p role="status">
-            {t('权限已变化，已清空旧任务详情。新角色只能查看授权范围内的任务。',
-              'Your role changed. Previous task details were cleared. Only currently authorized tasks are available.')}
+            {t(
+              '权限已变化，已清空旧任务详情。新角色只能查看授权范围内的任务。',
+              'Your role changed. Previous task details were cleared. Only currently authorized tasks are available.',
+            )}
           </p>
         )}
         {!current ? (
           <>
-          <Entry
-            api={api}
-            created={(org) => {
-              go(0);
-              expect(org);
-              pick(org);
-            }}
-          />
-          {stages.includes(12) && <AssistantRequirements />}
+            <Entry
+              key={entry}
+              mode={entry}
+              set={chooseEntry}
+              api={api}
+              created={(org) => {
+                go(0);
+                chooseEntry(undefined);
+                expect(org);
+                pick(org);
+              }}
+            />
+            {!entry && stages.includes(12) && <AssistantRequirements />}
           </>
         ) : !team && current === creating ? (
           <p role="status">
@@ -392,7 +452,14 @@ function Directory({
           </p>
         ) : (
           <Workspace
-            key={[team.org, team.role, team.state, stages.join(',')].join(':')}
+            memberRead={memberRead}
+            key={[
+              editorVersion,
+              team.org,
+              team.role,
+              team.state,
+              stages.join(','),
+            ].join(':')}
             team={team}
             api={{ ...api, run }}
             stages={stages}

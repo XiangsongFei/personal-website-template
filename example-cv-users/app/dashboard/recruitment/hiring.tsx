@@ -13,6 +13,10 @@ import { Evidence } from '../matching/evidence';
 import { useText, feedback } from '../talent/shared';
 import { useUnsaved } from '../talent/unsaved';
 
+// V76 has no creation or preparation controls. This presentation policy
+// cannot enable either command in the Worker.
+const newMeteringPaused = true;
+
 type Job = {
   id: string;
   revision: number;
@@ -557,9 +561,11 @@ function Search({
                       </details>
                     )}
                     <p>
-                      {card.contact
-                        ? t('可申请站内联系', 'In-app proposal available')
-                        : t('当前不可联系', 'Contact unavailable')}
+                      {!card.contact
+                        ? t('当前不可联系', 'Contact unavailable')
+                        : task && newMeteringPaused && !approved
+                          ? t('此任务暂不能申请新的联系确认。', 'New contact approvals are unavailable for this task.')
+                          : t('可申请站内联系', 'In-app proposal available')}
                     </p>
                     {!inspect && (
                       <button
@@ -669,7 +675,7 @@ function Search({
                                   )}
                                 </button>
                               </>
-                            ) : (
+                            ) : !newMeteringPaused && (
                               <button
                                 disabled={!team.capacity?.prepare}
                                 onClick={async () => {
@@ -812,8 +818,8 @@ function Tasks({
       <h2>{t('招聘助手', 'Recruiting assistant')}</h2>
       <p>
         {t(
-          '按本地规则生成 JD。逐人复核和二次确认后，才可发起一次站内意向。请先选择岗位，再保存任务草稿。新建任务和申请新确认各使用一次企业额度。',
-          'Rule-based JD draft. Individual review and final confirmation are required for each request. Choose a job, then save a task. Creating a task and preparing a new confirmation each use one team unit.',
+          '选择已有任务可查看其状态和操作记录。',
+          'Select an existing task to see its status and history.',
         )}
       </p>
       {error && <p role="alert">{feedback(error, t)}</p>}
@@ -828,14 +834,16 @@ function Tasks({
       {!active && creationRecorded && (
         <p role="status">
           {t(
-            '已核对创建回执。请在列表中选择原任务。如需另建，请点击“新任务”。',
-            'Creation confirmed. Select the existing task, or choose New task to start another.',
+            '已核对创建回执。请在列表中选择原任务。',
+            'Creation confirmed. Select the original task in the list.',
           )}
         </p>
       )}
-      <button disabled={waiting} onClick={() => switchTo('')}>
-        {t('新任务', 'New task')}
-      </button>
+      {active && (
+        <button disabled={waiting} onClick={() => switchTo('')}>
+          {t('返回岗位', 'Back to job')}
+        </button>
+      )}
       {list
         ?.filter((x) => x.job === job.id)
         .map((x) => (
@@ -848,7 +856,7 @@ function Tasks({
             {!x.current_job && t(' · 岗位已更新', ' · Job changed')}
           </button>
         ))}
-      {!active && !waiting && (
+      {!newMeteringPaused && !active && !waiting && (
         <label>
           {t('内部任务名称', 'Internal task name')}
           <input
@@ -862,7 +870,7 @@ function Tasks({
           />
         </label>
       )}
-      <Steps
+      {!newMeteringPaused && <Steps
         index={
           !active
             ? 0
@@ -874,7 +882,7 @@ function Tasks({
                   ? 4
                   : 2
         }
-      />
+      />}
       {active && !active.current_job && (
         <p role="alert">
           {t(
@@ -889,11 +897,13 @@ function Tasks({
         (!active && !waiting) ||
         (active?.current_job && active.state === 'draft' && detail.data)) && (
         <label>
-          {t('职位说明', 'Job description')}
+          {!active && newMeteringPaused
+            ? t('职位说明预览（本地规则生成，仅供复制）', 'Job description preview (rule-based, copy only)')
+            : t('职位说明', 'Job description')}
           <textarea
             rows={6}
             value={jd}
-            readOnly={stale}
+            readOnly={stale || (!active && newMeteringPaused)}
             maxLength={4000}
             onChange={(e) =>
               set({
@@ -906,7 +916,7 @@ function Tasks({
           />
         </label>
       )}
-      {waiting ? null : !active ? (
+      {waiting || (!active && newMeteringPaused) ? null : !active ? (
         <button
           disabled={!team.capacity?.create || creationRecorded || stale || !jd.trim() || !taskName.trim()}
           onClick={async () => {

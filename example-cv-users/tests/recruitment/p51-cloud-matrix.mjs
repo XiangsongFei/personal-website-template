@@ -74,6 +74,9 @@ function data(id) {
   };
 }
 function handler(s) {
+  // Remember the roles actually served. A read can already be in transit
+  // when the next organization refresh removes a member or downgrades HR.
+  const served = new Map();
   return async (r, c) => {
     const json = async (value) => {
       await r.fulfill({ json: value });
@@ -83,10 +86,26 @@ function handler(s) {
       case 'modules':
         return json({ duty: s.duty, stages });
       case 'organizations':
+        for (const team of s.rows) {
+          if (['hr','admin'].includes(team.role)) served.set(team.org, {...team});
+        }
         return json(s.rows);
       case 'usage':
         assert.equal(s.rows.find((x) => x.org === c.org)?.role, 'owner');
         return json(s.usage);
+      case 'taskAccess': {
+        // Simulate the previous router, which has no member projection.
+        const member = served.get(c.org);
+        assert.ok(['admin','hr'].includes(member?.role));
+        assert.equal(c.revision, member.revision);
+        const current = s.rows.find(o => o.org === c.org);
+        if (!current || current.role !== member.role || current.revision !== c.revision || s.duty) {
+          await r.fulfill({ status: 403, json: {unavailable:true} });
+          return true;
+        }
+        await r.fulfill({ status: 400, json: { unavailable: true } });
+        return true;
+      }
       case 'teamInbox':
         return json({ applications: [], invites: [], window: null });
       case 'members':
@@ -150,6 +169,8 @@ test(
         if (id === 'verified')
           await p.getByText(/尚无核准额度|No allocation yet/).waitFor();
         if (denied) assert.ok(!calls.includes('organizations'));
+        if (!['hr','admin','hr-b','revoked'].includes(id))
+          assert.ok(!calls.includes('taskAccess'));
         if (!['pending', 'disabled', 'rejected', 'verified'].includes(id))
           assert.ok(!calls.includes('usage'));
         if (

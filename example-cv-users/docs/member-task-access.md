@@ -1,0 +1,40 @@
+# Member task availability
+
+When explicitly enabled, the enterprise workspace reads `taskAccess` for a verified HR or administrator on the overview and jobs panels. The request takes the selected organization UUID and its current integer revision. The Worker checks the credential and workspace, signs the command with the existing recruitment protocol, and validates an exact response shape. The role is resolved by the database on every request. Owners keep the existing owner-only usage service. Viewers and staff do not receive member capacity.
+
+## Default release without SQL
+
+Keep all V75 bindings as they are. Do not add a variable, install the member SQL, or issue a trial. The Worker omits the optional `taskAccess` flag from the existing signed `modules` result and rejects direct member reads before dispatching the RPC. The UI requires literal `true`, the current stages, verified membership and the appropriate panel. A missing capability starts no read, retry or polling loop. Owner usage remains private.
+
+The V76 release holds new metering for all actors. The Worker rejects `newTask` and `arm` before any recruitment RPC, regardless of role, quota, optional bindings or stage configuration. The previous usage preflight is unreachable for these commands. The UI hides creation and approval controls. Job editing, task inspection, pause, cancellation, minimum receipts and authorized owner usage remain available. Existing draft activation and resume check slots without adding usage records. Execution of an already charged, matching ticket still requires valid authority, approval, human action and a live ticket. The independent manual proposal flow keeps its consent and contact limits.
+
+Use `node --test --test-concurrency=1 tests/recruitment/p76-hold.mjs` with the isolated recruitment prerequisites and production-shaped build. The older positive creation and approval tests remain intact for the pre-hold contract. Never enable metering in the release artifact to satisfy a test.
+
+Do not route traffic back to unmodified V75 while the hold is required. Prepare and verify a protected rollback version first. Drain previously forwarded work and reconcile outstanding requests. This release blocks new commands at the Worker. It does not make database revocation atomic.
+
+### Later read-only opt-in (cannot lift the write hold)
+
+After separate database and release approval, verify installation and the private router contract first. Only the exact optional Worker binding `USERS_RECRUITMENT_TASK_ACCESS=member-v1` opts in. Never set it on the old router. It controls availability, not membership. The Worker filters the live stages and duties before advertising support. The signed command rechecks membership for each read. Validate both member roles, denial for viewers, the owner ledger, service errors and revocation before expanding availability.
+
+To stop the projection, remove the optional binding, verify the previous behavior and preserve task receipts. Before a V75 rollback restore its complete original binding set, including the absence of the optional binding. V75 enforces a strict binding allowlist. Do not disable S13 globally as a substitute for this switch. A database reversal requires its own review.
+
+## Read and write boundaries
+
+- The response contains `create`, `activate` (also used for resume), `prepare`, `execute`, `expired`, `slotsFull`, `taskLimitReached`, `contactOwner`, `reason` and `validUntil`. No balances, allocation sizes, ledger, member IDs or candidate fields are included. The deadline is a short refresh bound, at most ten seconds from the database observation. It is capped by verification and active allocation expiry. It must not be presented as a subscription date.
+- The response is advisory. It does not authorize a business action or identify a contactable person. Reads require S9, S11, S12 and S13 and the existing account and organization checks. Preparing or executing a contact also requires S8 and S10. The normal signed task handler checks current eligibility under its existing locks, including the particular job revision, assignment, evidence and one-time confirmation. A historical maximum of 100 tasks is separate from the monthly quota.
+- The underlying stage contract requires S13 for new tasks and preparation of approvals. V76 additionally blocks both operations unconditionally. If capacity cannot be verified, no new metered action is offered. A valid, previously charged approval can still be confirmed at the monthly limit. No second charge is incurred. A read error cannot turn a disabled control into an enabled one. Viewing, stopping and cancelling continue through their existing authorization checks.
+- A service without this delta rejects the new command. Missing, malformed, expired or superseded responses fail closed. Permission loss clears restricted controls. A change of team or membership revision starts a separate read. The status stays in memory.
+
+## Separate database review required
+
+This branch is for review only. No schema migration runs automatically. Neither the Worker nor the normal V75 installer installs the member projection. The offline renderer in `scripts/recruitment/member-access.mjs` composes the reviewed V75 dispatch body and the optional fragment. The generated transaction replaces only `cv_recruit.run(jsonb)`. It does not create public RPCs, tables, roles, permanent grants or policies. It preserves existing ACLs and ownership. It temporarily grants the installer SET access to the non-login writer and CREATE on the private schema and revokes those exact privileges in the same transaction. It refuses unexpected prior access, role properties, source drift, an incorrect target, missing TLS or version mismatch. Existing administration-only membership must remain intact.
+
+Only the isolated test stack may exercise the candidate in this phase. The test explicitly selects its isolated direction. A future production change requires separate authorization, a fresh live preimage and ACL review, checks of all revocation events and dependent functions, a bounded lock window, a tested recovery point and a separate deployment decision. Never select an isolated test flag in production. The candidate does not grant a trial, approve an organization or extend any identity.
+
+For an isolated rollback, first remove the UI dependency on the projection and use the renderer's guarded revert against the matching proposed body. Recheck the original function identity, grants, owner-only ledger, workspace and existing receipts. Do not clear any business data. The earlier Worker and router do not provide the additional S13 gate for metered operations. Retain appropriate existing stop controls until the change is reviewed. Reverting code will not undo valid historical actions.
+
+## Receipts and the V75 stop boundary
+
+The signed receipt lookup uses the original actor and request key. For a recorded newTask or arm, S13 is required to start a new charge but not to read the minimal historical result. The database verifies the actor, live membership in the original verified organization and original stage. The Worker also requires current S9, S11 and S12, plus S8 and S10 for arm, using both its stage configuration and the live signed modules response. Only recorded, operation and at are returned. This path never recovers a ticket or issues a new approval. All other operations retain their stage checks.
+
+A V75 usage preflight and the subsequent write are separate RPCs. Closing S13 in the database after the preflight has succeeded can still allow an in-flight write to charge. V75 does not check S13 inside that write. For a planned stop, block new metered requests at ingress first, verify every active version, drain and reconcile outstanding requests, then change database access. Do not treat a database-only change or an immediate Worker switch as an atomic stop. If simultaneous revocation is mandatory, keep new charges disabled until a separately reviewed transactional solution is available.

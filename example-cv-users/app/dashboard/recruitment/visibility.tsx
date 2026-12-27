@@ -25,11 +25,11 @@ export function Visibility({ api, active, contact, invitations }: {
         <dd data-visible={active}>{active ? t('已认证企业可检索', 'Verified teams only') : t('不可检索', 'Not searchable')}</dd>
       </div>
       <div>
-        <dt>{t('能否发邀请', 'Can teams invite me?')}</dt>
+        <dt>{t('企业能否邀请我', 'Can teams invite me?')}</dt>
         <dd data-invites={unknown ? 'unknown' : receiving}>
           {unknown ? preference.error ? t('暂无法核对', 'Unavailable') : t('核对中…', 'Checking…')
             : receiving ? t('可发站内邀请', 'In-app only')
-            : permitted ? t('已停止接收', 'Reception paused') : t('不可邀请', 'Off')}
+            : permitted ? t('已停止接收', 'Reception paused') : t('不可邀请', 'Invitations disabled')}
         </dd>
       </div>
     </dl>
@@ -67,7 +67,7 @@ export function JobHome({ scope, stages, enterprise }: {
       <nav aria-label={t('个人求职', 'Personal job search')}>
         <a className="dashboard-action dashboard-action-primary" href="/dashboard/recruitment">
           {active ? t('查看企业看到的资料', 'View what teams see')
-            : data?.saved ? t('预览与授权', 'Preview & consent')
+            : data?.saved ? t('查看私人草稿', 'Review private draft')
             : data ? t('设置求职偏好', 'Set job preferences') : t('进入求职中心', 'Open job search')}
         </a>
         {stages.includes(10) && <a href="/dashboard/recruitment#invitations">{t('招聘邀请', 'Invitations')}</a>}

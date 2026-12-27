@@ -5,7 +5,7 @@ import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
 import { fixture } from './fixture.mjs';
 import assert from 'node:assert/strict';
 export const origin = env.USERS_APP_ORIGIN;
-export async function setup(t, stages = '8,9,10,11,12,13', siteFixture) {
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead) {
   const f = siteFixture ?? (await fixture(t)),
     unknown = [];
   const mf = runtime({
@@ -19,6 +19,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture) {
           }
         : {}),
       USERS_RECRUITMENT_STAGES: stages,
+      ...(memberRead === undefined ? {} : { USERS_RECRUITMENT_TASK_ACCESS: memberRead }),
       USERS_PRODUCT_TEXT_MODE: managedMode,
       USERS_PRODUCT_RPC_SECRET: f.secret,
     },
@@ -60,8 +61,8 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture) {
     await mf.dispose();
     assert.deepEqual(unknown, []);
   });
-  async function session(tag) {
-    await f.login(tag);
+  async function session(tag, signup = true, activeWorker = () => mf) {
+    await f.login(tag, signup);
     let scope;
     const jar = new Map();
     async function visit(
@@ -70,7 +71,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture) {
       method = data ? 'POST' : 'GET',
       extra = {},
     ) {
-      const response = await mf.dispatchFetch(origin + path, {
+      const response = await activeWorker().dispatchFetch(origin + path, {
         method,
         redirect: 'manual',
         headers: {

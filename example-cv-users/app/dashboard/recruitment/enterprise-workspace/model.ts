@@ -54,7 +54,14 @@ export function validTeams(rows: Organization[]) {
   );
 }
 export type Panel =
-  'home' | 'jobs' | 'people' | 'history' | 'team' | 'edit' | 'members';
+  | 'home'
+  | 'jobs'
+  | 'people'
+  | 'history'
+  | 'team'
+  | 'edit'
+  | 'members'
+  | 'newJob';
 export type Usage = {
   provisioned: boolean;
   limit: number | null;
@@ -71,7 +78,16 @@ export function capacity(
   if (team.state !== 'approved' || !team.expires) return 'unverified';
   if (team.role === 'viewer') return 'readonly';
   if (team.role !== 'owner' || !usage) return 'unknown';
-  if (!usage.provisioned) return usage.expires ? 'expired' : 'none';
+  if (usage.provisioned === false) {
+    if (usage.expires === null) return 'none';
+    return typeof usage.expires === 'string' &&
+      Number.isFinite(Date.parse(usage.expires)) &&
+      allocationExpired
+      ? 'expired'
+      : 'unknown';
+  }
+  if (usage.provisioned !== true || typeof usage.expires !== 'string')
+    return 'unknown';
   if (
     !usage.expires ||
     !Number.isFinite(Date.parse(usage.expires)) ||
@@ -93,6 +109,8 @@ export function canOpen(panel: Panel, team: Organization, stages: number[]) {
       !['disabled', 'pending', 'unavailable'].includes(team.state)
     );
   if (team.state !== 'approved') return false;
+  if (panel === 'newJob')
+    return team.role !== 'viewer' && stages.includes(8) && stages.includes(11);
   if (panel === 'members')
     return team.role === 'owner' || team.role === 'admin';
   if (panel === 'history') return team.role !== 'viewer' && stages.includes(10);

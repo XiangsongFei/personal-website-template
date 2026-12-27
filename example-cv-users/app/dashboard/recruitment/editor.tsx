@@ -257,6 +257,8 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
   ].filter(Boolean);
   if (error) return <p role="alert">{feedback(error, t)}</p>;
   if (!data) return <p>{t('读取中…', 'Loading…')}</p>;
+  const active = data.state === 'active' && !!data.approved;
+  const canPreview = !!data.draft && !edits && data.changed.length === 0;
   const pendingApproval =
     data.draftPending ?? data.approvedRevision !== data.revision;
   const revision = data.revision,
@@ -265,12 +267,25 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
     <>
       <section className="s8-overview">
         <h2>{t(...states[data.state])}</h2>
-        <Visibility api={api} active={!!data.approved && data.state === 'active'}
+        <Visibility api={api} active={active}
           contact={data.contact} invitations={invitations} />
-        {!data.approved && (
-          <p>{t('私人草稿不会公开。选择岗位或技能，保存后逐项预览与授权。', 'Your draft is private. Save a role or skill, then preview and approve individual fields.')}</p>
+        {!active && (
+          <div className="profile-next">
+            <ol aria-label={t('授权步骤', 'Consent steps')}>
+              <li aria-current={!canPreview ? 'step' : undefined}>{t('完善求职资料', 'Complete your profile')}</li>
+              <li aria-current={canPreview ? 'step' : undefined}>{t('预览企业可见内容', 'Preview what teams see')}</li>
+              <li>{t('确认授权', 'Confirm consent')}</li>
+            </ol>
+            <button type="button" className="s8-primary" data-profile-next
+              onClick={() => jumpTo(canPreview ? 'consent' : edits && valid(value) ? 'save' : 'roles')}>
+              {canPreview ? t('预览企业可见内容', 'Preview what teams see')
+                : edits && valid(value) ? t('核对并保存草稿', 'Review draft before saving')
+                : t('完善求职资料', 'Complete your profile')}
+            </button>
+            <p>{t('可只保存私人草稿，未经授权不会公开。', 'Saving a draft keeps it private until you give consent.')}</p>
+          </div>
         )}
-        {data.approved && (
+        {active && data.approved && (
           <>
             <h3>{t('企业看到的资料', 'What teams see')} · v{data.approvedRevision}</h3>
             <Facts data={data.approved} />
@@ -285,7 +300,7 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
             </button>
           </>
         )}
-        {['active', 'paused'].includes(data.state) && (
+        {(active || data.state === 'paused') && (
           <button
             onClick={() => {
               if (
@@ -303,35 +318,6 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
           </button>
         )}
 
-        <div className="profile-extras">
-        {data.updated && (
-          <p>
-            {t('上次更新', 'Last updated')} ·{' '}
-            <time dateTime={data.updated}>
-              {new Date(data.updated).toLocaleString()}
-            </time>
-          </p>
-        )}
-        <progress
-          className="career-completion"
-          max={6}
-          value={6 - missing.length}
-          aria-label={t('填写进度', 'Profile completion')}
-        />
-        <details>
-          <summary>
-            {t('填写进度', 'Profile completion')} · {6 - missing.length}/6
-          </summary>
-          <p>
-            {t(
-              '仅提示可补充项目，与录用无关。',
-              'Optional suggestions, independent of hiring decisions.',
-            )}
-            {missing.join(' · ')}
-          </p>
-        </details>
-        <ConsentHistory api={api} />
-        </div>
       </section>
       {data.approved && pendingApproval && (
         <p role="status">
@@ -349,7 +335,7 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
           )}
         </p>
       )}
-      {data.draft && !edits && data.changed.length === 0 && (
+      {data.draft && canPreview && (
         <details
           key={revision}
           id="career-consent"
@@ -476,7 +462,7 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
               {t(zh, en)}
             </button>
           ))}
-          {data.draft && !edits && data.changed.length === 0 && (
+          {canPreview && (
             <button
               type="button"
               aria-controls="career-consent"
@@ -487,6 +473,35 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
           )}
         </div>
       </section>
+      <div className="profile-extras">
+        {data.updated && (
+          <p>
+            {t('上次更新', 'Last updated')} ·{' '}
+            <time dateTime={data.updated}>
+              {new Date(data.updated).toLocaleString()}
+            </time>
+          </p>
+        )}
+        <progress
+          className="career-completion"
+          max={6}
+          value={6 - missing.length}
+          aria-label={t('填写进度', 'Profile completion')}
+        />
+        <details>
+          <summary>
+            {t('填写进度', 'Profile completion')} · {6 - missing.length}/6
+          </summary>
+          <p>
+            {t(
+              '仅提示可补充项目，与录用无关。',
+              'Optional suggestions, independent of hiring decisions.',
+            )}
+            {missing.join(' · ')}
+          </p>
+        </details>
+        <ConsentHistory api={api} />
+      </div>
     </>
   );
 }

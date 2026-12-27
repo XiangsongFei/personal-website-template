@@ -121,9 +121,9 @@ export async function workspaceAdmission(owner:NonNullable<ReturnType<typeof pri
   return data.admitted===true&&uuid(data.siteId);
 }
 
-// Keep one exact V70 binding allowlist. The only permitted addition is a
-// validated stage list. A mixed profile must not fall back to another adapter.
-const recruitmentFields=new Set([...v70Fields,'USERS_RECRUITMENT_STAGES']);
+// Preserve the exact V70 profile. The optional member read is a separate
+// capability, never a substitute for the validated recruitment stages.
+const recruitmentFields=new Set([...v70Fields,'USERS_RECRUITMENT_STAGES','USERS_RECRUITMENT_TASK_ACCESS']);
 export function managedRecruitmentStages(env:UsersEnv & {USERS_RECRUITMENT_STAGES?:string}):number[]{
   const config=env.USERS_RECRUITMENT_STAGES;
   if(!productionBuild||typeof config!=='string'||!/^([89]|1[0-3])(,([89]|1[0-3])){0,5}$/.test(config)||

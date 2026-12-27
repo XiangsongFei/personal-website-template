@@ -68,6 +68,7 @@ export const commands = {
   jobs: [11, 'org'],
   saveJob: [11, 'org id? title revision spec'],
   match: [11, 'org job jobRevision page only? filters? sort? saved?'],
+  taskAccess: [12, 'org revision'],
   tasks: [12, 'org'],
   taskDetail: [12, 'org task revision'],
   newTask: [12, 'org job jobRevision title jd'],
@@ -109,6 +110,7 @@ export const reads: readonly Op[] = [
   'jobs',
   'match',
   'compare',
+  'taskAccess',
   'tasks',
   'taskDetail',
   'usage',
@@ -118,6 +120,19 @@ export const reads: readonly Op[] = [
 ];
 export type Cmd = { op: Op } & Record<string, unknown>;
 export function permits(stages: readonly number[], op: Op) {
+  if (['taskAccess', 'newTask', 'arm'].includes(op) && !stages.includes(13))
+    return false;
+  return businessStages(stages, op);
+}
+
+// Only an existing signed receipt can use this path. S13 authorizes a new
+// charge, not recovery of an already recorded task or approval.
+export function permitsReceipt(stages: readonly number[], op: Op) {
+  if (op === 'newTask' || op === 'arm') return businessStages(stages, op);
+  return permits(stages, op);
+}
+
+function businessStages(stages: readonly number[], op: Op) {
   const part = commands[op][0];
   if (part === 0) return stages.length > 0;
   if (!stages.includes(part)) return false;

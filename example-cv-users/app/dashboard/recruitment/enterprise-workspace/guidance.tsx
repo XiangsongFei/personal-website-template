@@ -4,30 +4,30 @@ import { useText } from '../../talent/shared';
 export function ApplicationGuide() {
   const t = useText();
   return (
-    <section className="career-guide" data-application-guide>
-      <h3>{t('首次申请企业身份', 'Set up an organization')}</h3>
-      <ol>
-        <li>
-          {t(
-            '输入企业名称，创建私人草稿。',
-            'Enter the organization name and create a private draft.',
-          )}
-        </li>
-        <li>
-          {t(
-            '核对资料、保存修改，再点击“提交认证”。',
-            'Review the details, save any edits and select Submit for review.',
-          )}
-        </li>
-        <li>
-          {t(
-            '在此查看审核状态。通过后才能使用已开放的招聘功能。',
-            'Check the status here. Available recruiting tools require approval.',
-          )}
-        </li>
-      </ol>
+    <div className="enterprise-guide" data-application-guide>
       <details>
         <summary>{t('提交前核对清单', 'Before submitting')}</summary>
+        <h3>{t('首次申请企业身份', 'Set up an organization')}</h3>
+        <ol>
+          <li>
+            {t(
+              '输入企业名称，创建私人草稿。',
+              'Enter the organization name and create a private draft.',
+            )}
+          </li>
+          <li>
+            {t(
+              '核对资料、保存修改，再点击“提交认证”。',
+              'Review the details, save any edits and select Submit for review.',
+            )}
+          </li>
+          <li>
+            {t(
+              '在此查看审核状态。通过后才能使用已开放的招聘功能。',
+              'Check the status here. Available recruiting tools require approval.',
+            )}
+          </li>
+        </ol>
         <ul>
           <li>
             {t(
@@ -42,14 +42,14 @@ export function ApplicationGuide() {
             )}
           </li>
         </ul>
+        <p>
+          {t(
+            '已有企业？向负责人索取企业编号，选择“加入企业”申请成为成员。',
+            'Joining an existing organization? Ask its owner for the organization ID and choose Join organization.',
+          )}
+        </p>
       </details>
-      <p>
-        {t(
-          '已有企业？向负责人索取企业编号，选择“加入企业”申请成为成员。',
-          'Joining an existing organization? Ask its owner for the organization ID and choose Join organization.',
-        )}
-      </p>
-    </section>
+    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+import {workspaceDenial} from '../lib/recruitment/workspace-denial';
 import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
@@ -268,7 +269,9 @@ export default {
         const workspace = access && access !== 'unavailable' ? access : undefined;
         const managementDuty = workspace?.duty ?? undefined;
         if ((management && !managementDuty) || (managedEnterprise && !workspace?.enterprise)) {
-            const denied = closedFileRoute(failure || access === 'unavailable' ? 503 : 403);
+            const denied = workspaceDenial(request,
+                management ? '/dashboard/management' : '/dashboard/enterprise',
+                closedFileRoute(failure || access === 'unavailable' ? 503 : 403));
             return session ? session.apply(denied) : denied;
         }
         if (landing && managementDuty && url.search !== '?personal=1') {
@@ -282,7 +285,10 @@ export default {
         const ownerSetup=ownerSetupEnabled(env);
         const ownerFileHistory=!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
-        const ownerReview=!!(dashboard&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
+        // Standalone consoles do not render personal publishing controls.
+        // Keep the verified workspace and signed module check above intact.
+        const personalShell = dashboard && !management && !managedEnterprise;
+        const ownerReview=!!(personalShell&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
             &&await privateDashboard(env,session,user.id,workspaceDraftScope));
         if(ownerReview&&['/dashboard/files','/dashboard/shares'].includes(pagePath))return closedFileRoute();
         const textRehearsal=ownerReview?'owner':textRehearsalEnabled(env)
