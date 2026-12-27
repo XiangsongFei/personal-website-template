@@ -105,6 +105,9 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = tru
       (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 8 && n <= 13,
     ) || new Set(data.stages).size !== data.stages.length) return deny(503);
     data.stages = data.stages.filter((n: number) => enabled.includes(n));
+    if (!['operations', 'review', null].includes(data.duty)) return deny(503);
+    // Only the internal navigation check needs to distinguish a masked duty.
+    if (!includeBadge) data.enterprise = data.duty === null && data.stages.includes(9);
     if (!managementDuty(data)) data.duty = null;
     if (!data.stages.includes(10)) delete data.unread;
   }
@@ -119,13 +122,13 @@ function managementDuty(data: { duty?: unknown; stages: number[] }): Duty | null
 
 // The signed RPC resolves the current workspace, account, duty expiry and
 // rollout on each visit. No decision survives a session or workspace change.
-export async function readManagementDuty(
+export async function readWorkspaceAccess(
   env: RecruitEnv,
   session: Session,
   userId: string,
   workspace: string,
-): Promise<Duty | null | 'unavailable'> {
-  if (!enabledStages(env).some((n) => n === 9 || n === 13)) return null;
+): Promise<{ duty: Duty | null; enterprise: boolean; stages: number[] } | null | 'unavailable'> {
+  if (!enabledStages(env).length) return null;
   try {
     const { handle, uid, scope } = await authorizeDraft(env, session);
     if (uid !== userId || scope !== workspace) return null;
@@ -133,11 +136,34 @@ export async function readManagementDuty(
       send(env, token, { op: 'modules' }, false),
     );
     if (!response.ok) return response.status >= 500 ? 'unavailable' : null;
-    return managementDuty(await response.json<{ stages: number[]; duty?: unknown }>());
+    const modules = await response.json<{ stages: number[]; duty?: unknown; enterprise: boolean }>();
+    return { duty: managementDuty(modules), enterprise: modules.enterprise, stages: modules.stages };
   } catch {
     // Allow a personal landing during a recruitment outage, never a staff view.
     return 'unavailable';
   }
+}
+
+// The landing page needs flags only. Do not send drafts, invitations, or
+// blocked organizations to the browser while it displays these indicators.
+async function projectStatus(env: RecruitEnv, token: string, cmd: Cmd) {
+  if (cmd.op === 'visibility') {
+    const response = await send(env, token, { op: 'self' });
+    if (!response.ok) return response;
+    const row = await response.json<{ state: string; approved: unknown; contact: boolean; draft: unknown }>();
+    if (!['not_joined', 'draft', 'active', 'paused', 'withdrawn'].includes(row.state) ||
+        typeof row.contact !== 'boolean' || (row.state === 'active') !== !!row.approved)
+      return deny(503);
+    return Response.json({ state: row.state, contact: row.state === 'active' && row.contact, saved: !!row.draft }, { headers });
+  }
+  if (cmd.op === 'invitationPreference') {
+    const response = await send(env, token, { op: 'inbox', page: 0 });
+    if (!response.ok) return response;
+    const { preferences } = await response.json<{ preferences?: { accepting?: boolean } }>();
+    if (typeof preferences?.accepting !== 'boolean') return deny(503);
+    return Response.json({ accepting: preferences.accepting }, { headers });
+  }
+  return send(env, token, cmd);
 }
 
 export async function recruitApi(req: Request, env: RecruitEnv) {
@@ -197,7 +223,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     )
       return deny(404);
     return await withCredential(handle, (token: string) =>
-      send(env, token, cmd!),
+      projectStatus(env, token, cmd!),
     );
   } catch (e) {
     return deny(e instanceof BusinessError ? e.status : 503);
