@@ -157,7 +157,7 @@ export function Workspace({
   }
   async function run<T = Record<string, unknown>>(cmd: Cmd) {
     warn(undefined);
-    if (cmd.org !== org) return;
+    if (cmd.org !== org || ['newTask', 'arm'].includes(cmd.op)) return;
     // A browser confirmation can remain open beyond verification expiry.
     if (!current.expires || Date.parse(current.expires) <= Date.now()) {
       api.resume();
@@ -287,6 +287,10 @@ export function Workspace({
   return (
     <>
       {header}
+      {agent && (panel === 'home' || panel === 'jobs') && <p className="enterprise-notice" role="status" data-task-hold>{t(
+        '新建招聘任务和申请联系确认暂未开放。您仍可查看、暂停或取消已有任务。',
+        'Creating recruiting tasks and requesting approval to contact candidates are temporarily unavailable. You can still view, pause or cancel existing tasks.',
+      )}</p>}
       <nav aria-label={t('企业功能', 'Organization tools')}>
         {(Object.keys(tabs) as Array<keyof typeof tabs>)
           .filter((id) => canOpen(id, current, stages))
@@ -436,7 +440,7 @@ export function Workspace({
             <HiringLinks>
               <Hiring
                 api={jobApi}
-                capacity={actions}
+                capacity={{ ...actions, create: false, prepare: false }}
                 org={org}
                 writable={writable}
                 stages={assistant ? stages : stages.filter((n) => n !== 12)}

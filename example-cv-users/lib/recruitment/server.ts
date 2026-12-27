@@ -266,6 +266,8 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     }
     if (!cmd) return deny(400);
     if (
+      // V76: reject all new charges, even from an older client. Receipt reads remain independent.
+      cmd.op === 'newTask' || cmd.op === 'arm' ||
       !permits(enabled, cmd.op) ||
       (cmd.op === 'taskAccess' && !memberRead(env)) ||
       (cmd.op === 'report' && cmd.id && !enabled.includes(10)) ||

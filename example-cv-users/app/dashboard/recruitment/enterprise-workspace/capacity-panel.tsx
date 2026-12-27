@@ -79,8 +79,8 @@ export function MemberNotice({
       );
     default:
       return t(
-        '仅所有者可查看额度。额度尚未核实，请联系所有者处理任务和联系确认。',
-        'Only the owner sees usage. Capacity is unverified. Ask the owner to manage tasks and confirm contact.',
+        '仅所有者可查看额度。额度尚未核实，请联系企业所有者。',
+        'Only the owner can view usage. Contact the owner to check availability.',
       );
   }
 }
@@ -190,8 +190,8 @@ export function CapacityPanel({
           {usage.limit! - usage.used === 1 && (
             <span>
               {t(
-                '仅余 1 次。新建任务和申请新确认各用 1 次。',
-                'One unit left. A new task and a new approval each cost one unit.',
+                '本月仅余 1 次。',
+                'One unit left this month.',
               )}
             </span>
           )}
