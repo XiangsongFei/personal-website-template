@@ -6,6 +6,7 @@ export type PreviewPanel = 'preview'|'saved'|'appearance'|'publication';
 export const requestContext = new AsyncLocalStorage<{
     dashboard?: boolean;
     recruitment?: number[];
+    managementDuty?: 'review' | 'operations';
     agent?: boolean;
     platform?: boolean;
     matching?: boolean;

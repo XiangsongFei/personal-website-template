@@ -1,7 +1,7 @@
 import { decodeJwt } from 'jose';
 import { managedRecruitmentStages as enabledStages } from '../site/private-owner';
 import { TARGET, type UsersEnv } from '../config';
-import { createSession } from '../auth/session';
+import { createSession, type Session } from '../auth/session';
 import { authorizeDraft } from '../site/introduction-server';
 import {
   managedOrigin,
@@ -34,7 +34,7 @@ const errorMap: Record<string, number> = {
   '55P03': 409,
   '40P01': 409,
 };
-async function send(env: RecruitEnv, token: string, cmd: Cmd) {
+async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = true) {
   const claims = decodeJwt(token);
   if (
     claims.role !== 'authenticated' ||
@@ -55,7 +55,7 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd) {
     op: wire,
     // This optional read is chosen by the trusted stage configuration only.
     args:
-      cmd.op === 'modules' && enabledStages(env).includes(10)
+      includeBadge && cmd.op === 'modules' && enabledStages(env).includes(10)
         ? { ...cmd, badge: true }
         : cmd,
   });
@@ -101,11 +101,45 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd) {
     for (const item of data.items) item.contact = false;
   }
   if (cmd.op === 'modules') {
+    if (!Array.isArray(data.stages) || !data.stages.every(
+      (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 8 && n <= 13,
+    ) || new Set(data.stages).size !== data.stages.length) return deny(503);
     data.stages = data.stages.filter((n: number) => enabled.includes(n));
+    if (!managementDuty(data)) data.duty = null;
     if (!data.stages.includes(10)) delete data.unread;
   }
   return Response.json(data, { headers });
 }
+type Duty = 'review' | 'operations';
+function managementDuty(data: { duty?: unknown; stages: number[] }): Duty | null {
+  if (data.duty === 'review' && data.stages.includes(9)) return 'review';
+  if (data.duty === 'operations' && data.stages.includes(13)) return 'operations';
+  return null;
+}
+
+// The signed RPC resolves the current workspace, account, duty expiry and
+// rollout on each visit. No decision survives a session or workspace change.
+export async function readManagementDuty(
+  env: RecruitEnv,
+  session: Session,
+  userId: string,
+  workspace: string,
+): Promise<Duty | null | 'unavailable'> {
+  if (!enabledStages(env).some((n) => n === 9 || n === 13)) return null;
+  try {
+    const { handle, uid, scope } = await authorizeDraft(env, session);
+    if (uid !== userId || scope !== workspace) return null;
+    const response: Response = await withCredential(handle, (token: string) =>
+      send(env, token, { op: 'modules' }, false),
+    );
+    if (!response.ok) return response.status >= 500 ? 'unavailable' : null;
+    return managementDuty(await response.json<{ stages: number[]; duty?: unknown }>());
+  } catch {
+    // Allow a personal landing during a recruitment outage, never a staff view.
+    return 'unavailable';
+  }
+}
+
 export async function recruitApi(req: Request, env: RecruitEnv) {
   const enabled = enabledStages(env);
   if (!enabled.length || req.url !== env.USERS_APP_ORIGIN + '/api/recruitment')

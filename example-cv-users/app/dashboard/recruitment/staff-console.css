@@ -142,9 +142,15 @@
   .staff-console .staff-header {
     gap: 4px 8px;
     margin-bottom: 1rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
-  .staff-console .staff-header a {
-    flex-basis: 100%;
+  .staff-console .staff-header a:first-of-type {
+    margin-inline-end: auto;
+  }
+  .staff-console .staff-language,
+  .staff-console .staff-header a:last-of-type {
+    justify-self: end;
   }
   .staff-console .staff-frame h1 {
     font-size: 23px;

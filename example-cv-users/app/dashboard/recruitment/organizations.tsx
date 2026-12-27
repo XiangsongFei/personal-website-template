@@ -295,7 +295,9 @@ export function Organizations({
   const team = visible?.find((o) => o.org === selected);
   const dirty = !!name || Object.keys(companyData(profile)).length > 0;
   useUnsaved(dirty);
-  if (duty === 'review') return <ReviewQueue api={api} />;
+  if (duty === 'review') {
+    return <p>{t('请从管理工作台审核企业申请。', 'Review applications in the staff console.')}</p>;
+  }
   if (duty === 'operations')
     return (
       <p>

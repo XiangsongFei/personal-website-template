@@ -1,4 +1,5 @@
 'use client';
+import { useUnsaved } from '../talent/unsaved';
 import { uuid } from '../../../lib/business/protocol.mjs';
 import { useState } from 'react';
 import { useText, feedback } from '../talent/shared';
@@ -579,19 +580,12 @@ function Case({
     </article>
   );
 }
-export function Support({
-  api,
-  duty,
-  canHold,
-}: {
-  api: API;
-  duty: string | null;
-  canHold: boolean;
-}) {
+export function Support({ api }: { api: API }) {
   const t = useText(),
     label = useLabels();
   const [mine, browse] = useState(0),
     [note, describe] = useState('');
+  useUnsaved(!!note.trim());
   const own = useRead<Report[]>(api, { op: 'reports', page: mine });
   const [subject, choose] = useState('access');
   return (
@@ -645,7 +639,6 @@ export function Support({
         ))}
         <PageButtons page={mine} go={browse} more={own.data?.length === 25} />
       </section>
-      {duty === 'operations' && <OperationsDesk api={api} canHold={canHold} />}
     </>
   );
 }

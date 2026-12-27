@@ -1,4 +1,4 @@
-import {enabledStages,recruitApi} from '../lib/recruitment/server';
+import {enabledStages,readManagementDuty,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
@@ -117,6 +117,8 @@ export default {
         if(attachmentsClosed&&(namespace===filesPath||namespace.startsWith(filesPath+'/')||
             namespace.replace(/\/+$/,'')==='/dashboard/files'))return closedFileRoute();
         if(namespace.startsWith('/api/recruitment'))return namespace===pagePath&&pagePath===url.pathname&&namespace==='/api/recruitment'?recruitApi(request,env):closedFileRoute();
+        const management = url.pathname === '/dashboard/management';
+        if (namespace.startsWith('/dashboard/management') && !management) return closedFileRoute();
         if(namespace.startsWith('/dashboard/recruitment')&&(!enabledStages(env).length||url.pathname!=='/dashboard/recruitment'))return closedFileRoute();
         if(talentEnabled(env)&&request.method==='GET'&&!url.search&&/^\/s8-site\/[a-z][a-z0-9-]{1,46}[a-z0-9]$/.test(url.pathname)){
             const visitor=new URL('https://'+url.pathname.slice(9)+'.sites.example.test/');
@@ -257,6 +259,22 @@ export default {
             const response=new Response(null,{status,headers});
             return session?session.apply(response):response;
         }
+        const landing = url.pathname === '/dashboard' || url.pathname === '/dashboard/';
+        const duty = (management || landing) && user?.passwordPurpose && session && workspaceDraftScope
+            ? await readManagementDuty(env, session, user.id, workspaceDraftScope)
+            : null;
+        const managementDuty = duty === 'review' || duty === 'operations' ? duty : undefined;
+        if (management && !managementDuty) {
+            const denied = closedFileRoute(failure || duty === 'unavailable' ? 503 : 403);
+            return session ? session.apply(denied) : denied;
+        }
+        if (landing && managementDuty && url.search !== '?personal=1') {
+            const redirect = new Response(null, { status: 303, headers: {
+                Location: '/dashboard/management', 'Cache-Control': 'private, no-store',
+                'Referrer-Policy': 'no-referrer', Vary: 'Cookie',
+            } });
+            return session ? session.apply(redirect) : redirect;
+        }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
         const ownerFileHistory=!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
@@ -277,7 +295,7 @@ export default {
               (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
-        const rendered = await requestContext.run({ dashboard, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
+        const rendered = await requestContext.run({ dashboard, managementDuty, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,
@@ -285,6 +303,10 @@ export default {
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
+        if (management || landing) {
+            response.headers.set('CDN-Cache-Control', 'no-store');
+            response.headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
+        }
         if(dashboard||accountWorkspace)response.headers.set('X-Robots-Tag','noindex, nofollow, noarchive');
         response.headers.set('Referrer-Policy', 'no-referrer');
         if (request.method === 'HEAD' && response.status === 200 && workspaceDraftScope)

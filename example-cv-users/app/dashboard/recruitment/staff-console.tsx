@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { watchAccountSession } from '../../../lib/account/session-change';
 import { useUiLocale } from '../../_components/ui-locale';
 import { useText } from '../talent/shared';
 import { ReviewQueue } from './organizations';
@@ -20,13 +21,17 @@ export function StaffConsole(access: StaffProps) {
   const { locale, setLocale } = useUiLocale();
   const [attempt, reset] = useState(0);
   const [available, setAvailable] = useState(true);
+  const [changed, setChanged] = useState(false);
   function retry() {
     reset((n) => n + 1);
   }
   useEffect(() => {
     function suspend() {
       setAvailable(false);
+      // Even a pagehide/pageshow pair in the same render must drop drafts.
+      reset((n) => n + 1);
     }
+    const unwatch = watchAccountSession(() => setChanged(true), true);
     function restore() {
       setAvailable(navigator.onLine && !document.hidden);
     }
@@ -37,6 +42,7 @@ export function StaffConsole(access: StaffProps) {
     window.addEventListener('online', restore);
     document.addEventListener('visibilitychange', restore);
     return () => {
+      unwatch();
       window.removeEventListener('pagehide', suspend);
       window.removeEventListener('pageshow', restore);
       window.removeEventListener('offline', suspend);
@@ -62,6 +68,7 @@ export function StaffConsole(access: StaffProps) {
             <button
               type="button"
               lang="zh-CN"
+              aria-label="中文"
               aria-pressed={locale === 'zh'}
               onClick={() => setLocale('zh')}
             >
@@ -70,19 +77,26 @@ export function StaffConsole(access: StaffProps) {
             <button
               type="button"
               lang="en"
+              aria-label="English"
               aria-pressed={locale === 'en'}
               onClick={() => setLocale('en')}
             >
               English
             </button>
           </div>
+          <a href="/account">{t('账户与退出', 'Account & sign out')}</a>
           <a href="/dashboard?personal=1">
             <span aria-hidden="true">←</span>
             {t('返回个人工作台', 'Personal dashboard')}
           </a>
         </header>
         <h1>{t('管理工作台', 'Staff console')}</h1>
-        {!enabled ? (
+        {changed ? (
+          <div className="staff-notice" role="alert">
+            <p>{t('账户会话已改变，管理内容已清空。', 'Session changed. Staff data has been cleared.')}</p>
+            <a href="/dashboard">{t('重新验证身份', 'Check current session')}</a>
+          </div>
+        ) : !enabled ? (
           <p role="alert">
             {t('此工作台暂未开放。', 'This console is unavailable.')}
           </p>
