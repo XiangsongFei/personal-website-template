@@ -13,7 +13,7 @@ import {customSectionTitle} from '../../lib/editor/site-text';
 import {selectEditorSection} from './editor-section-history';
 import {siteStatusTitle, type SiteViewModel} from '../../lib/site/model';
 
-export type DashboardSection = 'platform' | 'agent' | 'matching' | 'notifications' | 'enterprise' | 'privacy' | 'overview' | 'website' | 'files' | 'shares' | 'history' | 'ai' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
+export type DashboardSection = 'recruitment' | 'platform' | 'agent' | 'matching' | 'notifications' | 'enterprise' | 'privacy' | 'overview' | 'website' | 'files' | 'shares' | 'history' | 'ai' | 'account' | 'password' | 'publish' | 'site-settings' | EditorModule;
 
 type NavHref = '/dashboard' | '/account' | '/change-password' | '/dashboard/website' | '/dashboard/files' | '/dashboard/shares' | '/dashboard/history' | '/dashboard/ai' | '/dashboard/editor?preview=publication' | '/dashboard/editor?preview=appearance' | `/dashboard/editor#${EditorModule}`;
 type NavLabel = {id: string; zh: string; en: string};
@@ -103,7 +103,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
   const shares=useShareNavigation();
   const {textRehearsal,talent}=usePreviewCapabilities();
   const ai=useAiMode();
-  const inEditor = section !== 'platform' && section !== 'agent' && section !== 'matching' && section !== 'notifications' && section !== 'enterprise' && section !== 'privacy' && section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
+  const inEditor = section !== 'recruitment' && section !== 'platform' && section !== 'agent' && section !== 'matching' && section !== 'notifications' && section !== 'enterprise' && section !== 'privacy' && section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
 
   return <>
     {navigation.map(group => <details className="dashboard-nav-group" key={group.id} open>
@@ -165,7 +165,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   const dirtyModules = workspace?.dirtyModules ?? [];
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const custom = customSectionTitle(draft, section, locale);
-  const sectionLabel = section === 'platform'?text('套餐与服务','Plans and support'): section === 'agent'?text('招聘助手','Recruiting assistant'): section === 'matching'?text('岗位对照','Job comparison'):section === 'notifications'?text('联系通知','Contact inbox'):section === 'enterprise'?text('企业工作台','Enterprise'): section === 'privacy' ? text('求职与人才库','Talent pool') : section === 'password' ? text('修改密码', 'Change password')
+  const sectionLabel = section === 'recruitment'?text('求职与招聘','Careers and hiring'):section === 'platform'?text('套餐与服务','Plans and support'): section === 'agent'?text('招聘助手','Recruiting assistant'): section === 'matching'?text('岗位对照','Job comparison'):section === 'notifications'?text('联系通知','Contact inbox'):section === 'enterprise'?text('企业工作台','Enterprise'): section === 'privacy' ? text('求职与人才库','Talent pool') : section === 'password' ? text('修改密码', 'Change password')
     : navigation.flatMap(group => group.items).find(item => item.id === section)?.[locale];
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -216,7 +216,14 @@ export function DashboardShell({children,section:originSection='overview',editor
   },[open]);
   const closeNavigation = () => { setOpen(false); main.current?.focus(); };
   return <div className="dashboard" ref={root} data-settings-ready={settings.ready?'':undefined}>
-    <a className="dashboard-skip" href="#dashboard-main">{text('跳至主要内容', 'Skip to main content')}</a>
+    <a className="dashboard-skip" href="#dashboard-main" onClick={event=>{
+      if(!main.current||event.defaultPrevented||event.button!==0||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey)return;
+      // Keep in-page keyboard navigation local. A routed hash change can
+      // replace the editor and return focus to the document body.
+      event.preventDefault();
+      closeNavigation();
+      window.scrollTo({top:0,behavior:'instant'});
+    }}>{text('跳至主要内容', 'Skip to main content')}</a>
     <aside className="dashboard-sidebar">
       <WorkspaceLink className="dashboard-brand" href="/dashboard"><strong>EXAMPLE_CV</strong><span>{text('个人工作台', 'Personal workspace')}</span></WorkspaceLink>
       <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} onSettings={scope?settings.show:undefined} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
@@ -256,7 +263,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   </div>;
 }
 
-export function Dashboard({site,fileNavigation,savedPreview,productText,enterprise,inboxScope,agent,platform,matching}: {platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
+export function Dashboard({recruitment,site,fileNavigation,savedPreview,productText,enterprise,inboxScope,agent,platform,matching}: {recruitment?:boolean;platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
   const {locale} = useUiLocale();
   const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
@@ -280,6 +287,7 @@ export function Dashboard({site,fileNavigation,savedPreview,productText,enterpri
         <p>{text('编辑简历，管理你的个人网站与账户。', 'Edit your resume and manage your personal website and account.')}</p></div>
       <WorkspaceLink className="dashboard-action dashboard-action-primary" href="/dashboard/editor#profile">{text('继续编辑', 'Continue editing')}<DashboardIcon kind="arrow"/></WorkspaceLink>
     </section>
+    {recruitment&&<a className="dashboard-action" href="/dashboard/recruitment">{text("求职与招聘","Careers and hiring")} →</a>}
     {platform&&<a className="dashboard-action" href="/dashboard/platform">{text("套餐与服务","Plans and support")} →</a>}
     {agent&&<a className="dashboard-action" href="/dashboard/agent">{text('招聘助手','Recruiting assistant')} →</a>}
     {matching&&<a className="dashboard-action" href="/dashboard/matching">{text('岗位对照','Job comparison')} →</a>}

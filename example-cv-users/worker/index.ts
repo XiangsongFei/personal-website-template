@@ -1,3 +1,4 @@
+import {enabledStages,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
@@ -70,7 +71,14 @@ export default {
         }
         if((env.USERS_MODE==='s5-private'||env.USERS_MODE==='isolated'&&env.USERS_S5_MANAGED_MODE!==undefined)
             &&!managedPublishing(env))return closedFileRoute(503);
+        // Direct share handlers run before authentication or page admission.
+        // A conflicting binding cannot enable them under either private profile.
+        const hasRecruitment=env.USERS_MODE==='production'&&Object.hasOwn(env,'USERS_RECRUITMENT_STAGES');
+        const websiteSelected=env.USERS_MODE==='production'&&(
+            env.USERS_S5_SITE_MODE!==undefined||env.USERS_S5_PUBLISH_MODE!==undefined||env.USERS_S5_OWNER_PIN!==undefined);
+        const attachmentsClosed=hasRecruitment||(websiteSelected&&!privateOwner(env));
         const recipientOrigin=shareRecipientOrigin(env);
+        if(attachmentsClosed&&recipientOrigin&&url.origin===recipientOrigin)return shareUnavailable();
         if(recipientOrigin&&url.origin===recipientOrigin){
             if(url.pathname===recipientPdfPath)return recipientPdfAPI(request,env);
             if(url.pathname===recipientSharePath){
@@ -104,6 +112,12 @@ export default {
         if (/%[\da-f]{2}/i.test(pagePath) || /[\u0000-\u001f\u007f]/.test(pagePath) ||
             /(?:^|\/)\.{1,2}(?:\/|$)/.test(namespace))
             return closedFileRoute();
+        if(attachmentsClosed&&(namespace===ownerSharePath||namespace.startsWith(ownerSharePath+'/')||
+            namespace.replace(/\/+$/,'')==='/dashboard/shares'))return shareUnavailable();
+        if(attachmentsClosed&&(namespace===filesPath||namespace.startsWith(filesPath+'/')||
+            namespace.replace(/\/+$/,'')==='/dashboard/files'))return closedFileRoute();
+        if(namespace.startsWith('/api/recruitment'))return namespace===pagePath&&pagePath===url.pathname&&namespace==='/api/recruitment'?recruitApi(request,env):closedFileRoute();
+        if(namespace.startsWith('/dashboard/recruitment')&&(!enabledStages(env).length||url.pathname!=='/dashboard/recruitment'))return closedFileRoute();
         if(talentEnabled(env)&&request.method==='GET'&&!url.search&&/^\/s8-site\/[a-z][a-z0-9-]{1,46}[a-z0-9]$/.test(url.pathname)){
             const visitor=new URL('https://'+url.pathname.slice(9)+'.sites.example.test/');
             return await publicPublication(new Request(visitor,{headers:{Accept:'text/html'}}),visitor,env)??closedFileRoute();
@@ -116,13 +130,13 @@ export default {
         if(namespace==='/api/talent')return talentAPI(request,env);
         if(namespace.startsWith('/dashboard/talent')&&(!talentEnabled(env)||url.pathname!==namespace))
             return closedFileRoute();
-        const ownerCatalog=ownerCatalogEnabled(env);
-        const privateAssets=assetsEnabled(env)||ownerCatalog;
-        const pdfShareOwner=shareOwnerEnabled(env);
+        const ownerCatalog=!attachmentsClosed&&ownerCatalogEnabled(env);
+        const privateAssets=!attachmentsClosed&&(assetsEnabled(env)||ownerCatalog);
+        const pdfShareOwner=!attachmentsClosed&&shareOwnerEnabled(env);
         if(namespace.replace(/\/+$/,'')===ownerSharePath||namespace.startsWith(ownerSharePath+'/'))
             return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
         if(namespace===recipientSharePath||namespace.startsWith(recipientSharePath+'/'))return shareUnavailable();
-        const fileExperience=env.USERS_MODE==='production';
+        const fileExperience=env.USERS_MODE==='production'&&!attachmentsClosed;
         if(ownerCatalog&&url.pathname===filesPath&&request.method==='GET')return ownerCatalogAPI(request,env);
         if(ownerReferenceEnabled(env)&&pagePath===url.pathname&&namespace===pagePath&&ownerReferenceRoute(url.pathname,request.method))
             return ownerReferenceAPI(request,env);
@@ -245,7 +259,7 @@ export default {
         }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
-        const ownerFileHistory=pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
+        const ownerFileHistory=!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         const ownerReview=!!(dashboard&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
             &&await privateDashboard(env,session,user.id,workspaceDraftScope));
@@ -263,7 +277,7 @@ export default {
               (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
-        const rendered = await requestContext.run({ dashboard, agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
+        const rendered = await requestContext.run({ dashboard, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,

@@ -16,7 +16,7 @@ export type SetupReply={state:'empty';creationEnabled:boolean}|
 
 const language=(value:unknown):value is SetupLocale=>value==='zh'||value==='en';
 export const validOwnerSiteName=(value:unknown):value is string=>typeof value==='string'&&value===value.trim()&&
-  value.length>=1&&value.length<=80&&!/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]|[\ud800-\udfff]/u.test(value);
+  value.length>=1&&value.length<=80&&!/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(value);
 
 export function setupFingerprint(input:SetupCreate){
   const bytes=new TextEncoder().encode('ecv.owner_setup.v1\n'+input.name+'\n'+input.slug+'\n'+input.contentLanguage+'\n');

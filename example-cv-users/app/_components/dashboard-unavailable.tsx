@@ -1,11 +1,12 @@
 'use client';
-import {useEffect, useState} from 'react';
+import {useSyncExternalStore} from 'react';
 import {messages, translate} from '../../lib/account/messages';
 import {AccountShell, UiText} from './ui-locale';
 
+const subscribeReady = () => () => undefined;
+
 export function DashboardUnavailable({failure}: {failure?: 'limited' | 'network' | 'unavailable'}) {
-  const [interactive, setInteractive] = useState(false);
-  useEffect(() => setInteractive(true), []);
+  const interactive = useSyncExternalStore(subscribeReady, () => true, () => false);
   const message = failure ? messages[failure] : messages.expiredSession;
 
   return <AccountShell>

@@ -1,0 +1,104 @@
+import { runtime } from '../runtime.mjs';
+import { env } from '../fixtures/product-text.mjs';
+import { managedMode } from '../../lib/site/managed-product.ts';
+import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
+import { fixture } from './fixture.mjs';
+import assert from 'node:assert/strict';
+export const origin = env.USERS_APP_ORIGIN;
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture) {
+  const f = siteFixture ?? (await fixture(t)),
+    unknown = [];
+  const mf = runtime({
+    bindings: {
+      ...env,
+      ...(siteFixture
+        ? {
+            USERS_S5_SITE_MODE: 'workspace-v1',
+            USERS_S5_PUBLISH_MODE: 'self-publish-v1',
+            USERS_PRIVATE_TEXT_HISTORY: 'private-text-v1',
+          }
+        : {}),
+      USERS_RECRUITMENT_STAGES: stages,
+      USERS_PRODUCT_TEXT_MODE: managedMode,
+      USERS_PRODUCT_RPC_SECRET: f.secret,
+    },
+    async outboundService(req) {
+      const u = new URL(req.url);
+      const allowed = [
+        '/auth/v1/user',
+        '/auth/v1/token',
+        '/auth/v1/logout',
+        '/rest/v1/rpc/ecv_account_text_v1',
+        '/rest/v1/rpc/ecv_recruitment_v1',
+        ...(siteFixture ? ['/rest/v1/rpc/ecv_s5_owner_v1'] : []),
+      ];
+      if (
+        !allowed.includes(u.pathname) ||
+        u.origin !== env.USERS_SUPABASE_URL ||
+        req.headers.has('cookie')
+      ) {
+        unknown.push(u.pathname.startsWith('/auth/') ? 'auth' : 'unexpected');
+        return new Response(null, { status: 503 });
+      }
+      const path = u.pathname.replace(/^\/auth\/v1|^\/rest\/v1/, '') + u.search;
+      const raw = await req.text();
+      const token = req.headers.get('Authorization')?.slice(7);
+      const r = await f.wire(
+        path,
+        req.method,
+        raw ? JSON.parse(raw) : undefined,
+        token,
+      );
+      if (r.status === 204) return new Response(null, { status: r.status });
+      return Response.json(r.body, {
+        status: r.status,
+        headers: { 'X-Supabase-Api-Version': '2024-01-01' },
+      });
+    },
+  });
+  t.after(async () => {
+    await mf.dispose();
+    assert.deepEqual(unknown, []);
+  });
+  async function session(tag) {
+    await f.login(tag);
+    let scope;
+    const jar = new Map();
+    async function visit(
+      path,
+      data,
+      method = data ? 'POST' : 'GET',
+      extra = {},
+    ) {
+      const response = await mf.dispatchFetch(origin + path, {
+        method,
+        redirect: 'manual',
+        headers: {
+          Cookie: [...jar].map(([key, v]) => key + '=' + v).join('; '),
+          ...(scope ? { [workspaceScopeHeader]: scope } : {}),
+          ...(data
+            ? { Origin: origin, 'Content-Type': 'application/json' }
+            : {}),
+          ...extra,
+        },
+        ...(data ? { body: JSON.stringify(data) } : {}),
+      });
+      for (const line of response.headers.getSetCookie()) {
+        const part = line.split(';')[0],
+          i = part.indexOf('='),
+          name = part.slice(0, i);
+        if (/Max-Age=0(;|$)/.test(line)) jar.delete(name);
+        else jar.set(name, part.slice(i + 1));
+      }
+      return response;
+    }
+    const r = await visit('/api/account/login', f.credentials(tag));
+    assert.equal(r.status, 200, 'account login');
+    assert.ok((await r.json()).workspace === 'ready', 'signed workspace');
+    const h = await visit('/dashboard/editor', undefined, 'HEAD');
+    scope = h.headers.get(workspaceScopeHeader);
+    assert.ok(scope?.length === 64, 'scope');
+    return { visit, scope };
+  }
+  return { ...f, session, mf };
+}
