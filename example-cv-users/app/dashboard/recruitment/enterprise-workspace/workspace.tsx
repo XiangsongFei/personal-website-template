@@ -2,9 +2,11 @@
 import { useState, useCallback, useSyncExternalStore } from 'react';
 import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
+import { CapacityPanel } from './capacity-panel';
 import { CompanyProfile } from '../team';
 import { Sent } from '../communication';
 import { RetainedTasks } from './retained';
+import { ReviewProgress, QuickJob, JobSaved, HiringLinks } from './journey';
 import { Hiring } from '../hiring';
 import { type API, useRead, isTransientReadError } from '../use-api';
 import { CompanyForm, RosterPanel } from './organization';
@@ -17,7 +19,6 @@ import {
   type Organization,
   type Panel,
   type Usage,
-  type Text,
 } from './model';
 import type { Cmd } from '../../../../lib/recruitment/contract';
 
@@ -80,52 +81,6 @@ function useExpiry(stamp?: string | null) {
   );
 }
 
-function allowanceText(
-  state: ReturnType<typeof capacity>,
-  team: Organization,
-  t: Text,
-) {
-  switch (state) {
-    case 'readonly':
-      return t(
-        '只读身份可查看岗位与授权资料，不能发起联系。',
-        'View jobs and approved profiles. Contact is disabled for viewers.',
-      );
-    case 'unknown':
-      return team.role === 'owner'
-        ? t(
-            '暂时无法核对企业额度，稍后重试。',
-            'Team capacity is unavailable. Check again later.',
-          )
-        : t(
-            '仅所有者可查看额度。额度尚未核实，请由所有者创建或启动任务并申请确认票。',
-            'Only the owner sees usage. Capacity is unverified. Ask the owner to create or activate tasks and prepare approvals.',
-          );
-    case 'none':
-      return t(
-        '尚无核准额度。可编辑岗位、查找人才。',
-        'No allocation yet. You can manage jobs and find people.',
-      );
-    case 'expired':
-      return t(
-        '企业额度已到期，不能新建任务。',
-        'The allocation expired. New tasks are unavailable.',
-      );
-    case 'empty':
-      return t(
-        '本月额度已用完，不能新建任务或申请新确认。',
-        'Monthly units used up. No new tasks or approvals.',
-      );
-    case 'full':
-      return t(
-        '活动名额已满，请先暂停其他任务。',
-        'All slots are in use. Pause another task before activating.',
-      );
-    default:
-      return '';
-  }
-}
-
 export function Workspace({
   team,
   api,
@@ -136,6 +91,7 @@ export function Workspace({
   stages: number[];
 }) {
   const t = useText();
+  const [savedJob, saved] = useState('');
   const [selected, set] = useState<Panel>('home');
   const expired = useExpiry(team.expires);
   const current: Organization =
@@ -153,7 +109,9 @@ export function Workspace({
     stages.includes(8);
   const metered = owner && agent && stages.includes(13);
   const usage = useRead<Usage>(api, metered ? { op: 'usage', org } : null);
-  const allocationExpired = useExpiry(usage.data?.expires);
+  const allocationExpired = useExpiry(
+    typeof usage.data?.expires === 'string' ? usage.data.expires : null,
+  );
   const snapshot = metered && !usage.error ? usage.data : undefined;
   const actions = taskCapacity(snapshot, allocationExpired);
   const cap = capacity(current, snapshot, allocationExpired);
@@ -168,24 +126,31 @@ export function Workspace({
     available && (cap !== 'empty' || (assistant && panel === 'jobs'));
   // A transport failure is not an authoritative quota change. Keep this
   // editor mounted, but hide it until the same team's access is rechecked.
-  const interrupted = metered && !!usage.error && isTransientReadError(usage.error);
-  if (!interrupted && !waiting && showAssistant !== assistant) remember(showAssistant);
+  const interrupted =
+    metered && !!usage.error && isTransientReadError(usage.error);
+  if (!interrupted && !waiting && showAssistant !== assistant)
+    remember(showAssistant);
   function change(p: Panel) {
     if (!canOpen(p, current, stages) || p === panel || !discard(t)) return;
     warn(undefined);
     api.clear();
+    saved('');
     set(p);
   }
-  const tip = waiting
-    ? t('正在核对企业额度…', 'Checking team capacity…')
-    : allowanceText(cap, current, t);
   async function run<T = Record<string, unknown>>(cmd: Cmd) {
     warn(undefined);
     if (cmd.org !== org) return;
+    // A browser confirmation can remain open beyond verification expiry.
+    if (!current.expires || Date.parse(current.expires) <= Date.now()) {
+      api.resume();
+      return;
+    }
     const live = taskCapacity(snapshot, Date.now());
-    if ((cmd.op === 'newTask' && !live.create) ||
-        (cmd.op === 'arm' && !live.prepare) ||
-        (cmd.op === 'execute' && !live.execute)) {
+    if (
+      (cmd.op === 'newTask' && !live.create) ||
+      (cmd.op === 'arm' && !live.prepare) ||
+      (cmd.op === 'execute' && !live.execute)
+    ) {
       warn('quota');
       return;
     }
@@ -196,6 +161,29 @@ export function Workspace({
     return api.run<T>(cmd);
   }
   const jobApi: API = { ...api, run };
+  if (usage.error && ['401', '403', '404'].includes(usage.error.message)) {
+    return (
+      <div role="alert" className="enterprise-notice">
+        {usage.error.message === '401' ? (
+          <a href="/login">
+            {t('登录已过期，请重新登录。', 'Session expired. Sign in again.')}
+          </a>
+        ) : (
+          <>
+            <p>
+              {t(
+                '无法确认当前企业权限，已隐藏内容。',
+                'Unable to verify access. Team content is hidden.',
+              )}
+            </p>
+            <button onClick={api.resume}>
+              {t('重新核对', 'Recheck access')}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
   const hasJob = canOpen('jobs', current, stages),
     hasSearch = canOpen('people', current, stages);
   const header = (
@@ -212,6 +200,7 @@ export function Workspace({
           </span>
         )}
       </div>
+      {panel === 'home' && <ReviewProgress state={state} />}
       {!verified && <p>{t(hints[state][0], hints[state][1])}</p>}
       {current.reason && owner && (
         <p>
@@ -233,6 +222,23 @@ export function Workspace({
           )}
         </>
       )}
+      {panel === 'home' &&
+        verified &&
+        writable &&
+        (hasJob || canOpen('members', current, stages)) && (
+          <div className="enterprise-shortcuts">
+            {canOpen('newJob', current, stages) && (
+              <button data-shortcut="newJob" onClick={() => change('newJob')}>
+                {t('新建岗位', 'New job')}
+              </button>
+            )}
+            {canOpen('members', current, stages) && (
+              <button data-shortcut="members" onClick={() => change('members')}>
+                {t('成员与申请', 'Members and requests')}
+              </button>
+            )}
+          </div>
+        )}
       {panel === 'home' &&
         owner &&
         ['draft', 'expired', 'rejected'].includes(state) && (
@@ -269,6 +275,7 @@ export function Workspace({
               data-section={id}
               aria-pressed={
                 id === panel ||
+                (id === 'jobs' && panel === 'newJob') ||
                 ((panel === 'members' || panel === 'edit') && id === 'team')
               }
               onClick={() => change(id)}
@@ -277,36 +284,14 @@ export function Workspace({
             </button>
           ))}
       </nav>
-      {verified && ['home', 'jobs'].includes(panel) && (
-        <div className="enterprise-cap" role="status">
-          {agent &&
-            owner &&
-            usage.data?.provisioned &&
-            !allocationExpired &&
-            cap !== 'unknown' && (
-              <>
-                <strong>
-                  {t('本月剩余', 'Remaining this month')}{' '}
-                  {Math.max(0, usage.data.limit! - usage.data.used)} /{' '}
-                  {usage.data.limit}
-                </strong>
-                <span>
-                  {t('活动任务', 'Active tasks')} {usage.data.active} /{' '}
-                  {usage.data.slots}
-                </span>
-                {usage.data.expires && (
-                  <span>
-                    {t('额度截止', 'Allocation ends')}{' '}
-                    {new Date(usage.data.expires).toLocaleDateString()}
-                  </span>
-                )}
-              </>
-            )}
-          {tip && (agent || !writable) && <span>{tip}</span>}
-          {usage.error && (
-            <button onClick={api.resume}>{t('重新核对', 'Recheck')}</button>
-          )}
-        </div>
+      {verified && (agent || !writable) && ['home', 'jobs'].includes(panel) && (
+        <CapacityPanel
+          team={current}
+          state={cap}
+          usage={snapshot}
+          waiting={waiting}
+          recheck={usage.error ? api.resume : undefined}
+        />
       )}
       {panel === 'home' && (
         <>
@@ -378,17 +363,40 @@ export function Workspace({
         <CompanyForm api={api} team={current} done={() => set('home')} />
       )}
       {panel === 'members' && <RosterPanel api={api} team={current} />}
+      {api.contactRef &&
+        panel !== 'history' &&
+        canOpen('history', current, stages) && (
+          <button
+            className="enterprise-receipt-link"
+            onClick={() => change('history')}
+          >
+            {t('查看联系结果', 'Check contact status')}
+          </button>
+        )}
       {panel === 'history' && <Sent api={api} org={org} canWrite={writable} />}
       {panel === 'people' && (
-        <Hiring
-          api={api}
+        <HiringLinks>
+          <Hiring
+            api={api}
+            org={org}
+            writable={writable}
+            stages={stages.filter((n) => n !== 11 && n !== 12)}
+          />
+        </HiringLinks>
+      )}
+      {panel === 'newJob' && (
+        <QuickJob
+          api={jobApi}
           org={org}
-          writable={writable}
-          stages={stages.filter((n) => n !== 11 && n !== 12)}
+          done={(id) => {
+            saved(id);
+            set('jobs');
+          }}
         />
       )}
       {panel === 'jobs' && (
         <>
+          {savedJob && <JobSaved id={savedJob} />}
           {notice && (
             <p role="alert">
               {notice === 'quota'
@@ -403,13 +411,15 @@ export function Workspace({
             {agent && owner && !assistant && (
               <RetainedTasks api={api} org={org} />
             )}
-            <Hiring
-              api={jobApi}
-              capacity={actions}
-              org={org}
-              writable={writable}
-              stages={assistant ? stages : stages.filter((n) => n !== 12)}
-            />
+            <HiringLinks>
+              <Hiring
+                api={jobApi}
+                capacity={actions}
+                org={org}
+                writable={writable}
+                stages={assistant ? stages : stages.filter((n) => n !== 12)}
+              />
+            </HiringLinks>
           </fieldset>
         </>
       )}

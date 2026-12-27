@@ -15,12 +15,16 @@ import { type Organization, roles, type Role, discard } from './model';
 export function Entry({
   api,
   created,
+  mode,
+  set,
 }: {
   api: API;
   created: (id: string) => void;
+  mode?: 'join' | 'create';
+  set: (next: 'join' | 'create' | undefined) => void;
 }) {
   const t = useText();
-  const [mode, set] = useState<'create' | 'join'>();
+
   const [ref, enter] = useState('');
   useUnsaved(!!ref);
   if (!mode)
@@ -29,7 +33,7 @@ export function Entry({
         <h2>{t('你想如何开始？', 'How would you like to start?')}</h2>
         <p>
           {t(
-            '负责招聘？先创建企业草稿。已有团队可直接申请加入。',
+            '创建企业并申请认证，或使用编号加入已有团队。',
             'Set up an organization or request access to an existing team.',
           )}
         </p>
@@ -144,6 +148,11 @@ export function CompanyForm({
         />
       </label>
       <CompanyProfile data={fields} edit={edit} />
+      {dirty && !stale && (
+        <p role="status" className="enterprise-unsaved">
+          {t('有未保存的修改', 'Unsaved changes')}
+        </p>
+      )}
       {dirty && !valid && (
         <p role="alert">
           {t(
@@ -174,10 +183,16 @@ export function CompanyForm({
             )
           )
             return;
-          if (renewing && !window.confirm(t(
-            '保存为草稿会清除待处理的加入申请和团队邀请。仍需单独提交认证，继续？',
-            'Saving a draft clears pending membership requests and team invites. Review must be submitted separately. Continue?',
-          ))) return;
+          if (
+            renewing &&
+            !window.confirm(
+              t(
+                '保存为草稿会清除待处理的加入申请和团队邀请。仍需单独提交认证，继续？',
+                'Saving a draft clears pending membership requests and team invites. Review must be submitted separately. Continue?',
+              ),
+            )
+          )
+            return;
           const result = await api.run<{ org: string }>({
             ...(team
               ? { op: 'editOrg' as const, org: team.org, revision: version }
@@ -190,7 +205,9 @@ export function CompanyForm({
       >
         {renewing
           ? t('保存为待提交草稿', 'Save renewal draft')
-          : team ? t('保存修改', 'Save changes') : t('保存草稿', 'Save draft')}
+          : team
+            ? t('保存修改', 'Save changes')
+            : t('保存草稿', 'Save draft')}
       </button>
       {!team && <ApplicationGuide />}
       {team && (
@@ -210,6 +227,8 @@ type Roster = {
 };
 export function RosterPanel({ api, team }: { api: API; team: Organization }) {
   const t = useText();
+  const [referenceDirty, setReferenceDirty] = useState(false);
+  useUnsaved(referenceDirty);
   const { data, error } = useRead<Roster>(api, {
     op: 'members',
     org: team.org,
@@ -218,7 +237,17 @@ export function RosterPanel({ api, team }: { api: API; team: Organization }) {
   if (!data)
     return <p role="status">{t('正在读取成员…', 'Loading members…')}</p>;
   return (
-    <section>
+    <section
+      data-editing={referenceDirty}
+      onChangeCapture={(e) => {
+        const field = e.target;
+        if (
+          field instanceof HTMLInputElement &&
+          field.name === 'invite-reference'
+        )
+          setReferenceDirty(!!field.value.trim());
+      }}
+    >
       <h2>{t('团队权限', 'Team access')}</h2>
       <p>
         {t('企业编号', 'Organization ID')} · <code>{team.org}</code>
@@ -245,7 +274,14 @@ export function RosterPanel({ api, team }: { api: API; team: Organization }) {
         <p>{t('暂无其他成员或待审申请。', 'No members or requests yet.')}</p>
       )}
       <MemberInvites
-        api={api}
+        api={{
+          ...api,
+          run: async <T,>(cmd: Parameters<API['run']>[0]) => {
+            const response = await api.run<T>(cmd);
+            if (response && cmd.op === 'inviteMember') setReferenceDirty(false);
+            return response;
+          },
+        }}
         org={team.org}
         owner={team.role === 'owner'}
         sent={data.sent}
