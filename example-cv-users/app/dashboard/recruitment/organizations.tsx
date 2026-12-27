@@ -390,10 +390,15 @@ export function Organizations({
           </section>
         ) : !team ? (
           <p role="alert">
-            {t(
-              '企业已移至其他页或访问权限已失效，请重新选择。',
-              'The organization moved to another page or access changed. Select it again.',
-            )}
+            {page === 0 && data.length <= 12
+              ? t(
+                  '此企业的访问权限已失效，请重新选择。',
+                  'Organization access is no longer available. Select another organization.',
+                )
+              : t(
+                  '企业已移至其他页或访问权限已失效，请重新选择。',
+                  'The organization moved to another page or access changed. Select it again.',
+                )}
           </p>
         ) : (
           <CompanyView key={team.org} team={team} api={api} stages={stages} />
