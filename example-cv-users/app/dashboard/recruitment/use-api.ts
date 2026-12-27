@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
+import { verifiedStaffReply, notifyStaffTabs } from './staff-sync';
 import { feedback, useText } from '../talent/shared';
 import { type Cmd, parseCommand } from '../../../lib/recruitment/contract';
 async function request<T>(
@@ -26,11 +27,21 @@ async function request<T>(
   }
   return response.json();
 }
-export function useMutation(scope: string) {
+export function readModules(scope: string, signal: AbortSignal) {
+  return request<unknown>(scope, { op: 'modules' }, signal);
+}
+
+export function useMutation(
+  scope: string,
+  staffDuty?: 'review' | 'operations',
+) {
   const t = useText(),
     lock = useRef(false);
   // Never persist a command or its approval. Recovery is a scoped read only.
-  const slot = 'careers:unconfirmed:' + scope;
+  // A staff receipt must never be confused with a personal action or another duty.
+  const slot = staffDuty
+    ? 'staff:unconfirmed:' + staffDuty + ':' + scope
+    : 'careers:unconfirmed:' + scope;
   const [storageFailed, storageError] = useState(false);
   const remember = (id: string) => {
     try {
@@ -93,6 +104,8 @@ export function useMutation(scope: string) {
     setContactRef('');
     try {
       const response = await request<T>(scope, { ...cmd, request: id });
+      if (staffDuty && !verifiedStaffReply(staffDuty, cmd, response))
+        throw new Error('unconfirmed');
       const receipt = response as {
         operation?: string;
         id?: string;
@@ -105,6 +118,7 @@ export function useMutation(scope: string) {
           (cmd.op === 'propose' ? receipt.id : receipt.intent)?.slice(0, 8) ??
             '',
         );
+      if (staffDuty) notifyStaffTabs();
       setResult(cmd.op === 'receipt' ? 'recorded' : 'saved');
       remember('');
       hold('');
@@ -163,7 +177,9 @@ export function useMutation(scope: string) {
   const message = busy
     ? t('正在核对…', 'Checking…')
     : result === 'saved'
-      ? t('已保存', 'Saved')
+      ? staffDuty
+        ? staffSuccess(operation, t)
+        : t('已保存', 'Saved')
       : result === 'recorded'
         ? t(
             '已找到原操作记录，请核对最新状态。',
@@ -202,6 +218,8 @@ export function useMutation(scope: string) {
     run,
     busy,
     message,
+    failure:
+      result && result !== 'saved' && result !== 'recorded' ? result : '',
     contactRef,
     reconciledTask,
     acknowledgeTask: () => taskChecked(''),
@@ -217,14 +235,39 @@ export function useMutation(scope: string) {
     },
   };
 }
-export type API = ReturnType<typeof useMutation>;
+function staffSuccess(
+  op: Cmd['op'] | undefined,
+  t: ReturnType<typeof useText>,
+) {
+  switch (op) {
+    case 'approve':
+      return t('企业认证已通过。', 'Organization verified.');
+    case 'reject':
+      return t(
+        '申请已驳回，原因已记录。',
+        'Application rejected with the reason recorded.',
+      );
+    case 'resolve':
+      return t('工单状态已更新。', 'Case status updated.');
+    case 'releaseHold':
+      return t('招聘限制已解除。', 'Recruiting restriction lifted.');
+    default:
+      return t('招聘限制已生效。', 'Recruiting restriction applied.');
+  }
+}
+
+export type API = ReturnType<typeof useMutation> & {
+  staff?: { epoch: number; deny: (error: Error) => void };
+};
 export function useRead<T>(
-  { scope, version, paused, wake }: API,
+  { scope, version, paused, wake, staff }: API,
   cmd: Cmd | null,
 ) {
   // Only editor context may stay mounted, under the same account and
   // organization. Search results and per-person evidence never use this path.
   const input = cmd ? JSON.stringify(cmd) : '';
+  const deny = staff?.deny;
+  const refresh = staff?.epoch;
   const context =
     !!cmd && ['modules', 'organizations', 'jobs', 'tasks'].includes(cmd.op);
   const key = JSON.stringify([
@@ -247,6 +290,7 @@ export function useRead<T>(
     let controller: AbortController | undefined,
       live = true;
     function failed(error: Error) {
+      if (deny && ['401', '403', '404'].includes(error.message)) deny(error);
       const transient =
         ['offline', '429', '500', '502', '503', '504'].includes(
           error.message,
@@ -296,9 +340,12 @@ export function useRead<T>(
       if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
         void reload();
     }, 4500);
-    window.addEventListener('offline', reload);
-    window.addEventListener('online', reload);
-    document.addEventListener('visibilitychange', reload);
+    // StaffConsole owns page suspension and remounts after reconnection.
+    if (!deny) {
+      window.addEventListener('offline', reload);
+      window.addEventListener('online', reload);
+      document.addEventListener('visibilitychange', reload);
+    }
     return () => {
       live = false;
       controller?.abort();
@@ -307,7 +354,7 @@ export function useRead<T>(
       window.removeEventListener('online', reload);
       document.removeEventListener('visibilitychange', reload);
     };
-  }, [key, input, scope, version, context, paused, wake]);
+  }, [key, input, scope, version, context, paused, wake, refresh, deny]);
   // Keep unsaved editor state mounted under the existing disabled fieldsets.
   // Never surface old results after a pause, even for a single render.
   if (result?.key !== key) return { key, data: undefined, error: undefined };
