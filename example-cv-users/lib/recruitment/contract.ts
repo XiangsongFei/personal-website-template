@@ -15,6 +15,8 @@ import { uuid } from '../business/protocol.mjs';
 // role, user id, credential, free-form search expression or price is accepted.
 export const commands = {
   modules: [0, ''],
+  visibility: [8, ''],
+  invitationPreference: [10, ''],
   self: [8, ''],
   source: [8, 'section'],
   website: [8, ''],
@@ -89,6 +91,8 @@ export const commands = {
 export type Op = keyof typeof commands;
 export const reads: readonly Op[] = [
   'modules',
+  'visibility',
+  'invitationPreference',
   'self',
   'source',
   'website',

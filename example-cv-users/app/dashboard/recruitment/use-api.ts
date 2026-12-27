@@ -34,6 +34,7 @@ export function readModules(scope: string, signal: AbortSignal) {
 export function useMutation(
   scope: string,
   staffDuty?: 'review' | 'operations',
+  enterprise = false,
 ) {
   const t = useText(),
     lock = useRef(false);
@@ -41,7 +42,7 @@ export function useMutation(
   // A staff receipt must never be confused with a personal action or another duty.
   const slot = staffDuty
     ? 'staff:unconfirmed:' + staffDuty + ':' + scope
-    : 'careers:unconfirmed:' + scope;
+    : (enterprise ? 'enterprise:unconfirmed:' : 'careers:unconfirmed:') + scope;
   const [storageFailed, storageError] = useState(false);
   const remember = (id: string) => {
     try {
@@ -259,6 +260,11 @@ function staffSuccess(
 export type API = ReturnType<typeof useMutation> & {
   staff?: { epoch: number; deny: (error: Error) => void };
 };
+export function isTransientReadError(error: Error) {
+  return ['offline', '429', '500', '502', '503', '504'].includes(error.message)
+    || ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
+}
+
 export function useRead<T>(
   { scope, version, paused, wake, staff }: API,
   cmd: Cmd | null,
@@ -291,10 +297,7 @@ export function useRead<T>(
       live = true;
     function failed(error: Error) {
       if (deny && ['401', '403', '404'].includes(error.message)) deny(error);
-      const transient =
-        ['offline', '429', '500', '502', '503', '504'].includes(
-          error.message,
-        ) || ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
+      const transient = isTransientReadError(error);
       if (transient) {
         failures++;
         retryAt =
@@ -340,19 +343,38 @@ export function useRead<T>(
       if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
         void reload();
     }, 4500);
+    // A reconnect usually emits both online and visibilitychange. Hide
+    // immediately on suspension and send one fresh read per mounted resource.
+    // Repeated suspension signals must not extend network error backoff.
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    function lifecycle(event: Event) {
+      clearTimeout(reconnect);
+      if (event.type === 'offline' || document.hidden || !navigator.onLine) {
+        controller?.abort();
+        failed(new Error('offline'));
+        return;
+      }
+      reconnect = setTimeout(() => {
+        if (!live || document.hidden || !navigator.onLine) return;
+        failures = 0;
+        retryAt = 0;
+        void reload();
+      }, 100);
+    }
     // StaffConsole owns page suspension and remounts after reconnection.
     if (!deny) {
-      window.addEventListener('offline', reload);
-      window.addEventListener('online', reload);
-      document.addEventListener('visibilitychange', reload);
+      window.addEventListener('offline', lifecycle);
+      window.addEventListener('online', lifecycle);
+      document.addEventListener('visibilitychange', lifecycle);
     }
     return () => {
       live = false;
       controller?.abort();
       clearInterval(timer);
-      window.removeEventListener('offline', reload);
-      window.removeEventListener('online', reload);
-      document.removeEventListener('visibilitychange', reload);
+      clearTimeout(reconnect);
+      window.removeEventListener('offline', lifecycle);
+      window.removeEventListener('online', lifecycle);
+      document.removeEventListener('visibilitychange', lifecycle);
     };
   }, [key, input, scope, version, context, paused, wake, refresh, deny]);
   // Keep unsaved editor state mounted under the existing disabled fieldsets.

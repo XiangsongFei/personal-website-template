@@ -1,4 +1,4 @@
-import {enabledStages,readManagementDuty,recruitApi} from '../lib/recruitment/server';
+import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
@@ -128,7 +128,9 @@ export default {
         if(namespace.startsWith('/dashboard/platform')&&(!platformEnabled(env)||url.pathname!=='/dashboard/platform'))return closedFileRoute();
         if(namespace.startsWith('/dashboard/matching')&&(!matchEnabled(env)||url.pathname!=='/dashboard/matching'))return closedFileRoute();
         if(namespace.startsWith('/dashboard/notifications')&&(!inboxEnabled(env)||url.pathname!=='/dashboard/notifications'))return closedFileRoute();
-        if(namespace.startsWith('/dashboard/enterprise')&&(!enterpriseEnabled(env)||url.pathname!==namespace))return closedFileRoute();
+        const managedEnterprise = url.pathname === '/dashboard/enterprise' && enabledStages(env).includes(9);
+        if (namespace.startsWith('/dashboard/enterprise') && !managedEnterprise &&
+            (!enterpriseEnabled(env) || url.pathname !== namespace)) return closedFileRoute();
         if(namespace==='/api/talent')return talentAPI(request,env);
         if(namespace.startsWith('/dashboard/talent')&&(!talentEnabled(env)||url.pathname!==namespace))
             return closedFileRoute();
@@ -260,12 +262,13 @@ export default {
             return session?session.apply(response):response;
         }
         const landing = url.pathname === '/dashboard' || url.pathname === '/dashboard/';
-        const duty = (management || landing) && user?.passwordPurpose && session && workspaceDraftScope
-            ? await readManagementDuty(env, session, user.id, workspaceDraftScope)
+        const access = (management || managedEnterprise || landing) && user?.passwordPurpose && session && workspaceDraftScope
+            ? await readWorkspaceAccess(env, session, user.id, workspaceDraftScope)
             : null;
-        const managementDuty = duty === 'review' || duty === 'operations' ? duty : undefined;
-        if (management && !managementDuty) {
-            const denied = closedFileRoute(failure || duty === 'unavailable' ? 503 : 403);
+        const workspace = access && access !== 'unavailable' ? access : undefined;
+        const managementDuty = workspace?.duty ?? undefined;
+        if ((management && !managementDuty) || (managedEnterprise && !workspace?.enterprise)) {
+            const denied = closedFileRoute(failure || access === 'unavailable' ? 503 : 403);
             return session ? session.apply(denied) : denied;
         }
         if (landing && managementDuty && url.search !== '?personal=1') {
@@ -295,7 +298,7 @@ export default {
               (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
-        const rendered = await requestContext.run({ dashboard, managementDuty, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
+        const rendered = await requestContext.run({ dashboard, managementDuty, enterpriseWorkspace:managedEnterprise, personalStages:workspace?.stages, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,
@@ -303,7 +306,7 @@ export default {
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
-        if (management || landing) {
+        if (management || managedEnterprise || landing || pagePath === '/dashboard/recruitment') {
             response.headers.set('CDN-Cache-Control', 'no-store');
             response.headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
         }

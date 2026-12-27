@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import type { TaskCapacity } from '../../../lib/recruitment/task-capacity';
 import { LocalNote, Steps, TaskReport, type Detail } from './task-report';
 import { type Criteria, valid, empty } from '../../../lib/matching/model';
 import { localProvider } from '../../../lib/agent/model';
@@ -47,7 +48,7 @@ type Ticket = {
   ticket: string;
   expires: string;
 };
-type Team = { api: API; org: string; writable: boolean; stages: number[] };
+type Team = { capacity?: TaskCapacity; api: API; org: string; writable: boolean; stages: number[] };
 export function JobEditor({
   api,
   org,
@@ -407,8 +408,13 @@ function Search({
     };
   }, [ticket]);
   function reset() {
-    review(undefined);
     hold(undefined);
+    backToList();
+  }
+  function backToList() {
+    // Keep a prepared approval in memory while browsing this task. It can
+    // only be shown on fresh inspection of the exact task and card revisions.
+    review(undefined);
     setExpired(false);
   }
   return (
@@ -455,10 +461,10 @@ function Search({
               dirty={dirty}
               invalidate={() => {
                 mark(true);
-                reset();
+                backToList();
               }}
               apply={(v, clear) => {
-                reset();
+                backToList();
                 apply(v);
                 mark(false);
                 go(0);
@@ -480,7 +486,7 @@ function Search({
             </label>
           )}
           {inspect && (
-            <button onClick={reset}>{t('返回列表', 'Back to list')}</button>
+            <button onClick={backToList}>{t('返回列表', 'Back to list')}</button>
           )}
           {!inspect && !dirty && (
             <p ref={resultsStart} data-results-start tabIndex={-1}>
@@ -633,6 +639,7 @@ function Search({
                                   {new Date(ticket.expires).toLocaleString()}
                                 </p>
                                 <button
+                                  disabled={!team.capacity?.execute}
                                   onClick={() => {
                                     if (
                                       window.confirm(
@@ -664,6 +671,7 @@ function Search({
                               </>
                             ) : (
                               <button
+                                disabled={!team.capacity?.prepare}
                                 onClick={async () => {
                                   if (
                                     !window.confirm(
@@ -900,7 +908,7 @@ function Tasks({
       )}
       {waiting ? null : !active ? (
         <button
-          disabled={creationRecorded || stale || !jd.trim() || !taskName.trim()}
+          disabled={!team.capacity?.create || creationRecorded || stale || !jd.trim() || !taskName.trim()}
           onClick={async () => {
             const r = await api.run<{ task: string }>({
               op: 'newTask',
@@ -937,7 +945,7 @@ function Tasks({
                   {t('保存说明', 'Save description')}
                 </button>
                 <button
-                  disabled={edit !== undefined}
+                  disabled={!team.capacity?.activate || edit !== undefined}
                   onClick={() => {
                     if (
                       window.confirm(
@@ -960,7 +968,7 @@ function Tasks({
               </button>
             )}
             {active.current_job && active.state === 'paused' && (
-              <button onClick={() => api.run({ op: 'resumeTask', ...args })}>
+              <button disabled={!team.capacity?.activate} onClick={() => api.run({ op: 'resumeTask', ...args })}>
                 {t('恢复任务', 'Resume')}
               </button>
             )}

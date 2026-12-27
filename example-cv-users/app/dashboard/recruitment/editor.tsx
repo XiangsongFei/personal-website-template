@@ -30,6 +30,7 @@ import {
 import { parseRequirements } from '../../../lib/matching/parser';
 import { useText, feedback } from '../talent/shared';
 import { type API, useRead } from './use-api';
+import { Visibility } from './visibility';
 import { useUnsaved } from '../talent/unsaved';
 export function Facts({ data }: { data: Criteria }) {
   const t = useText();
@@ -211,7 +212,7 @@ function jumpTo(id: string) {
   target.scrollIntoView({ block: 'start', behavior: 'instant' });
 }
 
-export function Profile({ api }: { api: API }) {
+export function Profile({ api, invitations }: { api: API; invitations: boolean }) {
   const t = useText();
   const { data, error } = useRead<Own>(api, { op: 'self' });
   const [edits, edit] = useState<Content & { revision: number }>();
@@ -264,20 +265,45 @@ export function Profile({ api }: { api: API }) {
     <>
       <section className="s8-overview">
         <h2>{t(...states[data.state])}</h2>
-        <p>
-          {t(
-            '仅保存求职条件。加入需另行确认。私人简历、个人网站不会被同步。',
-            'Save career preferences privately. Joining requires separate consent. Your résumé and site stay independent.',
-          )}
-        </p>
-        {!data.draft && (
-          <p>
-            {t(
-              '先选岗位或技能，保存后预览。只有明确同意并选中的字段才会展示给已认证企业。',
-              'Choose a role or skill, save, then preview. Verified teams see only fields you explicitly approve.',
-            )}
-          </p>
+        <Visibility api={api} active={!!data.approved && data.state === 'active'}
+          contact={data.contact} invitations={invitations} />
+        {!data.approved && (
+          <p>{t('私人草稿不会公开。选择岗位或技能，保存后逐项预览与授权。', 'Your draft is private. Save a role or skill, then preview and approve individual fields.')}</p>
         )}
+        {data.approved && (
+          <>
+            <h3>{t('企业看到的资料', 'What teams see')} · v{data.approvedRevision}</h3>
+            <Facts data={data.approved} />
+            <Narrative data={data.disclosure} website={data.website} />
+            {data.contact && (
+              <button onClick={() => api.run({ op: 'revokeContact', revision })}>
+                {t('撤回联系许可', 'Revoke contact')}
+              </button>
+            )}
+            <button onClick={() => api.run({ op: 'pause', revision })}>
+              {t('暂停展示', 'Pause visibility')}
+            </button>
+          </>
+        )}
+        {['active', 'paused'].includes(data.state) && (
+          <button
+            onClick={() => {
+              if (
+                window.confirm(
+                  t(
+                    '退出后企业不可检索，私人简历、网站和草稿将保留。确认退出？',
+                    'Withdraw from search? Your private résumé, website and draft will be kept.',
+                  ),
+                )
+              )
+                void api.run({ op: 'withdraw', revision, agree: true });
+            }}
+          >
+            {t('退出人才库', 'Withdraw')}
+          </button>
+        )}
+
+        <div className="profile-extras">
         {data.updated && (
           <p>
             {t('上次更新', 'Last updated')} ·{' '}
@@ -305,48 +331,7 @@ export function Profile({ api }: { api: API }) {
           </p>
         </details>
         <ConsentHistory api={api} />
-        {data.approved && (
-          <>
-            <h3>
-              {t('当前可检索版本', 'Currently visible')} · v
-              {data.approvedRevision}
-            </h3>
-            <Facts data={data.approved} />
-            <Narrative data={data.disclosure} website={data.website} />
-            <p>
-              {data.contact
-                ? t('允许站内联系', 'Open to in-app contact')
-                : t('不接受联系', 'Contact off')}
-            </p>
-            {data.contact && (
-              <button
-                onClick={() => api.run({ op: 'revokeContact', revision })}
-              >
-                {t('撤回联系许可', 'Revoke contact')}
-              </button>
-            )}
-            <button onClick={() => api.run({ op: 'pause', revision })}>
-              {t('暂停展示', 'Pause visibility')}
-            </button>
-          </>
-        )}
-        {['active', 'paused'].includes(data.state) && (
-          <button
-            onClick={() => {
-              if (
-                window.confirm(
-                  t(
-                    '退出后企业不可检索，私人简历、网站和草稿将保留。确认退出？',
-                    'Withdraw from search? Your private résumé, website and draft will be kept.',
-                  ),
-                )
-              )
-                void api.run({ op: 'withdraw', revision, agree: true });
-            }}
-          >
-            {t('退出人才库', 'Withdraw')}
-          </button>
-        )}
+        </div>
       </section>
       {data.approved && pendingApproval && (
         <p role="status">
@@ -364,52 +349,6 @@ export function Profile({ api }: { api: API }) {
           )}
         </p>
       )}
-      <section
-        id="career-start"
-        tabIndex={-1}
-        className="career-shortcuts"
-        aria-label={t('快速定位', 'Jump to section')}
-      >
-        <h3>{t('完善求职资料', 'Build your profile')}</h3>
-        <p>
-          {t(
-            '先保存私人草稿，再单独预览与授权。',
-            'Save privately first. Preview and consent are separate steps.',
-          )}
-        </p>
-        <div>
-          {(
-            [
-              ['source', '简历引用', 'Copy résumé'],
-              ['summary', '职业概况', 'Highlights'],
-              ['roles', '岗位', 'Roles'],
-              ['skills', '技能', 'Skills'],
-              ['cities', '城市', 'Cities'],
-              ['type', '工作类型', 'Work type'],
-              ['preferences', '偏好', 'Preferences'],
-              ['save', '保存区', 'Save options'],
-            ] as const
-          ).map(([id, zh, en]) => (
-            <button
-              key={id}
-              type="button"
-              aria-controls={'career-' + id}
-              onClick={() => jumpTo(id)}
-            >
-              {t(zh, en)}
-            </button>
-          ))}
-          {data.draft && !edits && data.changed.length === 0 && (
-            <button
-              type="button"
-              aria-controls="career-consent"
-              onClick={() => jumpTo('consent')}
-            >
-              {t('预览与授权', 'Preview & consent')}
-            </button>
-          )}
-        </div>
-      </section>
       {data.draft && !edits && data.changed.length === 0 && (
         <details
           key={revision}
@@ -438,16 +377,9 @@ export function Profile({ api }: { api: API }) {
         open={!data.draft || !!edits || !!data.changed.length}
       >
         <summary>
-          {t('私人求职草稿', 'Private career draft')} · v{revision}
+          1 · {t('私人求职草稿', 'Private career draft')} · v{revision}
         </summary>
-        <PrivateText
-          api={api}
-          draft={draft}
-          change={update}
-          changed={data.changed}
-        />
-        <hr />
-        <h3>{t('求职方向与技能', 'Roles and skills')}</h3>
+        <h3>{t('选择岗位与技能', 'Choose roles and skills')}</h3>
         <Picker
           value={value}
           onChange={(spec) => {
@@ -455,6 +387,12 @@ export function Profile({ api }: { api: API }) {
             if (spec.skills !== draft.spec.skills) delete sources.skills;
             update({ ...draft, spec, sources });
           }}
+        />
+        <PrivateText
+          api={api}
+          draft={draft}
+          change={update}
+          changed={data.changed}
         />
         <Preferences
           value={draft.details}
@@ -509,6 +447,46 @@ export function Profile({ api }: { api: API }) {
           </button>
         </div>
       </details>
+      <section
+        id="career-start"
+        tabIndex={-1}
+        className="career-shortcuts"
+        aria-label={t('快速定位', 'Jump to section')}
+      >
+        <h3>{t('快速定位', 'Jump to section')}</h3>
+        <div>
+          {(
+            [
+              ['source', '简历引用', 'Copy résumé'],
+              ['summary', '职业概况', 'Highlights'],
+              ['roles', '岗位', 'Roles'],
+              ['skills', '技能', 'Skills'],
+              ['cities', '城市', 'Cities'],
+              ['type', '工作类型', 'Work type'],
+              ['preferences', '偏好', 'Preferences'],
+              ['save', '保存区', 'Save options'],
+            ] as const
+          ).map(([id, zh, en]) => (
+            <button
+              key={id}
+              type="button"
+              aria-controls={'career-' + id}
+              onClick={() => jumpTo(id)}
+            >
+              {t(zh, en)}
+            </button>
+          ))}
+          {data.draft && !edits && data.changed.length === 0 && (
+            <button
+              type="button"
+              aria-controls="career-consent"
+              onClick={() => jumpTo('consent')}
+            >
+              {t('预览与授权', 'Preview & consent')}
+            </button>
+          )}
+        </div>
+      </section>
     </>
   );
 }
@@ -547,7 +525,7 @@ function Consent({
   if (show.includes('years')) preview.years = draft.years;
   return (
     <section>
-      <h2>{t('预览展示范围', 'Preview disclosure')}</h2>
+      <h2>2 · {t('预览展示范围', 'Preview disclosure')}</h2>
       <p>
         {t(
           '仅已认证企业的有效成员可查看所选内容。默认匿名，署名文字和网站可能识别你。不会提供账号邮箱和电话。',
@@ -621,8 +599,13 @@ function Consent({
           {t('网站版本变化，取消旧选择', 'Site changed. Remove old selection')}
         </button>
       )}
-      <Facts data={preview} />
-      <Narrative data={disclosure} website={staleSite ? undefined : site} />
+      <div className="disclosure-preview" aria-live="polite">
+        <h3>{t('企业可见内容', 'Visible to teams')}</h3>
+        {!show.length && <p>{t('尚未选择任何字段', 'No fields selected')}</p>}
+        <Facts data={preview} />
+        <Narrative data={disclosure} website={staleSite ? undefined : site} />
+      </div>
+      <h2>3 · {t('确认授权', 'Confirm consent')}</h2>
       {issue && (
         <p role="alert">
           {issue === 'anonymous'

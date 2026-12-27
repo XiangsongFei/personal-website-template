@@ -1,0 +1,404 @@
+'use client';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { AssistantRequirements } from './guidance';
+import { watchAccountSession } from '../../../../lib/account/session-change';
+import type { Cmd } from '../../../../lib/recruitment/contract';
+import { useUiLocale } from '../../../_components/ui-locale';
+import { useText, feedback } from '../../talent/shared';
+import { type API, useMutation, useRead } from '../use-api';
+import { roles, validTeams, type Organization, discard } from './model';
+import { Entry } from './organization';
+import { Workspace } from './workspace';
+import './enterprise.css';
+
+export type EnterpriseProps = { scope: string; enabled: number[] };
+export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
+  const t = useText(),
+    { locale, setLocale } = useUiLocale();
+  const [generation, reset] = useState(0);
+  const [switched, stop] = useState(false);
+  useEffect(() => watchAccountSession(() => stop(true), true), []);
+  return (
+    <main className="dashboard enterprise-shell">
+      <div className="s8 matching careers enterprise-frame">
+        <header className="enterprise-top">
+          <a href="/dashboard?personal=1">
+            <span aria-hidden="true">←</span>{' '}
+            {t('个人工作台', 'Personal dashboard')}
+          </a>
+          <div role="group" aria-label={t('界面语言', 'Interface language')}>
+            <button
+              type="button"
+              aria-pressed={locale === 'zh'}
+              onClick={() => setLocale('zh')}
+            >
+              中文
+            </button>
+            <button
+              type="button"
+              aria-pressed={locale === 'en'}
+              onClick={() => setLocale('en')}
+            >
+              English
+            </button>
+          </div>
+          <a href="/account">{t('账户与退出', 'Account & sign out')}</a>
+        </header>
+        <h1>{t('企业工作台', 'Organization workspace')}</h1>
+        {switched ? (
+          <p role="alert">
+            {t(
+              '账号已变更，请返回个人工作台重新进入。',
+              'Account changed. Return to the personal dashboard and enter again.',
+            )}
+          </p>
+        ) : !scope || !enabled.includes(9) ? (
+          <p role="alert">
+            {t('企业功能未开放。', 'Organization access is unavailable.')}
+          </p>
+        ) : (
+          <Session
+            key={JSON.stringify([scope, enabled, generation])}
+            scope={scope}
+            enabled={enabled}
+            retry={() => reset((n) => n + 1)}
+          />
+        )}
+      </div>
+    </main>
+  );
+}
+
+function Session({
+  scope,
+  enabled,
+  retry,
+}: EnterpriseProps & { retry: () => void }) {
+  const [directoryVersion, reloadDirectory] = useState(0);
+  const api = useMutation(scope, undefined, true),
+    t = useText();
+  const { data, error } = useRead<{ duty: string | null; stages: number[] }>(
+    api,
+    { op: 'modules' },
+  );
+  const refresh = useEffectEvent(() => {
+    if (
+      !api.paused &&
+      !api.busy &&
+      !api.pending &&
+      navigator.onLine &&
+      !document.hidden
+    )
+      api.resume();
+  });
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const focus = () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, 150);
+    };
+    window.addEventListener('focus', focus);
+    return () => {
+      window.removeEventListener('focus', focus);
+      clearTimeout(timer);
+    };
+  }, []);
+  const denied = ['401', '403', '404'].includes(api.failure);
+  if (api.paused)
+    return (
+      <div role="status">
+        {t('操作已暂停，内容已隐藏。', 'Inactive session. Content hidden.')}{' '}
+        <button onClick={api.resume}>
+          {t('重新核对权限', 'Recheck access')}
+        </button>
+      </div>
+    );
+  if ((error && !data) || denied)
+    return <Problem error={error ?? new Error(api.failure)} retry={retry} />;
+  if (data === undefined)
+    return (
+      <p role="status">
+        {t('正在核对企业权限…', 'Checking organization access…')}
+      </p>
+    );
+  if (
+    !data ||
+    data.duty !== null ||
+    !Array.isArray(data.stages) ||
+    !data.stages.includes(9)
+  )
+    return <Problem error={new Error('403')} retry={retry} />;
+  const stages = data.stages.filter((s) => enabled.includes(s));
+  return (
+    <>
+      {error && <Problem error={error} retry={api.resume} />}
+      <div hidden={!!error}>
+        <div
+          className="enterprise-feedback"
+          role={api.failure ? 'alert' : 'status'}
+        >
+          {api.message}
+          {api.contactRef && (
+            <span>
+              {' '}
+              · {t('回执', 'Reference')} <code data-contact-ref>{api.contactRef}</code>
+            </span>
+          )}
+        </div>
+        {api.storageFailed && (
+          <p role="alert">
+            {t(
+              '无法保存本次核对编号，请先检查记录。',
+              'Cannot store a reference. Check the history before retrying.',
+            )}
+          </p>
+        )}
+        {api.pending && (
+          <div className="enterprise-notice" role="alert">
+            <p>
+              {t(
+                '结果待核实，请先核对原请求，勿重复提交。',
+                'Outcome unknown. Verify the original action before submitting again.',
+              )}
+            </p>
+            {api.pending !== 'storage-unavailable' && (
+              <button
+                disabled={api.busy}
+                onClick={async () => {
+                  const receipt = await api.run<{
+                    recorded: boolean;
+                    operation: string;
+                  }>({ op: 'receipt' });
+                  if (
+                    receipt?.recorded &&
+                    ['createOrg', 'editOrg', 'submitOrg'].includes(
+                      receipt.operation,
+                    )
+                  )
+                    reloadDirectory((n) => n + 1);
+                }}
+              >
+                {t('核对回执', 'Check receipt')}
+              </button>
+            )}
+            <button
+              disabled={api.busy}
+              onClick={() => {
+                api.clear();
+                api.resume();
+              }}
+            >
+              {t('关闭并重新读取', 'Close and reload')}
+            </button>
+          </div>
+        )}
+        <fieldset
+          className="career-panel"
+          aria-label={t('企业业务', 'Organization tools')}
+          disabled={api.busy || !!api.pending || !!error}
+          aria-busy={api.busy}
+        >
+          <Directory
+            key={directoryVersion}
+            api={api}
+            stages={stages}
+            retry={retry}
+          />
+        </fieldset>
+      </div>
+    </>
+  );
+}
+function Problem({ error, retry }: { error: Error; retry: () => void }) {
+  const t = useText();
+  return (
+    <div role="alert" className="enterprise-notice">
+      <p>{feedback(error, t)}</p>
+      {error.message === '401' ? (
+        <a href="/login">{t('登录', 'Sign in')}</a>
+      ) : (
+        <button onClick={retry}>{t('重新检查', 'Retry')}</button>
+      )}
+    </div>
+  );
+}
+
+function Directory({
+  api,
+  stages,
+  retry,
+}: {
+  api: API;
+  stages: number[];
+  retry: () => void;
+}) {
+  const t = useText();
+  const [page, go] = useState(0),
+    [id, pick] = useState<string | null>(null);
+  const [creating, expect] = useState<string>();
+  const [lastRole, rememberRole] = useState<{ org: string; role: string }>();
+  const [changedRole, notifyRole] = useState<string>();
+  const [written, waitForRevision] = useState<{
+    org: string;
+    revision: number;
+  }>();
+  const { data, error } = useRead<Organization[]>(api, {
+    op: 'organizations',
+    page,
+  });
+  if (error && !data) return <Problem error={error} retry={retry} />;
+  if (data === undefined)
+    return <p role="status">{t('正在读取企业…', 'Loading organizations…')}</p>;
+  if (!validTeams(data))
+    return <Problem error={new Error('invalid')} retry={retry} />;
+  const teams = data.filter((o, i) => i < 12 || o.org === id);
+  const current = id ?? teams[0]?.org ?? '';
+  // A background reorder must never switch a user's active company.
+  if (id === null) pick(current);
+  const team = teams.find((o) => o.org === current);
+  if (team && (team.org !== lastRole?.org || team.role !== lastRole.role)) {
+    notifyRole(team.org === lastRole?.org ? team.org : undefined);
+    rememberRole({ org: team.org, role: team.role });
+  }
+  if (creating && team?.org === creating) expect(undefined);
+  // useRead retains editor context during a refresh. After a successful
+  // organization change, never let the retained revision authorize the next click.
+  const reconciling =
+    !!written && written.org === team?.org && team.revision < written.revision;
+  if (written && !reconciling) waitForRevision(undefined);
+  async function run<T = Record<string, unknown>>(cmd: Cmd) {
+    if (reconciling) return;
+    const response = await api.run<T>(cmd);
+    if (
+      response &&
+      team &&
+      cmd.org === team.org &&
+      [
+        'editOrg',
+        'submitOrg',
+        'disableOrg',
+        'admit',
+        'decline',
+        'remove',
+        'changeRole',
+      ].includes(cmd.op)
+    ) {
+      waitForRevision({ org: team.org, revision: team.revision + 1 });
+    }
+    return response;
+  }
+  function change(next: string) {
+    if (next === current || !discard(t)) return;
+    api.clear();
+    expect(undefined);
+    notifyRole(undefined);
+    pick(next);
+  }
+  function move(delta: number) {
+    if (!discard(t)) return;
+    api.clear();
+    expect(undefined);
+    go(page + delta);
+    pick(null);
+  }
+  return (
+    <>
+      {error && <Problem error={error} retry={api.resume} />}
+      {reconciling && !error && (
+        <div role="status">
+          {t('正在核对新版本…', 'Checking the saved revision…')}{' '}
+          <button onClick={api.resume}>{t('重新读取', 'Reload')}</button>
+        </div>
+      )}
+      <fieldset
+        hidden={!!error || reconciling}
+        disabled={!!error || reconciling}
+      >
+        {(data.length > 0 || page > 0 || !!current) && (
+          <div className="enterprise-switch">
+            <label>
+              <span className="enterprise-sr">
+                {t('当前企业与身份', 'Organization and role')}
+              </span>
+              <select
+                data-team
+                data-current-org={current}
+                value={current ? 'current' : ''}
+                onChange={(e) => change(e.target.value)}
+              >
+                {current && (
+                  <option value="current" disabled>
+                    {t(
+                      '切换企业或加入其他团队',
+                      'Switch or join an organization',
+                    )}
+                  </option>
+                )}
+                <option value="">
+                  {t('创建或加入企业', 'Create or join')}
+                </option>
+
+                {teams.map((o) => (
+                  <option key={o.org} value={o.org}>
+                    {o.name} · {t(roles[o.role][0], roles[o.role][1])}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {page > 0 && (
+              <button onClick={() => move(-1)}>
+                {t('上一组', 'Previous group')}
+              </button>
+            )}
+            {data.length > 12 && (
+              <button onClick={() => move(1)}>
+                {t('下一组', 'Next group')}
+              </button>
+            )}
+          </div>
+        )}
+        {changedRole && changedRole === team?.org && (
+          <p role="status">
+            {t('权限已变化，已清空旧任务详情。新角色只能查看授权范围内的任务。',
+              'Your role changed. Previous task details were cleared. Only currently authorized tasks are available.')}
+          </p>
+        )}
+        {!current ? (
+          <>
+          <Entry
+            api={api}
+            created={(org) => {
+              go(0);
+              expect(org);
+              pick(org);
+            }}
+          />
+          {stages.includes(12) && <AssistantRequirements />}
+          </>
+        ) : !team && current === creating ? (
+          <p role="status">
+            {t('正在读取已保存的草稿…', 'Loading the saved draft…')}{' '}
+            <button onClick={api.resume}>{t('重新读取', 'Reload')}</button>
+          </p>
+        ) : !team ? (
+          <p role="alert">
+            {t(
+              '当前企业访问已失效或位置有变，请重新选择。',
+              'Access changed or the organization moved. Select again.',
+            )}
+          </p>
+        ) : (
+          <Workspace
+            key={[team.org, team.role, team.state, stages.join(',')].join(':')}
+            team={team}
+            api={{ ...api, run }}
+            stages={stages}
+          />
+        )}
+      </fieldset>
+    </>
+  );
+}
