@@ -329,3 +329,147 @@ test('account session change suspends a second tab even without a focus event', 
   await p.getByRole('alert').waitFor({ timeout: 1800 });
   assert.equal(await p.locator('article').count(), 0);
 });
+
+async function checkLayout(p, tag) {
+  for (const width of [375, 390, 768, 1280, 1440]) {
+    await p.setViewportSize({ width, height: 860 });
+    await p.evaluate(() => document.fonts.ready);
+    assert.equal(
+      await p.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+      false,
+      tag + ' ' + width,
+    );
+    if (width <= 390) {
+      const top = await p
+        .locator('article:visible')
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+      assert.ok(top < 800, tag + ' first item starts at ' + top);
+    }
+    const targets = p.locator(
+      'main a:visible,main input:visible,main select:visible,main textarea:visible,main summary:visible,main button:visible',
+    );
+    for (const node of await targets.all()) {
+      await node.scrollIntoViewIfNeeded();
+      const check = await node.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        return (
+          b.height >= 44 &&
+          b.left >= 0 &&
+          b.right <= innerWidth &&
+          el.contains(
+            document.elementFromPoint(
+              b.left + b.width / 2,
+              b.top + b.height / 2,
+            ),
+          ) &&
+          (el.tagName !== 'BUTTON' || el.scrollWidth <= el.clientWidth + 1)
+        );
+      });
+      assert.ok(
+        check,
+        tag +
+          ' ' +
+          width +
+          ' ' +
+          (await node.evaluate(
+            (el) => el.tagName + ' ' + el.innerText.slice(0, 25),
+          )),
+      );
+    }
+    await p.evaluate(() => window.scrollTo(0, 0));
+    if ([390, 768, 1440].includes(width))
+      await p.screenshot({
+        path: out + '/' + tag + '-' + width + '.png',
+        fullPage: true,
+      });
+  }
+}
+
+test('review searches the pending batch only, preserving unsent reasons and language choice', async (t) => {
+  const s = await fixture(t);
+  s.queue = [
+    company(),
+    { ...company(2), name: '云杉设计 ' + 'Orchid'.repeat(12) },
+  ];
+  const p = await s.open();
+  const search = p.getByRole('searchbox');
+  await search.waitFor();
+  await checkLayout(p, 'queue-zh');
+  await p.locator('textarea').first().fill('Keep this revision');
+  const reads = s.calls.length;
+  await search.fill('ｏＲＣＨｉＤ');
+  assert.equal(await p.locator('article:visible').count(), 1);
+  await search.fill('杭州');
+  assert.equal(await p.locator('article:visible').count(), 0);
+  await p.getByText(/当前列表没有匹配项/).waitFor();
+  await btn(p, 'English').press('Enter');
+  assert.equal(await search.inputValue(), '杭州');
+  await btn(p, 'Clear filters').press('Enter');
+  assert.equal(
+    await p.locator('textarea').first().inputValue(),
+    'Keep this revision',
+  );
+  assert.equal(s.calls.length, reads);
+  await checkLayout(p, 'queue-en');
+});
+
+test('desk filters visible references and statuses locally and resets filters on real page navigation', async (t) => {
+  const s = await fixture(t, 'operations');
+  const first = {
+    ...ticket(2, 'closed'),
+    id: 'deed0002-0000-4000-a000-000000000002',
+  };
+  const pages = [];
+  s.handle = async (r, c) => {
+    if (c.op !== 'desk') return false;
+    pages.push(c.page);
+    await r.fulfill({
+      json: c.page ? desk([ticket(3)]) : desk([ticket(1), first], true),
+    });
+    return true;
+  };
+  const p = await s.open(),
+    search = p.getByRole('searchbox');
+  await search.waitFor();
+  await checkLayout(p, 'desk-zh');
+  await p.getByLabel('工单状态').selectOption('closed');
+  await search.fill('DEED');
+  assert.equal(await p.locator('article:visible').count(), 1);
+  await p.getByText('Case 2', { exact: true }).waitFor();
+  assert.equal(await p.locator('article:visible textarea').count(), 0);
+  await search.fill('00000002');
+  await p.getByText(/当前列表没有匹配项/).waitFor();
+  assert.deepEqual(pages, [0]);
+  await btn(p, '下一页').press('Enter');
+  await p.getByText('Case 3', { exact: true }).waitFor();
+  await btn(p, '上一页').click();
+  await search.waitFor();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await p.getByLabel('工单状态').inputValue(), '');
+  assert.deepEqual(pages, [0, 1, 0]);
+  await btn(p, 'English').click();
+  await checkLayout(p, 'desk-en');
+});
+
+test('version conflict is explained, stale draft cleared, and only a new human decision may retry', async (t) => {
+  const s = await fixture(t);
+  s.handle = async (r, c) => {
+    if (c.op !== 'reject') return false;
+    s.queue = [{ ...company(), revision: 4 }];
+    await r.fulfill({ status: 409, json: { message: 'never expose this' } });
+    return true;
+  };
+  const p = await s.open();
+  await p.locator('textarea').fill('Earlier reason');
+  await btn(p, '驳回').click();
+  await p.getByText(/状态或版本已变更/).waitFor();
+  await p.getByText(/Demo Studio 1 · v4/).waitFor();
+  assert.equal(await p.locator('textarea').inputValue(), '');
+  assert.ok(await btn(p, '驳回').isDisabled());
+  assert.doesNotMatch(
+    await p.locator('main').innerText(),
+    /never expose this|已驳回/,
+  );
+  assert.equal(s.calls.filter((x) => x === 'reject').length, 1);
+});

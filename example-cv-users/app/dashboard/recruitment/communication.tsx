@@ -1,4 +1,5 @@
 'use client';
+import { QueueFilters, useQueueFilter } from './staff-queue';
 import { uuid } from '../../../lib/business/protocol.mjs';
 import { useState } from 'react';
 import { useText, feedback } from '../talent/shared';
@@ -464,10 +465,12 @@ function Case({
   item,
   api,
   canHold,
+  hidden,
 }: {
   item: Report;
   api: API;
   canHold: boolean;
+  hidden: boolean;
 }) {
   const t = useText(),
     label = useLabels(),
@@ -489,7 +492,7 @@ function Case({
   }
   const held = ['member', 'organization'].includes(item.restriction ?? '');
   return (
-    <article className="s8-card" data-ticket={item.id}>
+    <article className="s8-card" data-ticket={item.id} hidden={hidden}>
       <h3>
         {item.id.slice(0, 8)} · {label(item.subject)} · {label(item.state)}
       </h3>
@@ -515,6 +518,12 @@ function Case({
             .map((decision) => (
               <button
                 key={decision}
+                className={
+                  api.staff &&
+                  (decision === 'review' || item.state === 'review')
+                    ? 's8-primary'
+                    : undefined
+                }
                 onClick={() => {
                   if (
                     window.confirm(
@@ -706,6 +715,9 @@ export function OperationsDesk({
   const t = useText(),
     label = useLabels();
   const [page, go] = useState(0);
+  const filter = useQueueFilter();
+  const matches = (item: Report) =>
+    filter.matches(item.id.slice(0, 8), item.state);
   const result = useRead<Desk>(api, { op: 'desk', page });
   const desk =
     result.data !== undefined && !validDesk(result.data)
@@ -715,7 +727,12 @@ export function OperationsDesk({
     <>
       {desk.error && (
         <p role="alert">
-          {feedback(desk.error, t)}{' '}
+          {api.staff
+            ? t(
+                '工单加载失败，请重新检查。',
+                'Cases could not be loaded. Retry to check again.',
+              )
+            : feedback(desk.error, t)}{' '}
           {retry && (
             <button type="button" onClick={retry}>
               {t('重新检查', 'Retry')}
@@ -728,18 +745,43 @@ export function OperationsDesk({
       )}
       {desk.data && (
         <section>
-          <h2>{t('运营处理', 'Operations')}</h2>
+          {!api.staff && <h2>{t('运营处理', 'Operations')}</h2>}
           {retry && (
             <a className="staff-history-link" href="#staff-history">
               {t('查看最近操作', 'Jump to recent actions')} ↓
             </a>
           )}
-          <p>
-            {t('待处理', 'Open')} {desk.data.metrics.open} ·{' '}
-            {t('招聘限制', 'Restrictions')} {desk.data.metrics.onHold} ·{' '}
-            {t('有效企业', 'Verified organizations')}{' '}
-            {desk.data.metrics.approved}
-          </p>
+          {api.staff ? (
+            <dl className="staff-metrics">
+              <div>
+                <dt>{t('待处理', 'Open')}</dt>
+                <dd>{desk.data.metrics.open}</dd>
+              </div>
+              <div>
+                <dt>{t('招聘限制', 'Restrictions')}</dt>
+                <dd>{desk.data.metrics.onHold}</dd>
+              </div>
+              <div>
+                <dt>{t('有效企业', 'Verified organizations')}</dt>
+                <dd>{desk.data.metrics.approved}</dd>
+              </div>
+            </dl>
+          ) : (
+            <p>
+              {t('待处理', 'Open')} {desk.data.metrics.open} ·{' '}
+              {t('招聘限制', 'Restrictions')} {desk.data.metrics.onHold} ·{' '}
+              {t('有效企业', 'Verified organizations')}{' '}
+              {desk.data.metrics.approved}
+            </p>
+          )}
+          {api.staff && desk.data.cases.length > 0 && (
+            <QueueFilters
+              filter={filter}
+              count={desk.data.cases.filter(matches).length}
+              total={desk.data.cases.length}
+              desk
+            />
+          )}
           {retry && !desk.data.cases.length && (
             <p>{t('本页暂无工单。', 'No cases on this page.')}</p>
           )}
@@ -748,10 +790,18 @@ export function OperationsDesk({
               canHold={canHold}
               key={c.id + ':' + c.revision}
               item={c}
+              hidden={!matches(c)}
               api={api}
             />
           ))}
-          <PageButtons page={page} go={go} more={desk.data.more} />
+          <PageButtons
+            page={page}
+            go={(n) => {
+              filter.clear();
+              go(n);
+            }}
+            more={desk.data.more}
+          />
           <h3
             id={retry ? 'staff-history' : undefined}
             tabIndex={retry ? -1 : undefined}
