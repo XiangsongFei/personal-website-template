@@ -53,6 +53,7 @@ async function mountStaff(t, duty) {
   }
   await assign(duty);
   const browser = await chromium.launch({
+    ...(process.env.RECRUITMENT_BROWSER === 'chrome' ? { channel: 'chrome' } : {}),
     args: [
       '--host-resolver-rules=MAP * ~NOTFOUND',
       '--disable-background-networking',

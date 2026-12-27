@@ -1,3 +1,4 @@
+import { attachStaffTransport } from './staff-transport.mjs';
 import { chromium } from '../../.runtime/s8-tools/node_modules/playwright/index.mjs';
 import { setup, origin } from './worker.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ export async function browse(t, observe) {
       : {}),
     args: [
       '--host-resolver-rules=MAP * ~NOTFOUND',
+      '--no-proxy-server',
       '--disable-background-networking',
     ],
   });
@@ -33,6 +35,7 @@ export async function browse(t, observe) {
     width = 390,
     registered = false,
     hasProfile = false,
+    staffDuty = null,
   ) => {
     const ctx = await browser.newContext({
       locale: 'zh-CN',
@@ -44,7 +47,9 @@ export async function browse(t, observe) {
     page.on('pageerror', (e) => errors.push(e.name));
     // There is no network fallback. Even the production-shaped URL is dispatched
     // inside the local Workers runtime. Auth and REST use the socket-only fixture.
-    await ctx.route('**/*', async (route) => {
+    if (staffDuty) {
+      await attachStaffTransport(page, origin, f.mf, errors, observe);
+    } else await ctx.route('**/*', async (route) => {
       const req = route.request(),
         url = new URL(req.url());
       if (url.origin !== origin) {
@@ -99,7 +104,9 @@ export async function browse(t, observe) {
     await page.fill('[name=email]', creds.email);
     await page.fill('[name=password]', creds.password);
     await page.press('[name=password]', 'Enter');
-    await page.waitForURL('**/dashboard');
+    const destination = staffDuty ? '/dashboard/management' : '/dashboard';
+    await page.waitForURL(origin + destination);
+    assert.equal(new URL(page.url()).pathname, destination);
     const jar = (await ctx.cookies(origin)).filter((c) =>
       c.name.startsWith('__Host-ecv-users-session'),
     );
@@ -109,6 +116,14 @@ export async function browse(t, observe) {
       assert.equal(cookie.path, '/');
       assert.equal(cookie.sameSite, 'Lax');
       assert.ok(cookie.expires > Date.now() / 1000);
+    }
+    if (staffDuty) {
+      assert.ok(['review','operations'].includes(staffDuty));
+      await page.locator('.staff-work').waitFor();
+      assert.equal(await page.locator('.staff-role').innerText(),
+        staffDuty === 'review' ? '独立审核员' : '运营人员');
+      assert.equal(await page.locator('[data-choice], [data-staff-panel], input[name=org]').count(),0);
+      return page;
     }
     await page.locator('a[href="/dashboard/recruitment"]').click();
     if (hasProfile) {
@@ -516,8 +531,9 @@ test(
     await f.sql(
       `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`,
     );
-    const p = await account('approver', 768, true);
-    await press(p, '企业与招聘');
+    const p = await account('approver', 768, true, false, 'review');
+    await p.getByRole('heading', {name:'独立审核队列',exact:true}).waitFor();
+    assert.equal(await p.locator('[data-ticket]').count(), 0);
     await p.getByText('企业资料与招聘职责', { exact: true }).click();
     await p.getByText(/Hiring lead/).waitFor();
     p.once('dialog', (d) => d.accept());
@@ -719,20 +735,31 @@ test(
     const dutyButtons = (page) =>
       page.locator('[data-staff-panel]');
     assert.equal(await dutyButtons(user).count(), 0);
-    const reviewer = await account('ops-reviewer', 390, true);
-    await dutyButtons(reviewer).first().waitFor();
-    assert.equal(await dutyButtons(reviewer).count(), 1);
-    await press(reviewer, '企业认证审核');
-    await reviewer.getByRole('button', { name: '企业与招聘', exact: true, pressed: true }).waitFor();
-    await dutyButtons(reviewer).first().waitFor();
-    assert.equal(await dutyButtons(reviewer).count(), 1);
-    const p = await account('ops', 768, true);
-    await dutyButtons(p).first().waitFor();
-    assert.equal(await dutyButtons(p).count(), 1);
-    await press(p, '运营工单处理');
-    await p.getByRole('button', { name: '服务与反馈', exact: true, pressed: true }).waitFor();
-    await dutyButtons(p).first().waitFor();
-    assert.equal(await dutyButtons(p).count(), 1);
+    const reviewer = await account('ops-reviewer', 390, true, false, 'review');
+    const p = await account('ops', 768, true, false, 'operations');
+    for (const [actor, label, personalTab] of [
+      [reviewer, '企业认证审核', '企业与招聘'],
+      [p, '运营工单处理', '服务与反馈'],
+    ]) {
+      await actor.getByRole('heading', {name: label, exact:true}).waitFor();
+      await actor.locator('a[href="/dashboard?personal=1"]').click();
+      await actor.waitForURL(origin + '/dashboard?personal=1');
+      await actor.waitForLoadState('networkidle');
+      assert.equal(await actor.locator('a[href="/dashboard/management"]').count(),1);
+      await actor.locator('a[href="/dashboard/recruitment"]').click();
+      await actor.locator('[data-staff-panel]').waitFor();
+      assert.equal(await dutyButtons(actor).count(),1);
+      await press(actor, personalTab);
+      await actor.getByRole('button',{ name: personalTab, exact:true, pressed:true }).waitFor();
+      assert.equal(await actor.locator('[data-ticket], .staff-work').count(),0);
+      assert.doesNotMatch(await actor.locator('.careers').innerText(),/独立审核队列|运营处理/);
+      assert.equal(await dutyButtons(actor).count(),1);
+      await dutyButtons(actor).click();
+      await actor.waitForURL(origin+'/dashboard/management');
+      await actor.getByRole('heading',{name:label,exact:true}).waitFor();
+      assert.equal(await actor.locator('.staff-work').count(),1);
+    }
+    assert.equal(await reviewer.locator('[data-ticket]').count(),0);
     await p.locator('[data-ticket]').waitFor();
     p.once('dialog', (d) => d.accept());
     await press(p, '开始人工处理');
@@ -771,7 +798,7 @@ test(
       ),
       '0',
     );
-    for (const tab of [p, user]) {
+    for (const tab of [p, user, reviewer]) {
       await tab.goto(origin + '/account');
       await press(tab, '退出登录');
       await tab.waitForURL('**/login');
@@ -1617,3 +1644,108 @@ test('P37 a failed consent refresh removes stale contact eligibility before reco
   await press(p, '退出登录');
   await p.waitForURL('**/login');
 });
+
+test('P45 real management route: history, duty change, offline removal, keyboard and explicit personal return',
+  { timeout: 135000 }, async t => {
+    const { f, account } = await browse(t);
+    const person = await f.account('staff-life');
+    await f.sql(`INSERT INTO cv_recruit.staff VALUES('${person.id}','review',now()+interval '1 hour')`);
+    const { org } = await f.change('lab-founder', 'createOrg', { name: 'Orchid Studio' });
+    await f.change('lab-founder', 'submitOrg', { org, revision: 1 });
+    const p = await account('staff-life', 390, true, false, 'review');
+    const app = p.locator('.staff-console');
+    const back = p.locator('a[href="/dashboard?personal=1"]');
+    const clear = async () => {
+      assert.equal(await p.locator('[data-ticket],.staff-work article, .staff-work textarea').count(),0);
+      assert.doesNotMatch(await app.innerText(),/Orchid Studio|Local private draft/);
+    };
+    async function screenshots(duty) {
+      for (const [lang, button] of [['zh','中文'], ['en','English']]) {
+        await press(p,button);
+        assert.equal(await p.getByRole('button',{name:button,exact:true}).getAttribute('aria-pressed'),'true');
+        await p.getByRole('heading',{name:lang==='zh'?'管理工作台':'Staff console',exact:true}).waitFor();
+        for (const width of [320,390,768,1280]) {
+          await p.setViewportSize({width,height:900});
+          await p.evaluate(()=>document.fonts.ready);
+          assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          await p.screenshot({path:output+'/management-'+duty+'-'+lang+'-'+width+'.png',fullPage:true});
+        }
+      }
+      await press(p,'中文');
+    }
+    await p.getByText('Orchid Studio · v2',{exact:true}).waitFor();
+    await screenshots('review');
+    await p.locator('.staff-work textarea').fill('Local private draft');
+    await p.context().setOffline(true);
+    await p.getByText(/已暂停访问/).waitFor();
+    await clear();
+    await p.context().setOffline(false);
+    await p.getByText('Orchid Studio · v2',{exact:true}).waitFor();
+    assert.equal(await p.locator('.staff-work textarea').inputValue(),'');
+    await back.focus();
+    await p.keyboard.press('Enter');
+    await p.waitForURL(origin+'/dashboard?personal=1');
+    await p.waitForLoadState('networkidle');
+    await p.locator('a[href="/dashboard/management"]').waitFor();
+    await p.goBack();
+    await p.waitForURL(origin+'/dashboard/management');
+    await p.getByText('Orchid Studio · v2',{exact:true}).waitFor();
+    await p.goForward();
+    await p.waitForURL(origin+'/dashboard?personal=1');
+    await p.waitForLoadState('networkidle');
+    await p.locator('a[href="/dashboard/management"]').click();
+    await p.getByText('Orchid Studio · v2',{exact:true}).waitFor();
+    await f.sql(`UPDATE cv_recruit.staff SET duty='operations' WHERE account='${person.id}'`);
+    await p.getByText(/当前职责或功能范围/).waitFor();
+    await clear();
+    await p.reload();
+    await p.getByText('本页暂无工单。',{exact:true}).waitFor();
+    await screenshots('operations');
+    assert.doesNotMatch(await app.innerText(),/独立审核队列|Orchid Studio/);
+    await f.sql(`UPDATE cv_recruit.staff SET expires=clock_timestamp()-interval '1 second' WHERE account='${person.id}'`);
+    await p.getByText(/当前职责或功能范围/).waitFor();
+    await clear();
+    const status=await p.evaluate(async()=> (await fetch('/dashboard/management?duty=operations',{cache:'no-store'})).status);
+    assert.equal(status,403);
+    await back.click();
+    await p.waitForURL(origin+'/dashboard?personal=1');
+    await p.waitForLoadState('networkidle');
+    await p.locator('a[href="/dashboard/recruitment"]').waitFor();
+    assert.equal(await p.locator('a[href="/dashboard/management"]').count(),0);
+    await p.goto(origin+'/account');await press(p,'退出登录');await p.waitForURL('**/login');
+  });
+
+test('P45 personal shortcut protects an unsaved draft; another tab signing out clears the queue',
+  { timeout: 105000 }, async t=>{
+    const {f,account}=await browse(t);
+    const r=await f.account('tab-reviewer');
+    await f.sql(`INSERT INTO cv_recruit.staff VALUES('${r.id}','review',now()+interval '1 hour')`);
+    const {org}=await f.change('tab-company','createOrg',{name:'Review only'});
+    await f.change('tab-company','submitOrg',{org,revision:1});
+    const p=await account('tab-reviewer',1280,true,false,'review');
+    await p.getByText('Review only · v2',{exact:true}).waitFor();
+    await p.locator('a[href="/dashboard?personal=1"]').click();
+    await p.locator('a[href="/dashboard/recruitment"]').click();
+    await p.check('[data-choice=skills-react]');
+    let prompts=0;
+    p.once('dialog',d=>{ prompts++;return d.dismiss(); });
+    await p.locator('[data-staff-panel]').click();
+    assert.equal(prompts,1);
+    assert.ok(await p.isChecked('[data-choice=skills-react]'));
+    assert.equal(p.url(),origin+'/dashboard/recruitment');
+    p.once('dialog',d=>d.accept());
+    await p.locator('[data-staff-panel]').click();
+    await p.getByText('Review only · v2',{exact:true}).waitFor();
+    const other=await p.context().newPage();
+    const errors=[];
+    await attachStaffTransport(other,origin,f.mf,errors);
+    await other.goto(origin+'/account');
+    await press(other,'退出登录');
+    await other.waitForURL('**/login');
+    await p.getByText(/账户会话已改变|登录已过期/).waitFor();
+    assert.equal(await p.locator('.staff-work').count(),0);
+    assert.doesNotMatch(await p.locator('.staff-console').innerText(),/Review only/);
+    await p.goto(origin+'/dashboard/management');
+    await p.waitForURL(origin+'/login');
+    assert.deepEqual(errors,[]);
+  });
