@@ -325,6 +325,8 @@ test(
         .getByText(/网络或服务异常/)
         .first()
         .waitFor();
+      assert.equal(await p.locator(selector).isVisible(), false);
+      assert.equal(await p.inputValue(selector), text);
       await p.evaluate(() => {
         delete document.hidden;
         document.dispatchEvent(new Event('visibilitychange'));

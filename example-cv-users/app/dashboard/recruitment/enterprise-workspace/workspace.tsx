@@ -6,7 +6,7 @@ import { CompanyProfile } from '../team';
 import { Sent } from '../communication';
 import { RetainedTasks } from './retained';
 import { Hiring } from '../hiring';
-import { type API, useRead } from '../use-api';
+import { type API, useRead, isTransientReadError } from '../use-api';
 import { CompanyForm, RosterPanel } from './organization';
 import {
   canOpen,
@@ -166,7 +166,10 @@ export function Workspace({
   // Preserve a ticket that consumed the last unit through final confirmation.
   const showAssistant =
     available && (cap !== 'empty' || (assistant && panel === 'jobs'));
-  if (!waiting && showAssistant !== assistant) remember(showAssistant);
+  // A transport failure is not an authoritative quota change. Keep this
+  // editor mounted, but hide it until the same team's access is rechecked.
+  const interrupted = metered && !!usage.error && isTransientReadError(usage.error);
+  if (!interrupted && !waiting && showAssistant !== assistant) remember(showAssistant);
   function change(p: Panel) {
     if (!canOpen(p, current, stages) || p === panel || !discard(t)) return;
     warn(undefined);
@@ -392,7 +395,7 @@ export function Workspace({
                 : t('请先核对名额和额度。', 'Check slots and capacity first.')}
             </p>
           )}
-          <fieldset disabled={waiting}>
+          <fieldset disabled={waiting || interrupted} hidden={interrupted}>
             {agent && owner && !assistant && (
               <RetainedTasks api={api} org={org} />
             )}

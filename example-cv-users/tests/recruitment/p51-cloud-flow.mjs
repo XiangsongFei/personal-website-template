@@ -12,15 +12,17 @@ import {
   out,
 } from './p51-cloud-harness.mjs';
 async function world(t) {
+  // Close the polling browser before the Worker and database are disposed.
+  // All actors use separate contexts in the same test-local browser.
+  const open = await client(t);
   const f = await setup(t);
   await f.open();
   const review = await f.account('audit');
   await f.sql(
     `INSERT INTO cv_recruit.staff VALUES('${review.id}','review',now()+interval '1 hour')`,
   );
-  const open = await client(t);
   const actor = async (tag) => open({ session: await f.session(tag) });
-  return { f, actor };
+  return { f, actor, open };
 }
 test(
   'enterprise creation, draft safety, rejection, edit, approval and disable',
@@ -98,11 +100,10 @@ test(
   'member requests, real role changes, two organizations and immediate server denial',
   { timeout: 140000 },
   async (t) => {
-    const { f } = await world(t);
+    const { f, open } = await world(t);
     const a = await approved(f, 'owner-a', 'Maple Hub');
     const b = await approved(f, 'owner-b', 'Willow Hub');
     const session = await f.session('recruiter');
-    const open = await client(t);
     const { p, calls } = await open({ session });
     await press(p, '加入企业');
     await p.getByLabel('企业编号', { exact: true }).fill(a);
@@ -183,9 +184,8 @@ test(
   'organization owner manages membership, protects own role and cannot approve a company',
   { timeout: 100000 },
   async (t) => {
-    const { f } = await world(t);
+    const { f, open } = await world(t);
     const session = await f.session('creator');
-    const open = await client(t);
     const { org } = await via(session, {
       op: 'createOrg',
       name: 'Pine Lab',
@@ -237,7 +237,7 @@ test(
   'job, rules JD, pause, resume, two human decisions, receipt, response and cancellation',
   { timeout: 150000 },
   async (t) => {
-    const { f } = await world(t);
+    const { f, open } = await world(t);
     const session = await f.session('lead');
     const { org } = await via(session, {
       op: 'createOrg',
@@ -275,8 +275,11 @@ test(
       contact: true,
       consentVersion: 2,
     });
-    const open = await client(t);
     const { p } = await open({ session, width: 390 });
+    p.on('response', res => {
+      const req = res.request();
+      if (req.method() === 'POST') t.diagnostic(req.postDataJSON().op+' '+res.status());
+    });
     await p.getByText(/本月剩余/).waitFor();
     await section(p, 'jobs');
     await press(p, '新建岗位');
@@ -349,7 +352,7 @@ test(
   'signed projections: saved results, combined filters, AND versus OR and withdrawn detail',
   { timeout: 145000 },
   async (t) => {
-    const { f } = await world(t);
+    const { f, open } = await world(t);
     const session = await f.session('search');
     const { org } = await via(session, {
       op: 'createOrg',
@@ -412,7 +415,6 @@ test(
       new Set(pages.flatMap((a) => a.items.map((i) => i.id))).size,
       12,
     );
-    const open = await client(t);
     const { p } = await open({ session });
     await section(p, 'people');
     await press(p, '下一页');
@@ -501,7 +503,7 @@ test(
   'member reference invitation and explicit acceptance do not grant billing access',
   { timeout: 95000 },
   async (t) => {
-    const { f } = await world(t);
+    const { f, open } = await world(t);
     const admin = await f.session('inviter'),
       candidate = await f.session('invited');
     const { org } = await via(admin, {
@@ -516,7 +518,6 @@ test(
       request: crypto.randomUUID(),
     });
     await f.change('audit', 'approve', { org, revision: 2, human: true });
-    const open = await client(t);
     const a = await open({ session: admin, width: 1440 }),
       b = await open({ session: candidate, width: 390 });
     await press(b.p, '加入企业');
@@ -547,7 +548,7 @@ test(
   'contact can be withdrawn, repeated receipts and revoked contact are enforced by the original RPC',
   { timeout: 95000 },
   async (t) => {
-    const { f } = await world(t);
+    const { f, open } = await world(t);
     const session = await f.session('requester');
     const { org } = await via(session, {
       op: 'createOrg',
@@ -578,7 +579,6 @@ test(
       search: true,
       contact: true,
     });
-    const open = await client(t);
     const { p, calls } = await open({ session, width: 768 });
     await section(p, 'people');
     await press(p, '单独复核');
@@ -636,7 +636,7 @@ test(
   'expiry disables new tasks but keeps reports, pause and cancellation without further charges',
   { timeout: 90000 },
   async (t) => {
-    const { f } = await world(t);
+    const { f, open } = await world(t);
     const session = await f.session('maintain');
     const write = (cmd) =>
       via(session, { ...cmd, request: crypto.randomUUID() });
@@ -669,7 +669,6 @@ test(
       jd: 'Test description',
     });
     await write({ op: 'activate', org, task, revision: 1, human: true });
-    const open = await client(t);
     const { p, calls } = await open({ session });
     await p.getByText(/本月剩余 19/).waitFor();
     await f.sql(
