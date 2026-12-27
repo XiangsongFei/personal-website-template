@@ -34,6 +34,7 @@ export function readModules(scope: string, signal: AbortSignal) {
 export function useMutation(
   scope: string,
   staffDuty?: 'review' | 'operations',
+  enterprise = false,
 ) {
   const t = useText(),
     lock = useRef(false);
@@ -41,7 +42,7 @@ export function useMutation(
   // A staff receipt must never be confused with a personal action or another duty.
   const slot = staffDuty
     ? 'staff:unconfirmed:' + staffDuty + ':' + scope
-    : 'careers:unconfirmed:' + scope;
+    : (enterprise ? 'enterprise:unconfirmed:' : 'careers:unconfirmed:') + scope;
   const [storageFailed, storageError] = useState(false);
   const remember = (id: string) => {
     try {

@@ -1,5 +1,6 @@
 'use client';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {JobHome} from '../dashboard/recruitment/visibility';
 import {InboxLink} from '../dashboard/notifications/link';
 import {WorkspaceLink} from './workspace-link';
 import {usePreviewCapabilities,useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot,useWorkspaceTitles} from './workspace-draft';
@@ -22,7 +23,7 @@ const navigation: {id: string; zh: string; en: string; items: NavItem[]}[] = [
   {id: 'workspace', zh: '工作台', en: 'Workspace', items: [
     {id: 'overview', zh: '概览', en: 'Overview', href: '/dashboard'},
     {id: 'website', zh: '我的网站', en: 'My website', href: '/dashboard/website'},
-    {id: 'recruitment', zh: '求职与招聘', en: 'Careers and hiring', href: '/dashboard/recruitment#dashboard-main'},
+    {id: 'recruitment', zh: '求职中心', en: 'Job search', href: '/dashboard/recruitment#dashboard-main'},
   ]},
   {id: 'resume', zh: '个人简历', en: 'Resume', items: [
     {id: 'profile', zh: '个人资料', en: 'Profile', href: '/dashboard/editor#profile'},
@@ -167,7 +168,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   const dirtyModules = workspace?.dirtyModules ?? [];
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const custom = customSectionTitle(draft, section, locale);
-  const sectionLabel = section === 'recruitment'?text('求职与招聘','Careers and hiring'):section === 'platform'?text('套餐与服务','Plans and support'): section === 'agent'?text('招聘助手','Recruiting assistant'): section === 'matching'?text('岗位对照','Job comparison'):section === 'notifications'?text('联系通知','Contact inbox'):section === 'enterprise'?text('企业工作台','Enterprise'): section === 'privacy' ? text('求职与人才库','Talent pool') : section === 'password' ? text('修改密码', 'Change password')
+  const sectionLabel = section === 'recruitment'?text('求职中心','Job search'):section === 'platform'?text('套餐与服务','Plans and support'): section === 'agent'?text('招聘助手','Recruiting assistant'): section === 'matching'?text('岗位对照','Job comparison'):section === 'notifications'?text('联系通知','Contact inbox'):section === 'enterprise'?text('企业工作台','Enterprise'): section === 'privacy' ? text('求职与人才库','Talent pool') : section === 'password' ? text('修改密码', 'Change password')
     : navigation.flatMap(group => group.items).find(item => item.id === section)?.[locale];
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -265,11 +266,13 @@ export function DashboardShell({children,section:originSection='overview',editor
   </div>;
 }
 
-export function Dashboard({managementDuty,recruitment,site,fileNavigation,savedPreview,productText,enterprise,inboxScope,agent,platform,matching}: {managementDuty?:'review'|'operations';recruitment?:boolean;platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
+export function Dashboard({personalStages,managementDuty,recruitment,site,fileNavigation,savedPreview,productText,enterprise,inboxScope,agent,platform,matching}: {personalStages?:number[];managementDuty?:'review'|'operations';recruitment?:boolean;platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
   const {locale} = useUiLocale();
   const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
   const {textRehearsal,recruitment:canRecruit}=usePreviewCapabilities();
+  const scope = useWorkspaceScope();
+  const careers = recruitment && canRecruit && scope;
   const ai = useAiMode();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const tools = [
@@ -284,10 +287,13 @@ export function Dashboard({managementDuty,recruitment,site,fileNavigation,savedP
     {icon:'website', label:textRehearsal==='memory'?text('发布模拟','Simulate publishing'):text('预览与发布', 'Preview & publish'), href:textRehearsal&&textRehearsal!=='owner'?'/dashboard/website#release-title':'/dashboard/editor?preview=publication'},
   ];
   return <DashboardShell fileNavigation={fileNavigation}>
+    {careers && <div className="dashboard-destinations">
+      <JobHome scope={careers} stages={personalStages ?? []} enterprise={!managementDuty && !!personalStages?.includes(9)} />
+    </div>}
     <section className="dashboard-intro dashboard-overview-intro" id="overview">
-      <div><h1>{text('我的工作台', 'My workspace')}</h1>
+      <div>{careers ? <h2>{text('简历与网站', 'Résumé and website')}</h2> : <h1>{text('我的工作台', 'My workspace')}</h1>}
         <p>{text('编辑简历，管理你的个人网站与账户。', 'Edit your resume and manage your personal website and account.')}</p></div>
-      <WorkspaceLink className="dashboard-action dashboard-action-primary" href="/dashboard/editor#profile">{text('继续编辑', 'Continue editing')}<DashboardIcon kind="arrow"/></WorkspaceLink>
+      <WorkspaceLink className={careers?'dashboard-action':'dashboard-action dashboard-action-primary'} href="/dashboard/editor#profile" >{text('继续编辑', 'Continue editing')}<DashboardIcon kind="arrow"/></WorkspaceLink>
     </section>
     {managementDuty && <a className="dashboard-action" href="/dashboard/management">
       {managementDuty === 'review' ? text('企业认证审核', 'Organization review') : text('运营工单处理', 'Operations desk')} →
@@ -297,7 +303,7 @@ export function Dashboard({managementDuty,recruitment,site,fileNavigation,savedP
     {matching&&<a className="dashboard-action" href="/dashboard/matching">{text('岗位对照','Job comparison')} →</a>}
     {inboxScope&&<InboxLink scope={inboxScope}/>}
     {enterprise&&<a className="dashboard-action dashboard-action-primary" href="/dashboard/enterprise">{text('进入企业工作台','Enterprise workspace')} →</a>}
-    <div className={recruitment&&canRecruit?'dashboard-overview-status dashboard-destinations':'dashboard-overview-status'}>
+    <div className="dashboard-overview-status">
       <section aria-labelledby="dashboard-website-title">
         <div className="dashboard-overview-label"><DashboardIcon kind="website"/><div>
           <h2 id="dashboard-website-title">{text('我的网站', 'My website')}</h2>
@@ -315,13 +321,6 @@ export function Dashboard({managementDuty,recruitment,site,fileNavigation,savedP
         <WorkspaceLink className="dashboard-action dashboard-action-text" href="/dashboard/website">{(textRehearsal==='managed'||textRehearsal==='owner')?text('生成与管理网站','Create and manage site'):site.state === 'private' && site.creationEnabled ?
           text('激活网站', 'Activate website') : text('查看网站状态', 'View website status')}<DashboardIcon kind="arrow"/></WorkspaceLink>
       </section>
-      {recruitment&&canRecruit&&<section aria-labelledby="dashboard-careers-title">
-        <div className="dashboard-overview-label"><DashboardIcon kind="experience"/><div>
-          <h2 id="dashboard-careers-title">{text('求职与招聘','Careers and hiring')}</h2>
-          <p>{text('选择企业可见的资料，管理联系意向，或申请企业身份。','Choose what teams can see, manage requests or apply for organization access.')}</p>
-        </div></div>
-        <WorkspaceLink className="dashboard-action dashboard-action-primary" href="/dashboard/recruitment">{text('进入求职与招聘','Open careers and hiring')}<DashboardIcon kind="arrow"/></WorkspaceLink>
-      </section>}
     </div>
     <section className="dashboard-content" aria-labelledby="dashboard-content-title" aria-describedby="dashboard-availability">
       <div className="dashboard-section-heading">

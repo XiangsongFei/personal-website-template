@@ -298,3 +298,56 @@
 .careers .career-contact { margin-block: .75rem; }
 .careers .career-contact p { margin: 0; }
 .careers .career-contact button { margin-top: .75rem; }
+
+.company-shell.dashboard { display: block; min-height: 100dvh; }
+.careers:is(.job-hub,.business-hub) { padding-block: .5rem 1.5rem; }
+.job-hub .workspace-switch, .business-hub .workspace-switch { margin: 0 0 .5rem; }
+.careers.job-hub > fieldset { margin: 0; }
+.careers.job-hub .personal-tabs {
+  display: flex;
+  gap: .25rem 1rem;
+  border-bottom: 1px solid var(--dashboard-line);
+}
+.careers.job-hub .personal-tabs button {
+  margin: 0;
+  padding: .45rem .2rem;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: var(--dashboard-muted);
+  background: transparent;
+}
+.careers.job-hub .personal-tabs button[aria-pressed='true'] {
+  border-color: var(--dashboard-brand);
+  color: var(--dashboard-brand-dark);
+  font-weight: 650;
+}
+.job-hub .career-panel > .s8-overview,
+.job-hub .career-panel > .career-shortcuts {
+  border: 0;
+  margin: .75rem 0;
+  padding: 0;
+  background: transparent;
+}
+.job-hub .profile-extras { margin-top: .75rem; color: var(--dashboard-muted); }
+.job-hub .profile-extras progress { height: .35rem; }
+.job-hub .profile-extras summary { padding-block: .5rem; cursor: pointer; }
+.job-hub .career-panel > .career-group { margin-top: .75rem; }
+.job-hub .disclosure-preview {
+  padding: 1rem;
+  margin-block: 1rem;
+  background: var(--dashboard-brand-light);
+  border-inline-start: 3px solid var(--dashboard-brand);
+}
+.job-hub .s8-overview > button, .job-hub .career-save button:not([data-action]) {
+  color: var(--dashboard-brand-dark);
+  background: white;
+  border: 1px solid var(--dashboard-line);
+}
+.job-hub .career-shortcuts > div { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
+.job-hub .career-shortcuts button { border: 0; padding: 0 .25rem; text-decoration: underline; }
+@media(max-width: 560px) {
+  .careers.job-hub { padding-inline: 0; }
+  .careers.job-hub .personal-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  .job-hub .s8-overview > button { width: 100%; }
+}

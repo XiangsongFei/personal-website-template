@@ -1,8 +1,9 @@
 'use client';
 
+import {useUiLocale} from './ui-locale';
 import {checkProductSession} from '../../lib/editor/session-check';
 
-import {createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
+import {createContext, useState, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode} from 'react';
 import {clearFileExperience, retainFileExperience} from '../../lib/assets/local-experience';
 import {announceSavedPreviewChange} from '../../lib/editor/saved-preview-change';
 import {forgetFullPublication} from '../../lib/publication/j6-release-contract';
@@ -294,9 +295,20 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
     setWorkspaceHistoryView({path, scope}, reloadInvalidWorkspace);
   }, [scope, path, unavailable]);
 
+  const {locale} = useUiLocale();
+  const [invalidated, invalidate] = useState<string>();
   useLayoutEffect(() => {
-    if(scope) return watchAccountSession(verifyFileSession?reloadInvalidWorkspace:()=>{forgetAiRequests();forgetSetupReceipts();forgetTranslation();},true);
-  }, [scope, verifyFileSession]);
+    if (!scope) return;
+    const sensitive = previewCapabilities.recruitment &&
+      ['/dashboard', '/dashboard/', '/dashboard/recruitment', '/dashboard/enterprise'].includes(path ?? '');
+    return watchAccountSession(() => {
+      forgetAiRequests();
+      forgetSetupReceipts();
+      forgetTranslation();
+      if (sensitive) invalidate(scope);
+      else if (verifyFileSession) reloadInvalidWorkspace();
+    }, true);
+  }, [scope, verifyFileSession, path, previewCapabilities.recruitment]);
 
   useEffect(() => {
     if(!scope||!textRecovery||unavailable||path!=='/dashboard/editor')return;
@@ -358,6 +370,10 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
     };
   }, []);
 
+  if (scope && invalidated === scope) return <main role="alert">
+    <p>{locale === 'zh' ? '会话已改变，已清空当前工作台。' : 'Session changed. Workspace cleared.'}</p>
+    <a href="/login">{locale === 'zh' ? '重新登录' : 'Sign in'}</a>
+  </main>;
   return <DraftRecoveryEnabled.Provider value={!!textRecovery}><DraftScope.Provider value={scope}><PreviewCapabilitiesContext.Provider value={previewCapabilities}><ShareNavigationContext.Provider value={shareNavigation}><AiModeContext.Provider value={aiMode}>{children}</AiModeContext.Provider></ShareNavigationContext.Provider></PreviewCapabilitiesContext.Provider></DraftScope.Provider></DraftRecoveryEnabled.Provider>;
 }
 
