@@ -111,6 +111,9 @@ export function CompanyForm({
   useUnsaved(dirty);
   const profile = companyData(fields);
   const stale = version !== team?.revision;
+  // Expiry is projected from a stored approval. The signed edit operation
+  // must return it to draft before a separate submission, even without edits.
+  const renewing = team?.state === 'expired';
   const valid =
     !!name.trim() && !/[@\p{Cc}]/u.test(name) && validCompanyData(profile);
   return (
@@ -159,7 +162,7 @@ export function CompanyForm({
       )}
       <button
         className="s8-primary"
-        disabled={!dirty || !valid || stale}
+        disabled={(!dirty && !renewing) || !valid || stale}
         onClick={async () => {
           if (
             team?.state === 'approved' &&
@@ -171,6 +174,10 @@ export function CompanyForm({
             )
           )
             return;
+          if (renewing && !window.confirm(t(
+            '保存为草稿会清除待处理的加入申请和团队邀请。仍需单独提交认证，继续？',
+            'Saving a draft clears pending membership requests and team invites. Review must be submitted separately. Continue?',
+          ))) return;
           const result = await api.run<{ org: string }>({
             ...(team
               ? { op: 'editOrg' as const, org: team.org, revision: version }
@@ -181,7 +188,9 @@ export function CompanyForm({
           if (result && uuid(result.org)) done(result.org);
         }}
       >
-        {team ? t('保存修改', 'Save changes') : t('保存草稿', 'Save draft')}
+        {renewing
+          ? t('保存为待提交草稿', 'Save renewal draft')
+          : team ? t('保存修改', 'Save changes') : t('保存草稿', 'Save draft')}
       </button>
       {!team && <ApplicationGuide />}
       {team && (

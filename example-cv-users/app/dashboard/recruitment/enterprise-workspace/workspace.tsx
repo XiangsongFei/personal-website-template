@@ -238,17 +238,21 @@ export function Workspace({
         ['draft', 'expired', 'rejected'].includes(state) && (
           <>
             <button
-              className={state === 'rejected' ? 's8-primary' : ''}
+              className={state === 'draft' ? '' : 's8-primary'}
               onClick={() => change('edit')}
             >
-              {t('修改资料', 'Edit details')}
+              {state === 'expired'
+                ? t('核对资料并续审', 'Review details for renewal')
+                : t('修改资料', 'Edit details')}
             </button>
-            <button
-              className={state !== 'rejected' ? 's8-primary' : ''}
-              onClick={() => api.run({ op: 'submitOrg', org, revision })}
-            >
-              {t('提交认证', 'Submit for review')}
-            </button>
+            {state !== 'expired' && (
+              <button
+                className={state === 'draft' ? 's8-primary' : ''}
+                onClick={() => api.run({ op: 'submitOrg', org, revision })}
+              >
+                {t('提交认证', 'Submit for review')}
+              </button>
+            )}
           </>
         )}
     </div>

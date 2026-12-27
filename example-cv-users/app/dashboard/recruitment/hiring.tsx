@@ -408,8 +408,13 @@ function Search({
     };
   }, [ticket]);
   function reset() {
-    review(undefined);
     hold(undefined);
+    backToList();
+  }
+  function backToList() {
+    // Keep a prepared approval in memory while browsing this task. It can
+    // only be shown on fresh inspection of the exact task and card revisions.
+    review(undefined);
     setExpired(false);
   }
   return (
@@ -456,10 +461,10 @@ function Search({
               dirty={dirty}
               invalidate={() => {
                 mark(true);
-                reset();
+                backToList();
               }}
               apply={(v, clear) => {
-                reset();
+                backToList();
                 apply(v);
                 mark(false);
                 go(0);
@@ -481,7 +486,7 @@ function Search({
             </label>
           )}
           {inspect && (
-            <button onClick={reset}>{t('返回列表', 'Back to list')}</button>
+            <button onClick={backToList}>{t('返回列表', 'Back to list')}</button>
           )}
           {!inspect && !dirty && (
             <p ref={resultsStart} data-results-start tabIndex={-1}>

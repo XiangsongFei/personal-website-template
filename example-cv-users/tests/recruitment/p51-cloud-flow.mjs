@@ -275,7 +275,7 @@ test(
       contact: true,
       consentVersion: 2,
     });
-    const { p } = await open({ session, width: 390 });
+    const { p, calls } = await open({ session, width: 390 });
     p.on('response', res => {
       const req = res.request();
       if (req.method() === 'POST') t.diagnostic(req.postDataJSON().op+' '+res.status());
@@ -311,6 +311,13 @@ test(
     const execute = button(p, '最终人工确认');
     await execute.waitFor();
     await p.getByText(/本月额度已用完/).waitFor();
+    await press(p, '返回列表');
+    assert.equal(await execute.count(), 0);
+    await press(p, '单独复核');
+    await execute.waitFor();
+    assert.equal(calls.filter(op => op === 'arm').length, 1);
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.tickets'), '1');
+    assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '2');
     await fit(p, 'approval', 390);
     await p.screenshot({ path: out + '/approval.png', fullPage: true });
     assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.intents'), '0');
@@ -695,3 +702,37 @@ test(
     assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '1');
   },
 );
+
+test('expired organizations require a confirmed draft before independent review', async t => {
+  const { f, open } = await world(t);
+  const session = await f.session('renewal');
+  const { org } = await via(session, {
+    op: 'createOrg', name: 'Pine Office', profile: {city:'上海'}, request: crypto.randomUUID(),
+  });
+  await via(session, {op:'submitOrg',org,revision:1,request:crypto.randomUUID()});
+  await f.change('audit','approve',{org,revision:2,human:true});
+  await f.sql(`UPDATE cv_recruit.orgs SET expires=now()-interval '1 second' WHERE id='${org}'`);
+  await via(session,{op:'submitOrg',org,revision:3,request:crypto.randomUUID()},403);
+  const {p,calls} = await open({session});
+  await p.getByText('认证过期',{exact:true}).waitFor();
+  assert.equal(await button(p,'提交认证').count(),0);
+  await press(p,'核对资料并续审');
+  confirm(p,false);
+  await press(p,'保存为待提交草稿');
+  assert.ok(!calls.includes('editOrg'));
+  confirm(p);
+  await press(p,'保存为待提交草稿');
+  await p.getByText('草稿',{exact:true}).waitFor();
+  assert.equal(calls.filter(x=>x==='editOrg').length,1);
+  assert.ok(!calls.includes('submitOrg'));
+  const [draft]=await via(session,{op:'organizations'});
+  assert.equal(draft.state,'draft');
+  assert.equal(draft.revision,4);
+  assert.equal(draft.profile.city,'上海');
+  await press(p,'提交认证');
+  await p.getByText('审核中',{exact:true}).waitFor();
+  const [pending]=await f.post('audit',{op:'reviewQueue'});
+  assert.equal(pending.org,org);
+  assert.equal(pending.revision,5);
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.limits'),'0');
+});
