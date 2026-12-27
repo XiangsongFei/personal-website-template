@@ -1,6 +1,6 @@
 CREATE FUNCTION cv_recruit.current_contact(i cv_recruit.intents) RETURNS text LANGUAGE sql VOLATILE SET search_path='' AS $$
  SELECT CASE WHEN i.state<>'pending' THEN i.state WHEN i.expires<=clock_timestamp() THEN 'expired'
- WHEN NOT (cv_recruit.live(i.sender) AND cv_recruit.live(i.recipient) AND cv_recruit.verified(i.org)
+ WHEN NOT (NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=i.sender) AND cv_recruit.live(i.sender) AND cv_recruit.live(i.recipient) AND cv_recruit.verified(i.org)
  AND cv_recruit.permitted(i.sender,8) AND cv_recruit.permitted(i.recipient,10)
  AND cv_recruit.permitted(i.sender,9) AND cv_recruit.permitted(i.sender,10) AND cv_recruit.permitted(i.recipient,8)
  AND cv_recruit.contactable(i.recipient,i.org)
@@ -8,6 +8,17 @@ CREATE FUNCTION cv_recruit.current_contact(i cv_recruit.intents) RETURNS text LA
  AND EXISTS(SELECT FROM cv_recruit.cards WHERE handle=i.handle AND rev=i.rev AND contact))
  THEN 'cancelled' ELSE 'pending' END
 $$;
+-- Called only after locking the organization and the recipient. Check on
+-- both ticket preparation and execution, without disclosing recent activity.
+CREATE FUNCTION cv_recruit.check_contact_window(company uuid,person uuid) RETURNS void
+ LANGUAGE plpgsql VOLATILE SET search_path='' AS $$
+BEGIN
+ IF EXISTS(SELECT FROM cv_recruit.intents WHERE org=company AND recipient=person AND state='pending' AND expires>clock_timestamp()) THEN RAISE SQLSTATE 'PT409';END IF;
+ IF EXISTS(SELECT FROM cv_recruit.intents WHERE org=company AND recipient=person AND created>clock_timestamp()-interval '10 minutes')
+  OR (SELECT count(*) FROM cv_recruit.intents WHERE org=company AND created>clock_timestamp()-interval '24 hours')>=10
+  OR (SELECT count(*) FROM cv_recruit.intents WHERE recipient=person AND created>clock_timestamp()-interval '24 hours')>=5
+  THEN RAISE SQLSTATE 'PT429';END IF;
+END $$;
 CREATE FUNCTION cv_recruit.issue(u uuid,company uuid,profile uuid,version int) RETURNS uuid
 LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE c cv_recruit.cards; result uuid;
@@ -22,11 +33,7 @@ BEGIN
    AND EXISTS(SELECT FROM cv_recruit.cards WHERE handle=profile AND rev=version AND contact))
   THEN RAISE insufficient_privilege; END IF;
  UPDATE cv_recruit.intents SET state='expired' WHERE org=company AND recipient=c.account AND state='pending' AND expires<=clock_timestamp();
- IF EXISTS(SELECT FROM cv_recruit.intents WHERE org=company AND recipient=c.account AND state='pending') THEN RAISE SQLSTATE 'PT409';END IF;
- IF EXISTS(SELECT FROM cv_recruit.intents WHERE org=company AND recipient=c.account AND created>clock_timestamp()-interval '10 minutes')
-  OR (SELECT count(*) FROM cv_recruit.intents WHERE org=company AND created>clock_timestamp()-interval '24 hours')>=10
-  OR (SELECT count(*) FROM cv_recruit.intents WHERE recipient=c.account AND created>clock_timestamp()-interval '24 hours')>=5
-  THEN RAISE SQLSTATE 'PT429';END IF;
+ PERFORM cv_recruit.check_contact_window(company,c.account);
  INSERT INTO cv_recruit.intents(org,sender,recipient,handle,rev,state) VALUES(company,u,c.account,profile,version,'pending') RETURNING id INTO result;
  RETURN result;
 END $$;

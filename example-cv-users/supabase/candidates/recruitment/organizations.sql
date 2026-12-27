@@ -2,13 +2,15 @@ CREATE FUNCTION cv_recruit.organization(u uuid,company uuid,x jsonb) RETURNS jso
 DECLARE op text:=x->>'op';o cv_recruit.orgs;lvl text;target uuid:=(x->>'id')::uuid;person uuid;new_access text:=x->>'access';old_access text;
 BEGIN
  IF op='organizations' THEN
-  RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object('org',a.id,'name',a.label,'state',CASE WHEN a.state='approved'
-    AND NOT cv_recruit.verified(a.id) THEN 'expired' ELSE a.state END,'revision',a.rev,
+  IF EXISTS(SELECT FROM cv_recruit.staff WHERE account=u) THEN RETURN '[]'::jsonb;END IF;
+  IF coalesce((x->>'page')::int,0) NOT BETWEEN 0 AND 1000 THEN RAISE invalid_parameter_value;END IF;
+  RETURN (SELECT coalesce(jsonb_agg(page_row),'[]') FROM (SELECT jsonb_build_object('org',a.id,'memberRef',m.id,'name',a.label,'state',CASE WHEN a.state='approved' AND a.expires<=clock_timestamp() THEN 'expired'
+    WHEN a.state='approved' AND NOT cv_recruit.verified(a.id) THEN 'unavailable' ELSE a.state END,'revision',a.rev,
     'profile',CASE WHEN a.owner_id=u THEN a.profile ELSE a.profile-'responsibility' END,'expires',a.expires,
-    'role',CASE WHEN a.owner_id=u THEN 'owner' ELSE m.access END,'reason',CASE WHEN a.owner_id=u THEN a.reason END)
-    ORDER BY a.label,a.id),'[]') FROM cv_recruit.orgs a LEFT JOIN cv_recruit.members m ON a.id=m.org AND m.account=u
+    'role',CASE WHEN a.owner_id=u THEN 'owner' ELSE m.access END,'reason',CASE WHEN a.owner_id=u THEN a.reason END) AS page_row FROM cv_recruit.orgs a LEFT JOIN cv_recruit.members m ON a.id=m.org AND m.account=u
     WHERE a.owner_id=u OR (m.account=u AND cv_recruit.verified(a.id)
-      AND cv_recruit.access(u,a.id)=m.access));
+      AND cv_recruit.access(u,a.id)=m.access)
+    ORDER BY (a.owner_id=u) DESC,a.label,a.id LIMIT 13 OFFSET 12*coalesce((x->>'page')::int,0)) scoped);
  END IF;
  IF op='reviewQueue' THEN
   IF NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND duty='review' AND expires>clock_timestamp()) THEN RAISE insufficient_privilege;END IF;

@@ -24,10 +24,14 @@ BEGIN
  IF op='teamInbox' THEN
   RETURN jsonb_build_object('window',(SELECT jsonb_build_object('ref',ref,'expires',expires) FROM cv_recruit.invite_windows
      WHERE account=u AND expires>clock_timestamp()),
+   'applications',(SELECT coalesce(jsonb_agg(q),'[]') FROM
+     (SELECT a.id,a.org,o.label AS name,a.expires FROM cv_recruit.membership_requests a
+       JOIN cv_recruit.orgs o ON o.id=a.org WHERE a.applicant=u AND a.expires>clock_timestamp()
+       AND cv_recruit.verified(a.org) ORDER BY a.expires DESC,a.id LIMIT 100) q),
    'invites',(SELECT coalesce(jsonb_agg(r),'[]') FROM
      (SELECT i.id,i.org,o.label AS name,i.access,i.expires FROM cv_recruit.team_invites i JOIN cv_recruit.orgs o ON o.id=i.org
       WHERE i.recipient=u AND i.state='pending' AND i.expires>clock_timestamp() AND cv_recruit.verified(i.org)
-      AND cv_recruit.access(u,i.org) IS NULL AND cv_recruit.live(i.sender) AND cv_recruit.permitted(i.sender,9)
+      AND cv_recruit.access(u,i.org) IS NULL AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=i.sender) AND cv_recruit.live(i.sender) AND cv_recruit.permitted(i.sender,9)
       AND cv_recruit.access(i.sender,i.org) IN ('owner','admin') ORDER BY i.created DESC,i.id LIMIT 30) r));
  END IF;
  IF x->'human' IS DISTINCT FROM 'true'::jsonb THEN RAISE insufficient_privilege; END IF;
@@ -64,7 +68,7 @@ BEGIN
  ELSIF op='replyMember' THEN
   SELECT * INTO t FROM cv_recruit.team_invites WHERE id=item AND org=company AND recipient=u AND state='pending'
    AND expires>clock_timestamp() FOR UPDATE;
-  IF NOT FOUND OR level IS NOT NULL OR NOT cv_recruit.live(t.sender) OR NOT cv_recruit.permitted(t.sender,9)
+  IF NOT FOUND OR level IS NOT NULL OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=t.sender) OR NOT cv_recruit.live(t.sender) OR NOT cv_recruit.permitted(t.sender,9)
    OR NOT coalesce(cv_recruit.access(t.sender,company) IN ('owner','admin'),false)
    OR NOT coalesce(x->>'decision' IN ('joined','declined'),false) THEN RAISE insufficient_privilege; END IF;
   IF x->>'decision'='joined' THEN

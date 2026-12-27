@@ -51,14 +51,32 @@ export function Careers({
       </header>
       {api.paused ? (
         <div>
-          <p role="status">{t('长时间未操作，已暂停刷新。', 'Refresh paused due to inactivity.')}</p>
+          <p role="status">
+            {t(
+              '长时间未操作，已暂停刷新。',
+              'Refresh paused due to inactivity.',
+            )}
+          </p>
           <button disabled={api.busy} onClick={api.resume}>
             {t('重新核对权限', 'Recheck access')}
           </button>
         </div>
       ) : error?.message === 'rechecking' ? (
         <p role="status">{t('正在核对权限…', 'Checking access…')}</p>
-      ) : error && <p role="alert">{feedback(error, t)}</p>}
+      ) : (
+        error && (
+          <p role="alert">
+            {feedback(error, t)}{' '}
+            {error.message === '401' ? (
+              <a href="/login">{t('重新登录', 'Sign in')}</a>
+            ) : (
+              <button disabled={api.busy} onClick={api.resume}>
+                {t('重新检查', 'Retry')}
+              </button>
+            )}
+          </p>
+        )
+      )}
       {error && !data ? null : !data ? (
         <p>{t('正在核对权限…', 'Checking access…')}</p>
       ) : !tabs.length ? (
@@ -104,7 +122,16 @@ export function Careers({
               </button>
             ))}
           </nav>
-          <p role="status">{api.message}</p>
+          <p role="status">
+            {api.message}
+            {api.contactRef && (
+              <>
+                {' '}
+                · {t('意向回执', 'Request reference')}{' '}
+                <code data-contact-ref>{api.contactRef}</code>
+              </>
+            )}
+          </p>
           {(api.storageFailed || api.pending === 'storage-unavailable') && (
             <div role="alert">
               {t(

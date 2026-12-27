@@ -12,7 +12,9 @@ export async function browse(t, observe) {
   const f = await setup(t);
   await f.open();
   const browser = await chromium.launch({
-    ...(process.env.RECRUITMENT_BROWSER === 'chrome' ? { channel: 'chrome' } : {}),
+    ...(process.env.RECRUITMENT_BROWSER === 'chrome'
+      ? { channel: 'chrome' }
+      : {}),
     args: [
       '--host-resolver-rules=MAP * ~NOTFOUND',
       '--disable-background-networking',
@@ -20,6 +22,7 @@ export async function browse(t, observe) {
   });
   const errors = [];
   let drop = false;
+  let lostOperation = 'report';
   const redirects = new WeakMap();
   t.after(async () => {
     await browser.close();
@@ -70,7 +73,7 @@ export async function browse(t, observe) {
       if (
         drop &&
         url.pathname === '/api/recruitment' &&
-        req.postDataJSON()?.op === 'report'
+        req.postDataJSON()?.op === lostOperation
       ) {
         drop = false;
         assert.equal(response.status, 200);
@@ -125,7 +128,8 @@ export async function browse(t, observe) {
     browser,
     account,
     redirects,
-    loseReceipt: () => {
+    loseReceipt: (op = 'report') => {
+      lostOperation = op;
       drop = true;
     },
   };
@@ -606,6 +610,24 @@ test(
     await press(p, '上一页');
     await rows.nth(9).waitFor();
     assert.deepEqual(await ids(), initial);
+    await p.screenshot({ path: output + '/return-to-results.png' });
+    assert.ok(
+      await rows.first().evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.top >=
+            document.querySelector('.dashboard-header').getBoundingClientRect()
+              .bottom && r.top < innerHeight
+        );
+      }),
+      'returning to page one must reveal the first card',
+    );
+    assert.equal(
+      await p
+        .locator('[data-results-start]')
+        .evaluate((el) => document.activeElement === el),
+      true,
+    );
     await p.fill('[name=keyword]', 'ＳＱＬ');
     await p.getByText('高级筛选', { exact: true }).click();
     await p.fill('[name=min]', '8');
@@ -742,7 +764,7 @@ test(
   },
 );
 async function workspace(t, observe) {
-  const { f, account } = await browse(t, observe);
+  const { f, account, loseReceipt } = await browse(t, observe);
   const reviewer = await f.account('approver');
   await f.sql(
     `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`,
@@ -775,7 +797,7 @@ async function workspace(t, observe) {
     await page.locator('input[name=task-name]').waitFor();
   };
   await open(p);
-  return { p, f, job, open, org };
+  return { p, f, job, open, org, dropTask: () => loseReceipt('newTask') };
 }
 test(
   'a delayed new-task readback cannot present a second create action',
@@ -1089,23 +1111,292 @@ for (const [width, height] of [
   );
 }
 
-test('idle dashboard stops polling, hides private results and revalidates on resume', { timeout: 190000 }, async (t) => {
-  const { account } = await browse(t);
-  const p = await account('idle');
-  await p.check('input[data-choice=skills-react]');
-  const reload = p.getByRole('button', { name: '重新核对权限' });
-  await reload.waitFor({ timeout: 145000 });
-  assert.equal(await p.locator('input[data-choice=skills-react]').count(), 0);
-  let reads = 0;
-  p.on('request', (req) => {
-    if (req.url() === origin + '/api/recruitment') reads++;
+test(
+  'idle dashboard stops polling, hides private results and revalidates on resume',
+  { timeout: 190000 },
+  async (t) => {
+    const { account } = await browse(t);
+    const p = await account('idle');
+    await p.check('input[data-choice=skills-react]');
+    const reload = p.getByRole('button', { name: '重新核对权限' });
+    await reload.waitFor({ timeout: 145000 });
+    assert.equal(await p.locator('input[data-choice=skills-react]').count(), 0);
+    let reads = 0;
+    p.on('request', (req) => {
+      if (req.url() === origin + '/api/recruitment') reads++;
+    });
+    await p.waitForTimeout(9500);
+    assert.equal(reads, 0);
+    await reload.click();
+    await p.locator('input[data-choice=skills-react]').waitFor();
+    assert.ok(reads >= 2);
+    assert.equal(await p.isChecked('input[data-choice=skills-react]'), true);
+    await p.goto(origin + '/account');
+    await press(p, '退出登录');
+    await p.waitForURL('**/login');
+  },
+);
+
+test('cloud review: reselecting new job after confirming discard starts empty', async (t) => {
+  const { p } = await workspace(t);
+  await press(p, '新建岗位');
+  await p.fill('input[name=title]', 'Old draft');
+  await p.fill('.career-panel textarea', 'React 或 SQL');
+  p.once('dialog', (d) => d.accept());
+  await press(p, '新建岗位');
+  assert.equal(await p.inputValue('input[name=title]'), '');
+  assert.equal(await p.inputValue('.career-panel textarea'), '');
+  await p.fill('input[name=title]', 'New draft');
+  for (const [text, mode] of [
+    ['React且SQL', 'all'],
+    [' React  OR\nSQL ', 'any'],
+  ]) {
+    await p.fill('.career-panel textarea', text);
+    await press(p, '本地解析');
+    assert.equal(await p.getByLabel('技能条件').inputValue(), mode);
+  }
+  await p.fill('.career-panel textarea', 'React 且 SQL 或 Java');
+  await press(p, '本地解析');
+  assert.ok(await p.getByRole('button', { name: '保存岗位' }).isDisabled());
+  p.once('dialog', (d) => d.accept());
+  await press(p, '全部可见人才');
+  await p.goto(origin + '/account');
+  await press(p, '退出登录');
+  await p.waitForURL('**/login');
+});
+test('cloud review: reconciled task creation requires a fresh choice', async (t) => {
+  const { p, f, dropTask } = await workspace(t);
+  await p.fill('[name=task-name]', 'Lost receipt');
+  dropTask();
+  await press(p, '创建任务草稿');
+  await press(p, '只读核对结果');
+  await p.getByText(/已找到原操作记录/).waitFor();
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.tasks'), '1');
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '1');
+  assert.equal(
+    await p.getByRole('button', { name: '创建任务草稿' }).isEnabled(),
+    false,
+  );
+  await p.getByRole('button', { name: /Lost receipt ·/ }).waitFor();
+  p.once('dialog', (d) => d.accept());
+  await press(p, '新任务');
+  assert.equal(await p.inputValue('[name=task-name]'), 'New role');
+  await p.goto(origin + '/account');
+  await press(p, '退出登录');
+  await p.waitForURL('**/login');
+});
+
+test(
+  'cloud review: saved changes, independent contact revocation and matching operator references',
+  { timeout: 130000 },
+  async (t) => {
+    const { account, f } = await browse(t);
+    const reviewer = await f.account('review');
+    await f.sql(
+      `INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '1 hour')`,
+    );
+    const { org } = await f.change('org-owner', 'createOrg', {
+      name: 'North Labs',
+    });
+    await f.change('org-owner', 'submitOrg', { org, revision: 1 });
+    await f.change('review', 'approve', { org, revision: 2, human: true });
+    const a = await account('person', 390);
+    await a.check('[data-choice=skills-react]');
+    await a.click('[data-action=save]');
+    await a.check('[data-show=skills]');
+    await a.check('[name=search]');
+    await a.selectOption('[name=contact]', 'on');
+    await a.check('[name=agree]');
+    await a.click('[data-action=approve]');
+    await a.getByRole('heading', { name: '已授权', exact: true }).waitFor();
+    const o = await account('org-owner', 1280, true);
+    await press(o, '企业与招聘');
+    await o.selectOption('[data-team]', org);
+    await press(o, '检索与岗位');
+    await press(o, '单独复核');
+    o.once('dialog', (d) => d.accept());
+    await press(o, '发起站内意向');
+    const code = await o.locator('[data-contact-ref]').innerText();
+    assert.match(code, /^[a-f0-9]{8}$/);
+    await press(o, '联系记录');
+    assert.equal(await o.locator('[data-sent-ref]').innerText(), code);
+    await press(a, '站内意向');
+    await a.getByText(code, { exact: true }).waitFor();
+    a.once('dialog', (d) => d.accept());
+    await press(a, '拒收此企业');
+    await a.getByRole('button', { name: /解除拒收.*North Labs/ }).click();
+    await press(a, '求职资料');
+    await a
+      .locator('details.career-group > summary')
+      .filter({ hasText: /私人求职草稿/ })
+      .click();
+    await a.check('[data-choice=skills-sql]');
+    await a.click('[data-action=save]');
+    await a.getByText(/私人草稿已改变/).waitFor();
+    await press(a, '撤回联系许可');
+    await a
+      .getByText(/不接受联系/)
+      .first()
+      .waitFor();
+    await a.reload();
+    await a.getByText(/私人草稿已改变/).waitFor();
+    assert.doesNotMatch(await a.locator('.s8-overview').innerText(), /SQL/);
+    await press(a, 'English');
+    await a.getByText(/Your draft has changed/).waitFor();
+    await a.screenshot({
+      path: output + '/withheld-skills.png',
+      fullPage: true,
+    });
+    await press(a, '中文');
+    await press(a, '暂停展示');
+    await a.getByRole('heading', { name: '已暂停', exact: true }).waitFor();
+    await a.check('[data-show=skills]');
+    await a.check('[name=search]');
+    assert.notEqual(await a.inputValue('[name=contact]'), 'on');
+    await a.selectOption('[name=contact]', 'off');
+    await a.check('[name=agree]');
+    await a.click('[data-action=approve]');
+    await a.getByRole('heading', { name: '已授权', exact: true }).waitFor();
+    assert.match(await a.locator('.s8-overview').innerText(), /SQL/);
+    for (const p of [a, o]) {
+      await p.goto(origin + '/account');
+      await press(p, '退出登录');
+      await p.waitForURL('**/login');
+    }
+  },
+);
+
+test('cloud review: membership reference survives a new page and shows only my member identifier', async (t) => {
+  const { f, account } = await browse(t);
+  const r = await f.account('review');
+  await f.sql(
+    `INSERT INTO cv_recruit.staff VALUES('${r.id}','review',now()+interval '1 hour')`,
+  );
+  const { org } = await f.change('owner', 'createOrg', {
+    name: 'Blue Limited',
   });
-  await p.waitForTimeout(9500);
-  assert.equal(reads, 0);
-  await reload.click();
-  await p.locator('input[data-choice=skills-react]').waitFor();
-  assert.ok(reads >= 2);
-  assert.equal(await p.isChecked('input[data-choice=skills-react]'), true);
+  await f.change('owner', 'submitOrg', { org, revision: 1 });
+  await f.change('review', 'approve', { org, revision: 2, human: true });
+  const c = await account('member', 320);
+  await press(c, '企业与招聘');
+  await c.getByLabel('企业编号', { exact: true }).fill(org);
+  await press(c, '提交申请');
+  const ref = await c.locator('[data-application]').innerText();
+  await c.reload();
+  await press(c, '企业与招聘');
+  assert.equal(await c.locator('[data-application]').innerText(), ref);
+  await f.change('owner', 'admit', {
+    org,
+    id: ref,
+    human: true,
+    revision: 3,
+    access: 'viewer',
+  });
+  await c.locator('[data-application]').waitFor({ state: 'detached' });
+  await c.selectOption('[data-team]', org);
+  const id = (await f.post('owner', { op: 'members', org })).members[0].id;
+  await c.getByText(id, { exact: true }).waitFor();
+  assert.equal(
+    await c.getByRole('button', { name: '成员', exact: true }).count(),
+    0,
+  );
+  assert.ok(
+    await c.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  await c.screenshot({ path: output + '/member-320.png' });
+  await c.goto(origin + '/account');
+  await press(c, '退出登录');
+  await c.waitForURL('**/login');
+});
+
+test('cloud review: missing capacity explains the next step without a transaction', async (t) => {
+  const { p, f } = await workspace(t);
+  await f.sql(
+    "UPDATE cv_recruit.limits SET expires=clock_timestamp()-interval '1 second'",
+  );
+  await press(p, '创建任务草稿');
+  await p.getByText(/请联系所有者核对企业额度/).waitFor();
+  await press(p, 'English');
+  await p.getByText(/Ask the owner to check/).waitFor();
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'), '0');
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.tasks'), '0');
+  await p.screenshot({ path: output + '/capacity-en.png' });
+  await p.goto(origin + '/account');
+  await press(p, 'Sign out');
+  await p.waitForURL('**/login');
+});
+test('cloud review: explicit signed logout removes stale controls and offers sign in', async (t) => {
+  const { account } = await browse(t);
+  const a = await account('inactive', 360);
+  const b = await a.context().newPage();
+  await b.goto(origin + '/account');
+  await press(b, '退出登录');
+  await b.waitForURL('**/login');
+  await a.getByRole('link', { name: '重新登录', exact: true }).waitFor();
+  assert.equal(await a.locator('[data-action=save]').count(), 0);
+  assert.equal(
+    await a
+      .getByRole('link', { name: '重新登录', exact: true })
+      .getAttribute('href'),
+    '/login',
+  );
+  await a.screenshot({ path: output + '/session-expired.png' });
+  await b.close();
+});
+
+test('cloud review: pending creation recovery does not disable a different job', async (t) => {
+  const { p, f, org, dropTask } = await workspace(t);
+  const { id } = await f.change('editor', 'saveJob', {
+    org,
+    title: 'Other role',
+    revision: 0,
+    spec: {
+      roles: ['analyst'],
+      skills: ['sql'],
+      type: [],
+      years: null,
+      cities: [],
+    },
+  });
+  await p.fill('[name=task-name]', 'Receipt pending');
+  dropTask();
+  await press(p, '创建任务草稿');
+  await press(p, '只读核对结果');
+  await p.getByText(/已找到原操作记录/).waitFor();
+  p.once('dialog', (d) => d.accept());
+  await p.locator('[data-job="' + id + '"]').click();
+  await p.locator('input[name=task-name]').waitFor();
+  assert.equal(await p.inputValue('input[name=task-name]'), 'Other role');
+  assert.ok(await p.getByRole('button', { name: '创建任务草稿' }).isEnabled());
+  assert.equal(await p.getByText(/已核对创建回执/).count(), 0);
+  await p.goto(origin + '/account');
+  await press(p, '退出登录');
+  await p.waitForURL('**/login');
+});
+test('cloud review: concurrent organization insertion does not detach the picker from its current panel', async (t) => {
+  const { f, account } = await browse(t);
+  const p = await account('multi', 390);
+  const owner = await f.account('multi-owner'),
+    member = await f.login('multi', false);
+  async function insert(a, b) {
+    await f.sql(`WITH companies AS (INSERT INTO cv_recruit.orgs(owner_id,label,state,expires)
+  SELECT '${owner.id}', 'Team '||lpad(i::text,2,'0'),'approved',now()+interval '1 hour' FROM generate_series(${a},${b})i RETURNING id)
+  INSERT INTO cv_recruit.members(org,account,access) SELECT id,'${member.id}','hr' FROM companies`);
+  }
+  await insert(1, 12);
+  await press(p, '企业与招聘');
+  const picker = p.locator('[data-team]');
+  const id = await picker
+    .locator('option')
+    .filter({ hasText: 'Team 12' })
+    .getAttribute('value');
+  await picker.selectOption(id);
+  await press(p, '检索与岗位');
+  await insert(0, 0);
+  await p.getByRole('button', { name: '下一组企业' }).waitFor();
+  assert.equal(await picker.inputValue(), id);
+  await p.getByRole('heading', { name: 'Team 12' }).waitFor();
+  await p.screenshot({ path: output + '/concurrent-membership.png' });
   await p.goto(origin + '/account');
   await press(p, '退出登录');
   await p.waitForURL('**/login');

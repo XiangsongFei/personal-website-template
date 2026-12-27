@@ -1,6 +1,6 @@
 CREATE FUNCTION cv_recruit.run(x jsonb) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $run$
 DECLARE u uuid:=cv_product_private.actor(false);site uuid;company uuid:=(x->>'org')::uuid;op text:=x->>'op';
- request_id uuid:=(x->>'request')::uuid; out_data jsonb;prior cv_recruit.receipts;part smallint;access_role text;
+ request_id uuid:=(x->>'request')::uuid; out_data jsonb;destination uuid;prior cv_recruit.receipts;part smallint;access_role text;
  fingerprint bytea:=sha256(convert_to(x::text,'UTF8'));
  writing boolean:=op NOT IN ('self','source','website','consentLog','teamInbox','organizations','members','reviewQueue','browse','inspect','badge','inbox','sent','jobs','match','compare','tasks','taskDetail','usage','reports','desk','receipt');
 BEGIN
@@ -73,6 +73,13 @@ BEGIN
    IF op IN ('approve','reject','resolve','holdSender','holdOrg','releaseHold') AND NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
        AND duty=CASE WHEN op IN ('resolve','holdSender','holdOrg','releaseHold') THEN 'operations' ELSE 'review' END) THEN RAISE insufficient_privilege;END IF;
    IF op='arm' THEN
+    -- A retry may only return an existing usable approval. Never issue a
+    -- replacement or spend a unit when processing a prior request.
+    SELECT account INTO destination FROM cv_recruit.cards WHERE handle=(x->>'id')::uuid;
+    IF NOT FOUND THEN RAISE SQLSTATE 'PT409'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('recruit:user:'||destination,0));
+    IF NOT cv_recruit.verified(company) OR cv_product_private.actor(false) IS DISTINCT FROM u
+      THEN RAISE insufficient_privilege;END IF;
     IF NOT EXISTS(SELECT FROM cv_recruit.tickets k JOIN cv_recruit.tasks t ON t.id=k.task
       JOIN cv_recruit.jobs j ON j.id=t.job AND j.rev=t.job_rev JOIN cv_recruit.cards c ON c.handle=k.handle AND c.rev=k.rev
       WHERE k.id=(prior.result->>'ticket')::uuid AND k.actor=u AND k.used IS NULL AND k.expires>clock_timestamp()
@@ -81,6 +88,12 @@ BEGIN
         AND cv_recruit.contactable(c.account,company)
         AND k.generations=(SELECT array_agg(generation ORDER BY stage) FROM cv_recruit.rollout WHERE stage BETWEEN 8 AND 12))
       THEN RAISE SQLSTATE 'PT409';END IF;
+    PERFORM cv_recruit.check_contact_window(company,destination);
+    IF NOT EXISTS(SELECT FROM cv_recruit.limits l WHERE l.scope='team:'||company AND l.expires>clock_timestamp()
+      AND l.slots>=(SELECT count(*) FROM cv_recruit.tasks WHERE org=company AND state='active')
+      AND l.allowance>=(SELECT count(*) FROM cv_recruit.usage z WHERE z.scope=l.scope
+        AND z.occurred>=date_trunc('month',clock_timestamp(),'UTC')))
+      THEN RAISE SQLSTATE 'PT429';END IF;
    END IF;
    RETURN prior.result;
   END IF;
@@ -101,6 +114,14 @@ BEGIN
     NOT cv_recruit.live(u) OR NOT cv_recruit.permitted(u,8) OR NOT cv_recruit.permitted(u,9)
     OR NOT cv_recruit.verified(company) OR cv_recruit.access(u,company) IS DISTINCT FROM access_role
     OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=u)) THEN RAISE insufficient_privilege;END IF;
+ -- A manual decision may have waited on a case, organization or receipt
+ -- lock. Recheck the actor and live duty after those waits. An exception
+ -- rolls back the entire action, including the new receipt.
+ IF op IN ('approve','reject','resolve','holdSender','holdOrg','releaseHold') AND
+    (cv_product_private.actor(false) IS DISTINCT FROM u OR NOT cv_recruit.live(u)
+     OR NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND expires>clock_timestamp()
+        AND duty=CASE WHEN op IN ('approve','reject') THEN 'review' ELSE 'operations' END))
+    THEN RAISE insufficient_privilege;END IF;
  IF octet_length(out_data::text)>131072 THEN RAISE SQLSTATE 'PT503';END IF;
  RETURN out_data;
 EXCEPTION WHEN no_data_found OR too_many_rows THEN RAISE insufficient_privilege;

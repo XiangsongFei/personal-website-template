@@ -154,6 +154,7 @@ export function Mail({ api, allowReport }: { api: API; allowReport: boolean }) {
             {row.company || t('企业不可用', 'Organization unavailable')} ·{' '}
             {label(row.state)}
           </h3>
+          <p>{t('意向回执','Request reference')} <code>{row.id.slice(0,8)}</code> · {t('企业','Organization')} <code>{row.org.slice(0,8)}</code></p>
           <p>{new Date(row.created).toLocaleString()}</p>
           {row.state === 'pending' && (
             <>
@@ -233,7 +234,7 @@ export function Mail({ api, allowReport }: { api: API; allowReport: boolean }) {
       <PageButtons page={page} go={go} more={data.more} />
       {data.blocked.map((org) => (
         <button key={org} onClick={() => api.run({ op: 'unblock', org })}>
-          {t('解除拒收', 'Unblock')} · {org.slice(0, 8)}
+          {t('解除拒收', 'Unblock')} · {data.rows.find(r=>r.org===org)?.company} · {org.slice(0, 8)}
         </button>
       ))}
     </section>
@@ -268,7 +269,7 @@ export function Sent({
       ) : (
         data.items.map((row) => (
           <article key={row.id}>
-            {row.id.slice(0, 8)} · {label(row.state)} ·{' '}
+            <code data-sent-ref>{row.id.slice(0, 8)}</code> · {label(row.state)} ·{' '}
             {new Date(row.created).toLocaleString()}
             {row.state === 'pending' && row.own && canWrite && (
               <button

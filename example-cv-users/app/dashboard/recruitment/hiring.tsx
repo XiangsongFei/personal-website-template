@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LocalNote, Steps, TaskReport, type Detail } from './task-report';
 import { type Criteria, valid, empty } from '../../../lib/matching/model';
 import { localProvider } from '../../../lib/agent/model';
@@ -173,6 +173,7 @@ export function Hiring(team: Team) {
     api,
     canJob ? { op: 'jobs', org } : null,
   );
+  const [entry, newEntry] = useState(0);
   const [id, choose] = useState(''),
     [edit, open] = useState(false),
     [query, filter] = useState('');
@@ -183,6 +184,7 @@ export function Hiring(team: Team) {
       !window.confirm(t('放弃未保存的修改？', 'Discard unsaved changes?'))
     )
       return;
+    if (editing) newEntry((n) => n + 1);
     choose(value);
     open(editing);
   }
@@ -227,6 +229,18 @@ export function Hiring(team: Team) {
                   </button>
                 ))}
             </div>
+            {query.trim() &&
+              jobs &&
+              !jobs.some((x) =>
+                x.title.toLowerCase().includes(query.trim().toLowerCase()),
+              ) && (
+                <p role="status">
+                  {t(
+                    '没有匹配岗位，请修改名称。',
+                    'No matching jobs. Try another title.',
+                  )}
+                </p>
+              )}
             {job && (
               <>
                 <Facts data={job.spec} />
@@ -246,7 +260,7 @@ export function Hiring(team: Team) {
         )}
         {canJob && edit && writable && (!id || job) ? (
           <JobEditor
-            key={id || 'new'}
+            key={(id || 'new') + ':' + entry}
             api={api}
             org={org}
             item={job}
@@ -282,6 +296,15 @@ function Search({
 }) {
   const { api, org, writable, stages } = team,
     t = useText();
+  const resultsStart = useRef<HTMLParagraphElement>(null);
+  function changePage(next: number) {
+    go(next);
+    resultsStart.current?.focus({ preventScroll: true });
+    resultsStart.current?.scrollIntoView({
+      block: 'start',
+      behavior: 'instant',
+    });
+  }
   const [page, go] = useState(0),
     [saved, starred] = useState(false);
   const [criteria, apply] = useState(initialSearch),
@@ -439,6 +462,12 @@ function Search({
           {inspect && (
             <button onClick={reset}>{t('返回列表', 'Back to list')}</button>
           )}
+          {!inspect && !dirty && (
+            <p ref={resultsStart} data-results-start tabIndex={-1}>
+              {t('人才列表', 'Results')} ·{' '}
+              {t('第 ' + (page + 1) + ' 页', 'Page ' + (page + 1))}
+            </p>
+          )}
           {dirty ? (
             <p role="status">
               {t('筛选条件有改动，请先应用。', 'Apply your updated filters.')}
@@ -477,7 +506,7 @@ function Search({
                 return (
                   <article
                     key={card.id}
-                    className="s8-card"
+                    className={inspect ? 's8-card' : 's8-card career-list-card'}
                     data-person={card.id}
                   >
                     <h3>
@@ -657,11 +686,14 @@ function Search({
               })}
               {!inspect && (
                 <div className="s8-row">
-                  <button disabled={!page} onClick={() => go(page - 1)}>
+                  <button disabled={!page} onClick={() => changePage(page - 1)}>
                     {t('上一页', 'Previous')}
                   </button>
                   {page + 1}
-                  <button disabled={!data.more} onClick={() => go(page + 1)}>
+                  <button
+                    disabled={!data.more}
+                    onClick={() => changePage(page + 1)}
+                  >
                     {t('下一页', 'Next')}
                   </button>
                 </div>
@@ -701,6 +733,7 @@ function Tasks({
   const edit = edits?.text;
   const [custom, rename] = useState<{ title: string; jobRevision: number }>();
   const taskName = custom?.title ?? job.title;
+  const creationRecorded = api.reconciledTask === org + '/' + job.id;
   const stale =
     (!!edits &&
       (edits.id !== active?.id ||
@@ -730,6 +763,7 @@ function Tasks({
       return;
     set(undefined);
     rename(undefined);
+    api.acknowledgeTask();
     select(k);
   }
   const args = active
@@ -750,8 +784,8 @@ function Tasks({
       <h2>{t('招聘助手', 'Recruiting assistant')}</h2>
       <p>
         {t(
-          '按本地规则生成 JD。逐人复核和二次确认后，才可发起一次站内意向。需要组织核准额度。',
-          'Rule-based JD draft. Individual review and final confirmation are required for each request. Approved team limits apply.',
+          '按本地规则生成 JD。逐人复核和二次确认后，才可发起一次站内意向。请先选择岗位，再保存任务草稿。新建任务和申请新确认各使用一次企业额度。',
+          'Rule-based JD draft. Individual review and final confirmation are required for each request. Choose a job, then save a task. Creating a task and preparing a new confirmation each use one team unit.',
         )}
       </p>
       {error && <p role="alert">{feedback(error, t)}</p>}
@@ -760,6 +794,14 @@ function Tasks({
           {t(
             '正在核对刚才的任务，请勿重复创建。',
             'Checking the selected task. Do not create it again.',
+          )}
+        </p>
+      )}
+      {!active && creationRecorded && (
+        <p role="status">
+          {t(
+            '已核对创建回执。请在列表中选择原任务。如需另建，请点击“新任务”。',
+            'Creation confirmed. Select the existing task, or choose New task to start another.',
           )}
         </p>
       )}
@@ -838,7 +880,7 @@ function Tasks({
       )}
       {waiting ? null : !active ? (
         <button
-          disabled={stale || !jd.trim() || !taskName.trim()}
+          disabled={creationRecorded || stale || !jd.trim() || !taskName.trim()}
           onClick={async () => {
             const r = await api.run<{ task: string }>({
               op: 'newTask',

@@ -46,7 +46,7 @@ LOCK TABLE cv_recruit.rollout IN SHARE ROW EXCLUSIVE MODE;
 -- grants and historic role assignments in place. Never reopen a stage here.
 UPDATE cv_recruit.membership_requests SET expires=clock_timestamp() WHERE expires>clock_timestamp();
 UPDATE cv_recruit.tickets SET expires=clock_timestamp() WHERE used IS NULL AND expires>clock_timestamp();
-UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE state='pending';
+UPDATE cv_recruit.intents SET state=CASE WHEN expires<=clock_timestamp() THEN 'expired' ELSE 'cancelled' END,seen=true WHERE state='pending';
 GRANT ecv_product_writer TO postgres WITH ADMIN FALSE,INHERIT FALSE,SET TRUE GRANTED BY postgres;
 GRANT CREATE ON SCHEMA cv_recruit TO ecv_product_writer;
 -- @columns

@@ -183,6 +183,7 @@ type Own = {
   contact: boolean;
   draft: Criteria | null;
   approvedRevision: number | null;
+  draftPending?: boolean;
 };
 const states: Record<string, [string, string]> = {
   not_joined: ['未加入', 'Not joined'],
@@ -222,6 +223,8 @@ export function Profile({ api }: { api: API }) {
   ].filter(Boolean);
   if (error) return <p role="alert">{feedback(error, t)}</p>;
   if (!data) return <p>{t('读取中…', 'Loading…')}</p>;
+  const pendingApproval =
+    data.draftPending ?? data.approvedRevision !== data.revision;
   const revision = data.revision,
     stale = edits && edits.revision !== revision;
   return (
@@ -234,6 +237,14 @@ export function Profile({ api }: { api: API }) {
             'Save career preferences privately. Joining requires separate consent. Your résumé and site stay independent.',
           )}
         </p>
+        {!data.draft && (
+          <p>
+            {t(
+              '先选岗位或技能，保存后预览。只有明确同意并选中的字段才会展示给已认证企业。',
+              'Choose a role or skill, save, then preview. Verified teams see only fields you explicitly approve.',
+            )}
+          </p>
+        )}
         {data.updated && (
           <p>
             {t('上次更新', 'Last updated')} ·{' '}
@@ -298,7 +309,7 @@ export function Profile({ api }: { api: API }) {
           </button>
         )}
       </section>
-      {data.approved && data.approvedRevision !== revision && (
+      {data.approved && pendingApproval && (
         <p role="status">
           {t(
             '私人草稿已改变。当前授权版本保持不变。',
@@ -318,7 +329,7 @@ export function Profile({ api }: { api: API }) {
         <details
           key={revision}
           className="career-group"
-          open={!data.approved || data.approvedRevision !== revision}
+          open={!data.approved || pendingApproval}
         >
           <summary>
             {data.approved

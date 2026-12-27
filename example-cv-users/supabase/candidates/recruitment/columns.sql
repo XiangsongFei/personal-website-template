@@ -90,3 +90,43 @@ ALTER POLICY internal ON cv_recruit.saved
  USING ((SELECT cv_product_private.actor(false)) IS NOT NULL);
 ALTER POLICY internal ON cv_recruit.cohort
  USING ((SELECT cv_product_private.actor(false)) IS NOT NULL);
+
+-- Personnel changes serialize against signed requests on the existing
+-- rollout lock. Retire pending delegation permanently, including during a
+-- short assignment. This hook belongs only to the private staff table.
+CREATE FUNCTION cv_recruit.retire_delegation() RETURNS trigger
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $duty$
+DECLARE who uuid;
+BEGIN
+ PERFORM pg_advisory_xact_lock(3303,5);
+ IF TG_OP='UPDATE' AND NEW.account IS DISTINCT FROM OLD.account THEN
+   RAISE invalid_parameter_value;
+ END IF;
+ who:=CASE WHEN TG_OP='DELETE' THEN OLD.account ELSE NEW.account END;
+ UPDATE cv_recruit.intents SET state='cancelled',seen=true WHERE sender=who AND state='pending';
+ UPDATE cv_recruit.team_invites SET state='cancelled' WHERE who IN (sender,recipient) AND state='pending';
+ UPDATE cv_recruit.membership_requests SET expires=clock_timestamp() WHERE applicant=who AND expires>clock_timestamp();
+ UPDATE cv_recruit.invite_windows SET expires=clock_timestamp() WHERE account=who AND expires>clock_timestamp();
+ UPDATE cv_recruit.tickets SET expires=clock_timestamp() WHERE actor=who AND used IS NULL AND expires>clock_timestamp();
+ IF TG_OP='DELETE' THEN RETURN OLD;END IF;
+ RETURN NEW;
+END $duty$;
+REVOKE ALL ON FUNCTION cv_recruit.retire_delegation() FROM PUBLIC,anon,authenticated,service_role,authenticator;
+CREATE TRIGGER retire_delegation BEFORE INSERT OR UPDATE OR DELETE ON cv_recruit.staff
+ FOR EACH ROW EXECUTE FUNCTION cv_recruit.retire_delegation();
+
+-- Expiration is effective even if the inbox has only been read. Subsequent
+-- withdrawal, suspension or stage closure must not relabel a terminal row.
+CREATE FUNCTION cv_recruit.keep_expired_intent() RETURNS trigger
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $expiry$
+BEGIN
+ IF OLD.expires<=clock_timestamp() THEN
+  IF NEW.state IN ('accepted','declined','ignored') THEN RAISE insufficient_privilege;END IF;
+  NEW.state:='expired';
+ END IF;
+ RETURN NEW;
+END $expiry$;
+REVOKE ALL ON FUNCTION cv_recruit.keep_expired_intent() FROM PUBLIC,anon,authenticated,service_role,authenticator;
+CREATE TRIGGER keep_expired_intent BEFORE UPDATE OF state ON cv_recruit.intents
+ FOR EACH ROW WHEN (OLD.state='pending' AND NEW.state<>'pending')
+ EXECUTE FUNCTION cv_recruit.keep_expired_intent();

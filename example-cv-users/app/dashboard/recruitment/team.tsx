@@ -101,6 +101,7 @@ export function TeamInbox({ api }: { api: API }) {
   const t = useText();
   const { data, error } = useRead<{
     window: null | { ref: string; expires: string };
+    applications: { id: string; org: string; name: string; expires: string }[];
     invites: (Invitation & { org: string; name: string })[];
   }>(api, { op: 'teamInbox' });
   return (
@@ -118,6 +119,28 @@ export function TeamInbox({ api }: { api: API }) {
         <p>{t('正在读取…', 'Loading…')}</p>
       ) : (
         <>
+          {data.applications?.map((row) => (
+            <article key={row.id} className="s8-card">
+              <h3>
+                {row.name} · {t('申请中', 'Application pending')}
+              </h3>
+              <p>
+                {t('核对企业编号', 'Check organization ID')}{' '}
+                <code>{row.org}</code>
+              </p>
+              <p>
+                {t(
+                  '请向所有者提供申请编号',
+                  'Share this reference with the owner',
+                )}{' '}
+                <code data-application>{row.id}</code>
+              </p>
+              <p>
+                {t('截止', 'Expires')} ·{' '}
+                {new Date(row.expires).toLocaleString()}
+              </p>
+            </article>
+          ))}
           {data.window ? (
             <p>
               <code data-invite-ref>{data.window.ref}</code>

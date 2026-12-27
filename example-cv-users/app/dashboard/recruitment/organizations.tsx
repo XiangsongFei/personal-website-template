@@ -17,6 +17,7 @@ type Company = {
   state: string;
   role: string;
   reason?: string;
+  memberRef?: string;
   profile: CompanyData;
   expires?: string;
 };
@@ -29,6 +30,7 @@ const names: Record<string, [string, string]> = {
   approved: ['已认证', 'Verified'],
   draft: ['草稿', 'Draft'],
   pending: ['待审核', 'In review'],
+  unavailable: ['招聘权限暂不可用', 'Recruiting temporarily unavailable'],
   expired: ['认证已到期', 'Verification expired'],
   disabled: ['已停用', 'Disabled'],
   rejected: ['已驳回', 'Rejected'],
@@ -215,7 +217,7 @@ function Members({ api, team }: { api: API; team: Company }) {
           {data.members.map(({ id, access }) => (
             <article className="s8-card" key={id}>
               <h3>
-                {id.slice(0, 8)} · {label(access)}
+                <code>{id}</code> · {label(access)}
               </h3>
               {(access !== 'admin' || team.role === 'owner') && (
                 <>
@@ -253,9 +255,15 @@ export function Organizations({
     [profile, update] = useState<CompanyData>({}),
     [name, edit] = useState(''),
     [ref, enter] = useState(''),
-    [receipt, remember] = useState('');
-  const { data, error } = useRead<Company[]>(api, { op: 'organizations' });
-  const team = data?.find((o) => o.org === selected);
+    [page, go] = useState(0);
+  const { data, error } = useRead<Company[]>(api, {
+    op: 'organizations',
+    page,
+  });
+  // Keep the selected membership visible if another session inserts an
+  // earlier company and it becomes the lookahead row.
+  const visible = data?.filter((o, i) => i < 12 || o.org === selected);
+  const team = visible?.find((o) => o.org === selected);
   const dirty = !!name || Object.keys(companyData(profile)).length > 0;
   useUnsaved(dirty);
   if (duty === 'review') return <Review api={api} />;
@@ -287,17 +295,47 @@ export function Organizations({
                 return;
               edit('');
               update({});
+              api.clear();
               select(e.target.value);
             }}
           >
             <option value="">{t('申请企业身份', 'Request access')}</option>
-            {data?.map((o) => (
+            {visible?.map((o) => (
               <option key={o.org} value={o.org}>
                 {o.name} · {label(o.role)}
               </option>
             ))}
           </select>
         </label>
+        {(page > 0 || (data?.length ?? 0) > 12) && (
+          <div className="s8-row">
+            {[-1, 1].map((dir) => (
+              <button
+                key={dir}
+                disabled={dir < 0 ? page === 0 : !data || data.length <= 12}
+                onClick={() => {
+                  if (
+                    document.querySelector('[data-editing=true]') &&
+                    !window.confirm(
+                      t('放弃未保存的修改？', 'Discard unsaved edits?'),
+                    )
+                  )
+                    return;
+                  api.clear();
+                  go(page + dir);
+                  select('');
+                  update({});
+                  edit('');
+                  enter('');
+                }}
+              >
+                {dir < 0
+                  ? t('上一组企业', 'Previous organizations')
+                  : t('下一组企业', 'Next organizations')}
+              </button>
+            ))}
+          </div>
+        )}
         {!data ? (
           <p>{t('核对中…', 'Checking…')}</p>
         ) : !selected ? (
@@ -324,6 +362,7 @@ export function Organizations({
                 if (r) {
                   edit('');
                   update({});
+                  go(0);
                   select(r.org);
                 }
               }}
@@ -342,27 +381,18 @@ export function Organizations({
                   op: 'apply',
                   org: ref.trim(),
                 });
-                if (r) remember(r.application);
+                if (r) enter('');
               }}
             >
               {t('提交申请', 'Apply')}
             </button>
-            {receipt && (
-              <p>
-                {t(
-                  '请向所有者提供申请编号',
-                  'Share this reference with the owner',
-                )}{' '}
-                <code>{receipt}</code>
-              </p>
-            )}
             <TeamInbox api={api} />
           </section>
         ) : !team ? (
           <p role="alert">
             {t(
-              '此企业的访问权限已失效。',
-              'Organization access is no longer available.',
+              '企业已移至其他页或访问权限已失效，请重新选择。',
+              'The organization moved to another page or access changed. Select it again.',
             )}
           </p>
         ) : (
@@ -392,6 +422,7 @@ function CompanyView({
   }>();
   useUnsaved(!!edit);
   const owner = team.role === 'owner',
+    editable = owner && !['disabled', 'unavailable'].includes(team.state),
     writable = team.role !== 'viewer';
   const tabs = [['overview', t('概览', 'Overview')]];
   if (team.state === 'approved') {
@@ -407,6 +438,39 @@ function CompanyView({
       <section className="s8-overview">
         <h2>{team.name}</h2>
         {label(team.role)} · {label(team.state)} · v{revision}
+        {team.state === 'approved' &&
+          writable &&
+          stages.includes(12) &&
+          (!stages.includes(11) || !stages.includes(8)) && (
+            <p role="status">
+              {t(
+                '岗位或人才检索暂不可用，招聘助手无法显示。原任务不会自动取消。',
+                'Jobs or search are unavailable. The assistant is hidden. Existing tasks are not automatically cancelled.',
+              )}
+            </p>
+          )}
+        {team.memberRef && (
+          <p>
+            {t('我的成员编号', 'My membership reference')}{' '}
+            <code>{team.memberRef}</code>
+          </p>
+        )}
+        {team.state === 'pending' && (
+          <p>
+            {t(
+              '正在等待独立审核。通过后才可检索人才。',
+              'Awaiting independent verification. Search will be available after approval.',
+            )}
+          </p>
+        )}
+        {team.state === 'unavailable' && (
+          <p>
+            {t(
+              '招聘已暂停。如需核查，请前往服务与反馈。',
+              'Recruitment is paused. Request a review in Service & feedback.',
+            )}
+          </p>
+        )}
         {team.expires && (
           <p>
             {t('认证截止', 'Verified until')} ·{' '}
@@ -461,7 +525,7 @@ function CompanyView({
       </nav>
       {view === 'overview' && (
         <>
-          {owner && team.state !== 'disabled' && (
+          {editable && (
             <section data-editing={!!edit}>
               {team.state !== 'pending' && (
                 <>

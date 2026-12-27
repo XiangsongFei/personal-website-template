@@ -27,7 +27,7 @@ export const commands = {
   pause: [8, 'revision'],
   withdraw: [8, 'revision agree'],
   revokeContact: [8, 'revision'],
-  organizations: [9, ''],
+  organizations: [9, 'page?'],
   createOrg: [9, 'name profile?'],
   teamInbox: [9, ''],
   openWindow: [9, 'human'],

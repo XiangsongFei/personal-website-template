@@ -14,6 +14,14 @@ BEGIN
  IF op='self' THEN
   SELECT * INTO card FROM cv_recruit.cards WHERE account=u;
   RETURN jsonb_build_object('state',coalesce(p.state,'not_joined'),'revision',coalesce(p.rev,0),'draft',p.data,
+   -- Every profile revision after the last publication is either another
+   -- private save or a consent event. A contact-only revocation does not
+   -- approve outstanding edits, even if the public handle revision advances.
+   'draftPending',card.handle IS NOT NULL AND EXISTS(
+     SELECT FROM (SELECT max(rev) AS basis FROM cv_recruit.consents
+       WHERE account=u AND action='publishCard') last_grant
+     WHERE basis IS NULL OR p.rev-basis>(SELECT count(*) FROM cv_recruit.consents
+       WHERE account=u AND rev>basis)),
    'details',p.details,'sources',p.sources,'changed',changed,'disclosure',card.disclosure,
    'website',cv_recruit.visible_website(u,card.website),'approved',card.facts,'approvedRevision',card.rev,'updated',p.updated,'contact',coalesce(card.contact,false));
  END IF;

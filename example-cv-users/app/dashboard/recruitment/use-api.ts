@@ -40,6 +40,12 @@ export function useMutation(scope: string) {
       storageError(true);
     }
   };
+  const [operation, setOperation] = useState<Cmd['op']>();
+  // A lost response is tied to its own unsaved editor only. Never persist
+  // the organization, job or command in browser storage.
+  const submittedEditor = useRef('');
+  const [reconciledTask, taskChecked] = useState('');
+  const [contactRef, setContactRef] = useState('');
   const [wake, recheck] = useState(0);
   const [paused, pause] = useState(false);
   useEffect(() => {
@@ -80,10 +86,25 @@ export function useMutation(scope: string) {
     const id = cmd.op === 'receipt' ? pending : crypto.randomUUID();
     lock.current = true;
     setBusy(true);
+    setOperation(cmd.op);
+    if (cmd.op === 'newTask') submittedEditor.current = cmd.org + '/' + cmd.job;
     remember(id);
     setResult('');
+    setContactRef('');
     try {
       const response = await request<T>(scope, { ...cmd, request: id });
+      const receipt = response as {
+        operation?: string;
+        id?: string;
+        intent?: string;
+      };
+      if (cmd.op === 'receipt' && receipt.operation === 'newTask')
+        taskChecked(submittedEditor.current);
+      if (cmd.op === 'propose' || cmd.op === 'execute')
+        setContactRef(
+          (cmd.op === 'propose' ? receipt.id : receipt.intent)?.slice(0, 8) ??
+            '',
+        );
       setResult(cmd.op === 'receipt' ? 'recorded' : 'saved');
       remember('');
       hold('');
@@ -103,6 +124,42 @@ export function useMutation(scope: string) {
       change((n) => n + 1);
     }
   }
+  function capacityHelp() {
+    switch (operation) {
+      case 'report':
+        return t(
+          '过去 24 小时的工单已达上限。请稍后再提交。',
+          'Support limit for the last 24 hours reached. Try again later.',
+        );
+      case 'newTask':
+        return t(
+          '当前无法新建任务。请联系所有者核对企业额度、有效期及任务总数。',
+          'Cannot create another task. Ask the owner to check the team allocation, expiry and task count.',
+        );
+      case 'activate':
+      case 'resumeTask':
+        return t(
+          '请先核对企业额度和活动任务名额，可先暂停其他任务。',
+          'Check the team allocation and active slots. Pause another task if necessary.',
+        );
+      case 'propose':
+        return t(
+          '联系冷却或当日频率限制。至少间隔十分钟，额度按过去 24 小时计算。',
+          'Contact is cooling down or rate limited. Wait at least ten minutes. Limits cover the last 24 hours.',
+        );
+      case 'arm':
+      case 'execute':
+        return t(
+          '请核对企业额度、活动任务名额与联系频率。不要重复确认。',
+          'Check the allocation, task slots and contact frequency. Do not repeat the confirmation.',
+        );
+      default:
+        return t(
+          '额度或频率受限，请稍后重试。',
+          'Capacity or frequency limit reached. Try later.',
+        );
+    }
+  }
   const message = busy
     ? t('正在核对…', 'Checking…')
     : result === 'saved'
@@ -113,18 +170,25 @@ export function useMutation(scope: string) {
             'Operation recorded. Check current state.',
           )
         : result === '429'
-          ? t(
-              '额度、名额或联系频率受限。',
-              'Capacity or frequency limit reached.',
-            )
-          : result === '409'
+          ? capacityHelp()
+          : result === '409' && operation === 'propose'
             ? t(
-                '状态或版本已变更。请先核对最新内容。',
-                'State or revision changed. Review current data.',
+                '操作冲突。请先核对联系记录和待回应意向。',
+                'Request conflict. Check the history and any pending request.',
               )
-            : result
-              ? feedback(new Error(result), t)
-              : '';
+            : result === '409' && operation === 'arm'
+              ? t(
+                  '请检查岗位版本与待回应意向，重新核对后继续。',
+                  'Review the job revision and pending requests before continuing.',
+                )
+              : result === '409'
+                ? t(
+                    '状态或版本已变更。请先核对最新内容。',
+                    'State or revision changed. Review current data.',
+                  )
+                : result
+                  ? feedback(new Error(result), t)
+                  : '';
   return {
     scope,
     version,
@@ -138,9 +202,15 @@ export function useMutation(scope: string) {
     run,
     busy,
     message,
+    contactRef,
+    reconciledTask,
+    acknowledgeTask: () => taskChecked(''),
     pending,
     storageFailed,
     clear: () => {
+      submittedEditor.current = '';
+      taskChecked('');
+      setContactRef('');
       remember('');
       hold('');
       setResult('');
@@ -148,27 +218,43 @@ export function useMutation(scope: string) {
   };
 }
 export type API = ReturnType<typeof useMutation>;
-export function useRead<T>({ scope, version, paused, wake }: API, cmd: Cmd | null) {
+export function useRead<T>(
+  { scope, version, paused, wake }: API,
+  cmd: Cmd | null,
+) {
   // Only editor context may stay mounted, under the same account and
   // organization. Search results and per-person evidence never use this path.
   const input = cmd ? JSON.stringify(cmd) : '';
   const context =
     !!cmd && ['modules', 'organizations', 'jobs', 'tasks'].includes(cmd.op);
-  const key = JSON.stringify([scope, input, context ? 0 : version, !context && paused]);
-  const [result, set] = useState<{ key: string; wake: number; data?: T; error?: Error }>();
+  const key = JSON.stringify([
+    scope,
+    input,
+    context ? 0 : version,
+    !context && paused,
+  ]);
+  const [result, set] = useState<{
+    key: string;
+    wake: number;
+    data?: T;
+    error?: Error;
+  }>();
   if (result && result.key !== key) set(undefined);
   useEffect(() => {
     if (!input || paused) return;
-    let retryAt = 0, failures = 0;
+    let retryAt = 0,
+      failures = 0;
     let controller: AbortController | undefined,
       live = true;
     function failed(error: Error) {
       const transient =
-        ['offline', '429', '500', '502', '503', '504'].includes(error.message) ||
-        ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
+        ['offline', '429', '500', '502', '503', '504'].includes(
+          error.message,
+        ) || ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
       if (transient) {
         failures++;
-        retryAt = Date.now() + Math.min(60000, 4500 * 2 ** Math.min(failures, 4));
+        retryAt =
+          Date.now() + Math.min(60000, 4500 * 2 ** Math.min(failures, 4));
       } else {
         retryAt = Infinity;
       }
@@ -207,7 +293,8 @@ export function useRead<T>({ scope, version, paused, wake }: API, cmd: Cmd | nul
     }
     void reload();
     const timer = setInterval(() => {
-      if (!document.hidden && navigator.onLine && Date.now() >= retryAt) void reload();
+      if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
+        void reload();
     }, 4500);
     window.addEventListener('offline', reload);
     window.addEventListener('online', reload);

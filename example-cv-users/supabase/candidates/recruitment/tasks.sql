@@ -1,7 +1,7 @@
 CREATE FUNCTION cv_recruit.assist(u uuid,company uuid,x jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE op text:=x->>'op';task_id uuid:=(x->>'task')::uuid;task_row cv_recruit.tasks; job cv_recruit.jobs;
  approval cv_recruit.tickets;card cv_recruit.cards; sent uuid; can_manage boolean:=cv_recruit.access(u,company) IN ('admin','owner');
- versions bigint[];cap cv_recruit.limits;bucket text:='team:'||company;
+ reuse boolean:=false;versions bigint[];cap cv_recruit.limits;bucket text:='team:'||company;
 BEGIN
  IF op='tasks' THEN
   RETURN (SELECT coalesce(jsonb_agg(q),'[]') FROM (SELECT t.id,t.title,t.rev AS revision,t.state,t.job,t.job_rev AS basis,
@@ -15,8 +15,9 @@ BEGIN
   IF task_row.rev IS DISTINCT FROM (x->>'revision')::int THEN RAISE SQLSTATE 'PT409';END IF;
   RETURN jsonb_build_object('jd',task_row.jd,'revision',task_row.rev,
     'history',(SELECT coalesce(jsonb_agg(h ORDER BY h.revision DESC),'[]') FROM (
-     SELECT action,stamp,(result->>'revision')::int AS revision FROM cv_recruit.receipts
-      WHERE stage=12 AND org=company AND result->>'task'=task_id::text ORDER BY stamp DESC LIMIT 20) h),
+     SELECT action,min(stamp) AS stamp,(result->>'revision')::int AS revision FROM cv_recruit.receipts
+      WHERE stage=12 AND org=company AND result->>'task'=task_id::text
+      GROUP BY action,(result->>'revision')::int ORDER BY revision DESC LIMIT 20) h),
     'responses',CASE WHEN cv_recruit.permitted(u,10) THEN
       (SELECT coalesce(jsonb_object_agg(groups.state,groups.amount),'{}') FROM (
        SELECT cv_recruit.current_contact(i) AS state,count(*) AS amount FROM cv_recruit.tickets k
@@ -34,6 +35,19 @@ BEGIN
   SELECT * INTO job FROM cv_recruit.jobs WHERE id=task_row.job AND org=company AND rev=task_row.job_rev;
   IF NOT FOUND AND op NOT IN ('stopTask','cancelTask') THEN RAISE SQLSTATE 'PT409';END IF;
  END IF;
+ IF op='arm' AND task_row.state='active' AND x->'human'='true' THEN
+    SELECT * INTO card FROM cv_recruit.cards WHERE handle=(x->>'id')::uuid AND rev=(x->>'version')::int;
+    IF NOT FOUND OR card.account=u THEN RAISE insufficient_privilege;END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('recruit:user:'||card.account,0));
+    IF NOT EXISTS(SELECT FROM cv_recruit.cards c WHERE c.handle=card.handle AND c.rev=card.rev AND c.contact
+     AND cv_recruit.live(c.account) AND cv_recruit.permitted(c.account,8) AND cv_recruit.permitted(c.account,10)
+     AND cv_recruit.contactable(c.account,company)) THEN RAISE insufficient_privilege; END IF;
+    PERFORM cv_recruit.check_contact_window(company,card.account);
+    SELECT * INTO approval FROM cv_recruit.tickets WHERE task=task_id AND basis=task_row.rev
+      AND actor=u AND handle=card.handle AND rev=card.rev AND used IS NULL AND expires>clock_timestamp()
+      AND generations=(SELECT array_agg(generation ORDER BY stage) FROM cv_recruit.rollout WHERE stage BETWEEN 8 AND 12);
+    reuse:=FOUND;
+ END IF;
  IF op NOT IN ('stopTask','cancelTask','editTask') THEN
   -- No default rights or fabricated subscriptions. Explicitly provisioned
   -- service limits persist if the independent operations UI is turned off.
@@ -43,7 +57,7 @@ BEGIN
    OR (op IN ('arm','execute') AND
     (SELECT count(*) FROM cv_recruit.tasks WHERE org=company AND state='active')>cap.slots)
    OR (SELECT count(*) FROM cv_recruit.usage WHERE scope=bucket AND occurred>=date_trunc('month',clock_timestamp(),'UTC'))+
-      (CASE WHEN op IN ('newTask','arm') THEN 1 ELSE 0 END)>cap.allowance
+      (CASE WHEN op IN ('newTask','arm') AND NOT reuse THEN 1 ELSE 0 END)>cap.allowance
   THEN RAISE SQLSTATE 'PT429';END IF;
  END IF;
  IF op='newTask' THEN
@@ -59,12 +73,13 @@ BEGIN
   ELSIF op IN ('arm','execute') AND task_row.state='active' AND x->'human'='true' THEN
    SELECT array_agg(generation ORDER BY stage) INTO versions FROM cv_recruit.rollout WHERE stage BETWEEN 8 AND 12;
    IF op='arm' THEN
-    SELECT * INTO card FROM cv_recruit.cards WHERE handle=(x->>'id')::uuid AND rev=(x->>'version')::int;
-    IF NOT FOUND OR card.account=u THEN RAISE insufficient_privilege;END IF;
-    PERFORM pg_advisory_xact_lock(hashtextextended('recruit:user:'||card.account,0));
-    IF NOT EXISTS(SELECT FROM cv_recruit.cards c WHERE c.handle=card.handle AND c.rev=card.rev AND c.contact
-     AND cv_recruit.live(c.account) AND cv_recruit.permitted(c.account,8) AND cv_recruit.permitted(c.account,10)
-     AND cv_recruit.contactable(c.account,company)) THEN RAISE insufficient_privilege; END IF;
+    IF reuse THEN
+      -- Same human, task, card and rollout. Do not extend its lifetime.
+      IF approval.expires<=clock_timestamp() OR NOT cv_recruit.verified(company)
+        OR cv_product_private.actor(false) IS DISTINCT FROM u THEN RAISE SQLSTATE 'PT409';END IF;
+      RETURN jsonb_build_object('task',task_id,'revision',task_row.rev,'state',task_row.state,
+        'ticket',approval.id,'expires',approval.expires);
+    END IF;
     INSERT INTO cv_recruit.tickets(task,basis,actor,handle,rev,generations) VALUES(task_id,task_row.rev+1,u,card.handle,card.rev,versions)
      RETURNING * INTO approval;
    ELSE
