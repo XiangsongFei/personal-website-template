@@ -229,3 +229,32 @@ html[data-workspace-verifying] .dashboard { visibility: hidden; }
   .dashboard .dashboard-preview-button { --action-height: 36px; --action-width: 36px; --action-padding: 0px; }
   .dashboard-preview-button > span { display: none; }
 }
+
+.dashboard-destinations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+}
+.dashboard-destinations > section {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.dashboard-destinations > section:last-child {
+  border-color: var(--dashboard-brand);
+  background: var(--dashboard-brand-light);
+}
+.dashboard-destinations .dashboard-action {
+  --action-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+.dashboard .dashboard-nav-item[href^="/dashboard/recruitment"] {
+  min-height: 44px;
+  color: var(--dashboard-brand-dark);
+  font-weight: 600;
+}

@@ -239,3 +239,18 @@
     margin: 0;
   }
 }
+
+.careers .career-guide {
+  padding: 1rem 1.15rem;
+  border-inline-start: 3px solid var(--dashboard-brand);
+  background: var(--dashboard-brand-light);
+  border-radius: 6px;
+}
+.career-guide :is(ol, ul) { padding-inline-start: 1.4rem; }
+.career-guide li + li { margin-top: .5rem; }
+.career-guide summary {
+  padding-block: .65rem;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+}

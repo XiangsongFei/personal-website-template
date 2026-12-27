@@ -9,6 +9,7 @@ export function VerifiedWorkspace({children}: {children: ReactNode}) {
     ownerQualificationActivity={ctx?.ownerQualificationActivity} textRecovery={ctx?.textRecovery}
     aiMode={ctx?.ai}
     shareNavigation={!!ctx?.workspaceDraftScope&&!!(ctx.pdfShareOwner||ctx.fileExperience)}
-    previewCapabilities={{talent:ctx?.talent,textRehearsal:ctx?.textRehearsal,productText:ctx?.productText,introduction:ctx?.introduction,text:ctx?.resumeText,draftMetadata:ctx?.draftMetadata,
+    previewCapabilities={{recruitment:!!(ctx?.user && ctx.workspaceDraftScope && ctx.recruitment?.length),
+      talent:ctx?.talent,textRehearsal:ctx?.textRehearsal,productText:ctx?.productText,introduction:ctx?.introduction,text:ctx?.resumeText,draftMetadata:ctx?.draftMetadata,
       privateAssets:ctx?.privateAssets,fileExperience:ctx?.fileExperience}}>{children}</WorkspaceDraftScope>;
 }

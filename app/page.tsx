@@ -1244,8 +1244,18 @@ export default function Home() {
     setPreferredLocale(locale === "zh" ? "en" : "zh");
   };
   if (!isLocaleReady || !isResumeReady) return null;
+  // The public template is also used on personal sites. Keep account links
+  // on the canonical demo origin and root path only.
+  const demoHome = typeof window !== "undefined"
+    && window.location.origin === "https://example-cv.com"
+    && window.location.pathname === "/";
   return <main className={`locale-${locale}`}>
-    <div className="sticky-nav"><nav><a className="nav-name" href="#about" onClick={(event) => { event.preventDefault(); scrollToSection("about"); }}>{currentResumeContent.profile.navAboutLabel[locale]}</a><div className="nav-links"><div className="nav-section-links">{t.nav.map((item, i) => { const id = ["experience", "projects", "skills", "awards", "contact"][i]; return <a key={item} href={`#${id}`} onClick={(event) => { event.preventDefault(); scrollToSection(id); }}>{item}</a>; })}</div><button aria-label="Switch language" onClick={switchLocale}>{locale === "zh" ? "EN" : "中文"}</button></div></nav></div>
+    <div className="sticky-nav"><nav><a className="nav-name" href="#about" onClick={(event) => { event.preventDefault(); scrollToSection("about"); }}>{currentResumeContent.profile.navAboutLabel[locale]}</a><div className="nav-links"><div className="nav-section-links">{t.nav.map((item, i) => { const id = ["experience", "projects", "skills", "awards", "contact"][i]; return <a key={item} href={`#${id}`} onClick={(event) => { event.preventDefault(); scrollToSection(id); }}>{item}</a>; })}</div>
+      {demoHome && <div className="demo-account">
+        <a href="https://admin.example-cv.com/login" referrerPolicy="no-referrer">{locale === "zh" ? "登录" : "Sign in"}</a>
+        <a href="https://admin.example-cv.com/register" referrerPolicy="no-referrer">{locale === "zh" ? "注册" : "Register"}</a>
+      </div>}
+      <button aria-label="Switch language" onClick={switchLocale}>{locale === "zh" ? "EN" : "中文"}</button></div></nav></div>
     <header className="hero" id="about">
       <div className="hero-grid"><div className="hero-copy"><div className="hero-intro-main" ref={heroIntroMainRef}><h1 className={locale === "en" ? "english-name" : ""}>{currentResumeContent.profile.name[locale]}</h1><div className="intro">{t.intro.map((paragraph) => <p key={paragraph}>{renderIntroParagraph(paragraph, locale)}</p>)}</div></div><div className="hero-actions"><a className="cta" href={`mailto:${currentResumeContent.publicLinks.email}`}><MailIcon/><span className="link-label">{currentResumeContent.profile.emailActionLabel[locale]}</span><ExternalLinkIcon/></a><a className="resume-cta" href={t.portfolioHref} target="_blank" rel="noreferrer"><FileTextIcon/><span className="link-label">{t.portfolioLabel}</span><ExternalLinkIcon/></a><a className="resume-cta" href={t.linkedInHref} target="_blank" rel="noreferrer"><LinkedInIcon/><span className="link-label">{currentResumeContent.publicLinks.linkedInLabel}</span><ExternalLinkIcon/></a><a className="resume-cta" href={currentResumeContent.publicLinks.github} target="_blank" rel="noreferrer"><GitHubIcon/><span className="link-label">{currentResumeContent.publicLinks.githubLabel}</span><ExternalLinkIcon/></a></div><div className="graduation-meta"><span className="label">{currentResumeContent.profile.graduationLabel[locale]}</span><b className="value">{currentResumeContent.profile.graduationValue}</b></div></div><HeroPortrait portraitRef={heroPortraitRef} photoUrl={currentResumeContent.profile.photoUrl} name={currentResumeContent.profile.name[locale]} locale={locale} avatarInitials={currentResumeContent.profile.avatarInitials} /></div>
     </header>

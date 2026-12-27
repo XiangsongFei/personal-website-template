@@ -35,8 +35,28 @@ export function Careers({
   const current = tabs.some(([id]) => id === selected)
     ? selected
     : tabs[0]?.[0];
+  const staffPanel =
+    data?.duty === 'review' && stages.includes(9)
+      ? { id: 9, title: t('企业认证审核', 'Organization review') }
+      : data?.duty === 'operations' && stages.includes(13)
+        ? { id: 13, title: t('运营工单处理', 'Operations desk') }
+        : null;
   const unread =
     current !== 10 && stages.includes(10) ? (data?.unread ?? 0) : 0;
+  function selectPanel(id: number) {
+    if (!tabs.some(([stage]) => stage === id) || api.busy || api.pending)
+      return;
+
+    if (id === current) return;
+    if (
+      document.querySelector('[data-editing=true]') &&
+      !window.confirm(t('放弃未保存的修改？', 'Discard unsaved edits?'))
+    )
+      return;
+    api.clear();
+    set(id);
+  }
+  const showProfile = stages.includes(8) ? () => selectPanel(8) : undefined;
   return (
     <div className="s8 matching careers">
       <header>
@@ -85,6 +105,17 @@ export function Careers({
         </p>
       ) : (
         <fieldset hidden={!!error} disabled={!!error}>
+          {staffPanel && !api.paused && !error && (
+            <button
+              type="button"
+              data-staff-panel={staffPanel.id}
+              disabled={api.busy || !!api.pending}
+              aria-pressed={staffPanel.id === current}
+              onClick={() => selectPanel(staffPanel.id)}
+            >
+              {staffPanel.title}
+            </button>
+          )}
           <nav aria-label={t('求职与招聘', 'Careers and hiring')}>
             {tabs.map(([id, zh, en]) => (
               <button
@@ -92,18 +123,7 @@ export function Careers({
                 aria-label={t(zh, en)}
                 disabled={api.busy || !!api.pending}
                 aria-pressed={id === current}
-                onClick={() => {
-                  if (id === current) return;
-                  if (
-                    document.querySelector('[data-editing=true]') &&
-                    !window.confirm(
-                      t('放弃未保存的修改？', 'Discard unsaved edits?'),
-                    )
-                  )
-                    return;
-                  api.clear();
-                  set(id);
-                }}
+                onClick={() => selectPanel(id)}
               >
                 {t(zh, en)}
                 {id === 10 && unread > 0 && (
@@ -174,9 +194,15 @@ export function Careers({
               <Organizations api={api} stages={stages} duty={data.duty} />
             )}
             {current === 10 && (
-              <Mail api={api} allowReport={stages.includes(13)} />
+              <Mail
+                api={api}
+                showProfile={showProfile}
+                allowReport={stages.includes(13)}
+              />
             )}
-            {current === 11 && stages.includes(8) && <JobEditor api={api} />}
+            {current === 11 && stages.includes(8) && (
+              <JobEditor api={api} showProfile={showProfile} />
+            )}
             {current === 13 && (
               <Support
                 api={api}
