@@ -1582,3 +1582,38 @@ test('P37 career sections preserve a private draft and never infer consent',{tim
  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
  await p.goto(origin+'/account');await press(p,'Sign out');await p.waitForURL('**/login');
 });
+
+test('P37 a failed consent refresh removes stale contact eligibility before recovery', { timeout: 95000 }, async t => {
+  const { account, f } = await browse(t);
+  await f.account('signal');
+  const p = await account('signal', 390, true);
+  await p.check('[data-choice=skills-react]');
+  await p.click('[data-action=save]');
+  await p.check('[data-show=skills]');
+  await p.check('[name=search]');
+  await p.selectOption('[name=contact]', 'on');
+  await p.check('[name=agree]');
+  await p.click('[data-action=approve]');
+  await p.getByRole('heading', { name: '已授权', exact: true }).waitFor();
+  await press(p, '站内意向');
+  const status = p.locator('#career-contact-status');
+  await p.getByText(/已允许符合条件的企业/).waitFor();
+  let interrupted = 0;
+  await p.route('**/api/recruitment', async route => {
+    const req = route.request();
+    if (req.method() === 'POST' && req.postDataJSON().op === 'self' && !interrupted) {
+      interrupted++;
+      return route.abort('connectionfailed');
+    }
+    return route.fallback();
+  });
+  await p.getByText(/无法核实当前授权/).waitFor();
+  assert.equal(interrupted, 1);
+  assert.doesNotMatch(await status.innerText(), /已允许/);
+  await f.change('signal', 'pause', { revision: 2 });
+  await p.getByText(/目前没有可检索的授权资料/).waitFor({timeout: 22000});
+  assert.ok(await p.isChecked('[name=accepting]'));
+  await p.goto(origin + '/account');
+  await press(p, '退出登录');
+  await p.waitForURL('**/login');
+});

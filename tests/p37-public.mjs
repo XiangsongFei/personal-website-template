@@ -95,7 +95,9 @@ test("isolated public sample layout and host-scoped account links", async (t) =>
       for (const width of host === root && path === "/" ? widths : [768]) {
         await p.setViewportSize({ width, height: 960 });
         await p.evaluate(() => document.fonts.ready);
-        await p.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        await p.evaluate(() =>
+          window.scrollTo({ top: 0, behavior: "instant" }),
+        );
         await p.evaluate(
           () =>
             new Promise((r) =>
@@ -128,7 +130,13 @@ test("isolated public sample layout and host-scoped account links", async (t) =>
             outside: [...document.querySelectorAll("main *")]
               .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
               .slice(0, 3)
-              .map((e) => e.className),
+              .map((e) => [
+                e.tagName,
+                e.getAttribute("class"),
+                e.parentElement?.tagName,
+                e.closest("[class]")?.getAttribute("class"),
+                Math.round(e.getBoundingClientRect().right),
+              ]),
             links: [
               ...document.querySelectorAll(
                 'a[href^="https://admin.example-cv.com/"]',
@@ -144,6 +152,18 @@ test("isolated public sample layout and host-scoped account links", async (t) =>
             assert.ok(await link.isVisible());
             const b = await link.boundingBox();
             assert.ok(b.height >= 44 && b.x >= 0 && b.x + b.width <= width);
+            assert.ok(
+              await link.evaluate((el) => {
+                const r = el.getBoundingClientRect();
+                return el.contains(
+                  document.elementFromPoint(
+                    r.left + r.width / 2,
+                    r.top + r.height / 2,
+                  ),
+                );
+              }),
+              "Account link not reachable at " + width,
+            );
             assert.equal(
               await link.getAttribute("referrerpolicy"),
               "no-referrer",

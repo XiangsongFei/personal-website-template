@@ -295,3 +295,6 @@
   .careers .career-shortcuts > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .careers .career-save button { width: 100%; }
 }
+.careers .career-contact { margin-block: .75rem; }
+.careers .career-contact p { margin: 0; }
+.careers .career-contact button { margin-top: .75rem; }

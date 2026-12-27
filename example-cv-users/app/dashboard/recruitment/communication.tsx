@@ -115,8 +115,8 @@ export function Mail({
   const active = own?.state === 'active' && !!own.approved;
   const status = !showProfile
     ? t(
-        '求职资料暂不可用，当前不能收到新的招聘意向。',
-        'Profiles are unavailable. You cannot receive new requests.',
+        '求职资料暂不可用，无法核实联系授权。仅勾选偏好不会开启联系。',
+        'Profiles are unavailable. Consent cannot be verified. Preferences alone do not enable contact.',
       )
     : profile.error
       ? t(
@@ -147,14 +147,14 @@ export function Mail({
   return (
     <section>
       <h2>
-        {t('站内意向', 'Requests')}{' '}
+        {t('接收偏好与授权', 'Preferences and consent')}{' '}
         {badge && data.unread > 0 && (
           <span className="s8-tag">
             {data.unread} {t('未读', 'unread')}
           </span>
         )}
       </h2>
-      <div className="s8-overview">
+      <div className="career-guide career-contact">
         <p id="career-contact-status" role="status">
           {status}
         </p>
