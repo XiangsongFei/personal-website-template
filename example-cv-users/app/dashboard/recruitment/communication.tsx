@@ -1,4 +1,6 @@
 'use client';
+import { useUnsaved } from '../talent/unsaved';
+import { uuid } from '../../../lib/business/protocol.mjs';
 import { useState } from 'react';
 import { useText, feedback } from '../talent/shared';
 import { type API, useRead } from './use-api';
@@ -578,32 +580,13 @@ function Case({
     </article>
   );
 }
-export function Support({
-  api,
-  duty,
-  canHold,
-}: {
-  api: API;
-  duty: string | null;
-  canHold: boolean;
-}) {
+export function Support({ api }: { api: API }) {
   const t = useText(),
     label = useLabels();
-  const [page, go] = useState(0),
-    [mine, browse] = useState(0),
+  const [mine, browse] = useState(0),
     [note, describe] = useState('');
+  useUnsaved(!!note.trim());
   const own = useRead<Report[]>(api, { op: 'reports', page: mine });
-  const desk = useRead<{
-    cases: Report[];
-    more: boolean;
-    metrics: { open: number; onHold: number; approved: number };
-    history: {
-      action: string;
-      stamp: string;
-      category?: string;
-      ref: string;
-    }[];
-  }>(api, duty === 'operations' ? { op: 'desk', page } : null);
   const [subject, choose] = useState('access');
   return (
     <>
@@ -656,16 +639,103 @@ export function Support({
         ))}
         <PageButtons page={mine} go={browse} more={own.data?.length === 25} />
       </section>
-      {desk.error && <p role="alert">{feedback(desk.error, t)}</p>}
+    </>
+  );
+}
+
+type Desk = {
+  cases: Report[];
+  more: boolean;
+  metrics: { open: number; onHold: number; approved: number };
+  history: {
+    action: string;
+    stamp: string;
+    category?: string;
+    ref: string;
+  }[];
+};
+function validDesk(data: Desk) {
+  return (
+    !!data &&
+    typeof data.more === 'boolean' &&
+    !!data.metrics &&
+    [data.metrics.open, data.metrics.onHold, data.metrics.approved].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ) &&
+    Array.isArray(data.cases) &&
+    data.cases.every(
+      (item) =>
+        item &&
+        uuid(item.id) &&
+        Number.isSafeInteger(item.revision) &&
+        item.revision > 0 &&
+        typeof item.linked === 'boolean' &&
+        ['open', 'review', 'closed'].includes(item.state) &&
+        ['access', 'consent', 'company', 'contact'].includes(item.subject) &&
+        [item.note, item.response, item.restriction].every(
+          (s) => s == null || typeof s === 'string',
+        ),
+    ) &&
+    Array.isArray(data.history) &&
+    data.history.every(
+      (row) =>
+        row &&
+        typeof row.action === 'string' &&
+        typeof row.ref === 'string' &&
+        typeof row.stamp === 'string' &&
+        (row.category == null || typeof row.category === 'string'),
+    )
+  );
+}
+export function OperationsDesk({
+  api,
+  canHold,
+  retry,
+}: {
+  api: API;
+  canHold: boolean;
+  retry?: () => void;
+}) {
+  const t = useText(),
+    label = useLabels();
+  const [page, go] = useState(0);
+  const result = useRead<Desk>(api, { op: 'desk', page });
+  const desk =
+    result.data !== undefined && !validDesk(result.data)
+      ? { data: undefined, error: new Error('invalid-desk') }
+      : result;
+  return (
+    <>
+      {desk.error && (
+        <p role="alert">
+          {feedback(desk.error, t)}{' '}
+          {retry && (
+            <button type="button" onClick={retry}>
+              {t('重新检查', 'Retry')}
+            </button>
+          )}
+        </p>
+      )}
+      {retry && !desk.data && !desk.error && (
+        <p role="status">{t('正在读取工单…', 'Loading cases…')}</p>
+      )}
       {desk.data && (
         <section>
           <h2>{t('运营处理', 'Operations')}</h2>
+          {retry && (
+            <a className="staff-history-link" href="#staff-history">
+              {t('查看最近操作', 'Jump to recent actions')} ↓
+            </a>
+          )}
           <p>
             {t('待处理', 'Open')} {desk.data.metrics.open} ·{' '}
             {t('招聘限制', 'Restrictions')} {desk.data.metrics.onHold} ·{' '}
             {t('有效企业', 'Verified organizations')}{' '}
             {desk.data.metrics.approved}
           </p>
+          {retry && !desk.data.cases.length && (
+            <p>{t('本页暂无工单。', 'No cases on this page.')}</p>
+          )}
           {desk.data.cases.map((c) => (
             <Case
               canHold={canHold}
@@ -675,7 +745,15 @@ export function Support({
             />
           ))}
           <PageButtons page={page} go={go} more={desk.data.more} />
-          <h3>{t('最近操作', 'Recent actions')}</h3>
+          <h3
+            id={retry ? 'staff-history' : undefined}
+            tabIndex={retry ? -1 : undefined}
+          >
+            {t('最近操作', 'Recent actions')}
+          </h3>
+          {retry && !desk.data.history.length && (
+            <p>{t('暂无操作记录。', 'No recent actions.')}</p>
+          )}
           {desk.data.history.map((r, i) => (
             <p key={i}>
               {label(r.action)} · {r.category && label(r.category)} · {r.ref} ·{' '}

@@ -60,7 +60,7 @@ export function Careers({
   return (
     <div className="s8 matching careers">
       <header>
-        <a href="/dashboard">{t('返回个人工作台', 'Personal dashboard')}</a>
+        <a href={staffPanel ? "/dashboard?personal=1" : "/dashboard"}>{t('返回个人工作台', 'Personal dashboard')}</a>
         <h1>{t('求职与招聘', 'Careers and hiring')}</h1>
         <p>
           {t(
@@ -105,16 +105,14 @@ export function Careers({
         </p>
       ) : (
         <fieldset hidden={!!error} disabled={!!error}>
-          {staffPanel && !api.paused && !error && (
-            <button
-              type="button"
+          {staffPanel && !api.paused && !api.busy && !api.pending && !error && (
+            <a
+              className="dashboard-action"
               data-staff-panel={staffPanel.id}
-              disabled={api.busy || !!api.pending}
-              aria-pressed={staffPanel.id === current}
-              onClick={() => selectPanel(staffPanel.id)}
+              href="/dashboard/management"
             >
-              {staffPanel.title}
-            </button>
+              {staffPanel.title} →
+            </a>
           )}
           <nav aria-label={t('求职与招聘', 'Careers and hiring')}>
             {tabs.map(([id, zh, en]) => (
@@ -204,11 +202,7 @@ export function Careers({
               <JobEditor api={api} showProfile={showProfile} />
             )}
             {current === 13 && (
-              <Support
-                api={api}
-                duty={data.duty}
-                canHold={stages.includes(9) && stages.includes(10)}
-              />
+              <Support api={api} />
             )}
           </fieldset>
         </fieldset>
