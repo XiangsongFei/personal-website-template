@@ -12,7 +12,8 @@ import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 import { validTaskAccess } from './task-access';
-import { commands, parseCommand, permits, type Cmd } from './contract';
+import { taskCapacity } from './task-capacity';
+import { commands, parseCommand, permits, permitsReceipt, type Cmd } from './contract';
 export type RecruitEnv = UsersEnv & {
   USERS_RECRUITMENT_STAGES?: string;
   USERS_RECRUITMENT_TASK_ACCESS?: string;
@@ -41,7 +42,7 @@ const errorMap: Record<string, number> = {
   '55P03': 409,
   '40P01': 409,
 };
-async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = true) {
+async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = true): Promise<Response> {
   const claims = decodeJwt(token);
   if (
     claims.role !== 'authenticated' ||
@@ -94,12 +95,24 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = tru
     );
   if (!data || typeof data !== 'object') return deny(503);
   const enabled = enabledStages(env);
-  if (
-    cmd.op === 'receipt' &&
-    (!Object.hasOwn(commands, data.operation) ||
-      !permits(enabled, data.operation))
-  )
-    return deny(404);
+  if (cmd.op === 'receipt') {
+    const op = data.operation;
+    if (typeof op !== 'string' || !Object.hasOwn(commands, op) ||
+        !permitsReceipt(enabled, data.operation)) return deny(404);
+    if (op === 'newTask' || op === 'arm') {
+      // V75's receipt RPC checks the original actor, organization, active
+      // membership, certification and S12. Check the other live dependencies
+      // too, without returning the organization, result, ticket or usage.
+      if (data.recorded !== true || typeof data.at !== 'string' ||
+          !Number.isFinite(Date.parse(data.at)) || Object.keys(data).length !== 3)
+        return deny(503);
+      const current = await send(env, token, { op: 'modules' }, false);
+      if (!current.ok) return current;
+      const live = await current.json<{ enterprise: boolean; stages: number[] }>();
+      if (!live.enterprise || !permitsReceipt(live.stages, op)) return deny(403);
+      return Response.json({ recorded: true, operation: op, at: data.at }, { headers });
+    }
+  }
   if (cmd.op === 'taskAccess') {
     if (!validTaskAccess(data)) return deny(503);
     const ttl = Date.parse(data.validUntil) - Date.now();
@@ -191,8 +204,13 @@ async function projectStatus(env: RecruitEnv, token: string, cmd: Cmd) {
     // Never forward its body. The write still checks quota under lock.
     const owner = await send(env, token, { op: 'usage', org: cmd.org });
     if (!owner.ok) return owner;
-    const status = await owner.json<{ provisioned?: unknown }>();
-    if (typeof status.provisioned !== 'boolean') return deny(503);
+    const status = await owner.json<Parameters<typeof taskCapacity>[0]>();
+    if (typeof status?.provisioned !== 'boolean') return deny(503);
+    const { reason } = taskCapacity(status, Date.now());
+    if (reason === 'unverified') return deny(503);
+    if (reason === 'unavailable') return deny(429);
+    // At the monthly limit the RPC still has to distinguish a replay or
+    // an existing charged ticket from an attempt to spend another unit.
   }
   return send(env, token, cmd);
 }

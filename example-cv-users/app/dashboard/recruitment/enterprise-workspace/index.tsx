@@ -117,6 +117,18 @@ function Session({
         </button>
       </div>
     );
+  if (api.pending && denied)
+    return (
+      <div role="alert" className="enterprise-notice">
+        <p>{t(
+          '当前无法核实原操作，回执访问可能已受限。请检查账号和企业权限，勿重复提交。',
+          'The original action could not be verified. Receipt access may be restricted. Check your account and team access. Do not resubmit.',
+        )}</p>
+        {api.failure === '401'
+          ? <a href="/login">{t('重新登录', 'Sign in again')}</a>
+          : <button onClick={retry}>{t('重新检查', 'Recheck access')}</button>}
+      </div>
+    );
   if ((error && !data) || denied)
     return <Problem error={error ?? new Error(api.failure)} retry={retry} />;
   if (data === undefined)
