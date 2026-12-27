@@ -36,6 +36,7 @@ export async function browse(t, observe) {
     registered = false,
     hasProfile = false,
     staffDuty = null,
+    stayOnHome = false,
   ) => {
     const ctx = await browser.newContext({
       locale: 'zh-CN',
@@ -124,6 +125,7 @@ export async function browse(t, observe) {
       assert.equal(await page.locator('[data-choice], [data-staff-panel], input[name=org]').count(),0);
       return page;
     }
+    if (stayOnHome) return page;
     await page.locator('a[href="/dashboard/recruitment"]').click();
     if (hasProfile) {
       await page
@@ -398,7 +400,7 @@ test(
   async (t) => {
     const { f, account, loseReceipt } = await browse(t);
     const p = await account('reporter', 390);
-    await press(p, '服务与反馈');
+    await press(p, '帮助与反馈');
     loseReceipt();
     await press(p, '提交问题类别');
     const reconcile = p.getByRole('button', { name: '只读核对结果' });
@@ -484,7 +486,7 @@ test(
     await p.selectOption('[name=contact]', 'off');
     await p.check('[name=agree]');
     await p.click('[data-action=approve]');
-    await current.getByText(/当前可检索版本 · v3/).waitFor();
+    await current.getByText(/企业看到的资料 · v3/).waitFor();
     assert.doesNotMatch(
       await current.innerText(),
       /秋岚|Research and engineering/,
@@ -737,8 +739,8 @@ test(
     const reviewer = await account('ops-reviewer', 390, true, false, 'review');
     const p = await account('ops', 768, true, false, 'operations');
     for (const [actor, label, personalTab] of [
-      [reviewer, '企业认证审核', '企业与招聘'],
-      [p, '运营工单处理', '服务与反馈'],
+      [reviewer, '企业认证审核', '本人对照'],
+      [p, '运营工单处理', '帮助与反馈'],
     ]) {
       await actor.getByRole('heading', {name: label, exact:true}).waitFor();
       await actor.locator('a[href="/dashboard?personal=1"]').click();
@@ -748,6 +750,7 @@ test(
       await actor.locator('a[href="/dashboard/recruitment"]').click();
       await actor.locator('[data-staff-panel]').waitFor();
       assert.equal(await dutyButtons(actor).count(),1);
+      assert.equal(await actor.locator('a[href="/dashboard/enterprise"]').count(), 0);
       await press(actor, personalTab);
       await actor.getByRole('button',{ name: personalTab, exact:true, pressed:true }).waitFor();
       assert.equal(await actor.locator('[data-ticket], .staff-work').count(),0);
@@ -1276,7 +1279,7 @@ test(
     await a.getByText(/私人草稿已改变/).waitFor();
     await press(a, '撤回联系许可');
     await a
-      .getByText(/不接受联系/)
+      .getByText('不可邀请', {exact:true})
       .first()
       .waitFor();
     await a.reload();
@@ -1473,14 +1476,14 @@ test('P37 persistent navigation, guarded exit and independent dashboard destinat
    if(width===390||width===1280)await page.screenshot({path:output+'/dashboard-'+width+'.png'});
  }
  await press(page,'English');
- assert.equal(await link.innerText(),'Careers and hiring');
+ assert.equal(await link.innerText(),'Job search');
  await page.locator('.dashboard-sidebar a[href="/dashboard/website"]').click();
  await page.waitForURL('**/dashboard/website');
  await link.waitFor();
  await page.setViewportSize({width:390,height:790});
  await page.locator('.dashboard-menu-toggle').click();
  await page.locator('.dashboard-mobile-navigation '+nav).press('Enter');
- await page.getByRole('heading',{name:'Careers and hiring',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'Job search',exact:true}).waitFor();
  await page.goto(origin+'/account');await press(page,'Sign out');await page.waitForURL('**/login');
 });
 
@@ -1748,3 +1751,79 @@ test('P45 personal shortcut protects an unsaved draft; another tab signing out c
     await p.waitForURL(origin+'/login');
     assert.deepEqual(errors,[]);
   });
+
+test('P51 home presents actual consent, protects edits and separates the three destinations', { timeout: 135000 }, async t => {
+  const reads = [];
+  const { account, f } = await browse(t, op => reads.push(op));
+  const p = await account('home-p51', 390, false, false, null, true);
+  const home = p.locator('.job-home');
+  const primary = home.locator('a.dashboard-action-primary');
+  const capture = async (name) => {
+    for (const width of [320,390,768,1440,1920]) {
+      await p.setViewportSize({width,height:840});
+      await p.evaluate(() => document.fonts.ready);
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name+width);
+      await p.screenshot({ path: output+'/p51-'+name+'-'+width+'.png' });
+    }
+  };
+  await home.locator('[data-visible=false]').waitFor();
+  assert.equal(await primary.innerText(),'设置求职偏好');
+  assert.equal(await home.locator('[data-invites=false]').innerText(),'不可邀请');
+  assert.equal(await home.locator('.dashboard-action-primary').count(),1);
+  assert.equal(await p.locator('[data-staff-panel], [name=org], [data-team]').count(),0);
+  assert.equal(reads.some(op=>['organizations','desk','teamInbox','reviewQueue','usage','inbox','self'].includes(op)),false);
+  await capture('new-zh');
+  await press(p, 'English');
+  await capture('new-en');
+  await press(p, '中文');
+  await primary.press('Enter');
+  await p.waitForURL(origin+'/dashboard/recruitment');
+  await p.check('[data-choice=skills-react]');
+  const switcher = p.locator('.workspace-switch a[href="/dashboard/enterprise"]');
+  let prompts=0;
+  p.once('dialog',d=>{prompts++;return d.dismiss();});
+  await switcher.click();
+  assert.equal(prompts,1);
+  assert.equal(await p.isChecked('[data-choice=skills-react]'),true);
+  await p.check('[data-choice=skills-sql]');
+  await p.click('[data-action=save]');
+  await p.waitForSelector('#career-consent > summary:focus');
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
+  await p.check('[data-show=skills]');
+  assert.ok(await p.isDisabled('[data-action=approve]'));
+  await p.check('[name=search]');
+  await p.selectOption('[name=contact]','on');
+  assert.ok(await p.isDisabled('[data-action=approve]'));
+  await p.check('[name=agree]');
+  await p.click('[data-action=approve]');
+  await p.locator('[data-invites=true]').waitFor();
+  await p.locator('.workspace-switch a[href="/dashboard"]').click();
+  await home.locator('[data-invites=true]').waitFor();
+  assert.equal(await primary.innerText(),'查看企业看到的资料');
+  await capture('active-zh');
+  await home.locator('a[href$="#invitations"]').click();
+  await p.locator('[name=accepting]').waitFor();
+  p.once('dialog',d=>d.accept());
+  await p.uncheck('[name=accepting]');
+  await p.getByText(/已停止接收/).waitFor();
+  await p.goto(origin+'/dashboard');
+  await home.locator('[data-visible=true]').waitFor();
+  await home.locator('[data-invites=false]').waitFor();
+  await primary.click();
+  await press(p, '暂停展示');
+  await p.getByRole('heading',{name:'已暂停',exact:true}).waitFor();
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
+  await switcher.press('Enter');
+  await p.waitForURL(origin+'/dashboard/enterprise');
+  await p.locator('.business-hub').waitFor();
+  assert.equal(await p.locator('.job-home, [data-choice], .staff-work').count(),0);
+  await p.locator('a[href="/dashboard?personal=1"]').click();
+  await home.locator('[data-visible=false]').waitFor();
+  await p.goBack();
+  await p.locator('.business-hub').waitFor();
+  await p.reload();
+  await p.locator('.business-hub').waitFor();
+  await p.goto(origin+'/account');
+  await press(p,'退出登录');
+  await p.waitForURL('**/login');
+});
