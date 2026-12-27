@@ -26,11 +26,21 @@ async function request<T>(
   }
   return response.json();
 }
-export function useMutation(scope: string) {
+export function readModules(scope: string, signal: AbortSignal) {
+  return request<unknown>(scope, { op: 'modules' }, signal);
+}
+
+export function useMutation(
+  scope: string,
+  staffDuty?: 'review' | 'operations',
+) {
   const t = useText(),
     lock = useRef(false);
   // Never persist a command or its approval. Recovery is a scoped read only.
-  const slot = 'careers:unconfirmed:' + scope;
+  // A staff receipt must never be confused with a personal action or another duty.
+  const slot = staffDuty
+    ? 'staff:unconfirmed:' + staffDuty + ':' + scope
+    : 'careers:unconfirmed:' + scope;
   const [storageFailed, storageError] = useState(false);
   const remember = (id: string) => {
     try {
@@ -202,6 +212,8 @@ export function useMutation(scope: string) {
     run,
     busy,
     message,
+    failure:
+      result && result !== 'saved' && result !== 'recorded' ? result : '',
     contactRef,
     reconciledTask,
     acknowledgeTask: () => taskChecked(''),
