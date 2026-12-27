@@ -254,3 +254,44 @@
   cursor: pointer;
   font-weight: 600;
 }
+
+.careers .career-completion {
+  width: 100%;
+  height: .75rem;
+  accent-color: var(--dashboard-brand);
+}
+.careers .career-shortcuts {
+  padding: 1rem;
+  border: 1px solid #d1e2d8;
+  border-radius: .75rem;
+  background: var(--dashboard-brand-light);
+}
+.career-shortcuts h3 { margin: 0; }
+.career-shortcuts > div {
+  display: grid;
+  gap: .5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+}
+.careers .career-shortcuts button {
+  margin: 0;
+  padding: .4rem;
+  background: white;
+  color: var(--dashboard-brand);
+  border: 1px solid #99b9a9;
+  border-radius: .45rem;
+  overflow-wrap: anywhere;
+}
+.careers .career-shortcuts button:hover {
+  border-color: var(--dashboard-brand);
+}
+.careers [id^='career-'] {
+  scroll-margin-block-start: calc(var(--dashboard-header-height) + 16px);
+}
+.careers .career-save {
+  padding-block: .75rem;
+  border-block-start: 1px solid #d1e2d8;
+}
+@media (max-width: 560px) {
+  .careers .career-shortcuts > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .careers .career-save button { width: 100%; }
+}

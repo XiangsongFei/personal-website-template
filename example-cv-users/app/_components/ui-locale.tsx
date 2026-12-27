@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {leaveWorkspace} from './workspace-draft';
 import { translate, type UiLocale } from '../../lib/account/messages';
 export const UI_LOCALE_KEY = 'example-cv-users:locale';
@@ -34,17 +34,23 @@ export function PageIntro({ title, description }: { title: string; description?:
   return <><h1>{t(title)}</h1>{description && <p className="account-description">{t(description)}</p>}</>;
 }
 
+const subscribeReady = () => () => undefined;
+export function useAccountReady() {
+  return useSyncExternalStore(subscribeReady, () => true, () => false);
+}
+
 export function AccountShell({children, clearDraftOnEntry = true}: {children: ReactNode; clearDraftOnEntry?: boolean}) {
   const { locale, setLocale, t } = useUiLocale();
+  const ready = useAccountReady();
   useLayoutEffect(() => { if (clearDraftOnEntry) leaveWorkspace(); }, [clearDraftOnEntry]);
   return <main className="auth-screen"><section className="auth-content">
     <header className="auth-header">
       {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- The account brand performs a full document navigation. */}
       <a className="auth-brand" href="/"><span>EXAMPLE_CV</span><span>{t('账户中心')}</span></a>
-      <div className="ui-locale-switch" role="group" aria-label={t('界面语言')}>
-        <button type="button" aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button>
+      <div className="ui-locale-switch" role="group" aria-busy={!ready} aria-label={t('界面语言')}>
+        <button type="button" disabled={!ready} aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button>
         <span aria-hidden="true">|</span>
-        <button type="button" aria-pressed={locale === 'en'} onClick={() => setLocale('en')}>English</button>
+        <button type="button" disabled={!ready} aria-pressed={locale === 'en'} onClick={() => setLocale('en')}>English</button>
       </div>
     </header>
     {children}

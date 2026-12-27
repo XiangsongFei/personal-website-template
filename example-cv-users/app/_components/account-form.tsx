@@ -1,6 +1,6 @@
 'use client';
-import { useSyncExternalStore, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useUiLocale } from './ui-locale';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useAccountReady, useUiLocale } from './ui-locale';
 import { CodeField, PasswordField } from './form-fields';
 import { CleanupAction, Feedback, ResendLabel, useResendClock } from './account-actions';
 import { sendAccountAction, type AccountResult } from '../../lib/account/client';
@@ -17,11 +17,10 @@ export function ContinueVerification({needed, email}: {needed: boolean; email: s
 }
 type FormMode = 'signup' | 'verify' | 'login';
 // A native POST to the page would miss the authenticated JSON handler.
-const subscribeReady = () => () => undefined;
 export function AccountForm({mode}: {mode: FormMode}) {
   useEffect(()=>{try{expireDraftRecovery(window.sessionStorage);}catch{/* Storage may be blocked. */}},[]);
   const {t,locale} = useUiLocale();
-  const ready = useSyncExternalStore(subscribeReady, () => true, () => false);
+  const ready = useAccountReady();
   const form = useRef<HTMLFormElement>(null);
   const locked = useRef(false);
   const [busy,setBusy] = useState(false);
@@ -92,7 +91,11 @@ export function AccountForm({mode}: {mode: FormMode}) {
     } finally {locked.current = false; setBusy(false);}
   }
   return <form ref={form} onSubmit={submit} method="post" aria-busy={busy || !ready} className="account-form">
-    {!ready && <p role="status">{locale==='zh'?'正在加载安全表单。如长时间未就绪，请检查网络、启用 JavaScript 并刷新。':'Loading the secure form. If it stays unavailable, check your connection, enable JavaScript and reload.'}</p>}
+    {!ready && <div className="account-loading" role="status">
+      <p lang="zh-CN">正在加载安全表单和语言选项。如长时间未就绪，请检查网络、启用 JavaScript 并刷新。</p>
+      <p lang="en">Loading the secure form and language options. If they stay unavailable, check your connection, enable JavaScript and reload.</p>
+    </div>}
+    {busy && mode !== 'verify' && <p role="status">{locale === 'zh' ? '正在等待确认，请勿重复提交。' : 'Waiting for confirmation. Please submit only once.'}</p>}
     <fieldset disabled={busy || !ready}>
       <div className="form-field"><label htmlFor="email">{t('邮箱')}</label>
         <input id="email" name="email" type="email" placeholder={t('请输入邮箱')} required maxLength={EMAIL_MAX_LENGTH}

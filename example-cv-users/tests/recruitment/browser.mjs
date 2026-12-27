@@ -1541,3 +1541,44 @@ test('P37 assistant prerequisites and a safe return from empty self comparison',
  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
  await p.goto(origin+'/account');await press(p,'Sign out');await p.waitForURL('**/login');
 });
+
+test('P37 career sections preserve a private draft and never infer consent',{timeout:95000},async t=>{
+ const {account,f}=await browse(t);
+ const p=await account('segments',320);
+ const progress=p.locator('.career-completion');
+ const jump=async key=>{
+   await p.locator('[aria-controls="career-'+key+'"]').press('Enter');
+   const target=p.locator('#career-'+key);
+   assert.ok(await target.evaluate(el=>{
+      const top=el.getBoundingClientRect().top;
+      return el.contains(document.activeElement)&&top>=document.querySelector('.dashboard-header').getBoundingClientRect().bottom&&top<innerHeight;
+   }),key);
+ };
+ assert.equal(await progress.getAttribute('value'),'0');
+ for(const k of ['source','summary','roles','cities','type','preferences','skills'])await jump(k);
+ await p.check('[data-choice=skills-react]');
+ assert.equal(await progress.getAttribute('value'),'1');
+ for(const lang of ['zh','en']){
+   if(lang==='en')await press(p,'English');
+   for(const width of [320,360,390,430,768,820,1024,1280,1440,1920]){
+     await p.setViewportSize({width,height:820});
+     assert.ok(await p.evaluate(()=>innerWidth>=document.documentElement.scrollWidth),lang+width);
+     if(width===390||width===820){
+       await p.locator('#career-start').evaluate(el=>el.scrollIntoView());
+       await p.screenshot({path:output+'/groups-'+lang+width+'.png'});
+     }
+   }
+ }
+ await p.setViewportSize({width:390,height:790});
+ await jump('save'); await press(p,'Back to sections');
+ await jump('skills');assert.ok(await p.isChecked('[data-choice=skills-react]'));
+ await jump('save');await p.click('[data-action=save]');
+ await p.waitForSelector('#career-consent > summary:focus');
+ assert.ok(await p.isDisabled('[data-action=approve]'));
+ assert.equal(await p.locator('#career-consent input:checked').count(),0);
+ await p.reload();await jump('skills');
+ assert.ok(await p.isChecked('[data-choice=skills-react]'));
+ await jump('consent');assert.equal(await p.inputValue('[name=contact]'),'');
+ assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
+ await p.goto(origin+'/account');await press(p,'Sign out');await p.waitForURL('**/login');
+});

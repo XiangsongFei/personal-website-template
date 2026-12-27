@@ -87,6 +87,11 @@ test("isolated public sample layout and host-scoped account links", async (t) =>
           await p.locator("#experience .section-label").innerText(),
           "保留自选标题",
         );
+      if (lang === "zh" && host === root)
+        assert.equal(
+          await p.locator("#experience .section-label").innerText(),
+          "实习经历",
+        );
       for (const width of host === root && path === "/" ? widths : [768]) {
         await p.setViewportSize({ width, height: 960 });
         await p.evaluate(() => document.fonts.ready);
