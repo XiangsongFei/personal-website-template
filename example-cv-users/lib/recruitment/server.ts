@@ -13,7 +13,13 @@ import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 import { validTaskAccess } from './task-access';
 import { commands, parseCommand, permits, type Cmd } from './contract';
-export type RecruitEnv = UsersEnv & { USERS_RECRUITMENT_STAGES?: string };
+export type RecruitEnv = UsersEnv & {
+  USERS_RECRUITMENT_STAGES?: string;
+  USERS_RECRUITMENT_TASK_ACCESS?: string;
+};
+function memberRead(env: RecruitEnv) {
+  return env.USERS_RECRUITMENT_TASK_ACCESS === 'member-v1';
+}
 export { enabledStages };
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -117,6 +123,11 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = tru
     ) || new Set(data.stages).size !== data.stages.length) return deny(503);
     data.stages = data.stages.filter((n: number) => enabled.includes(n));
     if (!['operations', 'review', null].includes(data.duty)) return deny(503);
+    // Absence is the V75 contract. Never forward a capability supplied by
+    // the client or an unexpected field in an older RPC response.
+    delete data.taskAccess;
+    if (includeBadge && data.duty === null && memberRead(env) && permits(data.stages, 'taskAccess'))
+      data.taskAccess = true;
     // Only the internal navigation check needs to distinguish a masked duty.
     if (!includeBadge) data.enterprise = data.duty === null && data.stages.includes(9);
     if (!managementDuty(data)) data.duty = null;
@@ -174,6 +185,15 @@ async function projectStatus(env: RecruitEnv, token: string, cmd: Cmd) {
     if (typeof preferences?.accepting !== 'boolean') return deny(503);
     return Response.json({ accepting: preferences.accepting }, { headers });
   }
+  if (!memberRead(env) && (cmd.op === 'newTask' || cmd.op === 'arm')) {
+    // A stale client must not start a metered action as a member. V75's
+    // signed usage check is owner-only and enforces the live S13 gate.
+    // Never forward its body. The write still checks quota under lock.
+    const owner = await send(env, token, { op: 'usage', org: cmd.org });
+    if (!owner.ok) return owner;
+    const status = await owner.json<{ provisioned?: unknown }>();
+    if (typeof status.provisioned !== 'boolean') return deny(503);
+  }
   return send(env, token, cmd);
 }
 
@@ -229,6 +249,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     if (!cmd) return deny(400);
     if (
       !permits(enabled, cmd.op) ||
+      (cmd.op === 'taskAccess' && !memberRead(env)) ||
       (cmd.op === 'report' && cmd.id && !enabled.includes(10)) ||
       (cmd.org && !enabled.includes(9) && cmd.op === 'usage')
     )

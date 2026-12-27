@@ -1,6 +1,18 @@
 # Member task availability
 
-The enterprise workspace reads `taskAccess` for a verified HR or administrator on the overview and jobs panels. The request takes the selected organization UUID and its current integer revision. The Worker checks the credential and workspace, signs the command with the existing recruitment protocol, and validates an exact response shape. The role is resolved by the database on every request. Owners keep the existing owner-only usage service. Viewers and staff do not receive member capacity.
+When explicitly enabled, the enterprise workspace reads `taskAccess` for a verified HR or administrator on the overview and jobs panels. The request takes the selected organization UUID and its current integer revision. The Worker checks the credential and workspace, signs the command with the existing recruitment protocol, and validates an exact response shape. The role is resolved by the database on every request. Owners keep the existing owner-only usage service. Viewers and staff do not receive member capacity.
+
+## Default release without SQL
+
+Keep all V75 bindings as they are. Do not add a variable, install the member SQL, or issue a trial. The Worker omits the optional `taskAccess` flag from the existing signed `modules` result and rejects direct member reads before dispatching the RPC. The UI requires literal `true`, the current stages, verified membership and the appropriate panel. A missing capability starts no read, retry or polling loop. Owner usage remains private.
+
+With the read disabled, the Worker verifies owner access via the existing signed organization usage RPC before forwarding `newTask` or `arm`. This costs one additional internal read per attempted metered write, with no additional browser round trip. It never returns a ledger to the caller of these operations. The original database write rechecks authority and capacity under lock. Existing task reads, pause, cancellation, and authorized receipt lookup do not use this preflight. A previously charged matching confirmation still requires a live ticket, human action and the original server checks. Execution does not spend another unit.
+
+### Later opt-in
+
+After separate database and release approval, verify installation and the private router contract first. Only the exact optional Worker binding `USERS_RECRUITMENT_TASK_ACCESS=member-v1` opts in. Never set it on the old router. It controls availability, not membership. The Worker filters the live stages and duties before advertising support. The signed command rechecks membership for each read. Validate both member roles, denial for viewers, the owner ledger, service errors and revocation before expanding availability.
+
+To stop the projection, remove the optional binding, verify the previous behavior and preserve task receipts. Before a V75 rollback restore its complete original binding set, including the absence of the optional binding. V75 enforces a strict binding allowlist. Do not disable S13 globally as a substitute for this switch. A database reversal requires its own review.
 
 ## Read and write boundaries
 

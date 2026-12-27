@@ -21,8 +21,8 @@ async function pendingCompany(p) {
 }
 const section = (p,id) => p.locator('[data-section="'+id+'"]').click();
 
-export async function browse(t, observe) {
-  const f = await setup(t);
+export async function browse(t, observe, memberRead) {
+  const f = await setup(t, undefined, undefined, memberRead);
   await f.open();
   const browser = await chromium.launch({
     ...(process.env.RECRUITMENT_BROWSER === 'chrome'
@@ -1887,7 +1887,7 @@ test('P51 home presents actual consent, protects edits and separates the three d
 test('P86 signed member summary drives the real enterprise page without account usage or ledger data',
   { timeout: 145000 }, async t => {
     const calls = [];
-    const {f, account} = await browse(t,(op,status)=>calls.push([op,status]));
+    const {f, account} = await browse(t,(op,status)=>calls.push([op,status]),'member-v1');
     const { memberAccess } = await import('../../scripts/recruitment/member-access.mjs');
     await f.sql("SET ecv.member_access='isolated-apply';"+memberAccess('apply'));
     const reviewer=await f.account('p86-review');

@@ -7,6 +7,7 @@ import { validTaskAccess } from '../../lib/recruitment/task-access.ts';
 import { facts, fixture } from './fixture.mjs';
 import { setup } from './worker.mjs';
 
+const withMemberRead = (t, site) => setup(t, undefined, site, 'member-v1');
 const transition = direction => `SET ecv.member_access='isolated-${direction}';` + memberAccess(direction);
 const write = (op, args) => ({ op, request: crypto.randomUUID(), ...args });
 async function via(c, cmd, status = 200, headers = {}) {
@@ -75,7 +76,7 @@ test('P74 reversible router replacement is opt-in and leaves actor, ACL and busi
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.receipts'),'0');
 });
 test('P75 signed HR and admin status is scoped, has no ledger and fails closed on revocation', async t=>{
-  const f=await setup(t);
+  const f=await withMemberRead(t);
   await f.open();
   const org=await createTeam(f);
   const hr=await f.session('hr'),admin=await f.session('manager'),viewer=await f.session('viewer');
@@ -122,7 +123,7 @@ test('P75 signed HR and admin status is scoped, has no ledger and fails closed o
 test('P76 Worker rejects expanded, expired and inconsistent responses without leaking a ledger', async t=>{
   const native=await fixture(t);
   let override;
-  const f=await setup(t,'8,9,10,11,12,13',{...native,wire:async (path,...args)=>{
+  const f=await withMemberRead(t,{...native,wire:async (path,...args)=>{
     const result=await native.wire(path,...args);
     if (override && path==='/rpc/ecv_recruitment_v1' && result.status===200)
       return {...result,body:{...result.body,...override}};
@@ -149,7 +150,7 @@ test('P76 Worker rejects expanded, expired and inconsistent responses without le
 });
 
 test('P77–79 isolated trial, last unit race, receipts and maintenance after expiry', async t=>{
-  const f=await setup(t);
+  const f=await withMemberRead(t);
   await f.sql(transition('apply'));
   await f.open();
   const org=await createTeam(f);
@@ -223,7 +224,7 @@ test('P77–79 isolated trial, last unit race, receipts and maintenance after ex
 });
 
 test('P79 historical task ceiling is distinct from monthly units and revoked access', async t => {
-  const f = await setup(t);
+  const f = await withMemberRead(t);
   await f.sql(transition('apply'));
   await f.open();
   const org = await createTeam(f);
@@ -248,7 +249,7 @@ test('P79 historical task ceiling is distinct from monthly units and revoked acc
 });
 
 test('P80–85 HR evidence, one confirmation, receipt replay, refusal and renewed access checks', async t=>{
-  const f=await setup(t);
+  const f=await withMemberRead(t);
   await f.sql(transition('apply'));
   await f.open();
   const org=await createTeam(f);
@@ -291,5 +292,73 @@ test('P80–85 HR evidence, one confirmation, receipt replay, refusal and renewe
   await f.change('owner','remove',{org,revision:4,id:member,human:true});
   await via(hr,send,403);
   await via(hr,{op:'receipt',request:send.request},403);
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'),'2');
+});
+
+test('V75 default and installed-but-off block member reads before RPC and protect charged writes', async t=>{
+  const native=await fixture(t);
+  const sent=[];
+  const site={...native,async wire(path,method,body,token){
+    if(path==='/rpc/ecv_recruitment_v1') sent.push(JSON.parse(body.payload).args.op);
+    return native.wire(path,method,body,token);
+  }};
+  const f=await setup(t,undefined,site);
+  await f.open();
+  const org=await createTeam(f);
+  await f.account('hr');
+  const owner=await f.session('owner',false),hr=await f.session('hr',false),admin=await f.session('admin');
+  const viewer=await f.session('viewer');
+  const id=await admit(f,org,hr,'hr');
+  await admit(f,org,admin,'admin');
+  await admit(f,org,viewer,'viewer');
+  const read={op:'taskAccess',org,revision:6};
+  const checkOff=async c=>{
+    assert.ok(!Object.hasOwn(await via(c,{op:'modules'}),'taskAccess'));
+    await via(c,read,404,{'X-Task-Access':'member-v1'});
+  };
+  const {id:job}=await via(owner,write('saveJob',{org,title:'Reviewer',spec:facts,revision:0}));
+  const jobArgs={org,job,jobRevision:1,title:'Check',jd:'Local rules'};
+  await f.sql(`INSERT INTO cv_recruit.limits VALUES('team:${org}',5,2,now()+interval '1 hour',1)`);
+  for(const c of [hr,admin,viewer,owner]) await checkOff(c);
+  assert.equal(sent.includes('taskAccess'),false);
+  for(const c of [hr,admin,viewer]) {
+    await via(c,{op:'usage',org},403);
+    await via(c,write('newTask',jobArgs),403);
+    await via(c,write('arm',{org,task:crypto.randomUUID(),id:crypto.randomUUID(),revision:1,version:1,human:true}),403);
+  }
+  assert.ok(!sent.includes('newTask') && !sent.includes('arm'));
+  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'),'0');
+  const once=write('newTask',jobArgs);
+  const made=await via(owner,once);
+  assert.deepEqual(await via(owner,once),made);
+  assert.equal((await via(owner,{op:'usage',org})).used,1);
+  const historical=write('newTask',jobArgs);
+  const {task}=await f.post('hr',historical);
+  await f.change('hr','activate',{task,org,revision:1,human:true});
+  assert.equal((await via(hr,{op:'receipt',request:historical.request})).recorded,true);
+  await via(admin,{op:'receipt',request:historical.request},403);
+  await f.sql(transition('apply'));
+  for(const c of [hr,admin,viewer,owner]) await checkOff(c);
+  await via(admin,write('newTask',jobArgs),403);
+  assert.equal(sent.includes('taskAccess'),false);
+  assert.ok((await via(hr,{op:'tasks',org})).some(row=>row.id===task));
+  await via(hr,write('stopTask',{org,task,revision:2}));
+  await via(hr,write('cancelTask',{org,task,revision:3,human:true}));
+  const disabled=await setup(t,'8,9,10,11,12',site,'member-v1');
+  const limited=await disabled.session('admin',false);
+  await checkOff(limited);
+  await via(limited,write('newTask',jobArgs),404);
+  const typo=await setup(t,undefined,site,'true');
+  await checkOff(await typo.session('viewer',false));
+  assert.equal(sent.includes('taskAccess'),false);
+  const enabled=await withMemberRead(t,site);
+  const reader=await enabled.session('admin',false);
+  assert.equal((await via(reader,{op:'modules'})).taskAccess,true);
+  assert.equal((await via(reader,read)).reason,'ready');
+  assert.equal(sent.filter(op=>op==='taskAccess').length,1);
+  await f.change('owner','remove',{org,revision:6,id,human:true});
+  await via(hr,{op:'receipt',request:historical.request},403);
+  await f.sql(`UPDATE cv_recruit.orgs SET expires=now()-interval '1 second' WHERE id='${org}'`);
+  await via(reader,{...read,revision:7},403);
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.usage'),'2');
 });

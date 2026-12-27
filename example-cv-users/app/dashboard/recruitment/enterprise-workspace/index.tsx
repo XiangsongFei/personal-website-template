@@ -78,7 +78,7 @@ function Session({
   const [editorVersion, closeRecordedEditor] = useState(0);
   const api = useMutation(scope, undefined, true),
     t = useText();
-  const { data, error } = useRead<{ duty: string | null; stages: number[] }>(
+  const { data, error } = useRead<{ duty: string | null; stages: number[]; taskAccess?: boolean }>(
     api,
     { op: 'modules' },
   );
@@ -218,6 +218,7 @@ function Session({
         >
           <Directory
             key={directoryVersion}
+            memberRead={!error && data.taskAccess === true}
             editorVersion={editorVersion}
             api={api}
             stages={stages}
@@ -252,11 +253,13 @@ function Problem({ error, retry }: { error: Error; retry: () => void }) {
 }
 
 function Directory({
+  memberRead,
   editorVersion,
   api,
   stages,
   retry,
 }: {
+  memberRead: boolean;
   editorVersion: number;
   api: API;
   stages: number[];
@@ -437,6 +440,7 @@ function Directory({
           </p>
         ) : (
           <Workspace
+            memberRead={memberRead}
             key={[
               editorVersion,
               team.org,

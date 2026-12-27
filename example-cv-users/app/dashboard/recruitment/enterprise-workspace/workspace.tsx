@@ -83,10 +83,12 @@ function useExpiry(stamp?: string | null) {
 }
 
 export function Workspace({
+  memberRead,
   team,
   api,
   stages,
 }: {
+  memberRead: boolean;
   team: Organization;
   api: API;
   stages: number[];
@@ -116,14 +118,20 @@ export function Workspace({
   const snapshot = metered && !usage.error ? usage.data : undefined;
   // Key every read to the selected organization and its membership revision.
   // A denied ledger is never used as a proxy for member eligibility.
-  const isMember = agent && stages.includes(13) && (role === 'admin' || role === 'hr')
+  const isMember = memberRead && agent && stages.includes(13) && (role === 'admin' || role === 'hr')
     && (panel === 'home' || panel === 'jobs');
   const access = useRead<TaskAccess>(api, isMember ? { op: 'taskAccess', org, revision } : null);
   const verifiedAccess = isMember && !access.error && validTaskAccess(access.data)
     ? access.data : undefined;
   const expiredRead = useExpiry(verifiedAccess?.validUntil);
   const member = expiredRead ? undefined : verifiedAccess;
-  const actions = member ?? taskCapacity(snapshot, allocationExpired);
+  // If a rollout stops after arm, only a still-held, matching ticket can
+  // reach execute. It has already been charged. The signed RPC rechecks it.
+  const finishTicket = !memberRead && agent && !owner && stages.includes(10);
+  const actions = member ?? {
+    ...taskCapacity(snapshot, allocationExpired),
+    ...(finishTicket ? { execute: true } : {}),
+  };
   const cap = capacity(current, snapshot, allocationExpired);
   const waiting = metered && !usage.data && !usage.error;
   const [notice, warn] = useState<'quota' | 'slots'>();
@@ -160,7 +168,7 @@ export function Workspace({
     if (
       (cmd.op === 'newTask' && !live.create) ||
       (cmd.op === 'arm' && !live.prepare) ||
-      (cmd.op === 'execute' && !live.execute)
+      (cmd.op === 'execute' && !live.execute && !finishTicket)
     ) {
       warn('quota');
       return;
