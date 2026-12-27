@@ -68,6 +68,7 @@ export const commands = {
   jobs: [11, 'org'],
   saveJob: [11, 'org id? title revision spec'],
   match: [11, 'org job jobRevision page only? filters? sort? saved?'],
+  taskAccess: [12, 'org revision'],
   tasks: [12, 'org'],
   taskDetail: [12, 'org task revision'],
   newTask: [12, 'org job jobRevision title jd'],
@@ -109,6 +110,7 @@ export const reads: readonly Op[] = [
   'jobs',
   'match',
   'compare',
+  'taskAccess',
   'tasks',
   'taskDetail',
   'usage',
@@ -121,6 +123,8 @@ export function permits(stages: readonly number[], op: Op) {
   const part = commands[op][0];
   if (part === 0) return stages.length > 0;
   if (!stages.includes(part)) return false;
+  if (['taskAccess', 'newTask', 'arm'].includes(op) && !stages.includes(13))
+    return false;
   if (
     [
       'browse',

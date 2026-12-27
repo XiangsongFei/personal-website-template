@@ -11,6 +11,7 @@ import {
 import { workspaceScopeHeader } from '../editor/introduction-dto';
 import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
+import { validTaskAccess } from './task-access';
 import { commands, parseCommand, permits, type Cmd } from './contract';
 export type RecruitEnv = UsersEnv & { USERS_RECRUITMENT_STAGES?: string };
 export { enabledStages };
@@ -93,6 +94,16 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = tru
       !permits(enabled, data.operation))
   )
     return deny(404);
+  if (cmd.op === 'taskAccess') {
+    if (!validTaskAccess(data)) return deny(503);
+    const ttl = Date.parse(data.validUntil) - Date.now();
+    if (ttl <= 0 || ttl > 15000) return deny(503);
+    if (!enabled.includes(8) || !enabled.includes(10)) {
+      data.prepare = false;
+      data.execute = false;
+    }
+    return Response.json(data, { headers });
+  }
   if (cmd.op === 'taskDetail' && !enabled.includes(10)) data.responses = null;
   if (
     ['browse', 'match', 'inspect'].includes(cmd.op) &&
