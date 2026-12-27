@@ -47,9 +47,8 @@ export async function browse(t, observe) {
     page.on('pageerror', (e) => errors.push(e.name));
     // There is no network fallback. Even the production-shaped URL is dispatched
     // inside the local Workers runtime. Auth and REST use the socket-only fixture.
-    if (staffDuty) {
-      await attachStaffTransport(page, origin, f.mf, errors, observe);
-    } else await ctx.route('**/*', async (route) => {
+    if (staffDuty) await attachStaffTransport(page, origin, f.mf, errors);
+    await ctx.route('**/*', async (route) => {
       const req = route.request(),
         url = new URL(req.url());
       if (url.origin !== origin) {
@@ -1738,7 +1737,7 @@ test('P45 personal shortcut protects an unsaved draft; another tab signing out c
     await p.getByText('Review only · v2',{exact:true}).waitFor();
     const other=await p.context().newPage();
     const errors=[];
-    await attachStaffTransport(other,origin,f.mf,errors);
+    other.on('pageerror', e => errors.push(e.name));
     await other.goto(origin+'/account');
     await press(other,'退出登录');
     await other.waitForURL('**/login');
