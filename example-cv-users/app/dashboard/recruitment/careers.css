@@ -299,9 +299,8 @@
 .careers .career-contact p { margin: 0; }
 .careers .career-contact button { margin-top: .75rem; }
 
-.company-shell.dashboard { display: block; min-height: 100dvh; }
-.careers:is(.job-hub,.business-hub) { padding-block: .5rem 1.5rem; }
-.job-hub .workspace-switch, .business-hub .workspace-switch { margin: 0 0 .5rem; }
+.careers.job-hub { padding-block: .5rem 1.5rem; }
+.job-hub .workspace-switch { margin: 0 0 .5rem; }
 .careers.job-hub > fieldset { margin: 0; }
 .careers.job-hub .personal-tabs {
   display: flex;

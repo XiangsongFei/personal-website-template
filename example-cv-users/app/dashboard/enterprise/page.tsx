@@ -1,4 +1,4 @@
-import { Careers } from '../recruitment/careers';
+import { EnterpriseWorkspace } from '../recruitment/enterprise-workspace';
 import '../matching/matching.css';
 import '../recruitment/careers.css';
 import { InboxLink } from '../notifications/link';
@@ -15,10 +15,8 @@ export default function EnterprisePage() {
       return null;
     return (
       <VerifiedWorkspace>
-        <main className="dashboard company-shell" id="dashboard-main">
-          <Careers enterprise key={ctx.workspaceDraftScope}
-            scope={ctx.workspaceDraftScope} enabled={ctx.recruitment} />
-        </main>
+        <EnterpriseWorkspace key={ctx.workspaceDraftScope}
+          scope={ctx.workspaceDraftScope} enabled={ctx.recruitment} />
       </VerifiedWorkspace>
     );
   }

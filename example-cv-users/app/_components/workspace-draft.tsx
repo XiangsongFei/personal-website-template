@@ -300,7 +300,7 @@ export function WorkspaceDraftScope({scope, path, unavailable, verifyFileSession
   useLayoutEffect(() => {
     if (!scope) return;
     const sensitive = previewCapabilities.recruitment &&
-      ['/dashboard', '/dashboard/', '/dashboard/recruitment', '/dashboard/enterprise'].includes(path ?? '');
+      ['/dashboard', '/dashboard/', '/dashboard/recruitment'].includes(path ?? '');
     return watchAccountSession(() => {
       forgetAiRequests();
       forgetSetupReceipts();

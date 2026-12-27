@@ -1,5 +1,6 @@
 'use client';
 import { useState, useCallback, useSyncExternalStore } from 'react';
+import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
 import { CompanyProfile } from '../team';
 import { Sent } from '../communication';
@@ -97,8 +98,8 @@ function allowanceText(
             'Team capacity is unavailable. Check again later.',
           )
         : t(
-            '仅所有者可查看额度。使用助手前请向所有者确认可用额度和名额。',
-            'Only the owner sees usage. Check available units and slots with the owner before using the assistant.',
+            '仅所有者可查看额度。额度尚未核实，请由所有者创建或启动任务并申请确认票。',
+            'Only the owner sees usage. Capacity is unverified. Ask the owner to create or activate tasks and prepare approvals.',
           );
     case 'none':
       return t(
@@ -153,7 +154,9 @@ export function Workspace({
   const metered = owner && agent && stages.includes(13);
   const usage = useRead<Usage>(api, metered ? { op: 'usage', org } : null);
   const allocationExpired = useExpiry(usage.data?.expires);
-  const cap = capacity(current, usage.data, allocationExpired);
+  const snapshot = metered && !usage.error ? usage.data : undefined;
+  const actions = taskCapacity(snapshot, allocationExpired);
+  const cap = capacity(current, snapshot, allocationExpired);
   const waiting = metered && !usage.data && !usage.error;
   const [notice, warn] = useState<'quota' | 'slots'>();
   const available =
@@ -173,26 +176,17 @@ export function Workspace({
   const tip = waiting
     ? t('正在核对企业额度…', 'Checking team capacity…')
     : allowanceText(cap, current, t);
-  const verifiedOwner = owner && verified;
   async function run<T = Record<string, unknown>>(cmd: Cmd) {
     warn(undefined);
     if (cmd.org !== org) return;
-    if (
-      ['newTask', 'arm'].includes(cmd.op) &&
-      verifiedOwner &&
-      (!available || waiting || cap === 'empty')
-    ) {
+    const live = taskCapacity(snapshot, Date.now());
+    if ((cmd.op === 'newTask' && !live.create) ||
+        (cmd.op === 'arm' && !live.prepare) ||
+        (cmd.op === 'execute' && !live.execute)) {
       warn('quota');
       return;
     }
-    if (
-      ['activate', 'resumeTask'].includes(cmd.op) &&
-      verifiedOwner &&
-      (!available ||
-        waiting ||
-        cap === 'full' ||
-        (usage.data && usage.data.active >= (usage.data.slots ?? 0)))
-    ) {
+    if ((cmd.op === 'activate' || cmd.op === 'resumeTask') && !live.activate) {
       warn('slots');
       return;
     }
@@ -207,6 +201,7 @@ export function Workspace({
       <div className="enterprise-meta">
         <span>{t(roles[role][0], roles[role][1])}</span>
         <strong>{t(states[state][0], states[state][1])}</strong>
+        <span data-organization-revision={revision}>v{revision}</span>
         {verified && current.expires && (
           <span>
             {t('认证截止', 'Verified until')}{' '}
@@ -403,6 +398,7 @@ export function Workspace({
             )}
             <Hiring
               api={jobApi}
+              capacity={actions}
               org={org}
               writable={writable}
               stages={assistant ? stages : stages.filter((n) => n !== 12)}

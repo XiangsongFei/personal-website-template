@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useEffectEvent, useState } from 'react';
+import { AssistantRequirements } from './guidance';
 import { watchAccountSession } from '../../../../lib/account/session-change';
 import type { Cmd } from '../../../../lib/recruitment/contract';
 import { useUiLocale } from '../../../_components/ui-locale';
@@ -41,6 +42,7 @@ export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
               English
             </button>
           </div>
+          <a href="/account">{t('账户与退出', 'Account & sign out')}</a>
         </header>
         <h1>{t('企业工作台', 'Organization workspace')}</h1>
         {switched ? (
@@ -73,7 +75,7 @@ function Session({
   retry,
 }: EnterpriseProps & { retry: () => void }) {
   const [directoryVersion, reloadDirectory] = useState(0);
-  const api = useMutation(scope),
+  const api = useMutation(scope, undefined, true),
     t = useText();
   const { data, error } = useRead<{ duty: string | null; stages: number[] }>(
     api,
@@ -142,7 +144,7 @@ function Session({
           {api.contactRef && (
             <span>
               {' '}
-              · {t('回执', 'Reference')} <code>{api.contactRef}</code>
+              · {t('回执', 'Reference')} <code data-contact-ref>{api.contactRef}</code>
             </span>
           )}
         </div>
@@ -194,6 +196,7 @@ function Session({
           </div>
         )}
         <fieldset
+          className="career-panel"
           aria-label={t('企业业务', 'Organization tools')}
           disabled={api.busy || !!api.pending || !!error}
           aria-busy={api.busy}
@@ -236,6 +239,8 @@ function Directory({
   const [page, go] = useState(0),
     [id, pick] = useState<string | null>(null);
   const [creating, expect] = useState<string>();
+  const [lastRole, rememberRole] = useState<{ org: string; role: string }>();
+  const [changedRole, notifyRole] = useState<string>();
   const [written, waitForRevision] = useState<{
     org: string;
     revision: number;
@@ -254,6 +259,10 @@ function Directory({
   // A background reorder must never switch a user's active company.
   if (id === null) pick(current);
   const team = teams.find((o) => o.org === current);
+  if (team && (team.org !== lastRole?.org || team.role !== lastRole.role)) {
+    notifyRole(team.org === lastRole?.org ? team.org : undefined);
+    rememberRole({ org: team.org, role: team.role });
+  }
   if (creating && team?.org === creating) expect(undefined);
   // useRead retains editor context during a refresh. After a successful
   // organization change, never let the retained revision authorize the next click.
@@ -285,6 +294,7 @@ function Directory({
     if (next === current || !discard(t)) return;
     api.clear();
     expect(undefined);
+    notifyRole(undefined);
     pick(next);
   }
   function move(delta: number) {
@@ -315,6 +325,7 @@ function Directory({
               </span>
               <select
                 data-team
+                data-current-org={current}
                 value={current ? 'current' : ''}
                 onChange={(e) => change(e.target.value)}
               >
@@ -349,7 +360,14 @@ function Directory({
             )}
           </div>
         )}
+        {changedRole && changedRole === team?.org && (
+          <p role="alert">
+            {t('权限已变化，已清空旧任务详情。新角色只能查看授权范围内的任务。',
+              'Your role changed. Previous task details were cleared. Only currently authorized tasks are available.')}
+          </p>
+        )}
         {!current ? (
+          <>
           <Entry
             api={api}
             created={(org) => {
@@ -358,6 +376,8 @@ function Directory({
               pick(org);
             }}
           />
+          {stages.includes(12) && <AssistantRequirements />}
+          </>
         ) : !team && current === creating ? (
           <p role="status">
             {t('正在读取已保存的草稿…', 'Loading the saved draft…')}{' '}

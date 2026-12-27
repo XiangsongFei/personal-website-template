@@ -11,16 +11,18 @@ type Snapshot = {
 };
 const blocked = { create: false, activate: false, prepare: false, execute: false };
 
-export function taskCapacity(snapshot: Snapshot | undefined, now: number) {
+export function taskCapacity(snapshot: Snapshot | undefined, deadline: number | boolean) {
   if (!snapshot) return { ...blocked, reason: 'unverified' };
   const { provisioned, limit, used, active, slots, expires } = snapshot;
   if (!provisioned) return { ...blocked, reason: 'unavailable' };
   if (provisioned !== true || typeof expires !== 'string' ||
-      !Number.isFinite(Date.parse(expires)) || !Number.isFinite(now) ||
+      !Number.isFinite(Date.parse(expires)) || (typeof deadline !== 'boolean' && !Number.isFinite(deadline)) ||
       limit === null || slots === null ||
       ![limit, used, active, slots].every(n => Number.isSafeInteger(n) && n >= 0))
     return { ...blocked, reason: 'unverified' };
-  if (Date.parse(expires) <= now || used > limit)
+  // The UI subscribes to expiry; the event handler also checks the clock.
+  const expired = typeof deadline === 'boolean' ? deadline : Date.parse(expires) <= deadline;
+  if (expired || used > limit)
     return { ...blocked, reason: 'unavailable' };
   const units = used < limit;
   // Activating consumes a slot, not another unit. An existing confirmation

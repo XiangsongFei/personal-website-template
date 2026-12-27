@@ -1,11 +1,9 @@
 'use client';
-import { useUiLocale } from '../../_components/ui-locale';
 import { useState } from 'react';
 import { feedback, useText } from '../talent/shared';
 import { Profile } from './editor';
 import { useRead, useMutation } from './use-api';
 import { Mail, Support } from './communication';
-import { Organizations } from './organizations';
 import { JobEditor } from './hiring';
 const panels = [
   [8, '求职资料', 'My profile'],
@@ -16,19 +14,16 @@ const panels = [
 export function Careers({
   scope,
   enabled,
-  enterprise = false,
 }: {
-  enterprise?: boolean;
   scope: string;
   enabled: number[];
 }) {
   const t = useText(),
-    api = useMutation(scope, undefined, enterprise);
-  const { locale, setLocale } = useUiLocale();
+    api = useMutation(scope);
   // A fragment may pick a personal panel, never a duty or an organization.
   // No panel is rendered before the signed modules response.
   const [selected, set] = useState(() => {
-    if (enterprise || typeof window === 'undefined') return 8;
+    if (typeof window === 'undefined') return 8;
     return new Map([['#invitations', 10], ['#comparison', 11], ['#help', 13]]).get(location.hash) ?? 8;
   });
   const { data, error } = useRead<{
@@ -37,9 +32,7 @@ export function Careers({
     unread?: number;
   }>(api, { op: 'modules' });
   const stages = data?.stages.filter((v) => enabled.includes(v)) ?? [];
-  const tabs = (enterprise
-    ? (data?.duty === null ? [[9, '企业工作台', 'Enterprise workspace']] as const : [])
-    : panels).filter(
+  const tabs = panels.filter(
     ([id]) => stages.includes(id) && (id !== 11 || stages.includes(8)),
   );
   const current = tabs.some(([id]) => id === selected)
@@ -68,24 +61,16 @@ export function Careers({
   }
   const showProfile = stages.includes(8) ? () => selectPanel(8) : undefined;
   return (
-    <div className={enterprise ? 's8 matching careers business-hub' : 's8 matching careers job-hub'}>
+    <div className="s8 matching careers job-hub">
       <header className="workspace-switch">
-        <a href={enterprise || staffPanel ? '/dashboard?personal=1' : '/dashboard'}>
+        <a href={staffPanel ? '/dashboard?personal=1' : '/dashboard'}>
           ← {t('返回个人工作台', 'Personal dashboard')}
         </a>
-        {enterprise ? (
-          <>
-            <div role="group" aria-label={t('界面语言', 'Language')}>
-              <button aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button>
-              <button aria-pressed={locale === 'en'} onClick={() => setLocale('en')}>English</button>
-            </div>
-            <a href="/account">{t('账户与退出', 'Account & sign out')}</a>
-          </>
-        ) : !error && !api.paused && !api.busy && !api.pending && data?.duty === null && stages.includes(9) && (
+        {!error && !api.paused && !api.busy && !api.pending && data?.duty === null && stages.includes(9) && (
           <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise workspace')} →</a>
         )}
       </header>
-      <h1>{enterprise ? t('企业工作台', 'Enterprise workspace') : t('求职中心', 'Job search')}</h1>
+      <h1>{t('求职中心', 'Job search')}</h1>
       {api.paused ? (
         <div>
           <p role="status">
@@ -131,7 +116,7 @@ export function Careers({
               {staffPanel.title} →
             </a>
           )}
-          {!enterprise && <nav className="personal-tabs" aria-label={t('求职中心', 'Job search')}>
+          <nav className="personal-tabs" aria-label={t('求职中心', 'Job search')}>
             {tabs.map(([id, zh, en]) => (
               <button
                 key={id}
@@ -156,7 +141,7 @@ export function Careers({
                 )}
               </button>
             ))}
-          </nav>}
+          </nav>
           <p role="status">
             {api.message}
             {api.contactRef && (
@@ -205,9 +190,6 @@ export function Careers({
               {tabs.map(([id, zh, en]) => (current === id ? t(zh, en) : null))}
             </legend>
             {current === 8 && <Profile api={api} invitations={stages.includes(10)} />}
-            {current === 9 && (
-              <Organizations api={api} stages={stages} duty={data.duty} />
-            )}
             {current === 10 && (
               <Mail
                 api={api}

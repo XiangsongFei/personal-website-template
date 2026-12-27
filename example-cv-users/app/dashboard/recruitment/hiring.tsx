@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import type { TaskCapacity } from '../../../lib/recruitment/task-capacity';
 import { LocalNote, Steps, TaskReport, type Detail } from './task-report';
 import { type Criteria, valid, empty } from '../../../lib/matching/model';
 import { localProvider } from '../../../lib/agent/model';
@@ -47,7 +48,7 @@ type Ticket = {
   ticket: string;
   expires: string;
 };
-type Team = { api: API; org: string; writable: boolean; stages: number[] };
+type Team = { capacity?: TaskCapacity; api: API; org: string; writable: boolean; stages: number[] };
 export function JobEditor({
   api,
   org,
@@ -633,6 +634,7 @@ function Search({
                                   {new Date(ticket.expires).toLocaleString()}
                                 </p>
                                 <button
+                                  disabled={!team.capacity?.execute}
                                   onClick={() => {
                                     if (
                                       window.confirm(
@@ -664,6 +666,7 @@ function Search({
                               </>
                             ) : (
                               <button
+                                disabled={!team.capacity?.prepare}
                                 onClick={async () => {
                                   if (
                                     !window.confirm(
@@ -900,7 +903,7 @@ function Tasks({
       )}
       {waiting ? null : !active ? (
         <button
-          disabled={creationRecorded || stale || !jd.trim() || !taskName.trim()}
+          disabled={!team.capacity?.create || creationRecorded || stale || !jd.trim() || !taskName.trim()}
           onClick={async () => {
             const r = await api.run<{ task: string }>({
               op: 'newTask',
@@ -937,7 +940,7 @@ function Tasks({
                   {t('保存说明', 'Save description')}
                 </button>
                 <button
-                  disabled={edit !== undefined}
+                  disabled={!team.capacity?.activate || edit !== undefined}
                   onClick={() => {
                     if (
                       window.confirm(
@@ -960,7 +963,7 @@ function Tasks({
               </button>
             )}
             {active.current_job && active.state === 'paused' && (
-              <button onClick={() => api.run({ op: 'resumeTask', ...args })}>
+              <button disabled={!team.capacity?.activate} onClick={() => api.run({ op: 'resumeTask', ...args })}>
                 {t('恢复任务', 'Resume')}
               </button>
             )}

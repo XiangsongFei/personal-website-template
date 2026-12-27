@@ -1,4 +1,5 @@
 'use client';
+import { ApplicationGuide } from './guidance';
 import { useState } from 'react';
 import { uuid } from '../../../../lib/business/protocol.mjs';
 import {
@@ -182,6 +183,7 @@ export function CompanyForm({
       >
         {team ? t('保存修改', 'Save changes') : t('保存草稿', 'Save draft')}
       </button>
+      {!team && <ApplicationGuide />}
       {team && (
         <button onClick={() => done(team.org)}>
           {t('放弃修改', 'Discard edits')}
