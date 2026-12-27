@@ -328,10 +328,13 @@ test('closed stage, staff duty, session switch and live role loss fail closed', 
     .locator('[data-section=history]')
     .waitFor({ state: 'detached', timeout: 1800 });
   assert.ok(!calls.includes('usage'));
+  await p.getByRole('status').filter({ hasText: '权限已变化' }).waitFor({ timeout: 1800 });
+  assert.equal(await p.locator('[data-section=history]').count(), 0);
   state.duty = 'review';
   await p.evaluate(() => window.dispatchEvent(new Event('focus')));
   await p.getByRole('alert').waitFor({ timeout: 1800 });
   assert.equal(await p.locator('.enterprise-summary').count(), 0);
+  assert.equal(await p.getByText(/权限已变化/).count(), 0);
   await p.evaluate(() => {
     const b = new BroadcastChannel('ecv-workspace-session');
     b.postMessage({ type: 'changed', source: 'synthetic-tab' });

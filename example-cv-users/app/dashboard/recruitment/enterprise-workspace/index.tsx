@@ -361,7 +361,7 @@ function Directory({
           </div>
         )}
         {changedRole && changedRole === team?.org && (
-          <p role="alert">
+          <p role="status">
             {t('权限已变化，已清空旧任务详情。新角色只能查看授权范围内的任务。',
               'Your role changed. Previous task details were cleared. Only currently authorized tasks are available.')}
           </p>
