@@ -1,4 +1,5 @@
 'use client';
+import { QueueFilters, useQueueFilter } from './staff-queue';
 import { CompanyProfile, MemberInvites, TeamInbox, companyData } from './team';
 import {
   type CompanyData,
@@ -42,6 +43,7 @@ function useLabels() {
 }
 export function ReviewQueue({ api, retry }: { api: API; retry?: () => void }) {
   const t = useText();
+  const filter = useQueueFilter();
   const { data, error: readError } = useRead<Application[]>(api, {
     op: 'reviewQueue',
   });
@@ -63,7 +65,12 @@ export function ReviewQueue({ api, retry }: { api: API; retry?: () => void }) {
       <h2>{t('独立审核队列', 'Verification queue')}</h2>
       {error ? (
         <p role="alert">
-          {feedback(error, t)}{' '}
+          {api.staff
+            ? t(
+                '审核队列加载失败，请重新检查。',
+                'Applications could not be loaded. Retry to check again.',
+              )
+            : feedback(error, t)}{' '}
           {retry && (
             <button type="button" onClick={retry}>
               {t('重新检查', 'Retry')}
@@ -75,9 +82,25 @@ export function ReviewQueue({ api, retry }: { api: API; retry?: () => void }) {
       ) : data?.length === 0 ? (
         <p>{t('暂无待审申请。', 'No pending applications.')}</p>
       ) : (
-        data?.map((o) => (
-          <ApplicationCard key={o.org + ':' + o.revision} api={api} o={o} />
-        ))
+        data && (
+          <>
+            {api.staff && (
+              <QueueFilters
+                filter={filter}
+                count={data.filter((o) => filter.matches(o.name)).length}
+                total={data.length}
+              />
+            )}
+            {data.map((o) => (
+              <ApplicationCard
+                key={o.org + ':' + o.revision}
+                api={api}
+                o={o}
+                hidden={!filter.matches(o.name)}
+              />
+            ))}
+          </>
+        )
       )}
     </section>
   );
@@ -85,21 +108,31 @@ export function ReviewQueue({ api, retry }: { api: API; retry?: () => void }) {
 
 // Keep each rejection draft only for the lifetime of that verified revision.
 type Application = Pick<Company, 'org' | 'name' | 'revision' | 'profile'>;
-function ApplicationCard({ api, o }: { api: API; o: Application }) {
+function ApplicationCard({
+  api,
+  o,
+  hidden,
+}: {
+  api: API;
+  o: Application;
+  hidden: boolean;
+}) {
   const t = useText();
   const [reason, edit] = useState('');
   return (
-    <article className="s8-card">
+    <article className="s8-card" hidden={hidden}>
       <h3>
         {o.name} · v{o.revision}
       </h3>
       <CompanyProfile data={o.profile} />
-      <p>
-        {t(
-          '请在核实组织与申请人资格后操作。',
-          'Verify the organization and the applicant before deciding.',
-        )}
-      </p>
+      {!api.staff && (
+        <p>
+          {t(
+            '请在核实组织与申请人资格后操作。',
+            'Verify the organization and the applicant before deciding.',
+          )}
+        </p>
+      )}
       <label>
         {t('驳回原因', 'Reason for rejection')}
         <textarea
@@ -124,6 +157,7 @@ function ApplicationCard({ api, o }: { api: API; o: Application }) {
         {t('驳回', 'Reject')}
       </button>
       <button
+        className={api.staff ? 's8-primary' : undefined}
         onClick={() => {
           if (
             window.confirm(
