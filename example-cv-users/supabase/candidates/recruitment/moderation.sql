@@ -32,9 +32,12 @@ BEGIN
    VALUES(item.id,u,CASE WHEN op='holdSender' THEN original.sender END,CASE WHEN op='holdOrg' THEN original.org END,x->>'reason');
   IF op='holdSender' THEN
     PERFORM cv_recruit.invalidate(original.sender,NULL,true);
-    UPDATE cv_recruit.team_invites SET state='cancelled' WHERE sender=original.sender AND state='pending';
+    UPDATE cv_recruit.team_invites SET state='cancelled' WHERE original.sender IN (sender,recipient) AND state='pending';
+    UPDATE cv_recruit.invite_windows SET expires=clock_timestamp() WHERE account=original.sender AND expires>clock_timestamp();
+    UPDATE cv_recruit.membership_requests SET expires=clock_timestamp() WHERE applicant=original.sender AND expires>clock_timestamp();
   ELSE
     PERFORM cv_recruit.invalidate(NULL,original.org,true);
+    UPDATE cv_recruit.membership_requests SET expires=clock_timestamp() WHERE org=original.org AND expires>clock_timestamp();
     UPDATE cv_recruit.team_invites SET state='cancelled' WHERE org=original.org AND state='pending';
   END IF;
  ELSE RAISE insufficient_privilege;END IF;

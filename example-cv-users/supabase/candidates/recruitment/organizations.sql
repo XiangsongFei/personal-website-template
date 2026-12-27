@@ -7,7 +7,8 @@ BEGIN
     'profile',CASE WHEN a.owner_id=u THEN a.profile ELSE a.profile-'responsibility' END,'expires',a.expires,
     'role',CASE WHEN a.owner_id=u THEN 'owner' ELSE m.access END,'reason',CASE WHEN a.owner_id=u THEN a.reason END)
     ORDER BY a.label,a.id),'[]') FROM cv_recruit.orgs a LEFT JOIN cv_recruit.members m ON a.id=m.org AND m.account=u
-    WHERE a.owner_id=u OR m.account=u);
+    WHERE a.owner_id=u OR (m.account=u AND cv_recruit.verified(a.id)
+      AND cv_recruit.access(u,a.id)=m.access));
  END IF;
  IF op='reviewQueue' THEN
   IF NOT EXISTS(SELECT FROM cv_recruit.staff WHERE account=u AND duty='review' AND expires>clock_timestamp()) THEN RAISE insufficient_privilege;END IF;
@@ -70,6 +71,7 @@ BEGIN
   IF op IN ('admit','decline') THEN
    DELETE FROM cv_recruit.membership_requests WHERE org=company AND id=target AND expires>clock_timestamp() RETURNING applicant INTO person;
    IF NOT FOUND OR NOT cv_recruit.live(person) OR NOT cv_recruit.permitted(person,9) OR person IN (u,o.owner_id)
+     OR EXISTS(SELECT FROM cv_recruit.restrictions WHERE member=person AND released IS NULL)
      OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=person) THEN RAISE insufficient_privilege;END IF;
    IF op='admit' THEN
     UPDATE cv_recruit.team_invites SET state='cancelled' WHERE org=company AND recipient=person AND state='pending';

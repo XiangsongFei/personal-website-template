@@ -305,6 +305,7 @@ type Report = {
   restriction?: string;
 };
 type Usage = {
+  support: { used: number; limit: number } | null;
   ledger: { action: string; occurred: string }[];
   provisioned: boolean;
   limit: number;
@@ -327,6 +328,13 @@ export function Limits({ api, org }: { api: API; org?: string }) {
           ? t('企业服务额度', 'Organization limits')
           : t('个人服务额度', 'Personal limits')}
       </h2>
+      {!org && data?.support && (
+        <p>
+          {t('免费工单 · 过去 24 小时已用', 'Free support requests used in the last 24 hours')}{' '}
+          {data.support.used} / {data.support.limit} · {t('剩余', 'Remaining')}{' '}
+          {Math.max(0, data.support.limit - data.support.used)}
+        </p>
+      )}
       {error ? (
         <p role="alert">{feedback(error, t)}</p>
       ) : !data ? (
@@ -357,8 +365,8 @@ export function Limits({ api, org }: { api: API; org?: string }) {
       ) : (
         <p>
           {t(
-            '暂无已核准额度。此处不提供付费购买。',
-            'No approved allocation. Purchases are not available.',
+            '暂无额外核准额度。此处不提供付费购买。',
+            'No additional allocation. Purchases are not available.',
           )}
         </p>
       )}

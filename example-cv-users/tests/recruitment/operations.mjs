@@ -201,3 +201,68 @@ for (const expiry of ['1 hour', '-1 minute'])
       );
     },
   );
+
+for (const action of ['holdOrg', 'holdSender'])
+  test(action + ' retires pending membership even after release', async (t) => {
+    const { change, post, org, id } = await scenario(t);
+    const { id: report } = await change('a', 'report', { subject: 'contact', id });
+    await change('s', 'resolve', { id: report, revision: 1, human: true, decision: 'review' });
+    const { org: other } = await change('d', 'createOrg', { name: 'Other' });
+    await change('d', 'submitOrg', { org: other, revision: 1 });
+    await change('r', 'approve', { org: other, revision: 2, human: true });
+    const sender = action === 'holdSender';
+    const company = sender ? other : org;
+    const member = sender ? 'b' : 'd';
+    const owner = sender ? 'd' : 'b';
+    await change(member, 'apply', { org: company });
+    await change(member, 'openWindow', { human: true });
+    const inbox = () => post(member, { op: 'teamInbox' });
+    await change(owner, 'inviteMember', {
+      org: company, id: (await inbox()).window.ref, access: 'hr', human: true,
+    });
+    await change(member, 'openWindow', { human: true });
+    assert.equal((await inbox()).invites.length, 1);
+    const decision = { id: report, reason: 'safety', human: true };
+    await change('s', action, { ...decision, revision: 2 });
+    await change('s', 'releaseHold', { ...decision, revision: 3 });
+    assert.deepEqual((await inbox()).invites, []);
+    if (sender) assert.equal((await inbox()).window, null);
+    assert.deepEqual((await post(owner, { op: 'members', org: company })).applications, []);
+  });
+
+test('support allowance is per person, idempotent, and never uses organization capacity', async (t) => {
+  const { change, post, org } = await scenario(t);
+  const command = { subject: 'access', request: crypto.randomUUID() };
+  const first = await change('a', 'report', command);
+  assert.deepEqual(await change('a', 'report', command), first);
+  assert.deepEqual((await post('a', { op: 'usage' })).support, { used: 1, limit: 10 });
+  assert.equal((await post('b', { op: 'usage', org })).support, null);
+  assert.equal((await post('b', { op: 'usage' })).support.used, 0);
+  for (let i = 1; i < 9; i++) await change('a', 'report', { subject: 'access' });
+  const last = await Promise.all([0, 1].map(async () => {
+    const a = await post('a', { op: 'usage' });
+    return a.support.used;
+  }));
+  assert.deepEqual(last, [9, 9]);
+  await change('a', 'report', { subject: 'company' });
+  await change('a', 'report', { subject: 'company' }, 429);
+  assert.equal((await post('a', { op: 'usage' })).support.used, 10);
+});
+
+test('two independent support submissions contend for a single remaining slot', async (t) => {
+  const f = await fixture(t);
+  await f.open();
+  const person = await f.account('capacity');
+  for (let n = 1; n <= 9; n++) {
+    await f.change('capacity', 'report', { subject: 'access' });
+  }
+  const { envelope } = await import('./native.mjs');
+  const results = await Promise.all(['company', 'consent'].map(async (subject) => {
+    const proof = await envelope(f, person, 'recruitment_v1', {
+      op: 'report', subject, request: crypto.randomUUID(),
+    });
+    return (await f.wire('/rpc/ecv_recruitment_v1', 'POST', proof, person.token)).status;
+  }));
+  assert.deepEqual(results.sort(), [200, 429]);
+  assert.equal((await f.post('capacity', { op: 'usage' })).support.used, 10);
+});

@@ -430,3 +430,16 @@ test('search, lookahead, saved filters and inspection require the same active pe
   await post('b', { op: 'browse', org, page: 0 }, 403);
   await post('b', match, 403);
 });
+
+test('members lose the company profile on re-review and disablement', async (t) => {
+  const f = await setup(t);
+  await add(f, 'm', 'hr');
+  const { change, post, org } = f;
+  assert.equal((await post('m', { op: 'organizations' })).length, 1);
+  const owner = async () => (await post('b', { op: 'organizations' }))[0];
+  await change('b', 'editOrg', { org, revision: (await owner()).revision, name: 'New review' });
+  assert.deepEqual(await post('m', { op: 'organizations' }), []);
+  await change('b', 'disableOrg', { org, revision: (await owner()).revision, human: true });
+  assert.deepEqual(await post('m', { op: 'organizations' }), []);
+  assert.equal((await owner()).state, 'disabled');
+});

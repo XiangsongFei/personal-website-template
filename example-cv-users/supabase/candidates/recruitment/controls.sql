@@ -1,12 +1,15 @@
 CREATE FUNCTION cv_recruit.operations(u uuid,company uuid,x jsonb) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE op text:=x->>'op';bucket text:=CASE WHEN company IS NULL THEN 'person:'||u ELSE 'team:'||company END;
  result uuid;cap cv_recruit.limits; page_no int:=coalesce((x->>'page')::int,0); reports jsonb;
+ support_limit CONSTANT int:=10; support_start timestamptz:=clock_timestamp()-interval '24 hours';
 BEGIN
  IF page_no NOT BETWEEN 0 AND 1000 THEN RAISE invalid_parameter_value; END IF;
  IF op='usage' THEN
   IF company IS NOT NULL AND cv_recruit.access(u,company) IS DISTINCT FROM 'owner' THEN RAISE insufficient_privilege;END IF;
   SELECT * INTO cap FROM cv_recruit.limits WHERE scope=bucket;
   RETURN jsonb_build_object('provisioned',cap.scope IS NOT NULL AND cap.expires>clock_timestamp(),
+   'support',CASE WHEN company IS NULL THEN jsonb_build_object('limit',support_limit,
+      'used',(SELECT count(*) FROM cv_recruit.reports WHERE author=u AND created>support_start)) END,
    'limit',cap.allowance,'expires',cap.expires,'slots',cap.slots,'revision',cap.rev,
    'active',(SELECT count(*) FROM cv_recruit.tasks WHERE org=company AND state='active'),
    'ledger',(SELECT coalesce(jsonb_agg(p),'[]') FROM
@@ -19,7 +22,7 @@ BEGIN
   IF x?'id' AND (x->>'subject'<>'contact' OR NOT cv_recruit.permitted(u,10) OR
       NOT EXISTS(SELECT FROM cv_recruit.intents WHERE id=(x->>'id')::uuid AND recipient=u))
    THEN RAISE insufficient_privilege;END IF;
-  IF (SELECT count(*) FROM cv_recruit.reports WHERE author=u AND created>clock_timestamp()-interval '24 hours')>=10
+  IF (SELECT count(*) FROM cv_recruit.reports WHERE author=u AND created>support_start)>=support_limit
    THEN RAISE SQLSTATE 'PT429';END IF;
   INSERT INTO cv_recruit.reports(author,subject,note,intent) VALUES(u,x->>'subject',x->>'note',(x->>'id')::uuid) RETURNING id INTO result;
   RETURN jsonb_build_object('id',result);

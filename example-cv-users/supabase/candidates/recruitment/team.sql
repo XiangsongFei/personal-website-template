@@ -54,6 +54,7 @@ BEGIN
   IF (SELECT count(*) FROM cv_recruit.team_invites WHERE org=company AND created>clock_timestamp()-interval '24 hours')>=30 THEN RAISE SQLSTATE 'PT429';END IF;
   DELETE FROM cv_recruit.invite_windows WHERE ref=item AND expires>clock_timestamp() RETURNING account INTO person;
   IF NOT FOUND OR NOT cv_recruit.live(person) OR NOT cv_recruit.permitted(person,9) OR person=u
+    OR EXISTS(SELECT FROM cv_recruit.restrictions WHERE member=person AND released IS NULL)
     OR cv_recruit.access(person,company) IS NOT NULL OR EXISTS(SELECT FROM cv_recruit.staff WHERE account=person)
    THEN RAISE insufficient_privilege;END IF;
   UPDATE cv_recruit.team_invites SET state='expired' WHERE org=company AND recipient=person AND state='pending' AND expires<=clock_timestamp();
