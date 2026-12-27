@@ -49,7 +49,16 @@ export function Careers({
           )}
         </p>
       </header>
-      {error && <p role="alert">{feedback(error, t)}</p>}
+      {api.paused ? (
+        <div>
+          <p role="status">{t('长时间未操作，已暂停刷新。', 'Refresh paused due to inactivity.')}</p>
+          <button disabled={api.busy} onClick={api.resume}>
+            {t('重新核对权限', 'Recheck access')}
+          </button>
+        </div>
+      ) : error?.message === 'rechecking' ? (
+        <p role="status">{t('正在核对权限…', 'Checking access…')}</p>
+      ) : error && <p role="alert">{feedback(error, t)}</p>}
       {error && !data ? null : !data ? (
         <p>{t('正在核对权限…', 'Checking access…')}</p>
       ) : !tabs.length ? (

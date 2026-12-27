@@ -207,3 +207,13 @@
   background: #345b49;
   color: white;
 }
+
+/* The dashboard header stays pinned while tabbing back to the return link. */
+.careers a[href] {
+  scroll-margin-block: calc(var(--dashboard-header-height) + 16px) 24px;
+}
+.careers header > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}

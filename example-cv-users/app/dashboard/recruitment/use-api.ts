@@ -40,6 +40,26 @@ export function useMutation(scope: string) {
       storageError(true);
     }
   };
+  const [wake, recheck] = useState(0);
+  const [paused, pause] = useState(false);
+  useEffect(() => {
+    if (paused) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function active() {
+      clearTimeout(timer);
+      timer = setTimeout(() => pause(true), 120000);
+    }
+    active();
+    document.addEventListener('keydown', active);
+    document.addEventListener('pointerdown', active);
+    document.addEventListener('wheel', active, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('keydown', active);
+      document.removeEventListener('pointerdown', active);
+      document.removeEventListener('wheel', active);
+    };
+  }, [paused]);
   const [version, change] = useState(0),
     [busy, setBusy] = useState(false),
     [result, setResult] = useState(''),
@@ -56,7 +76,7 @@ export function useMutation(scope: string) {
       }
     });
   async function run<T = Record<string, unknown>>(cmd: Cmd) {
-    if (lock.current || (pending && cmd.op !== 'receipt')) return;
+    if (paused || lock.current || (pending && cmd.op !== 'receipt')) return;
     const id = cmd.op === 'receipt' ? pending : crypto.randomUUID();
     lock.current = true;
     setBusy(true);
@@ -108,6 +128,13 @@ export function useMutation(scope: string) {
   return {
     scope,
     version,
+    paused,
+    wake,
+    resume: () => {
+      change((n) => n + 1);
+      recheck((n) => n + 1);
+      pause(false);
+    },
     run,
     busy,
     message,
@@ -121,25 +148,33 @@ export function useMutation(scope: string) {
   };
 }
 export type API = ReturnType<typeof useMutation>;
-export function useRead<T>({ scope, version }: API, cmd: Cmd | null) {
+export function useRead<T>({ scope, version, paused, wake }: API, cmd: Cmd | null) {
   // Only editor context may stay mounted, under the same account and
   // organization. Search results and per-person evidence never use this path.
   const input = cmd ? JSON.stringify(cmd) : '';
   const context =
     !!cmd && ['modules', 'organizations', 'jobs', 'tasks'].includes(cmd.op);
-  const key = JSON.stringify([scope, input, context ? 0 : version]);
-  const [result, set] = useState<{ key: string; data?: T; error?: Error }>();
+  const key = JSON.stringify([scope, input, context ? 0 : version, !context && paused]);
+  const [result, set] = useState<{ key: string; wake: number; data?: T; error?: Error }>();
   if (result && result.key !== key) set(undefined);
   useEffect(() => {
-    if (!input) return;
+    if (!input || paused) return;
+    let retryAt = 0, failures = 0;
     let controller: AbortController | undefined,
       live = true;
     function failed(error: Error) {
       const transient =
-        ['offline', '500', '502', '503', '504'].includes(error.message) ||
+        ['offline', '429', '500', '502', '503', '504'].includes(error.message) ||
         ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
+      if (transient) {
+        failures++;
+        retryAt = Date.now() + Math.min(60000, 4500 * 2 ** Math.min(failures, 4));
+      } else {
+        retryAt = Infinity;
+      }
       set((previous) => ({
         key,
+        wake,
         error,
         data:
           context && transient && previous?.key === key
@@ -161,14 +196,18 @@ export function useRead<T>({ scope, version }: API, cmd: Cmd | null) {
           JSON.parse(input),
           AbortSignal.any([current.signal, AbortSignal.timeout(3500)]),
         );
-        if (live && !current.signal.aborted) set({ key, data });
+        if (live && !current.signal.aborted) {
+          failures = 0;
+          retryAt = 0;
+          set({ key, wake, data });
+        }
       } catch (e) {
         if (live && !current.signal.aborted) failed(e as Error);
       }
     }
     void reload();
     const timer = setInterval(() => {
-      if (!document.hidden && navigator.onLine) void reload();
+      if (!document.hidden && navigator.onLine && Date.now() >= retryAt) void reload();
     }, 4500);
     window.addEventListener('offline', reload);
     window.addEventListener('online', reload);
@@ -181,6 +220,12 @@ export function useRead<T>({ scope, version }: API, cmd: Cmd | null) {
       window.removeEventListener('online', reload);
       document.removeEventListener('visibilitychange', reload);
     };
-  }, [key, input, scope, version, context]);
-  return result?.key === key ? result : { key };
+  }, [key, input, scope, version, context, paused, wake]);
+  // Keep unsaved editor state mounted under the existing disabled fieldsets.
+  // Never surface old results after a pause, even for a single render.
+  if (result?.key !== key) return { key, data: undefined, error: undefined };
+  if (context && (paused || wake !== result.wake)) {
+    return { ...result, error: new Error('rechecking') };
+  }
+  return result;
 }

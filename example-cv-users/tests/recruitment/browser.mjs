@@ -12,6 +12,7 @@ export async function browse(t, observe) {
   const f = await setup(t);
   await f.open();
   const browser = await chromium.launch({
+    ...(process.env.RECRUITMENT_BROWSER === 'chrome' ? { channel: 'chrome' } : {}),
     args: [
       '--host-resolver-rules=MAP * ~NOTFOUND',
       '--disable-background-networking',
@@ -1087,3 +1088,25 @@ for (const [width, height] of [
     },
   );
 }
+
+test('idle dashboard stops polling, hides private results and revalidates on resume', { timeout: 190000 }, async (t) => {
+  const { account } = await browse(t);
+  const p = await account('idle');
+  await p.check('input[data-choice=skills-react]');
+  const reload = p.getByRole('button', { name: '重新核对权限' });
+  await reload.waitFor({ timeout: 145000 });
+  assert.equal(await p.locator('input[data-choice=skills-react]').count(), 0);
+  let reads = 0;
+  p.on('request', (req) => {
+    if (req.url() === origin + '/api/recruitment') reads++;
+  });
+  await p.waitForTimeout(9500);
+  assert.equal(reads, 0);
+  await reload.click();
+  await p.locator('input[data-choice=skills-react]').waitFor();
+  assert.ok(reads >= 2);
+  assert.equal(await p.isChecked('input[data-choice=skills-react]'), true);
+  await p.goto(origin + '/account');
+  await press(p, '退出登录');
+  await p.waitForURL('**/login');
+});
