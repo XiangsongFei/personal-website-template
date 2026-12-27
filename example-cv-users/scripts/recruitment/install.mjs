@@ -74,6 +74,7 @@ function render(upgrade) {
     .replace('-- @routines', () => definitions)
     .replace('-- @entry', () => read('entry'))
     .replaceAll('__PROJECT__', TARGET)
+    .replace('__EVENT_CONTRACT__', () => read('event-contract'))
     .replaceAll('__VOCAB__', vocab)
     .replaceAll('__PREFERENCES__', pref)
     .replaceAll(
@@ -90,13 +91,24 @@ export function upgradeFromFirst() {
   return render(true);
 }
 export function shutdown() {
-  return read('shutdown');
+  return read('shutdown').replaceAll('__PROJECT__', TARGET);
 }
 
 // This DDL is intentionally separate from install(). A release operator must
 // review the new event dependencies before a rollout can be considered.
 export function revocationEvents() {
-  return read('events').replaceAll('__PROJECT__', TARGET);
+  return read('events')
+    .replaceAll('__PROJECT__', TARGET)
+    .replace('__EVENT_CONTRACT__', () => read('event-contract'));
+}
+
+export function detachEvents() {
+  const body = read('events').split('$fence$');
+  if (body.length !== 3) throw Error('Revocation definition drift');
+  return read('detach-events')
+    .replaceAll('__PROJECT__', TARGET)
+    .replace('__EVENT_BODY__', createHash('sha256').update(body[1]).digest('hex'))
+    .replace('__EVENT_CONTRACT__', () => read('event-contract'));
 }
 
 // Render an offline candidate, never connect. A stale operator must refresh

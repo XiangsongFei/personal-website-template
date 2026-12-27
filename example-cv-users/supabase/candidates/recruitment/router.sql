@@ -4,11 +4,7 @@ DECLARE u uuid:=cv_product_private.actor(false);site uuid;company uuid:=(x->>'or
  fingerprint bytea:=sha256(convert_to(x::text,'UTF8'));
  writing boolean:=op NOT IN ('self','source','website','consentLog','teamInbox','organizations','members','reviewQueue','browse','inspect','badge','inbox','sent','jobs','match','compare','tasks','taskDetail','usage','reports','desk','receipt');
 BEGIN
- IF (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
-    JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE t.tgfoid=to_regprocedure('cv_recruit.retire_pending()') AND t.tgenabled='O' AND NOT t.tgisinternal
-    AND (n.nspname,c.relname,t.tgname) IN (('cv_product_private','s5_suspended','recruit_suspension'),
-       ('cv_product_private','accounts','recruit_access'),('auth','users','recruit_identity')))<>3
+ IF NOT __EVENT_CONTRACT__
   THEN RAISE insufficient_privilege;END IF;
  IF op IS NULL OR u IS NULL OR NOT cv_recruit.live(u) THEN RAISE insufficient_privilege;END IF;
  SELECT w.site_id INTO STRICT site FROM cv_product_private.workspaces w WHERE w.owner_id=u;

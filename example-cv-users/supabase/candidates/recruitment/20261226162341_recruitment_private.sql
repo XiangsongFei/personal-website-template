@@ -17,8 +17,10 @@ BEGIN
   AND encode(sha256(convert_to(prosrc,'UTF8')),'hex')='__ACTOR__')
  OR EXISTS(SELECT FROM pg_namespace WHERE nspname IN ('talent','hr','inbox','matching','recruiting','platform','cv_recruit','site_data'))
  OR NOT EXISTS(SELECT FROM cv_product_gate.signing_key WHERE singleton)
+ OR EXISTS(SELECT FROM pg_auth_members WHERE grantor='postgres'::regrole AND member='postgres'::regrole
+    AND roleid IN ('ecv_product_writer'::regrole,'ecv_product_request'::regrole))
  OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('ecv_product_writer','ecv_product_request') AND (rolcanlogin OR rolsuper OR rolbypassrls))
- OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('authenticated','anon','authenticator','service_role')
+ OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('authenticated','anon','authenticator','service_role','postgres')
   AND (pg_has_role(oid,'ecv_product_writer','SET') OR pg_has_role(oid,'ecv_product_request','SET')))
  OR (SELECT count(*) FROM pg_class WHERE oid IN ('cv_product_private.workspaces'::regclass,'cv_product_private.s5_suspended'::regclass,
    'cv_product_private.accounts'::regclass,'cv_product_gate.signing_key'::regclass,'cv_product_gate.seen'::regclass)

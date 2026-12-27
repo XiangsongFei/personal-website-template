@@ -195,3 +195,38 @@ test('read-only event inventory distinguishes attach privilege from actual rollb
   const after = JSON.parse(await sql(eventReadiness()));
   assert.deepEqual(after, { ...before, alreadyAttached: true });
 });
+
+test('only the exact closed listener set can retire, even without ownership of Auth', async (t) => {
+  const { detachEvents } = await import('../../scripts/recruitment/install.mjs');
+  const { reviewedEvents } = await import('./fixture.mjs');
+  const { sql, open, post } = await fixture(t);
+  const stopAll = "SET ecv.recruit_stop='v70-stop';" + shutdown();
+  const retire = "SET ecv.recruit_detach='closed-events-v1';" + detachEvents();
+  const hooks = () => sql("SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'recruit_%'");
+  const original = () => sql("SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname='ecv_owner_credential_changed' AND tgenabled='O'");
+  const before = await original();
+  assert.ok(before);
+  await assert.rejects(sql('DROP TRIGGER recruit_identity ON auth.users'), { code: '42501' });
+  await open();
+  await post('a', { op: 'self' });
+  await assert.rejects(sql(retire), { code: '42501' });
+  await sql("CREATE OR REPLACE TRIGGER recruit_access AFTER UPDATE OF enabled ON cv_product_private.accounts FOR EACH ROW EXECUTE FUNCTION cv_recruit.retire_pending()");
+  await post('a', { op: 'self' }, 403);
+  await sql(stopAll);
+  await assert.rejects(sql(retire), { code: '42501' });
+  const restore = reviewedEvents.slice(reviewedEvents.indexOf('CREATE TRIGGER recruit_access'), reviewedEvents.indexOf('CREATE TRIGGER recruit_identity'));
+  await sql(restore.replace('CREATE TRIGGER', 'CREATE OR REPLACE TRIGGER'));
+  await sql('CREATE TRIGGER other_listener AFTER UPDATE ON cv_product_private.accounts FOR EACH ROW EXECUTE FUNCTION cv_recruit.retire_pending()');
+  await assert.rejects(sql(retire), { code: '42501' });
+  await sql('DROP TRIGGER other_listener ON cv_product_private.accounts');
+  await assert.rejects(sql(detachEvents()), { code: '42501' });
+  assert.equal(await hooks(), '3');
+  await sql(retire);
+  assert.equal(await hooks(), '0');
+  assert.equal(await original(), before);
+  await assert.rejects(sql(retire), { code: '42501' });
+  await sql(reviewedEvents);
+  assert.equal(await hooks(), '3');
+  assert.equal(await original(), before);
+  await post('a', { op: 'self' }, 403);
+});

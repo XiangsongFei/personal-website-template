@@ -21,6 +21,8 @@ BEGIN
    'cv_product_private.accounts'::regclass,'cv_product_gate.signing_key'::regclass,'cv_product_gate.seen'::regclass)
    AND relrowsecurity AND relforcerowsecurity)<>5
  OR EXISTS(SELECT FROM pg_namespace WHERE nspname IN ('talent','hr','inbox','matching','recruiting','platform','site_data'))
+ OR EXISTS(SELECT FROM pg_auth_members WHERE grantor='postgres'::regrole AND member='postgres'::regrole
+    AND roleid IN ('ecv_product_writer'::regrole,'ecv_product_request'::regrole))
  OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('ecv_product_writer','ecv_product_request') AND (rolcanlogin OR rolsuper OR rolbypassrls))
  OR EXISTS(SELECT FROM pg_roles WHERE rolname IN ('authenticated','anon','authenticator','service_role','postgres')
     AND (pg_has_role(oid,'ecv_product_writer','SET') OR pg_has_role(oid,'ecv_product_request','SET')))

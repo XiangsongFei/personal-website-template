@@ -12,7 +12,10 @@ BEGIN
  OR NOT EXISTS(SELECT FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)
  OR NOT EXISTS(SELECT FROM cv_product_private.runtime WHERE singleton AND enabled AND retired_at IS NULL AND project_ref='__PROJECT__')
  OR (SELECT count(*) FROM cv_recruit.rollout WHERE NOT enabled AND NOT everyone)<>6
+ OR current_setting('server_version_num')<>'170012'
  OR NOT has_table_privilege(current_user,'auth.users','TRIGGER')
+ OR NOT has_table_privilege(current_user,'cv_product_private.accounts','TRIGGER')
+ OR NOT has_table_privilege(current_user,'cv_product_private.s5_suspended','TRIGGER')
  OR NOT EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid='auth.users'::regclass
   AND t.tgname='ecv_owner_credential_changed' AND t.tgenabled='O' AND NOT t.tgisinternal)
  THEN RAISE insufficient_privilege;END IF;
@@ -61,4 +64,7 @@ CREATE TRIGGER recruit_identity AFTER UPDATE OF banned_until,deleted_at,is_anony
  FOR EACH ROW WHEN (NEW.banned_until IS DISTINCT FROM OLD.banned_until OR NEW.deleted_at IS NOT NULL
    OR NEW.is_anonymous IS DISTINCT FROM false OR NEW.email_confirmed_at IS NULL)
  EXECUTE FUNCTION cv_recruit.retire_pending();
+DO $$ BEGIN
+ IF NOT __EVENT_CONTRACT__ THEN RAISE insufficient_privilege; END IF;
+END $$;
 COMMIT;
