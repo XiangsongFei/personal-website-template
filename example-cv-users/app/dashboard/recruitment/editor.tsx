@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Narrative,
   DisclosureChoice,
@@ -117,7 +117,11 @@ export function Picker({
         </>
       )}
       {dimensions.map((k) => (
-        <fieldset key={k}>
+        <fieldset
+          key={k}
+          id={job ? undefined : 'career-' + k}
+          tabIndex={job ? undefined : -1}
+        >
           <legend>{t(...labels[k])}</legend>
           <div className="career-choices">
             {Object.entries(terms[k]).map(([id, words]) => (
@@ -192,11 +196,40 @@ const states: Record<string, [string, string]> = {
   paused: ['已暂停', 'Paused'],
   withdrawn: ['已退出', 'Withdrawn'],
 };
+// Move focus without changing routes or losing in-memory draft edits.
+function jumpTo(id: string) {
+  const target = document.getElementById('career-' + id);
+  if (!target) return;
+  for (let node: HTMLElement | null = target; node; node = node.parentElement) {
+    if (node instanceof HTMLDetailsElement) node.open = true;
+  }
+  const focus =
+    target instanceof HTMLDetailsElement
+      ? target.querySelector('summary')
+      : target;
+  focus?.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+
 export function Profile({ api }: { api: API }) {
   const t = useText();
   const { data, error } = useRead<Own>(api, { op: 'self' });
   const [edits, edit] = useState<Content & { revision: number }>();
   useUnsaved(!!edits);
+  const savedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (savedAt.current === null || !data || data.revision <= savedAt.current)
+      return;
+    const savedRevision = savedAt.current + 1;
+    savedAt.current = null;
+    if (
+      !edits &&
+      data.revision === savedRevision &&
+      !data.changed.length &&
+      data.draft
+    )
+      jumpTo('consent');
+  }, [data, edits]);
   const draft: Content = edits ?? {
     spec: data?.draft ?? empty(),
     details: data?.details ?? {},
@@ -253,6 +286,12 @@ export function Profile({ api }: { api: API }) {
             </time>
           </p>
         )}
+        <progress
+          className="career-completion"
+          max={6}
+          value={6 - missing.length}
+          aria-label={t('填写进度', 'Profile completion')}
+        />
         <details>
           <summary>
             {t('填写进度', 'Profile completion')} · {6 - missing.length}/6
@@ -325,9 +364,56 @@ export function Profile({ api }: { api: API }) {
           )}
         </p>
       )}
+      <section
+        id="career-start"
+        tabIndex={-1}
+        className="career-shortcuts"
+        aria-label={t('快速定位', 'Jump to section')}
+      >
+        <h3>{t('完善求职资料', 'Build your profile')}</h3>
+        <p>
+          {t(
+            '先保存私人草稿，再单独预览与授权。',
+            'Save privately first. Preview and consent are separate steps.',
+          )}
+        </p>
+        <div>
+          {(
+            [
+              ['source', '简历引用', 'Copy résumé'],
+              ['summary', '职业概况', 'Highlights'],
+              ['roles', '岗位', 'Roles'],
+              ['skills', '技能', 'Skills'],
+              ['cities', '城市', 'Cities'],
+              ['type', '工作类型', 'Work type'],
+              ['preferences', '偏好', 'Preferences'],
+              ['save', '保存区', 'Save options'],
+            ] as const
+          ).map(([id, zh, en]) => (
+            <button
+              key={id}
+              type="button"
+              aria-controls={'career-' + id}
+              onClick={() => jumpTo(id)}
+            >
+              {t(zh, en)}
+            </button>
+          ))}
+          {data.draft && !edits && data.changed.length === 0 && (
+            <button
+              type="button"
+              aria-controls="career-consent"
+              onClick={() => jumpTo('consent')}
+            >
+              {t('预览与授权', 'Preview & consent')}
+            </button>
+          )}
+        </div>
+      </section>
       {data.draft && !edits && data.changed.length === 0 && (
         <details
           key={revision}
+          id="career-consent"
           className="career-group"
           open={!data.approved || pendingApproval}
         >
@@ -360,6 +446,8 @@ export function Profile({ api }: { api: API }) {
           change={update}
           changed={data.changed}
         />
+        <hr />
+        <h3>{t('求职方向与技能', 'Roles and skills')}</h3>
         <Picker
           value={value}
           onChange={(spec) => {
@@ -372,47 +460,54 @@ export function Profile({ api }: { api: API }) {
           value={draft.details}
           change={(details) => update({ ...draft, details })}
         />
-        {!valid(value) && (
-          <p>
-            {t(
-              '请选择求职岗位或技能，相关年限可选 0 到 30。',
-              'Choose a role or skill. Experience is optional from 0 to 30 years.',
-            )}
-          </p>
-        )}
-        {edits && (
-          <p role="status">
-            {stale
-              ? t(
-                  '另一窗口已修改，不能覆盖。',
-                  'Changed in another window. Overwrite prevented.',
-                )
-              : t('有未保存的修改', 'Unsaved changes')}
-          </p>
-        )}
-        <button
-          data-action="save"
-          disabled={!edits || stale || !valid(value) || !validDetails(clean)}
-          onClick={async () => {
-            if (
-              await api.run({
-                op: 'saveDraft',
-                revision,
-                spec: value,
-                details: clean,
-                sources: draft.sources,
-              })
-            )
-              edit(undefined);
-          }}
-        >
-          {t('保存私人草稿', 'Save private draft')}
-        </button>
-        {edits && (
-          <button onClick={() => edit(undefined)}>
-            {t('放弃修改', 'Discard changes')}
+        <div id="career-save" tabIndex={-1} className="career-save">
+          {!valid(value) && (
+            <p>
+              {t(
+                '请选择求职岗位或技能，相关年限可选 0 到 30。',
+                'Choose a role or skill. Experience is optional from 0 to 30 years.',
+              )}
+            </p>
+          )}
+          {edits && (
+            <p role="status">
+              {stale
+                ? t(
+                    '另一窗口已修改，不能覆盖。',
+                    'Changed in another window. Overwrite prevented.',
+                  )
+                : t('有未保存的修改', 'Unsaved changes')}
+            </p>
+          )}
+          <button
+            data-action="save"
+            disabled={!edits || stale || !valid(value) || !validDetails(clean)}
+            onClick={async () => {
+              if (
+                await api.run({
+                  op: 'saveDraft',
+                  revision,
+                  spec: value,
+                  details: clean,
+                  sources: draft.sources,
+                })
+              ) {
+                savedAt.current = revision;
+                edit(undefined);
+              }
+            }}
+          >
+            {t('保存私人草稿', 'Save private draft')}
           </button>
-        )}
+          {edits && (
+            <button onClick={() => edit(undefined)}>
+              {t('放弃修改', 'Discard changes')}
+            </button>
+          )}
+          <button type="button" onClick={() => jumpTo('start')}>
+            {t('返回分组', 'Back to sections')}
+          </button>
+        </div>
       </details>
     </>
   );

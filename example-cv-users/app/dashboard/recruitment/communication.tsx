@@ -78,7 +78,17 @@ function PageButtons({
     </div>
   );
 }
-export function Mail({ api, allowReport }: { api: API; allowReport: boolean }) {
+type ContactProfile = { state: string; contact: boolean; approved: unknown };
+
+export function Mail({
+  api,
+  allowReport,
+  showProfile,
+}: {
+  api: API;
+  allowReport: boolean;
+  showProfile?: () => void;
+}) {
   const t = useText(),
     label = useLabels();
   const [page, go] = useState(0);
@@ -91,23 +101,73 @@ export function Mail({ api, allowReport }: { api: API; allowReport: boolean }) {
       stage(undefined);
     }
   }
+  // The preference alone cannot establish permission. Read current owner
+  // consent only when that stage is available, and never assume permission.
+  const profile = useRead<ContactProfile>(
+    api,
+    showProfile ? { op: 'self' } : null,
+  );
   const { data, error } = useRead<Inbox>(api, { op: 'inbox', page });
   if (error) return <p role="alert">{feedback(error, t)}</p>;
   if (!data) return <p>{t('读取中…', 'Loading…')}</p>;
   const { accepting, badge, revision } = pending ?? data.preferences;
+  const own = profile.data;
+  const active = own?.state === 'active' && !!own.approved;
+  const status = !showProfile
+    ? t(
+        '求职资料暂不可用，无法核实联系授权。仅勾选偏好不会开启联系。',
+        'Profiles are unavailable. Consent cannot be verified. Preferences alone do not enable contact.',
+      )
+    : profile.error
+      ? t(
+          '无法核实当前授权，请稍后重试。',
+          'Consent could not be verified. Try again later.',
+        )
+      : !own || pending
+        ? t('正在核对联系授权…', 'Checking contact consent…')
+        : !active
+          ? t(
+              '目前没有可检索的授权资料。勾选接收偏好不会让企业联系到你。',
+              'You have no active profile. This preference alone cannot enable contact.',
+            )
+          : !own.contact
+            ? t(
+                '当前展示版本未允许联系。请在求职资料中预览并确认授权。',
+                'Your current profile does not allow contact. Preview and approve contact in My profile.',
+              )
+            : !data.preferences.accepting
+              ? t(
+                  '已停止接收。原有资料授权不变。',
+                  'New requests are off. Your profile consent is unchanged.',
+                )
+              : t(
+                  '已允许符合条件的企业发送站内意向。已拒收的企业除外。',
+                  'Eligible teams can send in-app requests, except organizations you blocked.',
+                );
   return (
     <section>
       <h2>
-        {t('站内意向', 'Requests')}{' '}
+        {t('接收偏好与授权', 'Preferences and consent')}{' '}
         {badge && data.unread > 0 && (
           <span className="s8-tag">
             {data.unread} {t('未读', 'unread')}
           </span>
         )}
       </h2>
+      <div className="career-guide career-contact">
+        <p id="career-contact-status" role="status">
+          {status}
+        </p>
+        {showProfile && own && (!active || !own.contact) && (
+          <button type="button" onClick={showProfile}>
+            {t('查看求职授权', 'Check profile consent')}
+          </button>
+        )}
+      </div>
       <label>
         <input
           type="checkbox"
+          aria-describedby="career-contact-status"
           name="accepting"
           checked={accepting}
           onChange={() => {
@@ -154,7 +214,11 @@ export function Mail({ api, allowReport }: { api: API; allowReport: boolean }) {
             {row.company || t('企业不可用', 'Organization unavailable')} ·{' '}
             {label(row.state)}
           </h3>
-          <p>{t('意向回执','Request reference')} <code>{row.id.slice(0,8)}</code> · {t('企业','Organization')} <code>{row.org.slice(0,8)}</code></p>
+          <p>
+            {t('意向回执', 'Request reference')}{' '}
+            <code>{row.id.slice(0, 8)}</code> · {t('企业', 'Organization')}{' '}
+            <code>{row.org.slice(0, 8)}</code>
+          </p>
           <p>{new Date(row.created).toLocaleString()}</p>
           {row.state === 'pending' && (
             <>
@@ -234,7 +298,8 @@ export function Mail({ api, allowReport }: { api: API; allowReport: boolean }) {
       <PageButtons page={page} go={go} more={data.more} />
       {data.blocked.map((org) => (
         <button key={org} onClick={() => api.run({ op: 'unblock', org })}>
-          {t('解除拒收', 'Unblock')} · {data.rows.find(r=>r.org===org)?.company} · {org.slice(0, 8)}
+          {t('解除拒收', 'Unblock')} ·{' '}
+          {data.rows.find((r) => r.org === org)?.company} · {org.slice(0, 8)}
         </button>
       ))}
     </section>
@@ -269,8 +334,8 @@ export function Sent({
       ) : (
         data.items.map((row) => (
           <article key={row.id}>
-            <code data-sent-ref>{row.id.slice(0, 8)}</code> · {label(row.state)} ·{' '}
-            {new Date(row.created).toLocaleString()}
+            <code data-sent-ref>{row.id.slice(0, 8)}</code> · {label(row.state)}{' '}
+            · {new Date(row.created).toLocaleString()}
             {row.state === 'pending' && row.own && canWrite && (
               <button
                 onClick={() => {
@@ -331,7 +396,10 @@ export function Limits({ api, org }: { api: API; org?: string }) {
       </h2>
       {!org && data?.support && (
         <p>
-          {t('免费工单 · 过去 24 小时已用', 'Free support requests used in the last 24 hours')}{' '}
+          {t(
+            '免费工单 · 过去 24 小时已用',
+            'Free support requests used in the last 24 hours',
+          )}{' '}
           {data.support.used} / {data.support.limit} · {t('剩余', 'Remaining')}{' '}
           {Math.max(0, data.support.limit - data.support.used)}
         </p>

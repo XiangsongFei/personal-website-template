@@ -84,7 +84,7 @@ export function Preferences({
 }) {
   const t = useText();
   return (
-    <details className="career-group">
+    <details id="career-preferences" className="career-group">
       <summary>
         {t('行业、语言及工作偏好', 'Industry, languages and preferences')}
       </summary>
@@ -178,7 +178,7 @@ export function PrivateText({
   }
   return (
     <>
-      <details className="career-group">
+      <details id="career-source" className="career-group">
         <summary>
           {t('选择私人简历中的内容', 'Choose from my private résumé')}
         </summary>
@@ -260,7 +260,7 @@ export function PrivateText({
           </button>
         </p>
       ))}
-      <details className="career-group">
+      <details id="career-summary" className="career-group">
         <summary>{t('署名与职业概况', 'Name and career highlights')}</summary>
         <p>
           {t(

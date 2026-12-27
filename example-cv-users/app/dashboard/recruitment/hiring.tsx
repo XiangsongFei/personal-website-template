@@ -53,11 +53,13 @@ export function JobEditor({
   org,
   item,
   save,
+  showProfile,
 }: {
   api: API;
   org?: string;
   item?: Job;
   save?: (id: string) => void;
+  showProfile?: () => void;
 }) {
   const t = useText();
   const [basis] = useState(item?.revision ?? 0);
@@ -79,6 +81,14 @@ export function JobEditor({
           ? t('岗位条件', 'Job requirements')
           : t('对照本人授权版本', 'Compare with my current profile')}
       </h2>
+      {!org && (
+        <p>
+          {t(
+            '对照只使用本人当前授权的展示资料。私人草稿不会参与，也不会产生录用结论。',
+            'Comparison uses your currently approved profile. It excludes private drafts and makes no hiring decision.',
+          )}
+        </p>
+      )}
       {org && (
         <label>
           {t('内部岗位名称', 'Internal job title')}
@@ -153,9 +163,19 @@ export function JobEditor({
             ) : self.data?.current ? (
               <Evidence spec={compare} facts={self.data.current} personal />
             ) : self.data ? (
-              <a href="/dashboard/recruitment">
-                {t('暂无授权版本，前往求职资料', 'Review profile consent')}
-              </a>
+              <div className="career-guide" data-compare-empty>
+                <p>
+                  {t(
+                    '暂无有效授权版本。请先保存私人草稿，预览展示范围，确认加入后再回来对照。',
+                    'No active profile. Save a private draft, preview what you want to share and confirm enrollment before comparing.',
+                  )}
+                </p>
+                {showProfile && (
+                  <button type="button" onClick={showProfile}>
+                    {t('前往求职资料', 'Go to my profile')}
+                  </button>
+                )}
+              </div>
             ) : (
               <p>{t('读取中…', 'Loading…')}</p>
             ))}

@@ -716,8 +716,23 @@ test(
     await press(user, '站内意向');
     user.once('dialog', (d) => d.accept());
     await press(user, '举报此意向');
+    const dutyButtons = (page) =>
+      page.locator('[data-staff-panel]');
+    assert.equal(await dutyButtons(user).count(), 0);
+    const reviewer = await account('ops-reviewer', 390, true);
+    await dutyButtons(reviewer).first().waitFor();
+    assert.equal(await dutyButtons(reviewer).count(), 1);
+    await press(reviewer, '企业认证审核');
+    await reviewer.getByRole('button', { name: '企业与招聘', exact: true, pressed: true }).waitFor();
+    await dutyButtons(reviewer).first().waitFor();
+    assert.equal(await dutyButtons(reviewer).count(), 1);
     const p = await account('ops', 768, true);
-    await press(p, '服务与反馈');
+    await dutyButtons(p).first().waitFor();
+    assert.equal(await dutyButtons(p).count(), 1);
+    await press(p, '运营工单处理');
+    await p.getByRole('button', { name: '服务与反馈', exact: true, pressed: true }).waitFor();
+    await dutyButtons(p).first().waitFor();
+    assert.equal(await dutyButtons(p).count(), 1);
     await p.locator('[data-ticket]').waitFor();
     p.once('dialog', (d) => d.accept());
     await press(p, '开始人工处理');
@@ -1397,6 +1412,207 @@ test('cloud review: concurrent organization insertion does not detach the picker
   assert.equal(await picker.inputValue(), id);
   await p.getByRole('heading', { name: 'Team 12' }).waitFor();
   await p.screenshot({ path: output + '/concurrent-membership.png' });
+  await p.goto(origin + '/account');
+  await press(p, '退出登录');
+  await p.waitForURL('**/login');
+});
+
+test('P37 persistent navigation, guarded exit and independent dashboard destination',{timeout:105000}, async t=>{
+ const {account}=await browse(t);
+ const page=await account('navigation',1280);
+ const nav='a[href="/dashboard/recruitment#dashboard-main"]';
+ const link=page.locator('.dashboard-sidebar '+nav);
+ assert.equal(await link.getAttribute('aria-current'),'page');
+ await page.check('[data-choice=skills-react]');
+ let prompts=0;
+ page.once('dialog',async dialog=>{prompts++;await dialog.dismiss()});
+ await page.locator('.dashboard-sidebar .dashboard-nav-item[href="/dashboard"]').click();
+ assert.equal(prompts,1);
+ assert.ok(await page.isChecked('[data-choice=skills-react]'));
+ await press(page,'放弃修改');
+ await page.locator('.careers header a[href="/dashboard"]').click();
+ await page.waitForURL('**/dashboard');
+ const card=page.locator('.dashboard-destinations a[href="/dashboard/recruitment"]');
+ await card.waitFor();
+ for (const width of [320,360,390,430,768,820,1024,1280,1440,1920]){
+   await page.setViewportSize({width,height:900});
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),String(width));
+   if(width>800)assert.ok(await link.isVisible());
+   else{
+     const menu=page.locator('.dashboard-menu-toggle');await menu.click();
+     await page.locator('.dashboard-mobile-navigation '+nav).waitFor();
+     if(width===390)await page.screenshot({path:output+'/mobile-menu.png'});
+     await page.keyboard.press('Escape');
+   }
+   if(width===390||width===1280)await page.screenshot({path:output+'/dashboard-'+width+'.png'});
+ }
+ await press(page,'English');
+ assert.equal(await link.innerText(),'Careers and hiring');
+ await page.locator('.dashboard-sidebar a[href="/dashboard/website"]').click();
+ await page.waitForURL('**/dashboard/website');
+ await link.waitFor();
+ await page.setViewportSize({width:390,height:790});
+ await page.locator('.dashboard-menu-toggle').click();
+ await page.locator('.dashboard-mobile-navigation '+nav).press('Enter');
+ await page.getByRole('heading',{name:'Careers and hiring',exact:true}).waitFor();
+ await page.goto(origin+'/account');await press(page,'Sign out');await page.waitForURL('**/login');
+});
+
+test('P37 inbox distinguishes preferences from active consent and respects closed stages',{timeout:100000},async t=>{
+ const ops=[];
+ const {account,f}=await browse(t,(op,status)=>ops.push([op,status]));
+ await f.account('choices');
+ const a=await account('choices',390,true);
+ await press(a,'站内意向');
+ const summary=a.locator('#career-contact-status');
+ await a.getByText(/目前没有可检索的授权资料/).waitFor();
+ assert.ok(await a.isChecked('[name=accepting]'));
+ assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
+ await a.screenshot({path:output+'/preference-only.png'});
+ await press(a,'查看求职授权');
+ await a.check('[data-choice=skills-react]');await a.click('[data-action=save]');
+ await a.check('[data-show=skills]');await a.check('[name=search]');await a.selectOption('[name=contact]','on');await a.check('[name=agree]');await a.click('[data-action=approve]');
+ await a.getByRole('heading',{name:'已授权',exact:true}).waitFor();
+ await press(a,'站内意向');await a.getByText(/已允许符合条件的企业/).waitFor();
+ a.once('dialog',d=>d.accept());await a.uncheck('[name=accepting]');
+ await a.getByText(/已停止接收/).waitFor();
+ await a.check('[name=accepting]');await a.getByText(/已允许符合条件的企业/).waitFor();
+ await f.change('choices','revokeContact',{revision:2});
+ await a.getByText(/当前展示版本未允许联系/).waitFor();
+ await press(a,'English');
+ assert.match(await summary.innerText(),/does not allow contact/);
+ await f.sql('UPDATE cv_recruit.rollout SET enabled=false,everyone=false WHERE stage=8');
+ await a.getByText(/Profiles are unavailable/).waitFor();
+ const start=ops.length;await a.waitForTimeout(5200);
+ assert.equal(ops.slice(start).filter(([op])=>op==='self').length,0);
+ assert.equal(await a.getByRole('button',{name:'Check profile consent'}).count(),0);
+ await a.goto(origin+'/account');await press(a,'Sign out');await a.waitForURL('**/login');
+});
+
+test('P37 company guidance keeps the application optional, review independent and retry explicit', {timeout:75000},async t=>{
+ const {f,account}=await browse(t);
+ const p=await account('guide-owner',390);
+ await press(p,'企业与招聘');
+ const guide=p.locator('[data-application-guide]');
+ await guide.locator('summary').press('Enter');
+ assert.equal(await guide.locator('ol li').count(),3);
+ await p.fill('[name=org]','Linden Studio');
+ await press(p,'English');
+ assert.equal(await p.inputValue('[name=org]'),'Linden Studio');
+ await guide.getByText('Before submitting',{exact:true}).waitFor();
+ await p.screenshot({path:output+'/application-en.png',fullPage:true});
+ await press(p,'中文');await press(p,'创建企业草稿');
+ await p.getByText(/核对无误后请提交审核/).waitFor();
+ await press(p,'提交审核');
+ await p.getByText(/审核期间无需重复提交/).waitFor();
+ assert.equal(await p.getByRole('button',{name:'检索与岗位'}).count(),0);
+ await p.screenshot({path:output+'/application-waiting.png'});
+ const reviewer=await f.account('guide-review');
+ await f.sql(`INSERT INTO cv_recruit.staff VALUES('${reviewer.id}','review',now()+interval '30 minutes')`);
+ const [item]=await f.post('guide-review',{op:'reviewQueue'});
+ await f.change('guide-review','reject',{org:item.org,revision:item.revision,human:true,reason:'Complete the name'});
+ await p.getByText(/Complete the name/).waitFor();
+ await p.getByText(/保存后再次提交审核/).waitFor();
+ await p.getByLabel('企业名称',{exact:true}).fill('Linden Studio Labs');
+ p.once('dialog',d=>d.accept());await press(p,'保存修改');
+ await p.getByText(/核对无误后请提交审核/).waitFor();
+ await press(p,'提交审核');await p.getByText(/审核期间无需重复提交/).waitFor();
+ assert.equal((await f.post('guide-review',{op:'reviewQueue'}))[0].name,'Linden Studio Labs');
+ await p.goto(origin+'/account');await press(p,'退出登录');await p.waitForURL('**/login');
+});
+
+test('P37 assistant prerequisites and a safe return from empty self comparison',{timeout:75000},async t=>{
+ const {account,f}=await browse(t);
+ const p=await account('comparison',390);
+ await press(p,'本人对照');
+ await p.check('[data-choice=skills-react]');await press(p,'开始对照');
+ const guide=p.locator('[data-compare-empty]');
+ await guide.waitFor();
+ await p.screenshot({path:output+'/comparison.png',fullPage:true});
+ await guide.getByRole('button',{name:'前往求职资料'}).press('Enter');
+ await p.getByRole('heading',{name:'未加入',exact:true}).waitFor();
+ await press(p,'企业与招聘');
+ const help=p.locator('[data-assistant-requirements]');
+ await help.locator('summary').press('Enter');
+ await help.getByText(/认证通过不会自动获得额度/).waitFor();
+ await press(p,'English');
+ await help.getByText(/Viewers cannot run tasks/).waitFor();
+ assert.equal(await help.locator('button,input,a').count(),0);
+ assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
+ await p.goto(origin+'/account');await press(p,'Sign out');await p.waitForURL('**/login');
+});
+
+test('P37 career sections preserve a private draft and never infer consent',{timeout:95000},async t=>{
+ const {account,f}=await browse(t);
+ const p=await account('segments',320);
+ const progress=p.locator('.career-completion');
+ const jump=async key=>{
+   await p.locator('[aria-controls="career-'+key+'"]').press('Enter');
+   const target=p.locator('#career-'+key);
+   assert.ok(await target.evaluate(el=>{
+      const top=el.getBoundingClientRect().top;
+      return el.contains(document.activeElement)&&top>=document.querySelector('.dashboard-header').getBoundingClientRect().bottom&&top<innerHeight;
+   }),key);
+ };
+ assert.equal(await progress.getAttribute('value'),'0');
+ for(const k of ['source','summary','roles','cities','type','preferences','skills'])await jump(k);
+ await p.check('[data-choice=skills-react]');
+ assert.equal(await progress.getAttribute('value'),'1');
+ for(const lang of ['zh','en']){
+   if(lang==='en')await press(p,'English');
+   for(const width of [320,360,390,430,768,820,1024,1280,1440,1920]){
+     await p.setViewportSize({width,height:820});
+     assert.ok(await p.evaluate(()=>innerWidth>=document.documentElement.scrollWidth),lang+width);
+     if(width===390||width===820){
+       await p.locator('#career-start').evaluate(el=>el.scrollIntoView());
+       await p.screenshot({path:output+'/groups-'+lang+width+'.png'});
+     }
+   }
+ }
+ await p.setViewportSize({width:390,height:790});
+ await jump('save'); await press(p,'Back to sections');
+ await jump('skills');assert.ok(await p.isChecked('[data-choice=skills-react]'));
+ await jump('save');await p.click('[data-action=save]');
+ await p.waitForSelector('#career-consent > summary:focus');
+ assert.ok(await p.isDisabled('[data-action=approve]'));
+ assert.equal(await p.locator('#career-consent input:checked').count(),0);
+ await p.reload();await jump('skills');
+ assert.ok(await p.isChecked('[data-choice=skills-react]'));
+ await jump('consent');assert.equal(await p.inputValue('[name=contact]'),'');
+ assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
+ await p.goto(origin+'/account');await press(p,'Sign out');await p.waitForURL('**/login');
+});
+
+test('P37 a failed consent refresh removes stale contact eligibility before recovery', { timeout: 95000 }, async t => {
+  const { account, f } = await browse(t);
+  await f.account('signal');
+  const p = await account('signal', 390, true);
+  await p.check('[data-choice=skills-react]');
+  await p.click('[data-action=save]');
+  await p.check('[data-show=skills]');
+  await p.check('[name=search]');
+  await p.selectOption('[name=contact]', 'on');
+  await p.check('[name=agree]');
+  await p.click('[data-action=approve]');
+  await p.getByRole('heading', { name: '已授权', exact: true }).waitFor();
+  await press(p, '站内意向');
+  const status = p.locator('#career-contact-status');
+  await p.getByText(/已允许符合条件的企业/).waitFor();
+  let interrupted = 0;
+  await p.route('**/api/recruitment', async route => {
+    const req = route.request();
+    if (req.method() === 'POST' && req.postDataJSON().op === 'self' && !interrupted) {
+      interrupted++;
+      return route.abort('connectionfailed');
+    }
+    return route.fallback();
+  });
+  await p.getByText(/无法核实当前授权/).waitFor();
+  assert.equal(interrupted, 1);
+  assert.doesNotMatch(await status.innerText(), /已允许/);
+  await f.change('signal', 'pause', { revision: 2 });
+  await p.getByText(/目前没有可检索的授权资料/).waitFor({timeout: 22000});
+  assert.ok(await p.isChecked('[name=accepting]'));
   await p.goto(origin + '/account');
   await press(p, '退出登录');
   await p.waitForURL('**/login');
