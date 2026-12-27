@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { watchAccountSession } from '../../../lib/account/session-change';
+import { useCallback, useEffect, useState } from 'react';
 import { useUiLocale } from '../../_components/ui-locale';
 import { useText } from '../talent/shared';
 import { ReviewQueue } from './organizations';
@@ -12,6 +11,7 @@ import {
   type StaffProps,
   useStaffActions,
 } from './use-staff-access';
+import { useStaffRefresh, useStaffSessionChange } from './staff-sync';
 import './staff-console.css';
 
 type Modules = { duty: string | null; stages: number[] };
@@ -22,16 +22,15 @@ export function StaffConsole(access: StaffProps) {
   const [attempt, reset] = useState(0);
   const [available, setAvailable] = useState(true);
   const [changed, setChanged] = useState(false);
-  function retry() {
-    reset((n) => n + 1);
-  }
+  const retry = useCallback(() => reset((n) => n + 1), []);
+  const expireSession = useCallback(() => setChanged(true), []);
+  useStaffSessionChange(expireSession);
   useEffect(() => {
     function suspend() {
       setAvailable(false);
       // Even a pagehide/pageshow pair in the same render must drop drafts.
       reset((n) => n + 1);
     }
-    const unwatch = watchAccountSession(() => setChanged(true), true);
     function restore() {
       setAvailable(navigator.onLine && !document.hidden);
     }
@@ -42,7 +41,6 @@ export function StaffConsole(access: StaffProps) {
     window.addEventListener('online', restore);
     document.addEventListener('visibilitychange', restore);
     return () => {
-      unwatch();
       window.removeEventListener('pagehide', suspend);
       window.removeEventListener('pageshow', restore);
       window.removeEventListener('offline', suspend);
@@ -132,8 +130,12 @@ function StaffSession({
   retry: () => void;
 }) {
   const t = useText();
-  const api = useMutation(access.scope, access.duty);
   const [blocked, block] = useState<Error>();
+  const epoch = useStaffRefresh();
+  const api: API = {
+    ...useMutation(access.scope, access.duty),
+    staff: { epoch, deny: block },
+  };
   const live = useRead<Modules>(api, blocked ? null : { op: 'modules' });
   // Even transient module errors must unmount every case and draft. The
   // ordinary workspace may retain editor context underneath an error.
