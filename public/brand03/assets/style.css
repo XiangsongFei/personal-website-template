@@ -2284,3 +2284,125 @@ dialog.expand {
 dialog.edit .form + .pair {
   margin-top: 14px;
 }
+
+/* UX PUBLIC 07 / base typography and daylight */
+:root{--ground:#fcfbf5;--green:#216b52;--ink:#193830;--dark:#123f33;--line:#d9e3da;--body:#485f56;background:var(--ground);color:var(--ink)}
+:root[data-edition=B]{--ground:#fffdf6;--green:#126d51;--line:#d5e4d7;--dark:#0a503e}
+header{background:var(--ground)}
+.bar{border-bottom:1px solid #1b503214}
+.bar nav a:hover,.login:hover{color:var(--green)}
+.hero{background:linear-gradient(var(--ground) 0%,#f5f8ed 55%,#deeee8 98%)}
+[data-edition=B] .hero{background:linear-gradient(var(--ground),#f0f8eb 51%,#d9f0ec)}
+.hero:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background:url(./fibre.svg);opacity:.05}
+.panorama{max-height:520px}
+:lang(zh) :is(h1,h2,h3){-webkit-text-stroke:0;font-weight:500}
+.pitch h1{font-weight:500;color:#133a30;line-height:1.32;letter-spacing:-.017em}
+.pitch em{color:var(--green);font-weight:600}
+.pitch h1:lang(en){font-weight:500;line-height:1.09;letter-spacing:-.054em}
+.pitch h1:lang(en) em{font-weight:600}
+.pitch p{color:#4c6058}
+.primary,.primary:hover{background:var(--dark);border-radius:7px;box-shadow:none}
+.primary:hover{background:#17644a}
+.line-btn{border-color:#a0b6a8;background:transparent}
+.hero .viewer{position:relative}
+.frame,.shot{border:1px solid #234d3b32;border-radius:13px;box-shadow:0 20px 38px -23px #173e353b,0 2px 6px #152d2410}
+.chrome{background:#fbfcf8;border-color:#e1e8e2}
+.chrome>span{background:#ffffffd9;border-color:#e2e9e3}
+.chrome .dots i{background:#b9cec2}
+.chrome .dots i:first-child{background:#d9af6f}
+.hero .stage{background:#f7faf5}
+.proof,.people,.qa,.feature{border-color:var(--line)}
+.qa summary{font-weight:500}
+.people p,.feature p,.qa p{line-height:1.8}
+[data-edition=B] .pitch h1{font-weight:600}
+[data-edition=B] .pitch h1:lang(zh){font-weight:500}
+[data-edition=B] .pitch em{position:relative;display:inline-block}
+[data-edition=B] .pitch em:after{content:"";position:absolute;inset:auto 1% -.042em -1%;height:.10em;border-radius:65% 60% 38% 55%;border-top:.052em solid #d4a25b;transform:rotate(-1.7deg);pointer-events:none}
+[data-edition=B] .frame{border-radius:18px;box-shadow:0 20px 46px -26px #0c423948,0 0 0 5px #fff9}
+[data-edition=B] .primary,[data-edition=B] .line-btn{border-radius:12px}
+[data-edition=B] .dots i:nth-child(2){background:#accf96}
+[data-edition=B] .dots i:last-child{background:#71ac90}
+[data-edition=B] .chrome{background:#f3f7ed}
+[data-edition=B] .chrome button{color:#147152}
+@media(min-width:881px){
+ .pitch h1{font-size:clamp(38px,3.92vw,59px)}
+ .pitch h1:lang(en){font-size:clamp(40px,4.15vw,63px)}
+ .pitch p{font-size:clamp(16px,1.28vw,19px);margin:24px 0 31px}
+ [data-edition=B] .split{grid-template-columns:45% 52%;gap:3%}
+ [data-edition=B] .pitch h1{font-size:clamp(38px,4vw,60px)}
+ [data-edition=B] .pitch h1:lang(en){font-size:clamp(42px,4.32vw,66px)}
+ .hero .panorama{transform:scaleY(1.12);transform-origin:bottom}
+ .bar{height:83px}
+}
+@media(max-width:880px){
+ .pitch h1:lang(en){letter-spacing:-.052em}
+ .hero .viewer .frame{border-radius:12px}
+}
+@media(max-width:560px){
+ .pitch h1:lang(zh){font-size:clamp(28px,8.95vw,46px)}
+ .pitch h1:lang(en){font-size:min(9.5vw,48px)}
+ [data-edition=B] .split{padding-top:31px;gap:25px;padding-bottom:106px}
+ .pitch p{font-size:clamp(13px,3.78vw,16px)}
+ .hero .panorama{width:203%;left:-46%}
+ .hero .frame .chrome{height:40px}
+ .people p,.feature p,.qa p{line-height:1.68}
+}
+@media(max-width:374px){
+ .pitch .pair{gap:9px}
+ .pitch .pair .primary,.pitch .pair .line-btn{font-size:12px;padding-inline:10px}
+ .hero .wrap.split{padding-top:23px;gap:14px;padding-bottom:75px}
+ .hero .pitch p{margin:12px auto 16px;font-size:13px}
+ .hero .pitch .employer{font-size:12px}
+}
+@keyframes coastalFlight{to{transform:translate(13px,-5px)}}
+@keyframes wake{to{transform:translate(7px,0px);opacity:.6}}
+@keyframes sail{to{transform:translate(-11px,.6px)}}
+@media(prefers-reduced-motion:no-preference){
+ .swifts{animation:coastalFlight 8s ease-in-out 2 alternate}
+ .sail{animation:sail 12s ease-in-out 2 alternate}
+ .water{animation:wake 6s ease-in-out 4 alternate}
+ [data-edition=B] .sail{animation-duration:8s}
+ [data-edition=B] .swifts{animation-duration:5s}
+ .frame,.hero .controls button,.primary,.line-btn{transition:background-color .2s,border-color .2s,box-shadow .2s,transform .2s}
+ [data-edition=B] .hero .frame:focus-within{box-shadow:0 19px 42px -23px #124a3966,0 0 0 5px #f2ecceb0}
+}
+html[data-motion-off] *,html[data-motion-off] *::before,html[data-motion-off] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+html[data-paused] *,html[data-paused] *::before,html[data-paused] *::after{animation-play-state:paused!important}
+/* Second pass, after desktop and mobile captures. */
+.hero:after{opacity:.034}
+[data-edition=B] .pitch h1:lang(zh){-webkit-text-stroke:.010em}
+[data-edition=B] .pitch h1 em:lang(zh){-webkit-text-stroke:.008em}
+.classic{background:#f1f5ec}
+[data-edition=B] .classic{background:#f0f7e9}
+[data-edition=B] .people article>.icon{background:#f7edce;color:#645737}
+.qa details{border-color:#375c442c}
+.qa summary{line-height:1.44}
+@media(min-width:1160px){
+ [data-edition=B] .pitch h1:lang(zh){line-height:1.29}
+}
+@media(max-width:880px){
+ .hero .afternoon{transform:translate(430px,0)}
+ .hero .panorama .swifts{translate:255px 93px}
+}
+@media(max-width:560px){
+ .hero .panorama .swifts{translate:250px 103px}
+ .hero .afternoon{transform:translate(310px,27px)}
+}
+@media(max-width:374px){
+ .hero .panorama .swifts{translate:265px 125px}
+ .hero .afternoon{transform:translate(350px,47px)}
+}
+.notice .offline-url{overflow-wrap:anywhere;font:13px/1.7 monospace;color:#2b644e}
+[data-edition=B] .people article>.icon{background:none;color:#44795c}
+@media(max-width:560px){
+ [data-edition=B] .hero .afternoon{transform:translate(180px,17px)}
+ [data-edition=B] .hero .swifts{translate:108px 91px}
+ [data-edition=B] .hero .wrap.split{padding-bottom:122px}
+ [data-edition=B] .hero .panorama{left:-42%}
+}
+@media(max-width:374px){
+ [data-edition=B] .hero .wrap.split{padding-bottom:95px}
+}
+@media (prefers-reduced-motion:reduce){
+ html[data-edition] *,html[data-edition] *::before,html[data-edition] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}

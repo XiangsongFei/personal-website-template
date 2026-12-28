@@ -5,6 +5,7 @@ import handler from "vinext/server/app-router-entry";
 import { handleResumeApi, isResumeApiPath, type ResumeApiEnv } from "./resume-api";
 
 interface Env extends ResumeApiEnv {
+  PUBLIC_HR_ENTRY?: 'hr';
   ASSETS: Fetcher;
   DB: D1Database;
   IMAGES: {
@@ -71,7 +72,7 @@ const worker = {
     if (url.hostname !== "example-cv.com" && /^\/demo\/?$/.test(url.pathname)) {
       return new Response("Not found", {status: 404});
     }
-    return brandPage(request, url) ?? handler.fetch(request, env, ctx);
+    return brandPage(request, url, env.PUBLIC_HR_ENTRY === 'hr') ?? handler.fetch(request, env, ctx);
   },
 };
 
