@@ -3,13 +3,34 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useStat
 import {creationQuery} from '../../lib/account/creation';
 import {leaveWorkspace} from './workspace-draft';
 import { translate, type UiLocale } from '../../lib/account/messages';
+import {usePathname} from 'vinext/shims/navigation';
+import {pageMetadata,currentTitleLanguage,rememberTitleLanguage} from '../../lib/page-metadata';
 export const UI_LOCALE_KEY = 'example-cv-users:locale';
 const LocaleContext = createContext<{locale:UiLocale;setLocale:(next:UiLocale)=>void;t:(text:string)=>string}>({
   locale:'zh',setLocale:()=>{},t:text=>text,
 });
 
+// Each tab keeps its explicit choice. Local storage is only the default
+// for tabs without an explicit language, never a second source for titles.
+const noTabLanguage=()=>undefined;
+function tabLanguage(){
+  const query=new URLSearchParams(location.search).get('lang');
+  if(query==='zh'||query==='en')return query;
+  try{
+    const tab=sessionStorage.getItem('ecv-title');
+    if(tab==='zh'||tab==='en')return tab;
+  }catch{return undefined;}
+}
+function subscribeLanguage(listener:()=>void){
+  const events=['popstate','pageshow','ecv:title-language','focus'];
+  for(const event of events)window.addEventListener(event,listener);
+  return ()=>{for(const event of events)window.removeEventListener(event,listener);};
+}
 export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = 'account' }: { children: ReactNode; initialLocale?: UiLocale; pageTitle?: 'account' | 'dashboard' | 'share' }) {
-  const [locale, setLocaleState] = useState<UiLocale>(initialLocale);
+  const [preference, setLocaleState] = useState<UiLocale>(initialLocale);
+  const path=usePathname();
+  const tab=useSyncExternalStore(subscribeLanguage,tabLanguage,noTabLanguage);
+  const locale=pageMetadata(path??'',preference)&&pageTitle!=='share'?(tab??preference):preference;
   useEffect(() => {
     try {
       const incoming = creationQuery(location.search).get('lang');
@@ -21,9 +42,35 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
   }, []);
   useEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
-    document.title = pageTitle === 'share' ? (locale === 'zh' ? 'Example CV · 简历 PDF' : 'Example CV · Résumé PDF') : pageTitle === 'dashboard' ? (locale === 'zh' ? 'EXAMPLE_CV · 工作区' : 'EXAMPLE_CV · Dashboard') : (locale === 'zh' ? 'EXAMPLE_CV · 账户' : 'EXAMPLE_CV · Account');
-  }, [locale, pageTitle]);
+    function update(){
+      const lang=locale;
+      if(pageMetadata(location.pathname,lang))currentTitleLanguage(lang);
+      const meta=pageMetadata(location.pathname,lang,new URLSearchParams(location.search).get('preview')??undefined,location.hash);
+      document.title=meta?.title??(pageTitle==='share'?(locale==='zh'?'Example CV · 简历 PDF':'Example CV · Résumé PDF'):
+        pageTitle==='dashboard'?(locale==='zh'?'EXAMPLE_CV · 工作区':'EXAMPLE_CV · Dashboard'):(locale==='zh'?'EXAMPLE_CV · 账户':'EXAMPLE_CV · Account'));
+      if(!meta)return;
+      document.querySelectorAll<HTMLMetaElement>('meta[property="og:title"],meta[name="twitter:title"]').forEach(node=>node.content=meta.title);
+      document.querySelectorAll<HTMLMetaElement>('meta[name="description"],meta[property="og:description"],meta[name="twitter:description"]').forEach(node=>node.content=meta.description);
+    }
+    update();
+    const events=['pageshow','focus','ecv:title-language','hashchange','popstate','examplecv:website-settings'];
+    // Refresh the hint before the browser asks for the next document. Do not
+    // intercept navigation, change destinations or transfer any account data.
+    const hint=()=>{if(pageMetadata(location.pathname,locale))currentTitleLanguage(locale);};
+    window.addEventListener('beforeunload',hint);
+    document.addEventListener('visibilitychange',hint);
+    for(const event of events)window.addEventListener(event,update);
+    return ()=>{
+      window.removeEventListener('beforeunload',hint);
+      document.removeEventListener('visibilitychange',hint);
+      for(const event of events)window.removeEventListener(event,update);
+    };
+  }, [locale,pageTitle,path]);
   const value = useMemo(() => ({ locale, t: (text: string) => translate(text, locale), setLocale: (next: UiLocale) => {
+    if(pageTitle!=='share'&&pageMetadata(location.pathname,next)){
+      rememberTitleLanguage(next,true);
+      window.dispatchEvent(new Event('ecv:title-language'));
+    }
     setLocaleState(next);
     const current = new URL(location.href);
     if(current.searchParams.has('lang')){
@@ -32,7 +79,7 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
     }
     try { window.sessionStorage.removeItem(UI_LOCALE_KEY); } catch { console.warn('Tab language storage unavailable'); }
     try { window.localStorage.setItem(UI_LOCALE_KEY, next); } catch { /* Best-effort presentation preference. */ }
-  } }), [locale]);
+  } }), [locale,pageTitle]);
   // Keep the same child tree: changing language must not remount forms or recovery effects.
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }
