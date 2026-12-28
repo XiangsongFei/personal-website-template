@@ -238,7 +238,9 @@ export function DashboardShell({children,section:originSection='overview',editor
             event.currentTarget.focus();
             setOpen(!open);
           }}><DashboardIcon kind={open ? 'close' : 'menu'}/></button>
-          <WorkspaceLink className="dashboard-mobile-brand" href="/dashboard">EXAMPLE_CV</WorkspaceLink>
+          {section === 'recruitment'
+            ? <span className="dashboard-mobile-brand">EXAMPLE_CV</span>
+            : <WorkspaceLink className="dashboard-mobile-brand" href="/dashboard">EXAMPLE_CV</WorkspaceLink>}
           <span className="dashboard-breadcrumb"><span className="dashboard-breadcrumb-prefix">{text('工作台', 'Workspace')}<span aria-hidden="true"> / </span></span>{section === 'password' && <><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')}</WorkspaceLink><span aria-hidden="true"> / </span></>}{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : sectionLabel}</span>
         </div>
         <div className="dashboard-header-actions">

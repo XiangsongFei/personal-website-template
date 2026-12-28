@@ -7,6 +7,7 @@ async function request<T>(
   scope: string,
   cmd: Cmd,
   signal?: AbortSignal,
+  profile = false,
 ): Promise<T> {
   if (!parseCommand(cmd)) throw Error('400');
   const response = await fetch('/api/recruitment', {
@@ -18,6 +19,7 @@ async function request<T>(
     headers: {
       'Content-Type': 'application/json',
       'X-Workspace-Draft-Scope': scope,
+      ...(profile && cmd.op === 'modules' ? { 'X-Career-Panel': 'profile' } : {}),
     },
     body: JSON.stringify(cmd),
   });
@@ -268,6 +270,7 @@ export function isTransientReadError(error: Error) {
 export function useRead<T>(
   { scope, version, paused, wake, staff }: API,
   cmd: Cmd | null,
+  profile = false,
 ) {
   // Only editor context may stay mounted, under the same account and
   // organization. Search results and per-person evidence never use this path.
@@ -279,11 +282,13 @@ export function useRead<T>(
   const key = JSON.stringify([
     scope,
     input,
+    profile,
     context ? 0 : version,
     !context && paused,
   ]);
   const [result, set] = useState<{
     key: string;
+    version: number;
     wake: number;
     data?: T;
     error?: Error;
@@ -307,6 +312,7 @@ export function useRead<T>(
       }
       set((previous) => ({
         key,
+        version,
         wake,
         error,
         data:
@@ -315,6 +321,7 @@ export function useRead<T>(
             : undefined,
       }));
     }
+    let profileTimer: ReturnType<typeof setTimeout> | undefined;
     async function reload() {
       controller?.abort();
       if (document.hidden || !navigator.onLine) {
@@ -327,31 +334,50 @@ export function useRead<T>(
         const data = await request<T>(
           scope,
           JSON.parse(input),
-          AbortSignal.any([current.signal, AbortSignal.timeout(3500)]),
+          AbortSignal.any([current.signal, AbortSignal.timeout(profile ? 7000 : 3500)]),
+          profile,
         );
         if (live && !current.signal.aborted) {
           failures = 0;
           retryAt = 0;
-          set({ key, wake, data });
+          set({ key, version, wake, data });
         }
       } catch (e) {
         if (live && !current.signal.aborted) failed(e as Error);
+      } finally {
+        // modules and self share one deadline. Start the next poll only
+        // after both finish, and never re-arm a superseded read.
+        if (profile && live && !current.signal.aborted && Number.isFinite(retryAt)) {
+          profileTimer = setTimeout(() => void reload(), Math.max(4500, retryAt - Date.now()));
+        }
       }
     }
     void reload();
-    const timer = setInterval(() => {
+    function poll() {
       if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
         void reload();
-    }, 4500);
-    // A reconnect usually emits both online and visibilitychange. Hide
-    // immediately on suspension and send one fresh read per mounted resource.
-    // Repeated suspension signals must not extend network error backoff.
+    }
+    const timer = profile ? undefined : setInterval(poll, 4500);
+    // Online and visible can describe the same recovery. Only resume the
+    // profile once per suspension, without delaying its two ordered reads.
+    let suspended = document.hidden || !navigator.onLine;
     let reconnect: ReturnType<typeof setTimeout> | undefined;
     function lifecycle(event: Event) {
       clearTimeout(reconnect);
       if (event.type === 'offline' || document.hidden || !navigator.onLine) {
+        clearTimeout(profileTimer);
+        suspended = true;
         controller?.abort();
         failed(new Error('offline'));
+        return;
+      }
+      if (profile) {
+        if (!suspended) return;
+        suspended = false;
+        clearTimeout(profileTimer);
+        failures = 0;
+        retryAt = 0;
+        void reload();
         return;
       }
       reconnect = setTimeout(() => {
@@ -371,16 +397,17 @@ export function useRead<T>(
       live = false;
       controller?.abort();
       clearInterval(timer);
+      clearTimeout(profileTimer);
       clearTimeout(reconnect);
       window.removeEventListener('offline', lifecycle);
       window.removeEventListener('online', lifecycle);
       document.removeEventListener('visibilitychange', lifecycle);
     };
-  }, [key, input, scope, version, context, paused, wake, refresh, deny]);
+  }, [key, input, scope, version, context, paused, wake, refresh, deny, profile]);
   // Keep unsaved editor state mounted under the existing disabled fieldsets.
   // Never surface old results after a pause, even for a single render.
   if (result?.key !== key) return { key, data: undefined, error: undefined };
-  if (context && (paused || wake !== result.wake)) {
+  if (context && (paused || wake !== result.wake || (profile && version !== result.version))) {
     return { ...result, error: new Error('rechecking') };
   }
   return result;

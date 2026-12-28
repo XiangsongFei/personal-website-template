@@ -49,16 +49,19 @@ header,nav{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
 header{justify-content:space-between;border-bottom:1px solid #d7e1da;padding-bottom:1rem}
 strong{font-size:.85rem;letter-spacing:.1em}small{color:#53665e}
 h1{font-size:clamp(1.45rem,5vw,2rem);line-height:1.35;margin:2rem 0 .75rem}
-p{margin:0 0 1.5rem;color:#465d53}a,label{display:inline-flex;align-items:center;justify-content:center;
+p{margin:0 0 1.5rem;color:#465d53}a{display:inline-flex;align-items:center;justify-content:center;
 min-height:44px;color:#2f5848;border-radius:7px;cursor:pointer;padding:.5rem .75rem}
-a:first-child{background:#365d4e;color:white;text-decoration:none}
-input{position:absolute;opacity:0;width:1px;height:1px}input:focus-visible+label,a:focus-visible{outline:3px solid #a26810;outline-offset:3px}
-input:checked+label{background:#e0ece5;font-weight:600}
-main:has(#en:checked) section[lang=zh-CN],main:has(#zh:checked) section[lang=en]{display:none}
-@media(max-width:480px){nav a{width:100%}label{padding:.5rem}header{gap:.35rem}}
+nav a:first-child{background:#365d4e;color:white;text-decoration:none}
+a:focus-visible{outline:3px solid #a26810;outline-offset:3px}
+header a{text-decoration:none}
+label:has(a:target) a,header:not(:has(a:target)) input:checked+label a{background:#e0ece5;font-weight:600}
+main:has(#lang-en:target) section[lang=zh-CN],main:has(#lang-zh:target) section[lang=en],
+main:not(:has(header a:target)):has(#en:checked) section[lang=zh-CN],
+main:not(:has(header a:target)):has(#zh:checked) section[lang=en]{display:none}
+@media(max-width:480px){nav a{width:100%}header a{padding:.5rem}header{gap:.35rem}}
 </style></head><body><main><header><strong>EXAMPLE_CV</strong><small>${denial.status}</small>
-<div><input id="zh" type="radio" name="language" ${english ? '' : 'checked'}><label for="zh" lang="zh-CN">中文</label>
-<input id="en" type="radio" name="language" ${english ? 'checked' : ''}><label for="en" lang="en">English</label></div></header>
+<div><input hidden id="zh" type="radio" name="language" ${english ? '' : 'checked'}><label for="zh" lang="zh-CN"><a role="button" id="lang-zh" href="#lang-zh">中文</a></label>
+<input hidden id="en" type="radio" name="language" ${english ? 'checked' : ''}><label for="en" lang="en"><a role="button" id="lang-en" href="#lang-en">English</a></label></div></header>
 ${view(false)}${view(true)}</main></body></html>`;
   return new Response(body, { status: denial.status, headers });
 }

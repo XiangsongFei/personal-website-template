@@ -175,7 +175,7 @@ export function Picker({
     </>
   );
 }
-type Own = {
+export type Own = {
   details: Details | null;
   sources: Sources | null;
   changed: Section[];
@@ -212,9 +212,14 @@ function jumpTo(id: string) {
   target.scrollIntoView({ block: 'start', behavior: 'instant' });
 }
 
-export function Profile({ api, invitations }: { api: API; invitations: boolean }) {
+export function Profile({ api, invitations, snapshot }: {
+  api: API; invitations: boolean; snapshot?: Own | null;
+}) {
   const t = useText();
-  const { data, error } = useRead<Own>(api, { op: 'self' });
+  // An older Worker omits the projection. Null means explicitly hidden.
+  const standalone = useRead<Own>(api, snapshot === undefined ? { op: 'self' } : null);
+  const data = snapshot === undefined ? standalone.data : snapshot;
+  const error = standalone.error;
   const [edits, edit] = useState<Content & { revision: number }>();
   useUnsaved(!!edits);
   const savedAt = useRef<number | null>(null);
@@ -282,7 +287,7 @@ export function Profile({ api, invitations }: { api: API; invitations: boolean }
                 : edits && valid(value) ? t('核对并保存草稿', 'Review draft before saving')
                 : t('完善求职资料', 'Complete your profile')}
             </button>
-            <p>{t('可只保存私人草稿，未经授权不会公开。', 'Saving a draft keeps it private until you give consent.')}</p>
+            <p>{t('保存草稿不会公开资料。', 'Saving a draft keeps it private.')}</p>
           </div>
         )}
         {active && data.approved && (
