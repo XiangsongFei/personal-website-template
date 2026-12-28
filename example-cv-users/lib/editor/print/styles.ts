@@ -12,6 +12,7 @@ body,h2,h3,p{margin:0}
 .unit{padding-top:12px;overflow-wrap:anywhere}
 .unit h3{font-size:12.5pt;color:var(--green);font-weight:650;letter-spacing:.55px;border-top:1px solid #d3dfd9;padding-top:13px;margin-top:6px;margin-bottom:6px}
 .unit:first-child h3{border:0;padding-top:3px;margin-top:0}
+.unit>a{display:block;max-width:100%}
 .unit p{white-space:pre-wrap;margin:4px 0 0;overflow-wrap:anywhere;word-break:normal}
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:baseline}
 .row strong{font-weight:630;color:#172924;font-size:11pt}

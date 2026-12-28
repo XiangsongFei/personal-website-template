@@ -1,7 +1,7 @@
 import {watchAccountSession} from '../../account/session-change.ts';
 import {workspaceScopeHeader} from '../introduction-dto.ts';
 import {watchSavedPreviewChanges} from '../saved-preview-change.ts';
-import {parseSavedPreview,sameSavedPreview,savedPreviewPath} from '../saved-preview.ts';
+import {parseSavedPreview,sameSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../saved-preview.ts';
 import {checkProductSession} from '../session-check.ts';
 import type {PrintOptions} from './model.ts';
 import {renderPaper} from './paper.ts';
@@ -24,7 +24,7 @@ async function read(scope:string,signal:AbortSignal){
 }
 
 // The future entry supplies a fresh same-origin blank window, never a live editor.
-export async function openSavedPrint(target:Window,scope:string,options:PrintOptions){
+export async function openSavedPrint(target:Window,scope:string,options:PrintOptions,expected:SavedPreviewSnapshot){
   if(target===window||target.closed||target.location.href!=='about:blank'||target.document.body.childElementCount)
     throw Error('NEW_PREVIEW_REQUIRED');
   const doc=target.document;
@@ -42,6 +42,7 @@ export async function openSavedPrint(target:Window,scope:string,options:PrintOpt
   try{
     const first=await read(scope,signal);
     signal.throwIfAborted();
+    if(!sameSavedPreview(first,expected))throw Error('PREVIEW_CHANGED');
     const pages=renderPaper(doc,first,options);
     let busy=false;
     return {pages,clear,async print(){

@@ -1,9 +1,10 @@
 'use client';
 
+import {SavedPrint} from './saved-print';
 import {checkProductSession} from '../../lib/editor/session-check';
 import {usePreviewCapabilities} from './workspace-draft';
 
-import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,useCallback} from 'react';
 import type {EditFeedback} from '../../lib/editor/bilingual-review';
 import type {ContentLocale,LocalDraft} from '../../lib/editor/draft';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto';
@@ -106,8 +107,9 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
   const [language,setLanguage]=useState<ContentLocale>(ui);
   const [preset,setPreset]=useState<PreviewPreset>('desktop');
   const [size,setSize]=useState<PreviewSize>(viewportPresets.desktop);
-  useLayoutEffect(()=>{
-    if(initialSource!=='saved')return;
+  const attachDialog=useCallback((node:HTMLDialogElement|null)=>{
+    modal.current=node;
+    if(!node||initialSource!=='saved')return;
     const initial=window.innerWidth<640?'mobile':window.innerWidth<1024?'tablet':'desktop';
     setPreset(initial);
     setSize(viewportPresets[initial]);
@@ -226,7 +228,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
             text('发布快照内容不完整。','The published snapshot is incomplete.'),
         }[publication.state])):
           (dirty?text('当前草稿含未保存修改','Current draft includes unsaved changes'):text('当前编辑器草稿','Current editor draft'));
-  return <dialog ref={modal} className="site-preview-dialog" data-preview-panel={panel} aria-labelledby={heading}
+  return <dialog ref={attachDialog} className="site-preview-dialog" data-preview-panel={panel} aria-labelledby={heading}
     onCancel={event=>{event.preventDefault();onClose();}}>
     <div className="site-preview-header">
       <h2 id={heading}>{settings?text('网站设置','Website settings'):text('完整网站预览','Full website preview')}</h2>
@@ -262,6 +264,10 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
       {source==='saved'&&!exampleSaved&&savedEnabled&&!sessionChanged&&!covered&&saved.state!=='loading'&&<button type="button"
         className="site-preview-retry" onClick={()=>{setSaved({state:'loading'});setRequest(n=>n+1);}}>
         {text('重新读取','Read again')}</button>}
+      {!settings&&product&&source==='saved'&&savedEnabled&&!exampleSaved&&!covered&&!sessionChanged&&
+        (saved.state==='ready'?<SavedPrint key={language+':'+request} scope={scope} snapshot={saved.snapshot}
+          language={language} hidden={appearance.hidden} dirty={dirty} hasSettings={!!owner}/>:
+          saved.state==='no-site'?<span>{text('还没有可打印的已保存资料。','There is no saved résumé to print yet.')}</span>:null)}
       {mapped?.revisions&&<details className="site-preview-revisions">
         <summary>{text('栏目版本','Section revisions')}</summary>
         <dl>{Object.entries(mapped.revisions).map(([key,value])=><div key={key}>

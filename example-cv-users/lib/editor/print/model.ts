@@ -1,4 +1,4 @@
-import {emptyDraft, type ContentLocale} from '../draft.ts';
+import {emptyDraft, type ContentLocale, type LocalDraft} from '../draft.ts';
 import {applyTextContent} from '../resume-text.ts';
 import {introductionText} from '../introduction-dto.ts';
 import {parseSavedPreview} from '../saved-preview.ts';
@@ -6,10 +6,27 @@ import {educationDisplay,projectDisplay,safeHttpUrl} from '../records.ts';
 import {safePublicEmail} from '../site-links.ts';
 import type {PreviewAppearance} from '../preview-appearance.ts';
 
+export const channels=['email','linkedin','github'] as const;
+export type Channel=typeof channels[number];
+function addressesFor(links:LocalDraft['links'],l:ContentLocale){
+  const email=safePublicEmail(links.shared.email);
+  return {
+    email:email?'mailto:'+email:undefined,
+    linkedin:safeHttpUrl(links.translations[l]?.linkedInHref),
+    github:safeHttpUrl(links.shared.github),
+  };
+}
+export function printContacts(value:unknown,l:ContentLocale){
+  const snapshot=parseSavedPreview(value);
+  const links=snapshot?.sections.find(part=>part.section==='links');
+  if(!links)throw Error('PREVIEW_INCOMPLETE');
+  return addressesFor(applyTextContent(emptyDraft,'links',links.content).links,l);
+}
+
 export type PrintOptions = {
   language: ContentLocale;
   hidden: PreviewAppearance['hidden'];
-  contacts: boolean;
+  contacts: readonly Channel[];
 };
 type Section = PrintOptions['hidden'][number];
 type Entry = {section: Section; title?: string; date?: string; meta?: string; body?: string; href?:string};
@@ -49,10 +66,9 @@ export function printModel(value: unknown, {language:l,hidden,contacts}:PrintOpt
     const x=item.translations[l];
     if(x)add('awards',{title:x.name,date:x.year});
   }
-  const links=draft.links;
-  const email=safePublicEmail(links.shared.email);
-  const addresses=contacts?[email?'mailto:'+email:undefined,safeHttpUrl(links.translations[l]?.linkedInHref),safeHttpUrl(links.shared.github)]
-    .filter((a):a is string=>!!a):[];
+  const visible=addressesFor(draft.links,l);
+  const addresses=channels.filter(key=>contacts.includes(key)).map(key=>visible[key])
+    .filter((a):a is string=>!!a);
   const name=draft.profile.translations[l].name.trim();
   if(!rows.length&&!name&&!addresses.length)throw Error('EMPTY_RESUME');
   return {name,addresses,rows};
