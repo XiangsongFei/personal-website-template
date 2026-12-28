@@ -321,6 +321,7 @@ export function useRead<T>(
             : undefined,
       }));
     }
+    let profileTimer: ReturnType<typeof setTimeout> | undefined;
     async function reload() {
       controller?.abort();
       if (document.hidden || !navigator.onLine) {
@@ -333,7 +334,7 @@ export function useRead<T>(
         const data = await request<T>(
           scope,
           JSON.parse(input),
-          AbortSignal.any([current.signal, AbortSignal.timeout(3500)]),
+          AbortSignal.any([current.signal, AbortSignal.timeout(profile ? 7000 : 3500)]),
           profile,
         );
         if (live && !current.signal.aborted) {
@@ -343,6 +344,12 @@ export function useRead<T>(
         }
       } catch (e) {
         if (live && !current.signal.aborted) failed(e as Error);
+      } finally {
+        // modules and self share one deadline. Start the next poll only
+        // after both finish, and never re-arm a superseded read.
+        if (profile && live && !current.signal.aborted && Number.isFinite(retryAt)) {
+          profileTimer = setTimeout(() => void reload(), Math.max(4500, retryAt - Date.now()));
+        }
       }
     }
     void reload();
@@ -350,7 +357,7 @@ export function useRead<T>(
       if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
         void reload();
     }
-    let timer = setInterval(poll, 4500);
+    const timer = profile ? undefined : setInterval(poll, 4500);
     // Online and visible can describe the same recovery. Only resume the
     // profile once per suspension, without delaying its two ordered reads.
     let suspended = document.hidden || !navigator.onLine;
@@ -358,6 +365,7 @@ export function useRead<T>(
     function lifecycle(event: Event) {
       clearTimeout(reconnect);
       if (event.type === 'offline' || document.hidden || !navigator.onLine) {
+        clearTimeout(profileTimer);
         suspended = true;
         controller?.abort();
         failed(new Error('offline'));
@@ -366,8 +374,7 @@ export function useRead<T>(
       if (profile) {
         if (!suspended) return;
         suspended = false;
-        clearInterval(timer);
-        timer = setInterval(poll, 4500);
+        clearTimeout(profileTimer);
         failures = 0;
         retryAt = 0;
         void reload();
@@ -390,6 +397,7 @@ export function useRead<T>(
       live = false;
       controller?.abort();
       clearInterval(timer);
+      clearTimeout(profileTimer);
       clearTimeout(reconnect);
       window.removeEventListener('offline', lifecycle);
       window.removeEventListener('online', lifecycle);
