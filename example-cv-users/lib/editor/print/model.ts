@@ -56,7 +56,7 @@ export function printModel(value: unknown, {language:l,hidden,contacts}:PrintOpt
   for(const item of draft.education){
     const x=educationDisplay(item,l);
     if(Object.values(item.translations[l]??{}).some(text=>text?.trim()))
-      add('education',{title:x.title,date:x.period,meta:join(x.program,x.grade,x.courseTitle),body:x.courseDescription});
+      add('education',{title:x.title,date:x.period,meta:join(x.categoryTitle !== x.title ? x.categoryTitle : undefined,x.program,x.grade,x.courseTitle),body:x.courseDescription});
   }
   for(const item of draft.skills){
     const x=item.translations[l];
