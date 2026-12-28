@@ -2279,3 +2279,8 @@ dialog.expand {
     padding-inline: 4px;
   }
 }
+
+/* Keep the new continuation action clear of the sample controls. */
+dialog.edit .form + .pair {
+  margin-top: 14px;
+}

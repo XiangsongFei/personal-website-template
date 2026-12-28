@@ -1,3 +1,4 @@
+import {creationQuery,continueAt} from '../lib/account/creation';
 import {workspaceDenial} from '../lib/recruitment/workspace-denial';
 import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
@@ -213,6 +214,7 @@ export default {
             return new Response(null, {status: 405, headers: {Allow: 'GET, HEAD', 'Cache-Control':'private, no-store'}});
         }
         let user, session, failure: 'network' | 'limited' | 'unavailable' | undefined;
+        const landing = url.pathname === '/dashboard' || url.pathname === '/dashboard/';
         const dashboard = pagePath === '/dashboard' || pagePath.startsWith('/dashboard/');
         const accountWorkspace = ['/account', '/change-password'].includes(url.pathname);
         const product=productText(env);
@@ -234,7 +236,7 @@ export default {
             }
             if (!user) failure ??= session?.transient();
             if (!user && !failure && !checking) {
-                const response = new Response(null, { status: 303, headers: { Location: '/login', 'Cache-Control': 'private, no-store' } });
+                const response = new Response(null, { status: 303, headers: { Location: landing ? continueAt('/login',url.search) : '/login', 'Cache-Control': 'private, no-store' } });
                 return session ? session.apply(response) : response;
             }
         }
@@ -262,7 +264,7 @@ export default {
             const response=new Response(null,{status,headers});
             return session?session.apply(response):response;
         }
-        const landing = url.pathname === '/dashboard' || url.pathname === '/dashboard/';
+
         const access = (management || managedEnterprise || landing) && user?.passwordPurpose && session && workspaceDraftScope
             ? await readWorkspaceAccess(env, session, user.id, workspaceDraftScope)
             : null;
@@ -299,11 +301,23 @@ export default {
         const previewModes=pagePath==='/dashboard/editor'?url.searchParams.getAll('preview'):[];
         const previewPanel=previewModes.length===1
             ? (previewModes[0]==='1'?'preview':previewModes[0]==='saved'||previewModes[0]==='appearance'||previewModes[0]==='publication'?previewModes[0]:undefined) : undefined;
-        const readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
+        let readSite = textAudience && (introduction||ownerSetup) && user && siteSession && workspaceDraftScope &&
             (privateTextHistory || pagePath === '/dashboard/website' || (ownerReview&&previewPanel==='publication') ||
               (pagePath === '/dashboard' && (product||textRehearsal||ownerWorkspaceSetupEnabled(env)))) &&
             request.method === 'GET'
             ? () => (ownerSetup?readOwnerSite:readIntroductionSite)(env, siteSession, user.id, workspaceDraftScope) : undefined;
+        if (landing && product && readSite && access !== 'unavailable' && creationQuery(url.search).has('create')) {
+            const site = await readSite();
+            if (site.source === 'trusted-service' && (site.state === 'private' || site.state === 'ready')) {
+                const language = creationQuery(url.search).get('lang');
+                const location = '/dashboard/editor' + (language ? '?lang=' + language : '') + '#profile';
+                const redirect = new Response(null, {status:303,headers:{
+                    Location:location,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',Vary:'Cookie',
+                }});
+                return session ? session.apply(redirect) : redirect;
+            }
+            readSite = async () => site;
+        }
         const rendered = await requestContext.run({ dashboard, managementDuty, enterpriseWorkspace:managedEnterprise, personalStages:workspace?.stages, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),

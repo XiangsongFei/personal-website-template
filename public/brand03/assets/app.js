@@ -302,14 +302,14 @@ function form() {
  <div class="tone-label">${t('配色', 'Colors')}${colors()}</div>
  <p>${t('虚构资料，刷新后还原。', 'Sample only. Reload to reset.')}</p></div>`;
 }
-const start = () => action('edit', t('免费创建我的简历', 'Create my résumé'), 'primary', 'arrow');
+const start = () => action('create', t('免费创建我的简历', 'Create my résumé'), 'primary', 'arrow');
 const demoLink = (title, cls = 'line-btn', lang = language) => `<a class="${cls} demo" href="${link('demo', lang)}">${title}${icon('up')}</a>`;
 function nav() {
     return `<a href="${same('product')}">${t('产品功能', 'Features')}</a><a href="${link('templates')}">${t('网站模板', 'Templates')}</a><a href="${same('jobs')}">${t('求职服务', 'Job seekers')}</a><a href="${same('hiring')}">${t('企业招聘', 'Employers')}</a>`;
 }
 function header() {
     return `<header id="top"><div class="wrap bar">${mark()}<nav>${nav()}</nav><div class="actions">${locale()}${action('login', t('登录', 'Log in'), 'login')}
- ${isHome ? action('edit', t('免费开始', 'Start free'), 'primary') : `<a class="primary" href="${link('home')}#try">${t('试用示例', 'Try editor')}</a>`}
+ ${isHome ? action('create', t('免费开始', 'Start free'), 'primary') : `<a class="primary" href="${link('home')}#try">${t('试用示例', 'Try editor')}</a>`}
  <button class="menu" data-action="menu" aria-expanded="false" aria-controls="mobile" aria-label="${t('菜单', 'Menu')}">${icon('menu')}</button></div></div>
  <nav hidden id="mobile">${nav()}${action('login', t('登录', 'Log in'))}</nav></header>`;
 }
@@ -381,7 +381,7 @@ function templates() {
  <p>${t('原版个人网站以示例用户 Demo User 展示。保留双语内容、分区导航和原有 PDF 简历。', 'The original personal site features Demo User, with bilingual pages, section navigation and the original PDF résumés.')}</p>
  <ul>${[t('教育背景与工作经历', 'Education and experience'), t('项目、技能与奖项', 'Projects, skills and awards'), t('联系方式与简历下载', 'Contact details and PDF downloads')].map((s) => `<li>${icon('tick')}${s}</li>`).join('')}</ul>
  <div class="pair">${demoLink(t('预览完整网站', 'Preview full site'), 'primary', exampleLang)}${classicButton()}</div>
- ${detail ? `<a class="text" href="${link('templates')}">${icon('back')}${t('返回模板目录', 'Back to templates')}</a>` : `<a class="text" href="${link('templates/classic')}">${t('查看模板详情', 'Template details')}${icon('arrow')}</a>`}</div></div>
+ ${detail ? `<a class="text" href="${link('home')}">${t('返回官网', 'Back to home')}</a> <a class="text" href="${link('templates')}">${icon('back')}${t('返回模板目录', 'Back to templates')}</a>` : `<a class="text" href="${link('templates/classic')}">${t('查看模板详情', 'Template details')}${icon('arrow')}</a>`}</div></div>
  ${support}<p class="note">${t('当前目录仅有 Classic。林知夏是首页互动演示中的虚构人物，演示样式不在模板目录内。', 'Classic is the only template in this collection. Zixia Lin is a fictional character in the homepage demo, which is not a separate template.')}</p></div>`;
 }
 function render() {
@@ -448,7 +448,7 @@ function show(kind) {
         ],
         use: [
             t('已选择 Classic', 'Classic selected'),
-            t('已在此页标记你的选择。示例用户的内容不会复制到个人账户。示例不会创建或发布网站。', 'Your selection stays on this page. The demo profile won’t be copied to an account. No site is created or published.'),
+            t('新简历默认使用 Classic。已有资料和外观将保留，不会复制示例或自动发布。', 'New résumés use Classic. Your existing content and appearance stay intact. No sample data is copied or published.'),
         ],
     };
     const title = kind === 'edit'
@@ -463,10 +463,10 @@ function show(kind) {
     modal.innerHTML =
         `<div class="modal-head"><b id="modal-title">${title}</b>${back}${action('close', t('完成', 'Done'), 'finish', 'close')}</div>` +
             (kind === 'edit'
-                ? `<div class="studio">${form()}${viewer(true)}</div>`
+                ? `<div class="studio"><div>${form()}<div class="pair">${start()}</div></div>${viewer(true)}</div>`
                 : kind === 'expand'
                     ? `<div class="switcher">${toggles()}${colors()}${locale()}</div><div class="full">${surface(true)}</div>`
-                    : `<div class="info"><p>${info[kind][1]}</p><div class="pair">${kind === 'use' ? demoLink(t('预览完整网站', 'View Classic'), 'primary', exampleLang) + action('unuse', t('取消选择', 'Undo selection')) : kind === 'hire' ? action('login', t('登录', 'Log in'), 'primary') : isHome ? action('edit', t('试写示例', 'Try the editor'), 'primary', 'arrow') : `<a href="${link('home')}#try" class="primary">${t('试写示例', 'Try the editor')}</a>`}</div></div>`);
+                    : `<div class="info"><p>${info[kind][1]}</p><div class="pair">${kind === 'use' ? start() + demoLink(t('预览完整网站', 'View Classic'), 'plain', exampleLang) + action('unuse', t('取消选择', 'Undo selection')) : kind === 'hire' ? action('login', t('登录', 'Log in'), 'primary') : isHome ? action('edit', t('试写示例', 'Try the editor'), 'primary', 'arrow') : `<a href="${link('home')}#try" class="primary">${t('试写示例', 'Try the editor')}</a>`}</div></div>`);
     if (!modal.open)
         modal.showModal();
     modal.scrollTop = 0;
@@ -518,8 +518,9 @@ document.addEventListener('click', (e) => {
         return;
     }
     const { action: id, view: v, device, tone: color, focus, example, screen } = btn.dataset;
-    if (id === 'login' || id === 'register') {
-        location.assign('https://admin.example-cv.com/' + id);
+    if (id === 'create' || id === 'login' || id === 'register') {
+        const path = id === 'create' ? 'dashboard?create=classic&' : id + '?';
+        location.assign('https://admin.example-cv.com/' + path + 'lang=' + language);
         return;
     }
     if (id === 'menu') {

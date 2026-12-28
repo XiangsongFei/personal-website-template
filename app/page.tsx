@@ -683,7 +683,7 @@ export default function Home() {
       // Fall through to IP detection when session storage is unavailable.
     }
   
-    if (window.location.hostname === "example-cv.com" && window.location.pathname === "/demo") {
+    if (window.location.hostname === "example-cv.com" && ["/demo", "/demo/"].includes(window.location.pathname)) {
       const requested = new URLSearchParams(window.location.search).get("lang");
       if (requested === "zh" || requested === "en") savedSessionLocale = requested;
     }
@@ -1260,8 +1260,9 @@ export default function Home() {
   return <main className={`locale-${locale}`}>
     <div className="sticky-nav"><nav><a className="nav-name" href="#about" onClick={(event) => { event.preventDefault(); scrollToSection("about"); }}>{currentResumeContent.profile.navAboutLabel[locale]}</a><div className="nav-links"><div className="nav-section-links">{t.nav.map((item, i) => { const id = ["experience", "projects", "skills", "awards", "contact"][i]; return <a key={item} href={`#${id}`} onClick={(event) => { event.preventDefault(); scrollToSection(id); }}>{item}</a>; })}</div>
       {demoHome && <div className="demo-account">
-        <a href="https://admin.example-cv.com/login" referrerPolicy="no-referrer">{locale === "zh" ? "登录" : "Sign in"}</a>
-        <a href="https://admin.example-cv.com/register" referrerPolicy="no-referrer">{locale === "zh" ? "注册" : "Register"}</a>
+        <a href={`/?lang=${locale}`}>{locale === "zh" ? "返回官网" : "Home"}</a>
+        <a href={`https://admin.example-cv.com/login?lang=${locale}`} referrerPolicy="no-referrer">{locale === "zh" ? "登录" : "Sign in"}</a>
+        <a href={`https://admin.example-cv.com/register?lang=${locale}`} referrerPolicy="no-referrer">{locale === "zh" ? "注册" : "Register"}</a>
       </div>}
       <button aria-label="Switch language" onClick={switchLocale}>{locale === "zh" ? "EN" : "中文"}</button></div></nav></div>
     <header className="hero" id="about">
