@@ -4,7 +4,7 @@ const pages = new Map([
   ["/templates/classic", ["classic", "Classic 经典模板"]],
 ]);
 
-export function brandPage(request: Request, url: URL) {
+export function brandPage(request: Request, url: URL, hrEnabled = false) {
   if (url.hostname !== "example-cv.com" || !["GET","HEAD"].includes(request.method)) return;
   const page = pages.get(url.pathname);
   if (!page) return;
@@ -18,7 +18,7 @@ export function brandPage(request: Request, url: URL) {
 <link rel="canonical" href="https://example-cv.com${url.pathname}">
 <link rel="icon" href="/brand03/brand/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/brand03/assets/style.css">
-</head><body data-page="${section}" data-root="/brand03/">
+</head><body data-edition="B" data-hr="${hrEnabled ? 'hr' : 'admin'}" data-page="${section}" data-root="/brand03/">
 <noscript><a href="/demo">Classic · 查看完整示例</a></noscript>
 <div id="app"></div><dialog aria-labelledby="modal-title"></dialog>
 <script src="/brand03/assets/app.js"></script></body></html>`;

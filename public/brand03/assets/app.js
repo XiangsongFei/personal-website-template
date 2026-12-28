@@ -107,6 +107,26 @@ function forest(x, base, count, height, slope, fill, seed) {
         }).join('') +
         '</g>');
 }
+// UX-PUBLIC-07 · selected Playful Premium.
+const edition = 'B';
+document.documentElement.dataset.edition = edition;
+const warm = edition === 'B';
+const landscapeDetails = warm ? `
+ <g class="afternoon">
+  <circle cx="636" cy="212" r="53" fill="#f6d28b"/>
+  <path d="M568 205q21-4 38 0t58 0h-98M629 188q49-8 81 0" fill="#fffef3" opacity=".84"/>
+  <path d="M597 213q11 1 54-1" stroke="#f9ebbc" stroke-width="2" fill="none"/>
+ </g>` : `<circle cx="622" cy="221" r="38" fill="#ecd8a8" opacity=".78"/>`;
+function fieldNotes(){
+ const count=warm?64:30;
+ return Array.from({length:count},(_,i)=>{
+  const x= i%2? 122+(i*63)%204: 1046+(i*127)%383;
+  const y= 381+(i*19)%31;
+  return `<g transform="translate(${x} ${y}) scale(${(i%5+5)/10})">
+   <path d="M0 0q0-6-2-14M0-4q4-6 7-6-1 4-7 6" stroke="#477853" stroke-width="1.3" fill="none"/>
+   <path d="M-2-12q-7-3-3-6l3 2q0-5 3-3 3 4-3 7" fill="${i%3?'#fff9db':'#eab453'}"/></g>`;
+ }).join('');
+}
 const panorama = svg('1600 405', `
 <defs>
  <path id="fir" d="M-1 1V-9l-16 3 9-15-6 2 9-17-7 4 9-20-5 1 6-17-3 3L0-90 6-63 3-66 9-47 4-50 11-31 6-34 15-18 9-20 18-5 2-9 2 1Z"/>
@@ -114,23 +134,27 @@ const panorama = svg('1600 405', `
  <linearGradient id="fog" x2="0" y2="1"><stop stop-color="#cadfd6"/><stop offset="1" stop-color="#f2f8eb"/></linearGradient>
  <linearGradient id="meadow" x2=".2" y2="1"><stop stop-color="#b1d29a"/><stop offset="1" stop-color="#7fba91"/></linearGradient>
 </defs>
-<g fill="#387360" opacity=".78"><use href="#swift" transform="translate(672 131) scale(.78) rotate(-9)"/><use href="#swift" transform="translate(711 110) scale(.48) rotate(12)"/><use href="#swift" transform="translate(694 152) scale(.38)"/></g>
+${landscapeDetails}
+<g class="swifts" fill="#356957" opacity=".81"><use href="#swift" transform="translate(672 131) scale(.78) rotate(-9)"/><use href="#swift" transform="translate(711 110) scale(.48) rotate(12)"/><use href="#swift" transform="translate(694 152) scale(.38)"/></g>
 <g fill="#fff" opacity=".8"><path d="M0 151q16-5 31-2 15-31 46-4 19-4 28 6l35 2H0Z"/><path d="M1364 82q10-8 22-7 32-31 65 0 14-6 23 6l28 3h-159Z"/></g>
 ${contour([149, 219, 234, 261, 285, 276, 221, 192, 230, 183, 141, 198, 163, 178, 115, 169, 92], 2, 1.4, 'url(#fog)')}
 ${contour([221, 238, 284, 301, 263, 267, 214, 247, 270, 219, 200, 193, 242, 196, 147, 121, 172], 4, 0.9, '#bdd9ca')}
 ${contour([188, 255, 268, 280, 301, 299, 280, 234, 247, 224, 258, 218, 182, 228, 188, 204, 144], 1, 1.1, '#a5ccbb')}
 <path d="M463 287L669 252 704 254 781 279 890 248 947 262 1016 247 1180 304Z" fill="#8bb9a4" opacity=".65"/>
+<path fill="#fff8df" opacity=".48" d="M0 234Q243 286 541 273T935 274Q1196 257 1600 177V296H0Z"/>
 <path fill="#dfeddb" d="M0 281Q266 306 576 283T1120 273L1600 255V405H0Z"/>
 <path fill="#c7e2d4" d="M0 304Q472 291 659 289T1120 289H1600V405H0Z"/>
-<g fill="#f8faf0">${Array.from({ length: 32 }, (_, i) => `<path d="M${((i * 191) % 840) + 300} ${293 + ((i * 11) % 43)}l${8 + ((i * 18) % 62)} 1h-39Z"/>`).join('')}</g>
-<path fill="#8db9a4" d="M0 211Q195 307 538 311L0 323ZM1600 159Q1395 261 1280 271T860 311L1600 298Z"/>
+<g class="water" fill="#fffbef">${Array.from({ length: 32 }, (_, i) => `<path d="M${((i * 191) % 840) + 300} ${293 + ((i * 11) % 43)}l${8 + ((i * 18) % 62)} 1h-39Z"/>`).join('')}</g>
+<g stroke="#fdf9de" stroke-linecap="round" fill="none" opacity=".85">
+<path d="M564 309h34m124 9h63m-120 9h18m-153-14h21m155-11h25m47-4h23"/>
+</g><path fill="#8db9a4" d="M0 211Q195 307 538 311L0 323ZM1600 159Q1395 261 1280 271T860 311L1600 298Z"/>
 ${forest(-10, 245, 31, 41, 0.32, '#74ac95', 3)}${forest(1245, 296, 45, 52, -0.27, '#73a98e', 2)}
 <path fill="#74ac95" d="M0 238 234 314Q293 324 368 332H0ZM1600 191 1245 295Q1106 320 1052 339H1600Z"/>
-<g transform="translate(664,293)">
- <path fill="#fdfbf1" d="M-19-2 1-34V-2ZM4-22 14-2H4Z"/>
- <path fill="#557f74" d="M-22 0H17L12 5H-14Z"/>
+<g class="sail"><g transform="translate(664,293)">
+ <path fill="#fff9de" d="M-19-2 1-34V-2ZM4-22 14-2H4Z"/>
+ <path d="M1-34l-10 2 10 3" fill="#c6773a"/><path fill="#365e54" d="M-22 0H17L12 5H-14Z"/>
  <path stroke="#ecf6df" stroke-width="2" d="M-24 9H5M-14 14H15M-4 18H1"/>
-</g>
+</g></g>
 <path fill="#a4c888" d="M0 289C236 295 282 353 606 357S1168 303 1330 315 1512 319 1600 290V405H0Z"/>
 <path fill="url(#meadow)" d="M0 306Q214 310 395 355T919 346 1600 242V405H0Z"/>
 <path fill="#dce4ab" d="M0 355Q144 320 361 363T798 405H0Z"/>
@@ -143,9 +167,17 @@ ${forest(-10, 364, 13, 68, 0.19, '#488870', 3)}
 <path d="M0 386Q71 376 172 404H0M1600 377Q1418 390 1351 405H1600" fill="#276a56"/>
 <path d="M596 397Q819 376 1040 330Q879 378 596 397" fill="#d1e6aa" opacity=".7"/>
 <g fill="#426c55" transform="translate(516 370)"><ellipse cx="-2" cy="2" rx="10" ry="1.6" opacity=".3"/><path d="M-5-6H3L6-12 9-12 13-9 9-7 6-7 4 0H2L1-3H-4L-6 0H-8L-7-5Z"/><path class="tail" d="M-6-4Q-13-9-11-12Q-9-13-4-5Z"/></g>
-<g fill="#faf4bf">${Array.from({ length: 43 }, (_, i) => `<circle cx="${(i % 2 ? 1100 : 176) + ((i * 97) % 170)}" cy="${367 + ((i * 47) % 39)}" r="${1 + (i % 4) / 3}"/>`).join('')}</g>
+${fieldNotes()}<g fill="#faf4bf">${Array.from({ length: 43 }, (_, i) => `<circle cx="${(i % 2 ? 1100 : 176) + ((i * 97) % 170)}" cy="${367 + ((i * 47) % 39)}" r="${1 + (i % 4) / 3}"/>`).join('')}</g>
 <g transform="translate(480 362) scale(1.08)"><ellipse cx="-5" cy="2" rx="12" ry="2" fill="#608467" opacity=".45"/><path d="m-2-14-6 14m7-12L4 0" stroke="#254a3d" stroke-width="3.3" fill="none"/><path d="m8-16 3 16" stroke="#274f42" stroke-width="1.4"/><path d="m-5-19 6-3 4 7 4-1 1 4-5 2-11-1Z" fill="#d56836"/><rect x="-9" y="-21" width="6" height="12" rx="2" fill="#214c45"/><circle cx="0" cy="-25" r="3.6" fill="#bb6849"/><path d="m-5-24q0-8 8-4l4 3Z" fill="#1e443c"/></g>
-`, 'panorama');
+`, 'panorama').replace(/#[a-fA-F0-9]{6}/g,hex=>({
+ '#cadfd6':warm?'#d5e2d5':'#dae3db','#f2f8eb':'#f8f8ed',
+ '#bdd9ca':warm?'#bcd8cb':'#c7d8cf','#a5ccbb':warm?'#a3c7b4':'#aec7bb',
+ '#8bb9a4':'#8bb5a7','#dfeddb':'#ebedce','#c7e2d4':warm?'#abdacb':'#b9d9d2',
+ '#b1d29a':warm?'#bcd37f':'#b6c99e','#7fb77a':'#91b58e',
+ '#74ac95':warm?'#66a488':'#7ba693','#488870':'#397965',
+ '#276a56':warm?'#185a49':'#245746','#528f76':'#497e68'
+})[hex]||hex);
+
 const experience = () => [
     [
         '2024 – 2026',
@@ -520,7 +552,9 @@ document.addEventListener('click', (e) => {
     const { action: id, view: v, device, tone: color, focus, example, screen } = btn.dataset;
     if (id === 'create' || id === 'login' || id === 'register') {
         const path = id === 'create' ? 'dashboard?create=classic&' : id + '?';
-        location.assign('https://admin.example-cv.com/' + path + 'lang=' + language);
+        const hr = id === 'login' && overlay === 'hire' && document.body.dataset.hr === 'hr';
+        const origin = hr ? 'https://hr.example-cv.com/' : 'https://admin.example-cv.com/';
+        location.assign(origin + path + 'lang=' + language);
         return;
     }
     if (id === 'menu') {
@@ -617,3 +651,14 @@ document.addEventListener('keydown', (e) => {
 render();
 if (isHome && location.hash === '#try')
     show('edit');
+
+// Listen only for state changes. Landscape movement stops on hidden tabs.
+function pauseArtwork(){
+ document.documentElement.toggleAttribute('data-paused',document.hidden);
+}
+document.documentElement.toggleAttribute('data-motion-off',new URLSearchParams(location.search).get('motion')==='off');pauseArtwork();
+document.addEventListener('visibilitychange',pauseArtwork);
+window.addEventListener('message',event=>{
+ if(event.source!==window.parent||!['motion-on','motion-off'].includes(event.data))return;
+ document.documentElement.toggleAttribute('data-motion-off',event.data==='motion-off');
+});
