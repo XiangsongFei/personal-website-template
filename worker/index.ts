@@ -1,3 +1,4 @@
+import { brandPage } from "./brand";
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
@@ -67,7 +68,10 @@ const worker = {
       }, allowedWidths);
     }
 
-    return handler.fetch(request, env, ctx);
+    if (url.hostname !== "example-cv.com" && /^\/demo\/?$/.test(url.pathname)) {
+      return new Response("Not found", {status: 404});
+    }
+    return brandPage(request, url) ?? handler.fetch(request, env, ctx);
   },
 };
 

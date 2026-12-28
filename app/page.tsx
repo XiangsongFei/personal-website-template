@@ -683,10 +683,18 @@ export default function Home() {
       // Fall through to IP detection when session storage is unavailable.
     }
   
+    if (window.location.hostname === "example-cv.com" && window.location.pathname === "/demo") {
+      const requested = new URLSearchParams(window.location.search).get("lang");
+      if (requested === "zh" || requested === "en") savedSessionLocale = requested;
+    }
     if (savedSessionLocale === "zh" || savedSessionLocale === "en") {
       hasExplicitLocaleChoiceRef.current = true;
-      setLocale(savedSessionLocale);
-      setIsLocaleReady(true);
+      const preferred = savedSessionLocale;
+      queueMicrotask(() => {
+        if (!isCurrent) return;
+        setLocale(preferred);
+        setIsLocaleReady(true);
+      });
   
       return () => {
         isCurrent = false;
@@ -1245,10 +1253,10 @@ export default function Home() {
   };
   if (!isLocaleReady || !isResumeReady) return null;
   // The public template is also used on personal sites. Keep account links
-  // on the canonical demo origin and root path only.
+  // on the canonical demo origin and its Classic demo path.
   const demoHome = typeof window !== "undefined"
     && window.location.origin === "https://example-cv.com"
-    && window.location.pathname === "/";
+    && ["/", "/demo", "/demo/"].includes(window.location.pathname);
   return <main className={`locale-${locale}`}>
     <div className="sticky-nav"><nav><a className="nav-name" href="#about" onClick={(event) => { event.preventDefault(); scrollToSection("about"); }}>{currentResumeContent.profile.navAboutLabel[locale]}</a><div className="nav-links"><div className="nav-section-links">{t.nav.map((item, i) => { const id = ["experience", "projects", "skills", "awards", "contact"][i]; return <a key={item} href={`#${id}`} onClick={(event) => { event.preventDefault(); scrollToSection(id); }}>{item}</a>; })}</div>
       {demoHome && <div className="demo-account">
