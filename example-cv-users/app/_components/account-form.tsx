@@ -8,12 +8,14 @@ import { messages, hint } from '../../lib/account/messages';
 import { EMAIL_MAX_LENGTH, EXISTING_PASSWORD_MAX_LENGTH, NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_MAX_LENGTH,
   normalizeEmail, isRealEmail, isOtp, passwordIssue } from '../../lib/account/policy';
 import {expireDraftRecovery} from '../../lib/editor/draft-recovery-client';
+import {continueAt} from '../../lib/account/creation';
+import {CreationLink} from './creation-link';
 import {safeReturn} from '../../lib/config';
 
 export function ContinueVerification({needed, email}: {needed: boolean; email: string}) {
   const {t} = useUiLocale();
   if (!needed) return null;
-  return <a className="text-link" href={'/verify-email?email=' + encodeURIComponent(email)}>{t('继续验证邮箱')}</a>;
+  return <CreationLink className="text-link" href={'/verify-email?email=' + encodeURIComponent(email)}>{t('继续验证邮箱')}</CreationLink>;
 }
 type FormMode = 'signup' | 'verify' | 'login';
 // A native POST to the page would miss the authenticated JSON handler.
@@ -61,15 +63,15 @@ export function AccountForm({mode}: {mode: FormMode}) {
         response = await sendAccountAction('login', {email, password, ...(returnTo ? {returnTo} : {})});
         if (response.ok && response.next === '/account') {
           const recoverEditor = new URLSearchParams(location.search).get('recoverEditor') === '1';
-          window.location.assign(returnTo ?? (recoverEditor?'/dashboard/editor':'/dashboard'));
+          window.location.assign(returnTo ?? (recoverEditor?'/dashboard/editor':continueAt('/dashboard',location.search)));
           return;
         }
       }
       setResult(response);
       if (response.ok && mode === 'signup' && response.next === '/verify-email')
-        window.location.assign('/verify-email?email=' + encodeURIComponent(email));
+        window.location.assign(continueAt('/verify-email?email=' + encodeURIComponent(email),location.search));
       else if (response.ok && mode === 'verify' && response.next === '/login')
-        window.location.assign('/login');
+        window.location.assign(continueAt('/login',location.search));
       else if (response.ok && response.next === '/account') window.location.assign('/account');
       else if (!response.ok && response.next === '/verify-email') setVerificationEmail(email);
     } finally {

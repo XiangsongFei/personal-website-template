@@ -1,5 +1,6 @@
 'use client';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {creationQuery} from '../../lib/account/creation';
 import {leaveWorkspace} from './workspace-draft';
 import { translate, type UiLocale } from '../../lib/account/messages';
 export const UI_LOCALE_KEY = 'example-cv-users:locale';
@@ -11,9 +12,11 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
   const [locale, setLocaleState] = useState<UiLocale>(initialLocale);
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(UI_LOCALE_KEY);
+      const incoming = creationQuery(location.search).get('lang');
+      const saved = incoming ?? window.sessionStorage.getItem(UI_LOCALE_KEY) ?? window.localStorage.getItem(UI_LOCALE_KEY);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate the client-only language preference after SSR.
       if (saved === 'zh' || saved === 'en') setLocaleState(saved);
+      if(incoming)window.sessionStorage.setItem(UI_LOCALE_KEY,incoming);
     } catch { /* A blocked preference store must not block the form. */ }
   }, []);
   useEffect(() => {
@@ -22,6 +25,12 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
   }, [locale, pageTitle]);
   const value = useMemo(() => ({ locale, t: (text: string) => translate(text, locale), setLocale: (next: UiLocale) => {
     setLocaleState(next);
+    const current = new URL(location.href);
+    if(current.searchParams.has('lang')){
+      current.searchParams.set('lang',next);
+      history.replaceState(history.state,'',current);
+    }
+    try { window.sessionStorage.removeItem(UI_LOCALE_KEY); } catch { console.warn('Tab language storage unavailable'); }
     try { window.localStorage.setItem(UI_LOCALE_KEY, next); } catch { /* Best-effort presentation preference. */ }
   } }), [locale]);
   // Keep the same child tree: changing language must not remount forms or recovery effects.
