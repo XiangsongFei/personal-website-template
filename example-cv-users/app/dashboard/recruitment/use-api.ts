@@ -351,23 +351,30 @@ export function useRead<T>(
         void reload();
     }
     let timer = setInterval(poll, 4500);
-    // A reconnect usually emits both online and visibilitychange. Hide
-    // immediately on suspension and send one fresh read per mounted resource.
-    // Repeated suspension signals must not extend network error backoff.
+    // Online and visible can describe the same recovery. Only resume the
+    // profile once per suspension, without delaying its two ordered reads.
+    let suspended = document.hidden || !navigator.onLine;
     let reconnect: ReturnType<typeof setTimeout> | undefined;
     function lifecycle(event: Event) {
       clearTimeout(reconnect);
       if (event.type === 'offline' || document.hidden || !navigator.onLine) {
+        suspended = true;
         controller?.abort();
         failed(new Error('offline'));
         return;
       }
-      // A panel recheck replaces the old polling tick. Re-arm from the
-      // immediate refresh, otherwise both calls can start within 200 ms.
-      if (profile) clearInterval(timer);
+      if (profile) {
+        if (!suspended) return;
+        suspended = false;
+        clearInterval(timer);
+        timer = setInterval(poll, 4500);
+        failures = 0;
+        retryAt = 0;
+        void reload();
+        return;
+      }
       reconnect = setTimeout(() => {
         if (!live || document.hidden || !navigator.onLine) return;
-        if (profile) timer = setInterval(poll, 4500);
         failures = 0;
         retryAt = 0;
         void reload();
