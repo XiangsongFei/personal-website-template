@@ -59,6 +59,10 @@ CREATE TABLE cv_product_private.revisions(
  ('introduction','profile','contact','links','site-text','education','experience','projects','skills','awards')),
  rev bigint NOT NULL CHECK(rev BETWEEN 1 AND 9007199254740991), content jsonb NOT NULL,
  saved_at timestamptz NOT NULL DEFAULT clock_timestamp(), actor_sid uuid NOT NULL,
+ fixture_action text, fixture_source bigint,
+ CHECK ((fixture_action IS NULL AND fixture_source IS NULL) OR
+        (fixture_action IS NOT NULL AND ((fixture_action='save' AND fixture_source IS NULL) OR
+         (fixture_action='restore' AND fixture_source IS NOT NULL AND fixture_source BETWEEN 1 AND rev-1)))),
  PRIMARY KEY(owner_id,site_id,section,rev),
  FOREIGN KEY(owner_id,site_id) REFERENCES cv_product_private.workspaces(owner_id,site_id) ON DELETE CASCADE
 );

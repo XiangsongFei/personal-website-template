@@ -1,3 +1,4 @@
+import {withActivitySave} from './activity.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {jsonSQL} from '../../../scripts/s5/postgres-repository.mjs';
@@ -5,7 +6,7 @@ import {jsonSQL} from '../../../scripts/s5/postgres-repository.mjs';
 const local=file=>readFileSync(new URL(file,import.meta.url),'utf8');
 const candidate=file=>local('../../../supabase/candidates/'+file);
 
-// Load only the unchanged application function definitions in an empty,
+// Load application definitions with test-only activity provenance in an empty,
 // socket-only test predecessor. The production installation is never run.
 export async function prepareManagedFixture(db,secret){
   const guard="SET ecv.s5_target='local-text-only';\n";
@@ -14,7 +15,7 @@ export async function prepareManagedFixture(db,secret){
   const begin=source.indexOf('CREATE FUNCTION cv_product_api.prepare_private_workspace()');
   const end=source.indexOf('RESET ROLE;',begin);
   assert.ok(begin>0&&end>begin);
-  const definitions=source.slice(begin,end);
+  const definitions=withActivitySave(source.slice(begin,end));
   assert.equal(definitions.match(/CREATE FUNCTION /g).length,12);
   await db.sql(`BEGIN;
     DO $$ BEGIN
