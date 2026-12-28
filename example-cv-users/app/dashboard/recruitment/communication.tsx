@@ -55,6 +55,7 @@ type Inbox = {
   unread: number;
   preferences: { accepting: boolean; badge: boolean; revision: number };
   blocked: string[];
+  blockedCompanies?: Record<string, string | null>;
 };
 function PageButtons({
   page,
@@ -299,12 +300,20 @@ export function Mail({
         </article>
       ))}
       <PageButtons page={page} go={go} more={data.more} />
-      {data.blocked.map((org) => (
-        <button key={org} onClick={() => api.run({ op: 'unblock', org })}>
-          {t('解除拒收', 'Unblock')} ·{' '}
-          {data.rows.find((r) => r.org === org)?.company} · {org.slice(0, 8)}
-        </button>
-      ))}
+      {data.blocked.map((org) => {
+        const row = data.rows.find((item) => item.org === org);
+        // A current row with no visible label takes precedence over any hint.
+        const company = row ? row.company : data.blockedCompanies?.[org];
+        const short = org.slice(0, 8);
+        const code = data.blocked.some((other) => other !== org && other.startsWith(short))
+          ? org : short;
+        return (
+          <button key={org} onClick={() => api.run({ op: 'unblock', org })}>
+            {t('解除拒收', 'Unblock')} ·{' '}
+            {company || t('企业不可用', 'Organization unavailable')} · {code}
+          </button>
+        );
+      })}
     </section>
   );
 }

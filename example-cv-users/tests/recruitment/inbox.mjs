@@ -82,4 +82,16 @@ test('scoped badge with outstanding requests, preferences CAS and read-all after
     }),
     null,
   );
+
+  // Names stay tied to the recipient, even when the current page is empty.
+  const { org, company } = inbox.rows[0];
+  assert.ok(company);
+  await change('a', 'block', { org });
+  const next = await post('a', { op: 'inbox', page: 1 });
+  assert.deepEqual(next.rows, []);
+  assert.deepEqual(next.blocked, [org]);
+  assert.deepEqual(next.blockedCompanies, { [org]: company });
+  assert.deepEqual((await post('b', { op: 'inbox', page: 0 })).blockedCompanies, {});
+  await change('a', 'unblock', { org });
+  assert.deepEqual((await post('a', { op: 'inbox', page: 0 })).blockedCompanies, {});
 });

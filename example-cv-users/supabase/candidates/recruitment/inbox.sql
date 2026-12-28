@@ -54,6 +54,13 @@ BEGIN
    FROM cv_recruit.intents i JOIN cv_recruit.orgs o ON o.id=i.org WHERE i.recipient=u ORDER BY i.created DESC,i.id LIMIT (page_size+1) OFFSET page_no*page_size) q;
   RETURN jsonb_build_object('rows',batch-page_size,'more',jsonb_array_length(batch)>page_size,'unread',unseen,
    'preferences',jsonb_build_object('accepting',coalesce(pref.accepting,true),'badge',coalesce(pref.badge,true),'revision',coalesce(pref.rev,0)),
+   -- Keep the UUID array for existing clients. Only project labels already
+   -- visible in this recipient's own inbox, independently of the current page.
+   'blockedCompanies',(SELECT coalesce(jsonb_object_agg(b.org,
+     CASE WHEN cv_recruit.verified(b.org) THEN o.label END),'{}')
+     FROM cv_recruit.blocked b JOIN cv_recruit.orgs o ON o.id=b.org
+     WHERE b.account=u AND EXISTS(SELECT FROM cv_recruit.intents i
+       WHERE i.recipient=u AND i.org=b.org)),
    'blocked',(SELECT coalesce(jsonb_agg(org),'[]') FROM cv_recruit.blocked WHERE account=u));
  ELSIF op='sent' THEN
   SELECT coalesce(jsonb_agg(q ORDER BY q.created DESC,q.id),'[]') INTO batch FROM (SELECT i.id,cv_recruit.current_contact(i) AS state,i.created,i.sender=u AS own
