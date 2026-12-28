@@ -40,7 +40,7 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
       if(incoming)window.sessionStorage.setItem(UI_LOCALE_KEY,incoming);
     } catch { /* A blocked preference store must not block the form. */ }
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     function update(){
       const lang=locale;
