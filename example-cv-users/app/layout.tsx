@@ -17,6 +17,14 @@ const tabPaint = `(() => {
     if (choice !== 'en' && choice !== 'zh') return;
     const language = choice === 'en' ? 'en' : 'zh-CN';
     if (document.documentElement.lang === language) return;
+    // Identical bare requests in two tabs carry the same host cookie.
+    // Correct a conflicting landing response once with an explicit language.
+    // Never reissue an editor, account, preview, or creation request.
+    if ((location.pathname === '/dashboard' || location.pathname === '/dashboard/') && !location.search && navigator.onLine) {
+      const target = new URL(location.href);
+      target.searchParams.set('lang', choice);
+      location.replace(target.href);
+    }
     const sheet = new CSSStyleSheet();
     sheet.replaceSync('body {visibility:hidden}');
     function release() {
