@@ -18,6 +18,7 @@ export default async function Layout({children}: {children: ReactNode}) {
   const meta=pageMetadata(context?.metadataPath??'',context?.titleLanguage??'zh',context?.previewPanel);
   const initialLocale=meta?context?.titleLanguage??'zh':'zh';
   return <html lang={initialLocale==='en'?'en':'zh-CN'}><head><link rel="icon" href="data:,"/>
+    <meta name="application-name" content="Example CV"/>
     {meta?<><title>{meta.title}</title><meta name="description" content={meta.description}/>
       <meta property="og:title" content={meta.title}/><meta property="og:description" content={meta.description}/>
       <meta name="twitter:card" content="summary"/><meta name="twitter:title" content={meta.title}/>

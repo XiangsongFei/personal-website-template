@@ -1,4 +1,4 @@
-import {hasSettingsHash} from './editor/website-settings-location.ts';
+import {hasSettingsHash} from './editor/website-settings-location';
 const names:Record<string,readonly [string,string]>={
   '/login':['登录','Sign in'],
   '/register':['注册','Sign up'],
