@@ -7,6 +7,7 @@ async function request<T>(
   scope: string,
   cmd: Cmd,
   signal?: AbortSignal,
+  profile = false,
 ): Promise<T> {
   if (!parseCommand(cmd)) throw Error('400');
   const response = await fetch('/api/recruitment', {
@@ -18,6 +19,7 @@ async function request<T>(
     headers: {
       'Content-Type': 'application/json',
       'X-Workspace-Draft-Scope': scope,
+      ...(profile && cmd.op === 'modules' ? { 'X-Career-Panel': 'profile' } : {}),
     },
     body: JSON.stringify(cmd),
   });
@@ -268,6 +270,7 @@ export function isTransientReadError(error: Error) {
 export function useRead<T>(
   { scope, version, paused, wake, staff }: API,
   cmd: Cmd | null,
+  profile = false,
 ) {
   // Only editor context may stay mounted, under the same account and
   // organization. Search results and per-person evidence never use this path.
@@ -279,11 +282,13 @@ export function useRead<T>(
   const key = JSON.stringify([
     scope,
     input,
+    profile,
     context ? 0 : version,
     !context && paused,
   ]);
   const [result, set] = useState<{
     key: string;
+    version: number;
     wake: number;
     data?: T;
     error?: Error;
@@ -307,6 +312,7 @@ export function useRead<T>(
       }
       set((previous) => ({
         key,
+        version,
         wake,
         error,
         data:
@@ -328,21 +334,23 @@ export function useRead<T>(
           scope,
           JSON.parse(input),
           AbortSignal.any([current.signal, AbortSignal.timeout(3500)]),
+          profile,
         );
         if (live && !current.signal.aborted) {
           failures = 0;
           retryAt = 0;
-          set({ key, wake, data });
+          set({ key, version, wake, data });
         }
       } catch (e) {
         if (live && !current.signal.aborted) failed(e as Error);
       }
     }
     void reload();
-    const timer = setInterval(() => {
+    function poll() {
       if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
         void reload();
-    }, 4500);
+    }
+    let timer = setInterval(poll, 4500);
     // A reconnect usually emits both online and visibilitychange. Hide
     // immediately on suspension and send one fresh read per mounted resource.
     // Repeated suspension signals must not extend network error backoff.
@@ -354,8 +362,12 @@ export function useRead<T>(
         failed(new Error('offline'));
         return;
       }
+      // A panel recheck replaces the old polling tick. Re-arm from the
+      // immediate refresh, otherwise both calls can start within 200 ms.
+      if (profile) clearInterval(timer);
       reconnect = setTimeout(() => {
         if (!live || document.hidden || !navigator.onLine) return;
+        if (profile) timer = setInterval(poll, 4500);
         failures = 0;
         retryAt = 0;
         void reload();
@@ -376,11 +388,11 @@ export function useRead<T>(
       window.removeEventListener('online', lifecycle);
       document.removeEventListener('visibilitychange', lifecycle);
     };
-  }, [key, input, scope, version, context, paused, wake, refresh, deny]);
+  }, [key, input, scope, version, context, paused, wake, refresh, deny, profile]);
   // Keep unsaved editor state mounted under the existing disabled fieldsets.
   // Never surface old results after a pause, even for a single render.
   if (result?.key !== key) return { key, data: undefined, error: undefined };
-  if (context && (paused || wake !== result.wake)) {
+  if (context && (paused || wake !== result.wake || (profile && version !== result.version))) {
     return { ...result, error: new Error('rechecking') };
   }
   return result;

@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { feedback, useText } from '../talent/shared';
-import { Profile } from './editor';
+import { Profile, type Own } from './editor';
 import { useRead, useMutation } from './use-api';
 import { Mail, Support } from './communication';
 import { JobEditor } from './hiring';
@@ -30,7 +30,8 @@ export function Careers({
     stages: number[];
     duty: string | null;
     unread?: number;
-  }>(api, { op: 'modules' });
+    personalProfile?: Own;
+  }>(api, { op: 'modules' }, selected === 8 && enabled.includes(8));
   const stages = data?.stages.filter((v) => enabled.includes(v)) ?? [];
   const tabs = panels.filter(
     ([id]) => stages.includes(id) && (id !== 11 || stages.includes(8)),
@@ -99,7 +100,7 @@ export function Careers({
           </p>
         )
       )}
-      {error && !data ? null : !data ? (
+      {api.paused && !data ? null : error && !data ? null : !data ? (
         <p>{t('正在核对权限…', 'Checking access…')}</p>
       ) : !tabs.length ? (
         <p>
@@ -189,7 +190,8 @@ export function Careers({
             <legend className="career-visual-label">
               {tabs.map(([id, zh, en]) => (current === id ? t(zh, en) : null))}
             </legend>
-            {current === 8 && <Profile api={api} invitations={stages.includes(10)} />}
+            {current === 8 && <Profile api={api} invitations={stages.includes(10)}
+              snapshot={error || api.paused ? null : data.personalProfile} />}
             {current === 10 && (
               <Mail
                 api={api}

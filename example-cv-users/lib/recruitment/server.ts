@@ -215,6 +215,18 @@ async function projectStatus(env: RecruitEnv, token: string, cmd: Cmd) {
   return send(env, token, cmd);
 }
 
+// Only the personal profile panel requests this shape. Both commands still
+// pass their own signed database admission, using a single verified session.
+async function profilePanel(env: RecruitEnv, token: string) {
+  const modules = await send(env, token, { op: 'modules' });
+  if (!modules.ok) return modules;
+  const data = await modules.json<{ stages: number[] }>();
+  if (!data.stages.includes(8)) return Response.json(data, { headers });
+  const own = await send(env, token, { op: 'self' });
+  if (!own.ok) return own;
+  return Response.json({ ...data, personalProfile: await own.json() }, { headers });
+}
+
 export async function recruitApi(req: Request, env: RecruitEnv) {
   const enabled = enabledStages(env);
   if (!enabled.length || req.url !== env.USERS_APP_ORIGIN + '/api/recruitment')
@@ -274,8 +286,9 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
       (cmd.org && !enabled.includes(9) && cmd.op === 'usage')
     )
       return deny(404);
+    const personal = cmd.op === 'modules' && req.headers.get('X-Career-Panel') === 'profile';
     return await withCredential(handle, (token: string) =>
-      projectStatus(env, token, cmd!),
+      personal ? profilePanel(env, token) : projectStatus(env, token, cmd!),
     );
   } catch (e) {
     return deny(e instanceof BusinessError ? e.status : 503);

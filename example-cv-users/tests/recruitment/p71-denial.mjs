@@ -168,6 +168,10 @@ test('P71 Chrome displays real signed 403 and 503 documents, with accessible rec
         await p.screenshot({path:out+'/denial-'+status+'-en.png'});
         if(down) assert.equal(await p.getByRole('link',{name:'Try again'}).getAttribute('href'),staff);
         assert.equal((await p.reload()).status(),status);
+        await p.getByRole('heading',{name:down?'Access check unavailable':'Access to this workspace is restricted'}).waitFor();
+        await p.locator('label[for=zh]').click();
+        assert.equal((await p.reload()).status(),status);
+        await p.getByRole('heading',{name:down?'暂时无法核实访问权限':'当前账号无法访问此工作台'}).waitFor();
         await p.close();
       } finally {host.closeAllConnections();await new Promise(done=>host.close(done));}
     }

@@ -350,3 +350,22 @@
   .careers.job-hub .personal-tabs { display: grid; grid-template-columns: 1fr 1fr; }
   .job-hub .s8-overview > button { width: 100%; }
 }
+
+.job-hub .personal-tabs + p:empty { margin: 0; }
+@media (max-width: 560px) {
+  /* The mobile dashboard already names the page in its breadcrumb. */
+  .careers.job-hub > h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .careers.job-hub { padding-top: 0; }
+  .job-hub .workspace-switch { margin-bottom: 0; }
+  .job-hub .workspace-switch a { display: inline-flex; align-items: center; min-height: 44px; }
+  .careers.job-hub .personal-tabs { row-gap: 0; }
+  .careers.job-hub .personal-tabs button { min-height: 44px; }
+  .careers.job-hub .career-panel > .s8-overview { margin-top: .25rem; }
+}
