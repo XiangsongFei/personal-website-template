@@ -1,3 +1,4 @@
+import {titleLanguage} from '../lib/page-metadata';
 import {creationQuery,continueAt} from '../lib/account/creation';
 import {workspaceDenial} from '../lib/recruitment/workspace-denial';
 import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
@@ -322,7 +323,7 @@ export default {
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,
-            fullPublication:fullMetadata&&j6OwnerEnabled(env), publicationExample: !ownerReview&&env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+            fullPublication:fullMetadata&&j6OwnerEnabled(env), publicationExample: !ownerReview&&env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, metadataPath:pagePath,titleLanguage:titleLanguage(request,url),workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');

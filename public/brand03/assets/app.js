@@ -418,12 +418,11 @@ function templates() {
 }
 function render() {
     document.documentElement.lang = t('zh-CN', 'en');
-    document.title =
-        (isHome
-            ? t('中英文简历与个人网站', 'Résumés and personal websites')
-            : section === 'classic'
-                ? t('Classic 经典系列', 'Classic template')
-                : t('网站模板', 'Website templates')) + ' | EXAMPLE_CV';
+    document.title = 'EXAMPLE_CV | ' + (isHome ? t('简历与职业发展', 'Career & Portfolio') :
+        section === 'classic' ? t('Classic 经典模板', 'Classic template') : t('网站模板', 'Website templates'));
+    const description = t('在 EXAMPLE_CV 制作双语简历和个人网站。', 'Build a bilingual résumé and personal portfolio with EXAMPLE_CV.');
+    document.querySelectorAll('meta[property="og:title"],meta[name="twitter:title"]').forEach(node => node.content = document.title);
+    document.querySelectorAll('meta[name="description"],meta[property="og:description"],meta[name="twitter:description"]').forEach(node => node.content = description);
     app.innerHTML = header() + '<main>' + (isHome ? home() : templates()) + '</main>' + footer();
     if (isHome)
         document.querySelector('#paired').innerHTML = paired();

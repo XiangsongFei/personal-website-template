@@ -39,6 +39,8 @@ export const requestContext = new AsyncLocalStorage<{
     workspaceDraftScope?: string;
     ownerQualificationActivity?: boolean;
     textRecovery?: boolean;
+    metadataPath?: string;
+    titleLanguage?: 'zh'|'en';
     workspacePath?: string;
     accountWorkspace?: boolean;
     failure?: 'network' | 'limited' | 'unavailable';
