@@ -60,6 +60,12 @@ export function AssistantRequirements() {
       <summary>
         {t('使用招聘助手前', 'Before using the recruiting assistant')}
       </summary>
+      <p data-task-hold>
+        {t(
+          '新建招聘任务和申请联系确认暂未开放。',
+          'Creating recruiting tasks and requesting approval to contact candidates are temporarily unavailable.',
+        )}
+      </p>
       <p>
         {t(
           '企业须通过认证。所有者、管理员或招聘人员可在已开放的岗位中使用，成员只读身份不能执行任务。',

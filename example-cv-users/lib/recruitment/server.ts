@@ -182,6 +182,34 @@ export async function readWorkspaceAccess(
 // The landing page needs flags only. Do not send drafts, invitations, or
 // blocked organizations to the browser while it displays these indicators.
 async function projectStatus(env: RecruitEnv, token: string, cmd: Cmd) {
+  // Older projections only carry blocked IDs. For a two-page inbox,
+  // resolve the other page with the same account and permissions. Never
+  // crawl the history, cache labels across reads or return the other rows.
+  if (cmd.op === 'inbox' && typeof cmd.page === 'number') {
+    type Page = {
+      rows: { org: string; company?: string | null }[];
+      more: boolean;
+      blocked: string[];
+      blockedCompanies?: Record<string, string | null>;
+    };
+    const response = await send(env, token, cmd);
+    if (!response.ok) return response;
+    const page = await response.json<Page>();
+    if (!page.blockedCompanies && page.blocked?.length && (cmd.page || page.more)) {
+      const current = new Set(page.rows.map((row) => row.org));
+      const missing = new Set(page.blocked.filter((id) => !current.has(id)));
+      if (missing.size) {
+        const other = await send(env, token, { op: 'inbox', page: cmd.page ? 0 : 1 });
+        if (!other.ok) return other;
+        const next = await other.json<Page>();
+        const stillBlocked = new Set(next.blocked);
+        page.blockedCompanies = Object.fromEntries(next.rows
+          .filter((row) => missing.has(row.org) && stillBlocked.has(row.org))
+          .map((row) => [row.org, row.company ?? null]));
+      }
+    }
+    return Response.json(page, { headers });
+  }
   if (cmd.op === 'visibility') {
     const response = await send(env, token, { op: 'self' });
     if (!response.ok) return response;
