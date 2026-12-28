@@ -74,7 +74,8 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   const [problem,setProblem]=useState<AiFailure>();
   const [forbidden,setForbidden]=useState<ForbiddenDiagnostic>();
   const [suggestion,setSuggestion]=useState<AiSuggestion>();
-  const [copied,setCopied]=useState(false),[adopted,setAdopted]=useState(false),[conflict,setConflict]=useState(false);
+  const copyAttempt=useRef(0);
+  const [copyStatus,setCopyStatus]=useState<'idle'|'copied'|'failed'>('idle'),[adopted,setAdopted]=useState(false),[conflict,setConflict]=useState(false);
   const [scenario,setScenario]=useState<'ready'|'quota'|'unavailable'>('ready');
   const live=useRef<AbortController|null>(null);
   const target=mode==='translate'?(source==='zh'?'en':'zh'):source;
@@ -114,7 +115,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
       controller.abort();
       if(scope)rememberAiRequest(scope);
       setPending(undefined);setConfirmed(false);setText('');setFacts(emptyFacts());
-      setProblem('workspace-changed');setForbidden(undefined);setSuggestion(undefined);setChecking(false);setCopied(false);setAdopted(false);
+      setProblem('workspace-changed');setForbidden(undefined);setSuggestion(undefined);setChecking(false);copyAttempt.current++;setCopyStatus('idle');setAdopted(false);
     }
     const stop=watchAccountSession(invalidate,true);
     const hide=()=>controller.abort();
@@ -125,7 +126,7 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     return ()=>{controller.abort();stop();window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',restore);};
   },[scope,ai]);
 
-  function clearResult(){setSuggestion(undefined);setConfirmed(false);setProblem(undefined);setForbidden(undefined);setCopied(false);setAdopted(false);setConflict(false);}
+  function clearResult(){setSuggestion(undefined);setConfirmed(false);setProblem(undefined);setForbidden(undefined);copyAttempt.current++;setCopyStatus('idle');setAdopted(false);setConflict(false);}
   async function submit(){
     const signal=live.current?.signal;
     if(!signal||signal.aborted||locked||requestInProgress.current||!scope||ai==='closed'||!(ai==='owner'?hasAiNotice(account):canSubmit))return;
@@ -166,8 +167,14 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
   async function copy(value:string){
     const signal=live.current?.signal;
     if(!signal||signal.aborted)return;
-    try{await navigator.clipboard.writeText(value);if(!signal.aborted)setCopied(true);}
-    catch{if(!signal.aborted)setCopied(false);}
+    const attempt=++copyAttempt.current;
+    setCopyStatus('idle');
+    try{
+      await navigator.clipboard.writeText(value);
+      if(!signal.aborted&&attempt===copyAttempt.current)setCopyStatus('copied');
+    }catch{
+      if(!signal.aborted&&attempt===copyAttempt.current)setCopyStatus('failed');
+    }
   }
 
   if(!scope||ai==='closed')return <p role="status">{t(...symbol.closed)}</p>;
@@ -190,7 +197,8 @@ export function AiTask({initialMode,initialSection,initialSource,binding,editor}
     {!editor&&suggestion.change_notes.length>0&&<MediaMenu compact label={t('核对细节','Review details')}>
       <ul className="s412-ai-review-details">{suggestion.change_notes.map((value,i)=><li key={i}>{value}</li>)}</ul>
     </MediaMenu>}
-    {copied&&<span role="status">{t('已复制','Copied')}</span>}
+    {copyStatus==='copied'&&<span role="status">{t('已复制','Copied')}</span>}
+    {copyStatus==='failed'&&<span role="alert">{t('复制失败，请选中建议文字手动复制。','Couldn’t copy. Select the suggestion and copy it manually.')}</span>}
   </div>;
   const changeNotes=suggestion&&suggestion.change_notes.length>0&&
     <details className="s412-ai-change-notes"><summary>{t('修改说明','Change notes')}</summary>
