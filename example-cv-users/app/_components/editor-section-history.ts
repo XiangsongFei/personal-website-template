@@ -8,7 +8,12 @@ const stateKey = 'exampleCvEditorMount';
 type MountedEditor = {id: string; scope: string; page?: string; select: (section: EditorModule) => void};
 let mounted: MountedEditor | undefined;
 
-const pageKey = (url: URL) => url.origin + url.pathname + url.search;
+const pageKey = (url: URL) => {
+  // A language toggle updates the URL without remounting the editor.
+  const query = new URLSearchParams(url.search);
+  query.delete('lang');
+  return url.origin + url.pathname + '?' + query.toString();
+};
 const sectionAt = (url: URL) => {
   const hash=withoutSettingsHash(url.hash);
   return moduleFromHash(hash) ?? (hash===''?'profile':undefined);

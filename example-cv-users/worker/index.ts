@@ -276,13 +276,6 @@ export default {
                 closedFileRoute(failure || access === 'unavailable' ? 503 : 403));
             return session ? session.apply(denied) : denied;
         }
-        if (landing && managementDuty && url.search !== '?personal=1') {
-            const redirect = new Response(null, { status: 303, headers: {
-                Location: '/dashboard/management', 'Cache-Control': 'private, no-store',
-                'Referrer-Policy': 'no-referrer', Vary: 'Cookie',
-            } });
-            return session ? session.apply(redirect) : redirect;
-        }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
         const ownerFileHistory=!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
@@ -317,6 +310,13 @@ export default {
                 return session ? session.apply(redirect) : redirect;
             }
             readSite = async () => site;
+        }
+        if (landing && managementDuty && url.search !== '?personal=1') {
+            const redirect = new Response(null, { status: 303, headers: {
+                Location: '/dashboard/management', 'Cache-Control': 'private, no-store',
+                'Referrer-Policy': 'no-referrer', Vary: 'Cookie',
+            } });
+            return session ? session.apply(redirect) : redirect;
         }
         const rendered = await requestContext.run({ dashboard, managementDuty, enterpriseWorkspace:managedEnterprise, personalStages:workspace?.stages, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
