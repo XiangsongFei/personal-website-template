@@ -1,9 +1,9 @@
-import {emptyDraft, type ContentLocale, type LocalDraft} from '../draft.ts';
-import {applyTextContent} from '../resume-text.ts';
-import {introductionText} from '../introduction-dto.ts';
-import {parseSavedPreview} from '../saved-preview.ts';
-import {educationDisplay,projectDisplay,safeHttpUrl} from '../records.ts';
-import {safePublicEmail} from '../site-links.ts';
+import {emptyDraft, type ContentLocale, type LocalDraft} from '../draft';
+import {applyTextContent} from '../resume-text';
+import {introductionText} from '../introduction-dto';
+import {parseSavedPreview} from '../saved-preview';
+import {educationDisplay,projectDisplay,safeHttpUrl} from '../records';
+import {safePublicEmail} from '../site-links';
 import type {PreviewAppearance} from '../preview-appearance.ts';
 
 export const channels=['email','linkedin','github'] as const;

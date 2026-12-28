@@ -1,5 +1,5 @@
-import {printModel,type PrintOptions} from './model.ts';
-import {paperStyles} from './styles.ts';
+import {printModel,type PrintOptions} from './model';
+import {paperStyles} from './styles';
 
 function append(parent:Node,...children:Node[]){
   for(const child of children)parent.appendChild(child);

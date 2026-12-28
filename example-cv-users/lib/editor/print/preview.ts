@@ -1,10 +1,10 @@
-import {watchAccountSession} from '../../account/session-change.ts';
-import {workspaceScopeHeader} from '../introduction-dto.ts';
-import {watchSavedPreviewChanges} from '../saved-preview-change.ts';
-import {parseSavedPreview,sameSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../saved-preview.ts';
-import {checkProductSession} from '../session-check.ts';
+import {watchAccountSession} from '../../account/session-change';
+import {workspaceScopeHeader} from '../introduction-dto';
+import {watchSavedPreviewChanges} from '../saved-preview-change';
+import {parseSavedPreview,sameSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../saved-preview';
+import {checkProductSession} from '../session-check';
 import type {PrintOptions} from './model.ts';
-import {renderPaper} from './paper.ts';
+import {renderPaper} from './paper';
 
 async function read(scope:string,signal:AbortSignal){
   if(await checkProductSession(scope)!=='confirmed')throw Error('SESSION_CHANGED');
