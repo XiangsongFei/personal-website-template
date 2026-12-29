@@ -36,7 +36,7 @@ function App(){
  }});
  const item=criteriaKey=>({id:record.job,revision:1,title:labels[index].split(' · ')[0],spec:{roles:[],skills:[],years:null,type:[],cities:[]},...JSON.parse(localStorage.getItem(criteriaKey)||'{}')});
  return <main className="job-hub" style={{maxWidth:900,margin:'auto',padding:18}}>
-  <strong>EXAMPLE_CV　/　企业工作台 · 隔离体验</strong>
+  <strong>EXAMPLE_CV&#12288;/&#12288;企业工作台 · 隔离体验</strong>
   <p>{serverMode?'本机隔离服务 · 仅供虚构示例。岗位条件保存在浏览器，文案草稿保存在本机服务。无模型请求，不发布、不联系。':'以下均为虚构资料和历史回答。无网络请求。本机草稿只在当前浏览器保存，不发送消息或发布。'}</p>
   <nav className="s8-row"><select aria-label="任务" value={index} onChange={e=>switchTo(()=>select(Number(e.target.value)))}>
    {labels.map((name,i)=><option key={name} value={i}>{name}</option>)}</select>
