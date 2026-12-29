@@ -1,4 +1,6 @@
 -- Candidate only. No public RPC and no addresses in receipts, choices or event history.
+-- The reason is separate from closed. Historical closures are never inferred.
+ALTER TABLE cv_contact_candidate.exchange ADD COLUMN IF NOT EXISTS directory_changed boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS current_account_choice ON cv_contact_candidate.choices(person) WHERE enabled;
 CREATE OR REPLACE FUNCTION cv_contact_candidate.address(person_id uuid) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $address$
@@ -11,7 +13,8 @@ CREATE OR REPLACE FUNCTION cv_contact_candidate.rotate() RETURNS trigger LANGUAG
 BEGIN
  UPDATE cv_contact_candidate.choices SET enabled=false WHERE person=OLD.id AND enabled;
  WITH retired AS (
-  UPDATE cv_contact_candidate.exchange SET state='closed',revision=revision+1,updated=clock_timestamp(),selected=NULL,visible_until=NULL
+  UPDATE cv_contact_candidate.exchange SET state='closed',revision=revision+1,updated=clock_timestamp(),selected=NULL,visible_until=NULL,
+    directory_changed=(OLD.email IS DISTINCT FROM NEW.email AND NEW.email_confirmed_at IS NOT NULL AND NEW.email IS NOT NULL)
    WHERE person=OLD.id AND state IN ('agreed','chosen','confirming','shared') RETURNING id,revision,updated)
  INSERT INTO cv_contact_candidate.events SELECT id,revision,'directory-change','closed',updated FROM retired;
  RETURN NEW;
@@ -64,6 +67,18 @@ BEGIN
    FROM cv_recruit.jobs WHERE org=a.org; END IF;
   RETURN jsonb_strip_nulls(jsonb_build_object('id',a.id,'intent',a.id,'state','accepted','revision',0,'jobs',company_jobs));
  END IF;
+ IF prior.state='closed' AND prior.directory_changed AND op IN ('read','renew') THEN
+  IF who OR prior.company<>a.org OR prior.person<>a.recipient OR prior.recruiter<>a.sender OR prior.intent_rev<>a.rev OR
+    NOT EXISTS(SELECT FROM cv_recruit.jobs WHERE id=prior.job AND rev=prior.job_rev AND org=prior.company)
+    OR prior.member_id IS DISTINCT FROM (SELECT id FROM cv_recruit.members WHERE org=a.org AND account=a.sender AND access IN ('admin','hr'))
+    OR cv_contact_candidate.address(a.recipient) IS NULL THEN
+   IF op='renew' THEN RAISE SQLSTATE 'PT409'; END IF;
+   RETURN jsonb_build_object('id',prior.id,'intent',a.id,'state','closed','revision',prior.revision);
+  END IF;
+  IF op='read' THEN
+   RETURN jsonb_build_object('id',prior.id,'intent',a.id,'state','closed','revision',prior.revision,'canRenew',true);
+  END IF;
+ END IF;
  IF op='request' THEN
   IF who OR prior.id IS NOT NULL OR rid<>a.id OR expected<>0 OR selected_job IS NULL THEN RAISE SQLSTATE 'PT409';END IF;
   rid:=gen_random_uuid();
@@ -71,9 +86,10 @@ BEGIN
   IF prior.id IS NULL OR (op<>'read' AND rid<>prior.id) THEN RAISE SQLSTATE 'PT409';END IF;
   rid:=prior.id;selected_job:=prior.job;
   IF op='renew' THEN
-   IF who OR expected<>prior.revision OR prior.state<>'expired' OR
+   IF who OR expected<>prior.revision OR NOT (prior.state='expired' OR (prior.state='closed' AND prior.directory_changed)) OR
      NOT EXISTS(SELECT FROM cv_recruit.jobs WHERE id=prior.job AND rev=prior.job_rev AND org=prior.company)
      THEN RAISE SQLSTATE 'PT409';END IF;
+   IF prior.directory_changed THEN UPDATE cv_contact_candidate.exchange SET directory_changed=false WHERE id=rid; END IF;
    op:='request';rid:=gen_random_uuid();expected:=0;
   END IF;
  END IF;

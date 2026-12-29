@@ -18,7 +18,7 @@ export async function run({db,mf,owner,org,change}){
  try{
  for(const i of [0,1]){
   const person=i===1;
-  let actor,login;
+  let actor,login,rotated=false;
   const server=createServer(async(req,res)=>{
    res.setHeader('Cache-Control','private, no-store');
    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
@@ -34,12 +34,26 @@ export async function run({db,mf,owner,org,change}){
     let body='';for await(const part of req){body+=part;if(body.length>16384)return send(413);}
     const x=JSON.parse(body);
     if(req.url==='/demo'&&x.action==='login'){
-     actor=await mf.session(person?'native-person':'native-business',false);
+     actor=await mf.session(person?(rotated?'rotated-person':'native-person'):'native-business',false);
      login='role'+i+'='+randomUUID();res.setHeader('Set-Cookie',login+'; HttpOnly; Path=/; SameSite=Strict');return send(200);
     }
     if(!active)return send(401);
     if(req.url==='/demo'){
-     if(x.action==='logout'){actor=null;login=null;return send(200);}
+     if(x.action==='logout'){
+      const result=await actor.visit('/api/account/logout',{});
+      actor=null;login=null;
+      res.setHeader('Set-Cookie','role'+i+'=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0');
+      if(!result.ok)return send(result.status);
+      return send(200);
+     }
+     if(person&&x.action==='rotate'){
+      // This fixture never accepts a caller-provided address or account.
+      const before=rotated?'rotated-person':'native-person',after=rotated?'native-person':'rotated-person';
+      const changed=await db.sql(`UPDATE auth.users SET email='night-${after}@example.invalid'
+       WHERE email='night-${before}@example.invalid' AND email_confirmed_at IS NOT NULL RETURNING 1`,true);
+      assert.equal(changed,'1');rotated=!rotated;
+      return send(200);
+     }
      if(x.action==='timeout'){
       await db.sql("UPDATE cv_contact_candidate.exchange SET visible_until=CASE WHEN state='shared' THEN clock_timestamp()-interval '1 second' END,deadline=clock_timestamp()-interval '1 second' WHERE state IN ('waiting','agreed','chosen','confirming','shared')");
       return send(200);

@@ -3,7 +3,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {uuid} from '../../../lib/business/protocol.mjs';
 import {useText} from '../talent/shared';
 
-type Exchange={intent?:string;jobs?:{id:string;title:string}[];jobTitle?:string;state:string;id:string;revision:number;until?:string;deadline?:string;address?:string;stale?:boolean;remaining?:number;choices?:{id:number;label:string}[];selectedLabel?:string};
+type Exchange={canRenew?:boolean;intent?:string;jobs?:{id:string;title:string}[];jobTitle?:string;state:string;id:string;revision:number;until?:string;deadline?:string;address?:string;stale?:boolean;remaining?:number;choices?:{id:number;label:string}[];selectedLabel?:string};
 const states:Record<string,[string,string]>={
  accepted:['已接受意向，邮箱仍为私人','Accepted. Email remains private.'],waiting:['等待个人授权','Awaiting permission'],agreed:['选择一个邮箱','Choose one address'],
  chosen:['等待个人确认','Confirm your choice'],confirming:['等待企业确认','Waiting for the employer'],shared:['限时展示中','Shared temporarily'],expired:['已过期','Expired'],withdrawn:['已撤回','Withdrawn'],closed:['授权已失效','Access ended'],stopped:['已停止展示','Sharing stopped'],declined:['已拒绝','Declined']
@@ -80,7 +80,7 @@ export function ContactExchange({scope,intent,record,person,onRenew}:{onRenew:()
  {selecting&&choices?.length===0&&state==='agreed'&&<><p role="status">{t('当前没有可用邮箱，无法继续确认。你可以拒绝本次申请。','No address is available for confirmation. You can decline this request.')}</p>{act('read',t('重新读取','Reload addresses'))}</>}
  {selecting&&choices?.map(item=>act('choose',item.label,item.id))}
  {person&&picked&&<><strong>{picked.label}</strong>{act('confirm',t('确认所选邮箱','Confirm address'))}</>}
- {state==='expired'&&!person&&act('renew',t('重新申请联系','Request contact again'))}
+ {(state==='expired'||(state==='closed'&&data.canRenew===true))&&!person&&act('renew',t('重新申请联系','Request contact again'))}
   {state==='confirming'&&!person&&act('approve',t('确认仅用于本岗位','Confirm for this job only'))}
  {['confirming','shared'].includes(state)&&person&&act('edit',t('停止并改选邮箱','Stop and change address'))}
  {['waiting','agreed','chosen','confirming'].includes(state)&&act(person?'decline':'withdraw',person?t('拒绝','Decline'):t('撤回申请','Withdraw'))}

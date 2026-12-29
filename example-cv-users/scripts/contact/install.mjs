@@ -43,6 +43,7 @@ CREATE OR REPLACE FUNCTION cv_contact_candidate.rotate() RETURNS trigger LANGUAG
  BEGIN RETURN NEW; END $inactive$;
 REVOKE USAGE ON SCHEMA cv_contact_candidate FROM ecv_product_writer;
 UPDATE cv_contact_candidate.choices SET enabled=false;
+UPDATE cv_contact_candidate.exchange SET directory_changed=false WHERE directory_changed;
 WITH retired AS (UPDATE cv_contact_candidate.exchange SET state='closed',revision=revision+1,updated=clock_timestamp(),selected=NULL,visible_until=NULL
  WHERE state IN ('waiting','agreed','chosen','confirming','shared') RETURNING id,revision,updated)
  INSERT INTO cv_contact_candidate.events SELECT id,revision,'rollback','closed',updated FROM retired;
