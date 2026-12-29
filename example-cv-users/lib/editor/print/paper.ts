@@ -40,7 +40,8 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions){
     // Reserve the final line height before measuring any entry.
     const foot=el('div','foot');
     append(foot,el('span','',t.footer),el('span','','1 / 1'));
-    append(paper,mast,content,foot);append(pages,paper);
+    append(paper,mast,content,foot);const frame=el('div','sheet-frame');
+    append(frame,paper);append(pages,frame);
     return content;
   }
   let content=sheet();

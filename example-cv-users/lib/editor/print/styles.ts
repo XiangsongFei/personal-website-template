@@ -2,7 +2,7 @@ export const paperStyles = `*{box-sizing:border-box}
 body,h2,h3,p{margin:0}
 :root{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Arial,sans-serif;background:#e7ede9;--green:#1d5545}
 .paper{display:flex;flex-direction:column;width:210mm;height:297mm;overflow:hidden;margin:auto auto 24px;padding:15.5mm 17.5mm 11mm;background:white;box-shadow:0 4px 16px #142c2412;color:#202b29;font-size:10.6pt;line-height:1.56}
-.paper:last-child{margin-bottom:0}
+.sheet-frame:last-child .paper{margin-bottom:0}
 .content{flex:1;min-height:0;overflow:hidden}
 .paper h2{font-size:26pt;letter-spacing:.4px;line-height:1.18;color:#153f35;font-weight:650;overflow-wrap:anywhere}
 .contacts{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 20px;font-size:10pt;color:#415851;margin:10px 0 0}
@@ -25,11 +25,25 @@ body,h2,h3,p{margin:0}
 .row time{white-space:normal;overflow-wrap:anywhere;text-align:right}
 .row{grid-template-columns:minmax(0,1fr) fit-content(34%)}
 html[lang=zh-CN] .paper{font-family:Arial,"STHeiti","Microsoft YaHei","PingFang SC",sans-serif}
-@page{size:A4 portrait;margin:0}
+@page{size:auto;margin:0}
 @media screen{main{padding:20px 0}}
 @media print{
- html,body{width:210mm;background:white;margin:0;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
- .paper{height:296.8mm;box-shadow:none;margin:0;break-after:page;break-inside:avoid}
- .paper:last-child{break-after:auto}
+ :root,body{width:100%;background:white;margin:0;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .sheet-frame{position:relative;break-inside:avoid;page-break-inside:avoid}
+ .sheet-frame+.sheet-frame{break-before:page;page-break-before:always}
+ .paper{height:296.8mm;box-shadow:none;margin:0}
+}
+/* The screen paginator measures an A4 canvas. Scale the whole sheet on
+   shorter paper so that the measured line breaks and footer stay together. */
+@media print and (max-height: 286mm){
+ .paper{zoom:0.92;margin-inline:auto}
+}
+/* Safari can paginate a full-height flex item before applying zoom.
+   Use a short physical frame and keep the measured canvas out of flow. */
+@supports (-webkit-hyphens:none){
+ @media print{
+  .sheet-frame{height:258mm;overflow:hidden}
+  .paper{position:absolute;inset:0 auto auto 50%;margin-left:-105mm;zoom:1;transform-origin:top center;transform:scale(.86)}
+ }
 }
 `;

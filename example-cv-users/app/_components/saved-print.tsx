@@ -66,6 +66,8 @@ export function SavedPrint({scope,snapshot,language,hidden,dirty,hasSettings}:Pr
   return <div className="saved-print" role="group" aria-label={label}>
     <p>{dirty?t('有未保存的修改。仅打印已保存版本。','Unsaved changes are excluded. Only the saved version will print.'):
       t('仅打印已保存版本。','Only the saved version will print.')}</p>
+    {typeof navigator!=='undefined'&&/Version\/[\d.]+.*Safari\//.test(navigator.userAgent)&&
+      <p>{t('建议选择 A4 纸张，以获得更稳定的分页效果。','For consistent pagination, select A4 paper.')}</p>}
     {available.length>0&&<p>{t('本次打印包含的联系方式','Contact details for this print only')}</p>}
     {available.map(key=><label key={key}><input type="checkbox" name={'print-'+key} checked={selected.includes(key)}
       disabled={phase==='printing'} onChange={e=>{
