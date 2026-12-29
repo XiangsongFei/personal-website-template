@@ -25,3 +25,15 @@ for(const role of ['personal','hr','ops']){
   }
  });
 }
+test('contact confirmation routes only when explicitly enabled for the HR preview',()=>{
+ for(const role of ['hr','ops']){
+  const settings=profile(role),path=origins[role]+'/api/contact-exchange';
+  const post=new Request(path,{method:'POST'});
+  assert.equal(previewRoute(settings,post).status,404);
+  const enabled={...settings,ECV_CONTACT_EXCHANGE:'confirmed-email-v1'};
+  assert.equal(previewRoute(enabled,new Request(path)).status,404);
+  assert.equal(previewRoute(enabled,new Request(path+'?other=1',{method:'POST'})).status,404);
+  if(role==='hr')assert.equal(previewRoute(enabled,post),undefined);
+  else assert.equal(previewRoute(enabled,post).status,404);
+ }
+});

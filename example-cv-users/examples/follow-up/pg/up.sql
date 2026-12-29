@@ -108,7 +108,9 @@ BEGIN
   r.revision:=r.revision+1;r.updated:=ts;
   IF r.state NOT IN('shared','confirming','chosen') THEN r.selected:=NULL; END IF;
   IF r.state<>'shared' THEN r.visible_until:=NULL; END IF;
-  IF initial THEN INSERT INTO exchange SELECT r.*;
+  IF initial THEN
+   INSERT INTO exchange(id,intent,company,job,recruiter,person,intent_rev,job_rev,member_id,state,revision,deadline,visible_until,selected,changed,updated)
+   VALUES(r.id,r.intent,r.company,r.job,r.recruiter,r.person,r.intent_rev,r.job_rev,r.member_id,r.state,r.revision,r.deadline,r.visible_until,r.selected,r.changed,r.updated);
   ELSE UPDATE exchange SET state=r.state,revision=r.revision,updated=ts,deadline=r.deadline,
    visible_until=r.visible_until,selected=r.selected,changed=r.changed WHERE id=r.id; END IF;
   INSERT INTO events VALUES(r.id,r.revision,event_name,r.state,ts);

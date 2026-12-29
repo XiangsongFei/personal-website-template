@@ -1,0 +1,87 @@
+import {readFileSync}from 'node:fs';
+import assert from 'node:assert/strict';
+import {install,rollback}from './install.mjs';
+const guarded=sql=>"SET ecv.contact_review='isolated-v1';\n"+sql;
+export async function verify({db,person,owner,org,intent,change,api,mf}){
+ const projection=op=>readFileSync('supabase/candidates/p237/'+op+'.review.sql','utf8');
+ const oldInbox=await db.sql("SELECT pg_get_functiondef('cv_recruit.inbox(uuid,uuid,jsonb)'::regprocedure)");
+ // The canonical isolated recruitment fixture has #260 already. Recreate
+ // its exact predecessor with the disposable installer, then apply the reviewed upgrade.
+ await db.sql(projection('down'),true);
+ await db.sql(projection('up'),true);
+ assert.equal(await db.sql("SELECT pg_get_functiondef('cv_recruit.inbox(uuid,uuid,jsonb)'::regprocedure)"),oldInbox);
+ const original=await db.sql("SELECT pg_get_functiondef('cv_recruit.run(jsonb)'::regprocedure)");
+ await db.sql(guarded(install()));
+ console.log('contact: isolated install complete');
+ const spec={skills:['sql'],cities:[],roles:[],years:null,type:[]};
+ const {id:job}=await change(owner,'saveJob',{org,title:'Researcher',revision:0,spec});
+ const accepted=await api(person,'/api/recruitment',{op:'inbox',page:0});
+ assert.equal(accepted.rows[0].exchangeRecord,intent);
+ let record=intent;
+ const invoke=async (actor,action,revision=0,extra={})=>{
+  const res=await actor.visit('/api/contact-exchange',{action,intent,record,revision,...extra});
+  assert.equal(res.status,200,action+' '+res.status);
+  assert.match(res.headers.get('cache-control'),/no-store/);return res.json();
+ };
+ const state=await invoke(owner,'read');assert.equal(state.state,'accepted');assert.equal(state.jobs[0].id,job);
+ const wait=await invoke(owner,'request',0,{job});assert.equal(wait.state,'waiting');assert.notEqual(wait.id,intent);record=wait.id;
+ const agreed=await invoke(person,'agree',1);assert.equal(agreed.choices.length,1);
+ const selected=await invoke(person,'choose',2,{choice:1});assert.ok(selected.selectedLabel);
+ const awaiting=await invoke(person,'confirm',3);assert.equal(awaiting.address,undefined);
+ const employer=await invoke(owner,'read');assert.equal(employer.address,undefined);assert.equal(employer.choices,undefined);assert.equal(employer.jobTitle,'Researcher');
+ const shared=await invoke(owner,'approve',4);assert.ok(shared.address===selected.selectedLabel);assert.ok(shared.remaining>0&&shared.remaining<=86400000);
+ assert.ok((await invoke(person,'read')).address===shared.address);
+ assert.equal((await invoke(owner,'approve',4)).stale,true);
+ assert.equal((await invoke(person,'edit',5)).state,'agreed');
+ assert.equal((await invoke(owner,'read')).address,undefined);
+ await invoke(person,'choose',6,{choice:1});await invoke(person,'confirm',7);await invoke(owner,'approve',8);
+ const next=await mf.session('native-person',false);
+ assert.ok((await invoke(next,'read')).address===shared.address);
+ await db.sql("UPDATE cv_contact_candidate.exchange SET visible_until=clock_timestamp()-interval '1 second' WHERE state='shared'");
+ const expired=await invoke(owner,'read');assert.equal(expired.state,'expired');assert.equal(expired.address,undefined);
+ const renewal=await invoke(owner,'renew',expired.revision);assert.notEqual(renewal.id,record);assert.equal(renewal.state,'waiting');assert.equal(renewal.address,undefined);
+ record=renewal.id;await invoke(next,'agree',1);await invoke(next,'choose',2,{choice:1});await invoke(next,'confirm',3);await invoke(owner,'approve',4);
+ // Change only the synthetic fixture identity, via the existing local GoTrue fixture owner.
+ const rotate=async(from,to)=>{
+  assert.match(from,/^night-[a-z-]+@example[.]invalid$/);
+  assert.match(to,/^night-[a-z-]+@example[.]invalid$/);
+  const touched=await db.sql(`UPDATE auth.users SET email='${to}' WHERE email='${from}' AND email_confirmed_at IS NOT NULL RETURNING 1`,true);
+  assert.equal(touched,'1');
+ };
+ const old='night-native-person@example.invalid',updated='night-rotated-person@example.invalid';
+ await rotate(old,updated);
+ const retired=await invoke(owner,'read');
+ assert.equal(retired.state,'closed');assert.equal(retired.address,undefined);
+ assert.equal(retired.canRenew,true,'only directory changes allow closed renewal');
+ const fresh=await invoke(owner,'renew',retired.revision);
+ assert.notEqual(fresh.id,record);assert.equal(fresh.state,'waiting');assert.equal(fresh.address,undefined);
+ record=fresh.id;
+ const selectedAgain=await invoke(next,'agree',1);
+ assert.deepEqual(selectedAgain.choices.map(x=>x.label),[updated]);
+ await invoke(next,'choose',2,{choice:1});await invoke(next,'confirm',3);
+ assert.equal((await invoke(owner,'read')).address,undefined);
+ const confirms=await Promise.all([invoke(owner,'approve',4),invoke(owner,'approve',4)]);
+ assert.deepEqual(confirms.map(c=>c.stale).sort(),[false,true]);
+ assert.equal(confirms.find(c=>c.stale).address,undefined);
+ assert.ok(confirms.find(c=>!c.stale).address===updated);
+ await db.restart();
+ const restored=await invoke(owner,'read');assert.ok(restored.address===updated);
+ assert.equal((await invoke(next,'stop',5)).state,'stopped');
+ await rotate(updated,old);
+ assert.equal((await invoke(owner,'read')).canRenew,undefined);
+ const denied=await owner.visit('/api/contact-exchange',{action:'renew',record,intent,revision:6});
+ assert.equal(denied.status,409,'stopped is not directory change');
+ assert.equal((await invoke(owner,'read')).address,undefined);
+ const count=await db.sql("SELECT count(*) FROM cv_contact_candidate.events");
+ assert.ok(Number(count)>0);
+ await db.sql(guarded(rollback()));
+ assert.equal(await db.sql("SELECT pg_get_functiondef('cv_recruit.run(jsonb)'::regprocedure)"),original);
+ assert.equal(await db.sql("SELECT count(*) FROM cv_contact_candidate.events"),count);
+ assert.equal((await api(owner,'/api/recruitment',{op:'sent',org,page:0})).items[0].state,'accepted');
+ await db.sql(projection('down'),true);
+ assert.equal((await api(owner,'/api/recruitment',{op:'sent',org,page:0})).items[0].state,'accepted');
+ await db.sql(projection('up'),true);
+ assert.equal(await db.sql("SELECT pg_get_functiondef('cv_recruit.inbox(uuid,uuid,jsonb)'::regprocedure)"),oldInbox);
+ await db.sql(guarded(install()));assert.equal((await invoke(owner,'read')).state,'stopped');
+ await db.sql(guarded(rollback()));console.log('contact: lifecycle and data retention passed');
+}

@@ -1,6 +1,6 @@
 // Independent local profiles for the same Users build. No default activation.
 // A host is fixed by the operator, never selected by a request header.
-type Profile={USERS_APP_ORIGIN:string;ECV_WORKSPACE_PREVIEW?:string};
+type Profile={USERS_APP_ORIGIN:string;ECV_WORKSPACE_PREVIEW?:string;ECV_CONTACT_EXCHANGE?:string};
 export const origins={
   personal:'https://admin.example-cv.com',
   hr:'https://hr.example-cv.com',
@@ -32,6 +32,10 @@ export function previewRoute(env:Profile,request:Request){
     return new Response(null,{status:303,headers:{Location:location,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
   }
   if(read&&(path===target||path.startsWith('/_next/static/')||accountPages.has(path)))return;
+  // Only admit the exact enabled route. The business handler still resolves
+  // origin, role, signed workspace scope and the current intent.
+  if(mode==='hr'&&env.ECV_CONTACT_EXCHANGE==='confirmed-email-v1'&&
+     path==='/api/contact-exchange'&&!url.search&&request.method==='POST')return;
   if(path==='/api/recruitment'||path.startsWith('/api/account/'))return;
   return deny();
 }
