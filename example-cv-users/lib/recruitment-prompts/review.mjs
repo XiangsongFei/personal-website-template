@@ -25,12 +25,14 @@ const norm=t=>t.normalize('NFKC').toLowerCase()
  .replace(/必须|必需|须要|需要掌握/gu,'必须').replace(/熟练使用|熟练运用/gu,'熟练使用')
  .replace(/\bis (?:essential|required|mandatory)\b/g,'required').replace(/\bis a plus\b/g,'preferred')
  .trim().replace(/[。.]$/u,'').replace(/\s*([,;:。])\s*/gu,'$1').replace(/\s+/gu,' ')
- .replace(/^([a-z]+) is not needed$/u,'no $1');
+;
+// Lexical comparison is only a hint. check() also enforces the trusted modality.
+const lexical=t=>norm(t).replace(/^([a-z]+) is not needed$/u,'no $1');
 export function compareText(original,proposed){
  if(typeof proposed!=='string'||!proposed.trim())return ['EMPTY'];
  const issues=[];
  if(!same(numbers(original),numbers(proposed)))issues.push('NUMBERS');
- if(norm(original)!==norm(proposed))issues.push('WORDING_OR_FACT');
+ if(lexical(original)!==lexical(proposed))issues.push('WORDING_OR_FACT');
  return issues;
 }
 // Baseline is supplied by the trusted editor, never copied from model output.
@@ -85,6 +87,12 @@ export function check(context,proposal,baseline){
  for(const row of draft){
   if(!row.sources.length||row.sources.some(id=>!sources.has(id))){issues.add('DRAFT_SOURCE');continue;}
   const source=row.sources.map(id=>sources.get(id)).join(' ');
+  if(norm(source)!==norm(row.text)&&lexical(source)===lexical(row.text)){
+   const trusted=baseline?.revision===context.revision&&baseline.task===context.task&&
+     same(baseline.source,context.source)&&Array.isArray(baseline.facts);
+   const scoped=trusted?baseline.facts.filter(f=>row.sources.includes(f.source)):[];
+   if(row.sources.length!==1||scoped.length!==1||scoped[0].kind!=='NOT_REQUIRED')issues.add('STRENGTH_OR_NEGATION');
+  }
   for(const issue of compareText(source,row.text))issues.add(issue);
   for(const id of row.sources)included.add(id);
  }

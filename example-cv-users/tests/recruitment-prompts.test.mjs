@@ -91,3 +91,18 @@ test('negative travel paraphrase preserves meaning',()=>{
  assert.deepEqual(compareText('No travel','Travel is not needed.'),[]);
  assert.ok(compareText('No travel','Travel is needed.').length);
 });
+for(const [word,strength] of [['camping','PROHIBITED'],['parking','PROHIBITED'],['travel','NOT_REQUIRED'],['overtime','AMBIGUOUS']]){
+ test('preserve semantic strength for '+word,()=>{
+  const text='No '+word,context=request(task,'en',revision,[{scope:'job',text}]);
+  const facts=[{source:'S01',span:text,field:'OTHER',kind:strength}];
+  const tree={task,revision,facts,nodes:[{op:'ATOM',args:[0],n:0}],roots:[0],conflicts:[]};
+  const x={...tree,contract,review:[],draft:[{sources:['S01'],text:word+' is not needed.'}]};
+  const r=check(context,x,{...tree,source:context.source});
+  if(strength==='NOT_REQUIRED')assert.deepEqual(r.issues,[]);
+  else assert.ok(r.issues.includes('STRENGTH_OR_NEGATION'));
+  assert.ok(check(context,x).issues.includes('STRENGTH_OR_NEGATION'));
+  if(strength==='PROHIBITED'){
+   x.draft[0].text=text;assert.equal(check(context,x,{...tree,source:context.source}).state,'HUMAN_REVIEW');
+  }
+ });
+}
