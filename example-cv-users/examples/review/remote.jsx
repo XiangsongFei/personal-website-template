@@ -55,6 +55,7 @@ export function Remote({record,model,children}){
  return <section>
   <p>{actor} · 服务端草稿 v{row.version}&#12288;<button onClick={()=>session('logout')}>退出隔离助手</button></p>
   <p role="alert">{warning}{state.stale?'其他标签已保存新版本，当前输入已保留。请先复制修改，再刷新核对。':''}</p>
+  <OwnJob key={actor} actor={actor}/>
   {lanes&&<details><summary>岗位分栏 · 仅供核对</summary>
    {lanes.error?'暂无法分栏，请按下方原文核实。':Object.entries(lanes.columns).map(([k,items])=>items.length?
     <p key={k}><b>{laneLabels[k]||k}</b>&#12288;{items.map(x=>x.ids.join('/')+' '+x.text+(x.group?(x.group.minimum?'（全组至少 '+x.group.minimum+' 项）':'（组内选项）'):x.review?'（待核对）':'')).join(' · ')}</p>:null)}
@@ -69,3 +70,48 @@ Remote.propTypes={
  model:props=>typeof props.model==='string'?null:new TypeError('Missing model'),
  children:props=>typeof props.children==='function'?null:new TypeError('Missing workspace renderer')
 };
+
+function OwnJob({actor}){
+ const [text,edit]=useState(''),[language,lang]=useState('zh'),[result,show]=useState(null);
+ const [version,setVersion]=useState(0),[copy,change]=useState(''),[staged,stage]=useState(false);
+ const [note,tell]=useState(''),[busy,lock]=useState(false),[dirty,mark]=useState(false);
+ const [ready,enable]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  api({actor,action:'work'}).then(row=>{
+   if(!active)return;
+   edit(row.source??'');lang(row.language??'zh');setVersion(row.version);
+   if(row.version){show(row);change(row.privateDraft);}
+   enable(true);
+  }).catch(error=>{if(active)tell('读取失败：'+error.message);});
+  return ()=>{active=false;};
+ },[actor]);
+ const reset=()=>{show(null);stage(false);mark(true);tell('请重新核对原文。');};
+ async function submit(save){
+  if(busy||!ready)return;
+  if(save&&(!staged||!confirm('仅保存私人草稿，不会修改正式岗位或发送邀请。')))return;
+  lock(true);
+  try{
+   const r=await api({actor,action:save?'store':'inspect',source:text,language,edited:copy,revision:result?.revision,
+    adopted:staged,confirmed:save,request:crypto.randomUUID(),expected:version});
+   show(r);stage(false);change(save?r.privateDraft:r.suggestion);
+   if(save){setVersion(r.version);mark(false);tell('已保存私人岗位草稿，未发布。');channel.postMessage('source');}
+   else tell('请逐项核对原句。正文只允许调整段间空行，改动事实请修改原文后再整理。');
+  }catch(error){tell(error.message==='STALE'?'版本已更新，请复制本次输入后刷新。':'无法保存或整理，请核对原文。'+error.message);}
+  finally{lock(false);}
+ }
+ return <details data-unsaved={dirty} className="source-lab"><summary>整理自己的虚构岗位 · 私稿 v{version}</summary>
+  <p>只处理合成岗位。按原句整理，不调用模型，不使用下方历史回答。</p>
+  <fieldset disabled={!ready||busy}><legend>岗位原文</legend>
+   <select aria-label="资料语言" value={language} onChange={e=>{lang(e.target.value);reset();}}><option value="zh">中文</option><option value="en">English</option></select>
+   <textarea aria-label="虚构岗位原文" style={{width:'100%'}} rows={5} maxLength={4000} value={text} onChange={e=>{edit(e.target.value);reset();}}/>
+   <button type="button" disabled={!text.trim()} onClick={()=>submit(false)}>按原文整理</button>
+   {result&&<>
+    {result.sources.map(s=><p key={s.id}>{s.id} · {s.kind} {s.logic.join(' / ')}&#12288;{s.text}</p>)}
+    <textarea aria-label="岗位核对稿" rows={5} style={{width:'100%'}} value={copy} onChange={e=>{change(e.target.value);stage(false);mark(true);}}/>
+    <button type="button" onClick={()=>{stage(!staged);mark(true);}}>{staged?'撤销岗位采用':'已核对，采用到私稿'}</button>
+    <button type="button" disabled={!staged} onClick={()=>submit(true)}>保存私人岗位草稿</button>
+   </>}
+  </fieldset><p role="status">{note}</p></details>;
+}
+OwnJob.propTypes={actor:props=>typeof props.actor==='string'?null:new TypeError('Missing actor')};

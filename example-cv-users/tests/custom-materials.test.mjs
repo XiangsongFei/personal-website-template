@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {sourceDrafts} from '../lib/recruitment-review/source-draft.node.mjs';
+test('custom job text, review, employer isolation and version conflicts',t=>{
+ let member={org:'synthetic',organization:'synthetic',actor:'hr',role:'hr',active:true,verified:true,canDraft:true,stages:[9]};
+ const repo=sourceDrafts(':memory:',{membership:()=>member});t.after(()=>repo.close());
+ const r=repo.inspect({source:'Repair role. CAD or BIM required. Applicants need not submit a demo reel.',language:'en'});
+ assert.equal(r.sources.at(-1).kind,'NOT_REQUIRED');
+ assert.ok(r.sources.some(s=>s.logic.includes('OR')));
+ const cmd={...r,expected:0,confirmed:true,adopted:true,request:'req-1',edited:r.suggestion+'\n'};
+ assert.throws(()=>repo.save({...cmd,confirmed:false}),/CONFIRM/);
+ assert.throws(()=>repo.save({...cmd,edited:r.suggestion+' Housing.'}),/HOLD/);
+ assert.equal(repo.read().version,0);
+ assert.equal(repo.save(cmd).version,1);assert.equal(repo.save(cmd).version,1);
+ assert.throws(()=>repo.save({...cmd,request:'other'}),/STALE/);
+ assert.throws(()=>repo.save({...cmd,expected:1}),/REQUEST_CONFLICT/);
+ assert.equal(repo.read().published,false);
+ member={...member,actor:'other'};assert.equal(repo.read().version,0);
+ member={...member,actor:'hr',org:'b',organization:'b'};assert.equal(repo.read().version,0);
+ member={...member,active:false};assert.throws(()=>repo.read(),/DENIED/);
+});
