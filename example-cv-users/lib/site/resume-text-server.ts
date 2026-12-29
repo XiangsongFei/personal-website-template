@@ -1,21 +1,21 @@
 import {privateOwner,workspaceAdmission} from './private-owner';
-import {managedPublishing} from './managed-publishing.ts';
+import {managedPublishing} from './managed-publishing';
 import {createBusinessBinding} from '../business/binding.mjs';
 import {createS36RpcTransport} from '../business/s36-rpc-transport.mjs';
-import {productSelected,productText} from './product-text.ts';
-import {v5Worker} from '../v5-target.ts';
+import {productSelected,productText} from './product-text';
+import {v5Worker} from '../v5-target';
 import {createSession} from '../auth/session';
 import {TARGET,type UsersEnv} from '../config';
 import {BusinessError, deny, exact} from '../business/protocol.mjs';
-import {createResumeTextRepository} from '../business/resume-text-repository.ts';
-import {createResumeTextService} from '../business/resume-text-service.ts';
-import {pendingKey} from '../editor/pending-text.ts';
-import {isTextSection, resumeTextPath} from '../editor/resume-text.ts';
-import {parseIntroduction,workspaceScopeHeader} from '../editor/introduction-dto.ts';
-import {authorizeDraft, introductionEnabled, introductionService, readDraftCommand} from './introduction-server.ts';
-import {ownerDraftTextOrigin} from './owner-text-contract.ts';
+import {createResumeTextRepository} from '../business/resume-text-repository';
+import {createResumeTextService} from '../business/resume-text-service';
+import {pendingKey} from '../editor/pending-text';
+import {isTextSection, resumeTextPath} from '../editor/resume-text';
+import {parseIntroduction,workspaceScopeHeader} from '../editor/introduction-dto';
+import {authorizeDraft, introductionEnabled, introductionService, readDraftCommand} from './introduction-server';
+import {ownerDraftTextOrigin} from './owner-text-contract';
 
-import {readBatchedSavedPreview,readSavedPreview} from './saved-preview-server.ts';
+import {readBatchedSavedPreview,readSavedPreview} from './saved-preview-server';
 import {STAGING_CANDIDATE,stagingCandidate} from '../staging-candidate';
 
 export {resumeTextPath};
