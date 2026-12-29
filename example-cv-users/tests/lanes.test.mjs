@@ -43,3 +43,11 @@ test('negative scope takes precedence without affecting the next clause',()=>{
  assert.equal(r.columns.qualifications[0].kind,'PROHIBITED');
  assert.equal(run('无需 SQL。').sources[0].kind,'NOT_REQUIRED');
 });
+test('affirmative requirements and minimum alternatives',()=>{
+ const job=run('要求掌握Python和SQL。至少具备海报设计或活动组织任一能力。');
+ assert.deepEqual(job.sources.map(x=>x.kind),['REQUIRED','REQUIRED']);
+ const row=job.columns.qualifications.find(x=>x.text.includes('海报'));
+ assert.ok(row.review&&row.logic.includes('OR')&&row.logic.includes('AT_LEAST_N'));
+ assert.equal(run('不要求掌握Python。').sources[0].kind,'NOT_REQUIRED');
+ assert.equal(run('未要求掌握Python。').sources[0].kind,'UNSPECIFIED');
+});

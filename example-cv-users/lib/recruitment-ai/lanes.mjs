@@ -9,15 +9,15 @@ const signals=[
  ['PREFERRED',/优先|加分|更好|\b(?:preferred|a plus|nice to have)\b/iu],
  ['NOT_REQUIRED',/不需要|无需|不要求|非必需|不强制|\b(?:not (?:required|needed|mandatory)|no .+ required)\b/iu],
  ['OPTIONAL',/可选|\boptional\b/iu],
- ['REQUIRED',/必须|必需|必备|需要|\b(?:mandatory|must|required|essential)\b/iu]
+ ['REQUIRED',/必须|必需|必备|需要|要求(?:掌握|具备|熟悉|使用|能够|会|有)|至少(?:具备|掌握|会|拥有|满足)|\b(?:mandatory|must|required|essential)\b/iu]
 ];
 function classify(text){
  // Only consume the modal inside a negative phrase, not a later positive clause.
- const positive=text.replace(/\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory)\b|\bno\s+[^.!?,;]+?\s+required\b|不需要|不要求|无需/giu,' ');
+ const positive=text.replace(/\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory)\b|\bno\s+[^.!?,;]+?\s+required\b|不需要|不要求|无需|未要求/giu,' ');
  const strengths=signals.filter(([key,re])=>re.test(key==='REQUIRED'?positive:text)).map(([key])=>key);
  const logic=[];
  if(/如果|若|\bif\b/iu.test(text))logic.push('CONDITIONAL');
- if(/之一|至少|\bat least\b/iu.test(text))logic.push('AT_LEAST_N');
+ if(/之一|任一|至少|\bat least\b/iu.test(text))logic.push('AT_LEAST_N');
  if(/\bor\b|或者|或/iu.test(text))logic.push('OR');
  if(/\band\b|并且|和|与/iu.test(text))logic.push('AND');
  if(/\bno\b|\bnot\b|禁止|不要求|无需/iu.test(text))logic.push('NOT');
