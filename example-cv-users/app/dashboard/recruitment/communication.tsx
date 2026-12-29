@@ -1,4 +1,5 @@
 'use client';
+import {ContactExchange} from './contact-exchange';
 import { useUnsaved } from '../talent/unsaved';
 import { QueueFilters, useQueueFilter } from './staff-queue';
 import { uuid } from '../../../lib/business/protocol.mjs';
@@ -40,6 +41,7 @@ function useLabels() {
   return (k: string) => (dictionary[k] ? t(...dictionary[k]) : k);
 }
 type Intent = {
+  exchangeRecord?:string;
   id: string;
   org: string;
   state: string;
@@ -259,6 +261,8 @@ export function Mail({
               ))}
             </>
           )}
+          {row.state==='accepted'&&row.company&&row.exchangeRecord&&uuid(row.exchangeRecord)&&
+            <ContactExchange key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person/>}
           {allowReport && (
             <button
               onClick={() => {
@@ -348,6 +352,8 @@ export function Sent({
           <article key={row.id}>
             <code data-sent-ref>{row.id.slice(0, 8)}</code> · {label(row.state)}{' '}
             · {new Date(row.created).toLocaleString()}
+            {row.state==='accepted'&&row.own&&canWrite&&row.exchangeRecord&&uuid(row.exchangeRecord)&&
+              <ContactExchange key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person={false}/>}
             {row.state === 'pending' && row.own && canWrite && (
               <button
                 onClick={() => {
