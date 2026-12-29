@@ -85,7 +85,7 @@ import {sampleText} from '../s47/full-text.mjs';
 import {resumeTextPath} from '../../lib/editor/resume-text.ts';
 import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
 import {fixturePng} from '../../tests/fixtures/private-assets.mjs';
-test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only recruitment',{timeout:135000},async t=>{
+test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only recruitment',{timeout:process.env.ECV_INTERACTIVE==='dual'?3600000:135000},async t=>{
  assert.equal(process.env.ECV_FILE_TEST,'ordinary');
  const db=await setup(t);
  const a=await enrolled(db,'native-person'),b=await enrolled(db,'native-business'),r=await enrolled(db,'native-review');
@@ -149,8 +149,16 @@ test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only re
  await change(owner,'propose',{org,id:target.id,revision:target.revision,human:true});
  const inbox=await api(person,'/api/recruitment',{op:'inbox',page:0});
  assert.equal(inbox.rows.length,1);
+ if(process.env.ECV_INTERACTIVE==='dual'){
+   const {run}=await import('../contact/local-demo.mjs');
+   await run({db,mf,owner,org,change});return;
+ }
  await change(person,'reply',{id:inbox.rows[0].id,decision:'accepted'});
  assert.equal((await api(person,'/api/files')).siteId,a.site);
+ if(process.env.ECV_CONTACT_TEST==='pg'){
+  const {verify}=await import('../contact/test-flow.mjs');
+  await verify({db,person,owner,org,intent:inbox.rows[0].id,change,api,mf});
+ }
  await attach(null);
  assert.equal((await api(person,'/api/files')).references[slot],image);
  assert.equal(await db.sql("SELECT state FROM cv_recruit.intents"),'accepted');

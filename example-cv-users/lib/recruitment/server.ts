@@ -14,7 +14,9 @@ import { BusinessError } from '../business/protocol.mjs';
 import { validTaskAccess } from './task-access';
 import { taskCapacity } from './task-capacity';
 import { commands, parseCommand, permits, permitsReceipt, type Cmd } from './contract';
+type ExchangeCommand={op:'workspaceExchange';action:string;record:string;intent:string;revision:number;choice?:number;job?:string};
 export type RecruitEnv = UsersEnv & {
+  ECV_CONTACT_EXCHANGE?:string;
   USERS_RECRUITMENT_STAGES?: string;
   USERS_RECRUITMENT_TASK_ACCESS?: string;
 };
@@ -42,7 +44,11 @@ const errorMap: Record<string, number> = {
   '55P03': 409,
   '40P01': 409,
 };
-async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = true): Promise<Response> {
+function exchangeEnabled(env:RecruitEnv){
+  const stages=enabledStages(env);
+  return env.ECV_CONTACT_EXCHANGE==='confirmed-email-v1'&&[8,9,10,11].every(n=>stages.includes(n));
+}
+async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand, includeBadge = true): Promise<Response> {
   const claims = decodeJwt(token);
   if (
     claims.role !== 'authenticated' ||
@@ -95,6 +101,15 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd, includeBadge = tru
     );
   if (!data || typeof data !== 'object') return deny(503);
   const enabled = enabledStages(env);
+  if(cmd.op==='workspaceExchange'){
+    if(!exchangeEnabled(env)||data.intent!==cmd.intent||!data.id||!Number.isInteger(data.revision)||
+       (data.address&&(data.stale||data.state!=='shared'||!(data.remaining>0))))return deny(503);
+    return Response.json(data,{headers});
+  }
+  if(exchangeEnabled(env)&&(cmd.op==='sent'||cmd.op==='inbox')){
+    const items=cmd.op==='sent'?data.items:data.rows;
+    if(Array.isArray(items))for(const row of items)if(row.state==='accepted'&&(cmd.op==='inbox'||row.own))row.exchangeRecord=row.id;
+  }
   if (cmd.op === 'receipt') {
     const op = data.operation;
     if (typeof op !== 'string' || !Object.hasOwn(commands, op) ||
@@ -257,7 +272,8 @@ async function profilePanel(env: RecruitEnv, token: string) {
 
 export async function recruitApi(req: Request, env: RecruitEnv) {
   const enabled = enabledStages(env);
-  if (!enabled.length || req.url !== env.USERS_APP_ORIGIN + '/api/recruitment')
+  const exchange=req.url===env.USERS_APP_ORIGIN+'/api/contact-exchange'&&exchangeEnabled(env);
+  if (!enabled.length || (!exchange&&req.url !== env.USERS_APP_ORIGIN + '/api/recruitment'))
     return deny(404);
   if (
     req.method !== 'POST' ||
@@ -291,6 +307,18 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
       }
     } finally {
       await reader.cancel();
+    }
+    if(exchange){
+      try{
+        const text=new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,size));
+        const x=JSON.parse(text);
+        const uuid=(id:unknown)=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+        if(!x||typeof x!=='object'||JSON.stringify(x)!==text||Object.keys(x).some(k=>!['action','record','intent','revision','job','choice'].includes(k))||
+          !uuid(x.record)||!uuid(x.intent)||!Number.isSafeInteger(x.revision)||x.revision<0||
+          !['read','request','agree','choose','confirm','approve','edit','decline','withdraw','stop','renew'].includes(x.action)||
+          (x.action==='choose'?x.choice!==1:x.choice!==undefined)||(x.action==='request'?!uuid(x.job):x.job!==undefined))return deny(400);
+        return await withCredential(handle,(token:string)=>send(env,token,{op:'workspaceExchange',...x}));
+      }catch(error){return deny(error instanceof SyntaxError?400:503);}
     }
     let cmd: Cmd | null;
     try {

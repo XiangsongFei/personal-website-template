@@ -14,6 +14,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     ...(paired?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-pause-test'}}:{}),
     bindings: {
       ...env,
+      ...(process.env.ECV_CONTACT_TEST==='pg'?{ECV_CONTACT_EXCHANGE:'confirmed-email-v1'}:{}),
       ...(paired?{...(ordinary?{ECV_FILE_WORKSPACE:'owner-recruit-v1'}:{ECV_TEST_PAIR:'local-p325'}),USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'}:{}),
       ...(siteFixture
         ? {

@@ -126,6 +126,7 @@ export default {
             namespace.replace(/\/+$/,'')==='/dashboard/shares'))return shareUnavailable();
         if(catalogClosed&&(namespace===filesPath||namespace.startsWith(filesPath+'/')||
             namespace.replace(/\/+$/,'')==='/dashboard/files'))return closedFileRoute();
+        if(namespace.startsWith('/api/contact-exchange'))return namespace===pagePath&&pagePath===url.pathname&&namespace==='/api/contact-exchange'?recruitApi(request,env):closedFileRoute();
         if(namespace.startsWith('/api/recruitment'))return namespace===pagePath&&pagePath===url.pathname&&namespace==='/api/recruitment'?recruitApi(request,env):closedFileRoute();
         const management = url.pathname === '/dashboard/management';
         if (namespace.startsWith('/dashboard/management') && !management) return closedFileRoute();
