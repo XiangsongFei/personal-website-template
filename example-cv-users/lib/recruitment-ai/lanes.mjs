@@ -13,7 +13,8 @@ const signals=[
 ];
 function classify(text){
  // Only consume the modal inside a negative phrase, not a later positive clause.
- const positive=text.replace(/\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory)\b|\bno\s+[^.!?,;]+?\s+required\b|不需要|不要求|无需|未要求/giu,' ');
+ const negated=/未(?:明确)?要求|不(?:需要|要求)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
+ const positive=text.replace(/\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
  const strengths=signals.filter(([key,re])=>re.test(key==='REQUIRED'?positive:text)).map(([key])=>key);
  const logic=[];
  if(/如果|若|\bif\b/iu.test(text))logic.push('CONDITIONAL');
@@ -22,9 +23,13 @@ function classify(text){
  if(/\band\b|并且|和|与/iu.test(text))logic.push('AND');
  if(/\bno\b|\bnot\b|禁止|不要求|无需/iu.test(text))logic.push('NOT');
  const kind=strengths[0]??'UNSPECIFIED';
+ const amount=text.match(/(?:至少|at least)\s*([1-9]\d*|one|two|three|four|five|六|五|四|三|两|二|一)|(?:中|其中)\s*(?:的)?([1-9]\d*|一|两|二|三|四|五|六|七|八|九|十)\s*(?:项|种|个|门)/iu);
+ const raw=amount?.[1]??amount?.[2];
+ const numeric=raw?Number(raw)||({'一':1,'两':2,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,one:1,two:2,three:3,four:4,five:5})[raw.toLowerCase()]:undefined;
+ const minimum=numeric??(logic.includes('OR')||/任一|之一|一种|一项/u.test(text)?1:undefined);
  const complex=strengths.length>1;
  const review=complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
- return {kind:complex?'AMBIGUOUS':kind,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
+ return {kind:complex?'AMBIGUOUS':kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }
 export function groupJob(authority,source,language,revision){
  const job=checkedJob({jd:source});
@@ -70,9 +75,12 @@ export function groupJob(authority,source,language,revision){
  for(const p of pred){
   const key=p.start+':'+p.end;if(seen.has(key))continue;seen.add(key);
   const parent=Object.entries(cols).flatMap(([lane,rows])=>rows.filter(r=>r.start<=p.start&&p.end<=r.end).map(r=>({lane,r}))).at(0);
-  if(!parent||['company','benefits','duties','unconfirmed'].includes(parent.lane)||p.negated||p.excluded||p.ambiguous||p.conflict?.length||['NOT_REQUIRED','PROHIBITED'].includes(parent.r.kind))continue;
+  if(!parent||parent.r.negated||['company','benefits','duties','unconfirmed'].includes(parent.lane)||p.negated||p.excluded||p.ambiguous||p.conflict?.length||['NOT_REQUIRED','PROHIBITED'].includes(parent.r.kind))continue;
   const language=p.category==='languages'||/^(?:中文|英语|英文|普通话|粤语|汉语|法语|日语|德语|西班牙语|English|Mandarin|Cantonese|French|Spanish|German|Japanese)$/iu.test(p.text);
-  cols[language?'languages':p.category==='tools'?'tools':'skills'].push(linked({...p,kind:parent.r.kind,review:true}));
+  const group=parent.r.logic.some(op=>['OR','AT_LEAST_N','CONDITIONAL'].includes(op))
+    ?{kind:parent.r.kind,source:parent.r.ids[0],minimum:parent.r.minimum,logic:parent.r.logic,text:parent.r.text}:null;
+  const annotation=group?{group,kind:'UNSPECIFIED',strength:'confirm',alternative:true}:{kind:parent.r.kind};
+  cols[language?'languages':p.category==='tools'?'tools':'skills'].push(linked({...p,...annotation,review:true}));
  }
  // A suggestion is bound to this job revision. It is never an automatic filter.
  return {version:'lanes-1.0',sources,columns:cols,revision,organization:access.org,reviewOnly:true,applied:false};

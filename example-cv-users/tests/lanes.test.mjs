@@ -51,3 +51,21 @@ test('affirmative requirements and minimum alternatives',()=>{
  assert.equal(run('不要求掌握Python。').sources[0].kind,'NOT_REQUIRED');
  assert.equal(run('未要求掌握Python。').sources[0].kind,'UNSPECIFIED');
 });
+for(const [source,kind] of [['未要求至少掌握 Excel 或 Python 之一。','UNSPECIFIED'],['不要求至少具备一种工具。','NOT_REQUIRED'],['无需至少掌握三种工具。','NOT_REQUIRED'],['No experience with at least two tools is required.','NOT_REQUIRED']]){
+ test('negated minimum '+source,()=>{
+  const x=run(source);assert.equal(x.sources[0].kind,kind);
+  assert.ok(!Object.values(x.columns).flat().some(y=>y.kind==='REQUIRED'||y.strength==='required'));
+ });
+}
+test('threshold and alternatives constrain the group only',()=>{
+ const x=run('至少会 Python、SQL、R 中两种。必须掌握 Excel。');
+ const items=[...x.columns.skills,...x.columns.tools];
+ for(const key of ['Python','SQL','R']){
+  const atom=items.find(i=>i.text===key);
+  assert.ok(atom);assert.equal(atom.group?.minimum,2);assert.equal(atom.group.kind,'REQUIRED');
+  assert.notEqual(atom.kind,'REQUIRED');assert.notEqual(atom.strength,'required');
+ }
+ assert.equal(items.find(i=>i.text==='Excel').kind,'REQUIRED');
+ const en=run('Python or Excel is required.');
+ for(const atom of [...en.columns.tools,...en.columns.skills])assert.equal(atom.group.minimum,1);
+});

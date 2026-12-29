@@ -16,7 +16,8 @@ function run(){
    if(!list.length)continue;
    const group=add(root,'article','');add(group,'h2',names[lane]);
    for(const r of list){
-    const b=add(group,'button',r.ids.join(' / ')+' · '+(kinds[r.kind]??'原文')+'　'+r.text+(r.review?'　待核对':''));
+    const tag=r.group?(r.group.minimum?'组内选项 · 全组至少 '+r.group.minimum+' 项':'条件组内选项，请核对整组'):(kinds[r.kind]??'原文');
+    const b=add(group,'button',r.ids.join(' / ')+' · '+tag+'　'+r.text+(r.review?'　待核对':''));
     b.onclick=()=>{source.focus();source.setSelectionRange(r.start,r.end)};
    }
   }
