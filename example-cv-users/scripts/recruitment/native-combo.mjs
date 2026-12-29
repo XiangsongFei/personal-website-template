@@ -84,6 +84,7 @@ import { setup as setupWorker } from '../../tests/recruitment/worker.mjs';
 import {sampleText} from '../s47/full-text.mjs';
 import {resumeTextPath} from '../../lib/editor/resume-text.ts';
 import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
+import {createHash} from 'node:crypto';
 import {fixturePng} from '../../tests/fixtures/private-assets.mjs';
 test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only recruitment',{timeout:process.env.ECV_INTERACTIVE==='dual'?3600000:135000},async t=>{
  assert.equal(process.env.ECV_FILE_TEST,'ordinary');
@@ -93,13 +94,31 @@ test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only re
  INSERT INTO cv_recruit.staff VALUES('${r.id}','review',now()+interval '1 hour');
  UPDATE cv_v41_files.runtime SET enabled=true WHERE singleton;`);
  const mf=await setupWorker(t,undefined,db);
- const person=await mf.session('native-person',false),owner=await mf.session('native-business',false);
+ let person=await mf.session('native-person',false);
+ const owner=await mf.session('native-business',false);
  const api=async(w,path,cmd)=>{
   const resp=await w.visit(path,cmd);console.log(path,cmd?.op??'read',resp.status);
   assert.equal(resp.status,200);return resp.json();
  };
  const change=(w,op,d)=>api(w,'/api/recruitment',{op,...d,request:randomUUID()});
  assert.notEqual(a.site,b.site);
+ if(process.env.ECV_PILOT_CHECK==='1'){
+  const digest=createHash('sha256').update('file-pilot-v1:'+a.id).digest('hex');
+  const pilot=await setupWorker(t,undefined,db,undefined,false,{digest});
+  const me=await pilot.session('native-person',false),other=await pilot.session('native-business',false);
+  const catalog=await api(me,'/api/files');
+  assert.ok(catalog.capabilities.png&&!catalog.capabilities.imageConsent);
+  for(const path of ['/dashboard/files','/api/files','/api/files/reference','/api/files/upload']){
+   const response=await other.visit(path,path.endsWith('reference')||path.endsWith('upload')?{}:undefined);
+   assert.equal(response.status,404,path);
+  }
+  const off=await setupWorker(t,undefined,db,undefined,false,{});
+  const closed=await off.session('native-person',false);
+  assert.equal((await closed.visit('/api/files')).status,404);
+  assert.equal((await closed.visit('/dashboard/files')).status,404);
+  person=await pilot.session('native-person',false);
+  console.log('pilot matched, second account closed, missing binding closed');
+ }
  const files=await api(person,'/api/files');
  assert.equal(files.siteId,a.site);assert.ok(files.capabilities.reference);
  assert.equal((await owner.visit('/api/files')).status,200);

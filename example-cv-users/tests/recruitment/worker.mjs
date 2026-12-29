@@ -5,7 +5,7 @@ import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
 import { fixture } from './fixture.mjs';
 import assert from 'node:assert/strict';
 export const origin = env.USERS_APP_ORIGIN;
-export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false) {
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot) {
   const origin=hr?'https://hr.example-cv.com':env.USERS_APP_ORIGIN;
   const f = siteFixture ?? (await fixture(t)),
     unknown = [];
@@ -18,6 +18,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
       ...(hr?{USERS_APP_ORIGIN:origin,ECV_WORKSPACE_PREVIEW:'hr'}:{}),
       ...(process.env.ECV_CONTACT_TEST==='pg'?{ECV_CONTACT_EXCHANGE:'confirmed-email-v1'}:{}),
       ...(paired?{...(ordinary?{ECV_FILE_WORKSPACE:'owner-recruit-v1'}:{ECV_TEST_PAIR:'local-p325'}),USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'}:{}),
+      ...(paired&&pilot?{ECV_FILE_WORKSPACE:'private-pilot-v1',...(pilot.digest?{ECV_FILE_TEST_DIGEST:pilot.digest}:{})}:{}),
       ...(siteFixture
         ? {
             USERS_S5_SITE_MODE: 'workspace-v1',
