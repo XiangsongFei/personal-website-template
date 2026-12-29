@@ -5,7 +5,7 @@ import {useUnsaved}from '../talent/unsaved';
 const label={REQUIRED:'必需',PREFERRED:'加分',OPTIONAL:'可选',NOT_REQUIRED:'明确不要求',UNSPECIFIED:'未说明',PROHIBITED:'禁止',RESPONSIBILITY:'职责',BACKGROUND:'背景',AMBIGUOUS:'待确认'};
 const codes={UNVERIFIED_RENDERING:'当前表达未经独立核对，请对照原文或已核对版本',FACT:'事实或原文边界',LOGIC:'组合关系或分组位置',STRENGTH_OR_NEGATION:'强度与否定',WORDING_OR_FACT:'非逐字改写',CONFIRM:'待确认项',MISSING_OR_EXTRA:'项目数量不同',MISSING_CONDITION:'遗漏限制',MISSING_REQUIRED:'遗漏必要条件',CONFLICT:'冲突双方需要说明',NUMBERS:'数字、时间或范围变化',UNSUPPORTED:'可能新增未经确认的事实',OMITTED:'缺少已确认内容',OUT_OF_SCOPE:'超出岗位整理范围',THRESHOLD:'至少数量',CONDITIONAL:'条件前件',MISSING:'缺失信息',NEGATIVE:'否定范围',AND:'同时满足',OR:'任选'};
 const describe=xs=>xs.map(k=>codes[k]||label[k]||k).join('、');
-export function ReviewMaterials({authority,record,adapter,model,draft,stage,persist,readSaved}){
+export function ReviewMaterials({authority,record,adapter,model,draft,stage,persist,readSaved,serverMode=false}){
  const [proof,setProof]=useState(),[result,setResult]=useState(),[edit,setEdit]=useState(''),[checked,setChecked]=useState(),[verified,setVerified]=useState(false);
  const [checks,mark]=useState(()=>record.conditions.map(()=>false));
  const [checkpoint,save]=useState(readSaved),[undo,remember]=useState(null),[note,tell]=useState(''),[confirm,ask]=useState(false);
@@ -13,7 +13,8 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  const dirty=!!draft&&draft!==checkpoint?.text;
  useUnsaved(dirty);
  const clear=()=>{setResult(undefined);setEdit('');setProof(undefined);setChecked(undefined);setVerified(false);ask(false);tell('');};
- const attempt=fn=>{try{fn();}catch(e){setChecked(undefined);setVerified(false);ask(false);tell('已停止，请核对当前资料、授权或版本。'+e.message);}};
+ const [saving,busy]=useState(false);
+ const attempt=async fn=>{try{await fn();}catch(e){setChecked(undefined);setVerified(false);ask(false);tell('已停止，请核对当前资料、授权或版本。'+e.message);}};
  function open(){
   const b=confirmBaseline(authority,record.job,record.revision,checks);
   const s=suggest(authority,b,adapter,model);
@@ -29,8 +30,8 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
   const next=adopt(authority,checked,edit,verified);
   remember(draft);stage(next.text);ask(false);tell('已采用到本次未保存草稿；尚未保存。');
  }
- const allowed=checked&&verified&&!checked.issues.length&&checked.text===edit;
- return <section className="review-materials" data-unsaved={dirty||!!(result&&edit!==result.text) }>
+ const allowed=!saving&&checked&&verified&&!checked.issues.length&&checked.text===edit;
+ return <section inert={saving} className="review-materials" data-unsaved={dirty||!!(result&&edit!==result.text) }>
  <h3>1　企业原文与确认字段</h3>
  <p>下方建议来自固定样例，编辑上方岗位不会重新生成回答。仅核对以下来源。</p>
  {record.rows.map((r,i)=><p key={i}><b>{r.scope==='profile'?'授权合成资料':'历史回答的岗位原文'}</b>　{r.text}</p>)}
@@ -49,7 +50,7 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  {proof.context.source.map(s=><div key={s.id}><p>{s.id}　{s.text}</p>
  <p>确认字段　{proof.evidence.facts.filter(f=>f.source===s.id).map(f=>f.span+'（'+label[f.kind]+'）').join('、')}</p>
  <p>建议字段　{result.result.facts.filter(f=>f.source===s.id).map(f=>f.span+'（'+label[f.kind]+'）').join('、')}</p></div>)}</details>
- <label>编辑建议正文<textarea rows="6" value={edit} onChange={e=>change(e.target.value)}/></label>
+ <label>编辑建议正文<textarea disabled={saving} rows="6" value={edit} onChange={e=>change(e.target.value)}/></label>
  {edit!==result.text&&<div aria-label="修改差异"><del>{result.text}</del><ins>{edit}</ins></div>}
  <div className="s8-row"><button type="button" onClick={()=>change(result.text)}>还原建议</button>
  {record.reviewedRenderings?.map(r=><button type="button" key={r.editorRevision} onClick={()=>change(r.text)}>填入已核对表达</button>)}<button type="button" onClick={()=>attempt(verify)}>重新核实</button>
@@ -57,15 +58,17 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  {checked&&!checked.issues.length&&<label><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>已亲自核对正文、数字、否定、组合和未确认内容，不采用模型的结构化判定</label>}
  <button type="button" disabled={!allowed} onClick={()=>attempt(apply)}>采用到未保存草稿</button>
  </>}
- <p role="status">{note}</p><h3>3　{dirty?'有未保存修改':checkpoint?'已保存本机草稿':'暂无修改'}</h3>
+ <p role="status">{note}</p><h3>3　{dirty?'有未保存修改':checkpoint?.text?(serverMode?'服务端私人草稿':'已保存本机草稿'):'暂无修改'}</h3>
  <pre data-material-draft>{display||'暂无草稿'}</pre>
  <button type="button" disabled={undo===null} onClick={()=>{stage(undo);remember(null);ask(false);tell('已撤销采用。');}}>撤销采用</button>
- <button type="button" disabled={!dirty||!allowed||draft!==edit} onClick={()=>ask(true)}>保存本机草稿</button>
+ <button type="button" disabled={!dirty||!allowed||draft!==edit} onClick={()=>ask(true)}>{serverMode?'保存服务端草稿':'保存本机草稿'}</button>
  {confirm&&<div><p>只保存这份隔离工作台文案，不修改岗位条件、公开站点或发送邀请。</p>
- <button type="button" onClick={()=>attempt(()=>{
+ <button type="button" disabled={saving} onClick={()=>attempt(async()=>{
   assertCurrent(authority,proof);if(!allowed||draft!==edit)throw Error('RECHECK');
-  const copy=persist(adopt(authority,checked,edit,verified),checkpoint?.version??0);
-  save(copy);stage('');remember(null);ask(false);tell('已保存至本机隔离草稿。');
+  busy(true);try{
+  const copy=await persist(adopt(authority,checked,edit,verified),checkpoint?.version??0,checks);
+  save(copy);stage('');remember(null);ask(false);tell(serverMode?'已保存至隔离服务，尚未发布。':'已保存至本机隔离草稿。');
+  }finally{busy(false);}
  })}>确认保存</button><button type="button" onClick={()=>ask(false)}>暂不保存</button></div>}
  </section>;
 }
