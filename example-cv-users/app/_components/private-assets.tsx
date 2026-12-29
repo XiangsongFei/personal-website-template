@@ -467,7 +467,7 @@ function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=fal
   initials?:string;heading?:string;showProjectThumbnail?:boolean}){
   const {t,locale,labels}=useAssetCopy();
   const kind=slotKind(slot);
-  if(!kind)return null;
+  if(!kind||(isPdf(kind)&&(!workspace.catalog||workspace.catalog.capabilities.pngOnly)))return null;
   if(kind==='image'&&!workspace.catalog?.projectIds.includes(slot.slice(8)))
     return <p className="media-empty">{t('保存项目并展开该项目后可关联图片。','Save and expand the project before attaching an image.')}</p>;
   const pdf=isPdf(kind),portrait=kind==='avatar',project=kind==='image';
@@ -528,11 +528,11 @@ function FileFilterMenu({filter,onChange}:{filter:FileFilter;onChange:(filter:Fi
   </MediaMenu>;
 }
 
-function MediaHeading({children}:{children?:ReactNode}){
+function MediaHeading({children,pngOnly}:{children?:ReactNode;pngOnly?:boolean}){
   const {t}=useAssetCopy();
   return <header className="media-page-heading">
     <h1>{t('文件管理','File management')}</h1>
-    <p>{t('在这里管理头像、项目图片和中英文简历。','Manage your portrait, project images, and résumés.')}</p>
+    <p>{pngOnly?t('在这里管理头像和项目图片。','Manage your portrait and project images.'):t('在这里管理头像、项目图片和中英文简历。','Manage your portrait, project images, and résumés.')}</p>
     {children}
   </header>;
 }
@@ -542,10 +542,10 @@ function MediaSections({portrait,resumes,projects,imageLimits,library}:{portrait
   const {t}=useAssetCopy();
   return <>
     {portrait}
-    <section className="media-section" aria-labelledby="media-resumes">
+    {resumes&&<section className="media-section" aria-labelledby="media-resumes">
       <h2 id="media-resumes">{t('简历文件','Résumés')}</h2>
       <div className="media-resumes">{resumes}</div>
-    </section>
+    </section>}
     <section className="media-section" aria-labelledby="media-projects">
       <header className="media-section-heading"><h2 id="media-projects">{t('项目图片','Project images')}</h2></header>
       <div className="media-file-copy media-project-limits">{imageLimits}</div>
@@ -596,7 +596,7 @@ function RealFilesWorkspace({workspace,share,projects,initials}:{workspace?:Real
   const usage=(slot:string)=>slot.startsWith('project:')?names.get(slot.slice(8))||t('项目图片','Project image'):
     labels[slot as 'avatar'|'pdf-zh'|'pdf-en'];
   return <div className="private-assets-workspace media-workspace">
-    <MediaHeading>{readOnly?<p className="media-local-note media-native-note" role="status">
+    <MediaHeading pngOnly={caps?.pngOnly}>{readOnly?<p className="media-local-note media-native-note" role="status">
       {t('文件目录为只读，可以查看图片和简历并下载 PDF。','The file directory is read-only. You can view images and résumés and download PDFs.')}
     </p>:catalog&&caps?.reference!==false&&(caps?.png||caps?.pdf)&&<p className="media-local-note media-native-note">
       {t('文件上传并验证后，可从素材库选择并关联。','After uploading and verifying a file, choose it from the library to attach it.')}
@@ -604,7 +604,7 @@ function RealFilesWorkspace({workspace,share,projects,initials}:{workspace?:Real
     {workspace&&<AssetNotice workspace={workspace}/>}
     {workspace&&catalog&&<MediaSections
       portrait={<RealAssetSlot workspace={workspace} slot="avatar" initials={initials}/>}
-      resumes={<><RealAssetSlot workspace={workspace} slot="pdf-zh"/><RealAssetSlot workspace={workspace} slot="pdf-en"/></>}
+      resumes={!caps?.pngOnly&&<><RealAssetSlot workspace={workspace} slot="pdf-zh"/><RealAssetSlot workspace={workspace} slot="pdf-en"/></>}
       projects={catalog.projectIds.length?catalog.projectIds.map((id,index)=><RealAssetSlot key={id} workspace={workspace}
         slot={'project:'+id} heading={names.get(id)||t('项目','Project')+' '+(index+1)}/>):undefined}
       imageLimits={<NativeLimits kind="image"/>}
@@ -612,10 +612,10 @@ function RealFilesWorkspace({workspace,share,projects,initials}:{workspace?:Real
         <MediaDirectoryHeading summary={files.length+' / '+maxFiles+' '+t('个文件','files')}>
           {(caps?.png||caps?.pdf)&&<MediaMenu label={t('添加素材','Add to library')}>
             <NativeFilePicker workspace={workspace} kind="image" label={t('添加图片','Add image')}/>
-            <NativeFilePicker workspace={workspace} kind="pdf-zh" label={t('添加中文 PDF','Add Chinese PDF')}/>
-            <NativeFilePicker workspace={workspace} kind="pdf-en" label={t('添加英文 PDF','Add English PDF')}/>
+            {!caps?.pngOnly&&<NativeFilePicker workspace={workspace} kind="pdf-zh" label={t('添加中文 PDF','Add Chinese PDF')}/>}
+            {!caps?.pngOnly&&<NativeFilePicker workspace={workspace} kind="pdf-en" label={t('添加英文 PDF','Add English PDF')}/>}
           </MediaMenu>}
-          <FileFilterMenu filter={filter} onChange={setFilter}/>
+          {!caps?.pngOnly&&<FileFilterMenu filter={filter} onChange={setFilter}/>}
         </MediaDirectoryHeading>
         {shown.length?<ul className="private-assets-list media-file-list">{shown.map(file=>{
           const pdf=isPdf(file.kind);

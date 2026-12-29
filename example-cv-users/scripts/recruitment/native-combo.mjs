@@ -85,7 +85,7 @@ import {sampleText} from '../s47/full-text.mjs';
 import {resumeTextPath} from '../../lib/editor/resume-text.ts';
 import {savedPreviewPath} from '../../lib/editor/saved-preview.ts';
 import {createHash} from 'node:crypto';
-import {fixturePng} from '../../tests/fixtures/private-assets.mjs';
+import {fixturePng,fixturePdf} from '../../tests/fixtures/private-assets.mjs';
 test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only recruitment',{timeout:process.env.ECV_INTERACTIVE==='dual'?3600000:135000},async t=>{
  assert.equal(process.env.ECV_FILE_TEST,'ordinary');
  const db=await setup(t);
@@ -108,6 +108,21 @@ test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only re
   const me=await pilot.session('native-person',false),other=await pilot.session('native-business',false);
   const catalog=await api(me,'/api/files');
   assert.ok(catalog.capabilities.png&&!catalog.capabilities.imageConsent);
+  assert.equal(catalog.capabilities.pdf,false);
+  assert.equal(catalog.capabilities.pngOnly,true);
+  const untouched=await api(person,'/api/files');
+  assert.ok(untouched.capabilities.pdf&&!untouched.capabilities.pngOnly);
+  const document=await fixturePdf();
+  for(const kind of ['pdf-zh','pdf-en']){
+   const upload=await me.visit('/api/files/upload',document,'POST',{
+    'Content-Type':'application/pdf','X-Asset-Kind':kind,'X-Asset-Name':'sample.pdf','X-Request-Id':randomUUID()});
+   assert.equal(upload.status,404);
+   const reference=await me.visit('/api/files/reference',{requestId:randomUUID(),expectedRevision:catalog.revision,slot:kind,assetId:null});
+   assert.equal(reference.status,404);
+  }
+  assert.deepEqual(await api(me,'/api/files'),catalog);
+  assert.equal(await db.sql('SELECT count(*) FROM cv_v41_files.assets'),'0');
+  console.log('PNG-only scope: both PDF kinds stopped before reservation or assignment');
   for(const path of ['/dashboard/files','/api/files','/api/files/reference','/api/files/upload']){
    const response=await other.visit(path,path.endsWith('reference')||path.endsWith('upload')?{}:undefined);
    assert.equal(response.status,404,path);
