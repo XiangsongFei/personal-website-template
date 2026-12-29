@@ -23,10 +23,12 @@ export function simulatedPlan(file,{operator,company,clock}){
     spent.set(row.request,row.units);current.remaining-=row.units;
    }else if(row.action==='return'){
     current.remaining+=row.units;spent.delete(row.ref);
-   }else if(row.action==='cancel')current.state='cancelled';
+   }else if(row.action==='pause')current.state='paused';
+   else if(row.action==='resume')current.state='active';
+   else if(row.action==='cancel')current.state='cancelled';
   }
   requireThat(at>=stamp,'CLOCK');
-  if(current?.state==='active'&&current.expires<=at)current.state='expired';
+  if(current&&current.state!=='cancelled'&&current.expires<=at)current.state='expired';
   return {seq,current,trial,spent};
  }
  function access(org,write){
@@ -56,12 +58,12 @@ export function simulatedPlan(file,{operator,company,clock}){
    }
    const {seq,current,spent,trial}=view(org,now);
    requireThat(seq===expected,'STALE');
-   const active=current?.state==='active';
+   const active=current?.state==='active',paused=current?.state==='paused';
    let delta=0;
-   if(action==='grant'||action==='use')requireThat(c.approved===true&&c.expires>now,'INACTIVE');
+   if(action==='grant'||action==='use'||action==='resume')requireThat(c.approved===true&&c.expires>now,'INACTIVE');
    switch(action){
     case 'grant':
-     requireThat(Object.hasOwn(plans,ref)&&!active&&!units,'PLAN');
+     requireThat(Object.hasOwn(plans,ref)&&!active&&!paused&&!units,'PLAN');
      requireThat(ref!=='trial'||!trial,'TRIAL_USED');
      delta=plans[ref].units;break;
     case 'use':
@@ -70,7 +72,9 @@ export function simulatedPlan(file,{operator,company,clock}){
     case 'return':
      requireThat(active&&spent.has(ref)&&!units,'NO_USE');
      delta=spent.get(ref);break;
-    case 'cancel':requireThat(active&&ref===current.id&&!units,'NO_PLAN');break;
+    case 'pause':requireThat(active&&ref===current.id&&!units,'NO_PLAN');break;
+    case 'resume':requireThat(paused&&ref===current.id&&!units,'NO_PLAN');break;
+    case 'cancel':requireThat((active||paused)&&ref===current.id&&!units,'NO_PLAN');break;
     default:throw Error('ACTION');
    }
    db.prepare('INSERT INTO plan_simulation VALUES(?,?,?,?,?,?,?,?,?)').run(org,seq+1,request,actor,action,ref,delta,now,detail);
