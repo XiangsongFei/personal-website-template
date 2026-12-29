@@ -6,6 +6,8 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
+import {resumeTextPath} from '../../lib/editor/resume-text.ts';
+import {sampleText} from '../../scripts/s47/full-text.mjs';
 import {imageGrants} from '../../lib/assets/image-grants.mjs';
 import {compositionFixture} from '../v69-j5-composition.mjs';
 import {fill,reserve,profile} from './s5-general.mjs';
@@ -13,13 +15,14 @@ import {origin,button,editor,loginWorkspace} from '../fixtures/s5-general.mjs';
 
 test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews and logout',
   {timeout:180000},async t=>{
-  const {worker,enableOrdinary,png,pdf,errors,f,read}=await compositionFixture(t,process.env.ECV_P325==='paired');
+  const ordinary=process.env.ECV_FILE_TEST==='ordinary',policy=imageGrants();
+  const {worker,enableOrdinary,png,pdf,errors,f,read}=await compositionFixture(t,ordinary||process.env.ECV_P325==='paired',policy);
   const {chromium}=await import(pathToFileURL(process.env.S5_PLAYWRIGHT_MODULE).href);
   const browser=await chromium.launch({channel:'chrome'});
   t.diagnostic('Chrome '+browser.version());
   const directory=process.env.S5_EVIDENCE;
   assert.ok(directory);
-  const policy=imageGrants(),paired=process.env.ECV_P325==='paired';
+  const paired=ordinary||process.env.ECV_P325==='paired';
   const uploads=[],reads=[],bad=[];
   let loseReply=false,lookup=0;
   try{
@@ -38,7 +41,7 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
           assert.equal(res.status,200);
           return res.json();
         };
-        if(paired&&url.pathname==='/api/image-consent'){
+        if(!ordinary&&paired&&url.pathname==='/api/image-consent'){
           const cat=await privateCatalog();
           const {slot,asset,grant}=r.method()==='POST'?r.postDataJSON():{slot:url.searchParams.get('slot')};
           if(r.method()==='POST'){
@@ -49,6 +52,7 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
         }
         const response=await worker.dispatchFetch(r.url(),{method:r.method(),headers,
           body:r.postDataBuffer()??undefined,redirect:'manual'});
+        if(url.pathname==='/api/image-consent')t.diagnostic('Worker consent '+response.status);
         const h=Object.fromEntries(response.headers);
         delete h['content-length'];delete h['content-encoding'];
         if(response.headers.has('set-cookie'))h['set-cookie']=response.headers.getSetCookie().join('\n');
@@ -78,10 +82,17 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
       const a=await loginWorkspace(c,p,'a');
       await p.locator('a[href="/dashboard/website"]:visible').first().waitFor();
       await enableOrdinary();
+      if(ordinary){
+        const cat=(await a.api('/api/files')).body;
+        t.diagnostic('ordinary capabilities '+JSON.stringify(cat.capabilities));
+        const state=await a.api('/api/image-consent?slot=avatar',undefined,null);
+        t.diagnostic('initial consent '+state.code+' '+JSON.stringify(state.body));
+        assert.equal(state.code,200);assert.equal(cat.capabilities.imageConsent,true);
+      }
       await p.locator('a[href="/dashboard/files"]:visible').first().click();
       await p.getByText('选择头像、简历或项目图片后，文件会显示在这里。').waitFor();
       await shot('empty');
-      if(process.env.ECV_P325==='paired'){
+      if(paired){
        await p.goto(origin+'/dashboard/recruitment');
        await p.locator('[data-choice=skills-react]').waitFor();
        await shot('career');
@@ -211,13 +222,28 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
       assert.ok([401,403].includes(await p.evaluate(async()=>(await fetch('/api/files')).status)));
       assert.equal(await f.sql('SELECT count(*) FROM cv_v41_files.assets'),'2');
       assert.equal(await f.sql('SELECT history_enabled FROM cv_v41_files.runtime'),'f');
-      if(process.env.ECV_P325==='paired'){
+      if(paired){
         const again=await loginWorkspace(c,p,'a');
         const catalog=async()=> (await again.api('/api/files')).body;
+        const saveProjects=async entries=>{
+          const snapshot=await again.preview(),section=snapshot.sections.find(s=>s.section==='projects');
+          const content={...section.content,entries:entries.map((item,position)=>({...item,position}))};
+          const response=await again.api(resumeTextPath+'/save',{siteId:snapshot.siteId,section:'projects',content,requestId:crypto.randomUUID(),expectedRevision:section.revision});
+          assert.equal(response.body.state,'saved');
+        };
+        const projects=async()=> (await again.preview()).sections.find(s=>s.section==='projects').content.entries;
+        if(ordinary){
+          const rows=await projects();
+          while(rows.length<10){
+            const row=sampleText('projects').entries[0];
+            row.translations.zh.title='新增项目 '+(rows.length+1);rows.push(row);
+          }
+          await saveProjects(rows);await p.reload();assert.equal((await catalog()).projectIds.length,10);
+        }
         const initial=await catalog();
         assert.equal(initial.references.avatar,current.body.references.avatar);
         assert.ok(initial.projectIds.length>=3);
-        const keys=initial.projectIds.slice(0,3).map(id=>'project:'+id);
+        const keys=(ordinary?initial.projectIds:initial.projectIds.slice(0,3)).map(id=>'project:'+id);
         const set=async(slot,assetId)=>{
           const {revision}=await catalog();
           await again.api('/api/files/reference',{requestId:crypto.randomUUID(),expectedRevision:revision,slot,assetId});
@@ -225,7 +251,7 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
         };
         const put=async index=>p.evaluate(async({header,scope,index})=>{
           const canvas=document.createElement('canvas');canvas.width=canvas.height=24;
-          const g=canvas.getContext('2d');g.fillStyle='rgb(60,90,'+(index*40)+')';g.fillRect(0,0,24,24);
+          const g=canvas.getContext('2d');g.fillStyle='rgb(60,90,'+((index*40)%255)+')';g.fillRect(0,0,24,24);
           const body=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
           const r=await fetch('/api/files/upload',{method:'POST',body,headers:{[header]:scope,
            'content-type':'image/png','x-asset-kind':'image','x-asset-name':'mock-'+index+'.png','x-request-id':crypto.randomUUID()}});
@@ -234,9 +260,34 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
         },{header:workspaceScopeHeader,scope:again.scope,index});
         for(const [i,k]of keys.entries())await set(k,await put(i));
         const saved=await catalog();
-        assert.equal(new Set(keys.map(k=>saved.references[k])).size,3);
-        await set(keys[0],await put(4));await set(keys[1],null);
+        assert.equal(new Set(keys.map(k=>saved.references[k])).size,ordinary?10:3);
+        if(ordinary){
+          assert.equal(saved.capabilities.imageConsent,true);
+          const permission=async slot=>(await again.api('/api/image-consent?slot='+encodeURIComponent(slot))).body;
+          const grant=async(slot,flag)=>again.api('/api/image-consent',{slot,asset:saved.references[slot],grant:flag});
+          for(const key of keys)assert.equal((await permission(key)).granted,undefined);
+          await grant(keys[9],true);await grant(keys[4],true);await grant(keys[0],true);
+          assert.deepEqual(policy.projection(),{});
+          const rows=await projects();rows.reverse();rows.find(x=>x.id===keys[9].slice(8)).translations.zh.title='新名称';
+          await saveProjects(rows);await p.reload();
+          const sorted=await catalog();assert.deepEqual(sorted.references,saved.references);
+          assert.deepEqual((await projects()).map(x=>x.id),rows.map(x=>x.id));
+          assert.equal((await projects()).find(x=>x.id===keys[9].slice(8)).translations.zh.title,'新名称');
+          assert.equal((await permission(keys[9])).granted,saved.references[keys[9]]);
+          await grant(keys[4],false);assert.equal((await permission(keys[4])).granted,undefined);
+          assert.equal((await permission(keys[9])).granted,saved.references[keys[9]]);
+          await p.goto(editor+'#projects');await p.getByText('新名称',{exact:true}).first().click();await p.locator('[data-media-slot="'+keys[9]+'"] [data-image-grant]:checked').waitFor();
+          await shot('ten-projects');
+        }
+        await set(keys[0],await put(ordinary?12:4));await set(keys[1],null);
         await p.reload();
+        if(ordinary){
+          const key=keys[0];assert.equal((await again.api('/api/image-consent?slot='+encodeURIComponent(key))).body.granted,undefined);
+          await again.api('/api/image-consent',{slot:key,asset:saved.references[key],grant:true},409);
+          const rows=await projects();const removed=keys[1].slice(8);
+          await saveProjects(rows.filter(item=>item.id!==removed));assert.ok(!(await catalog()).projectIds.includes(removed));
+          assert.equal((await catalog()).projectIds.length,9);
+        }
         const after=await catalog();
         assert.notEqual(after.references[keys[0]],saved.references[keys[0]]);
         assert.equal(after.references[keys[2]],saved.references[keys[2]]);

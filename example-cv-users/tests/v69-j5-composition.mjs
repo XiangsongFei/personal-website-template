@@ -54,7 +54,7 @@ const ensureLocal=`DO $$ BEGIN
     to_regclass('cv_product_private.s5_test_sessions') IS NULL THEN RAISE insufficient_privilege; END IF;
 END $$;`;
 
-export async function compositionFixture(t,paired=false){
+export async function compositionFixture(t,paired=false,policy){
  const f=await productionFixture(t,{closedObjects:oldFileObjects,dispatcher});
  // Existing production roles are simulated in isolated PG; postgres here is
  // intentionally NOSUPERUSER/NOBYPASSRLS. Fixture owner policies are local
@@ -106,7 +106,14 @@ export async function compositionFixture(t,paired=false){
  ])assert.equal(privateOwner(invalid),undefined);
  const previousBindings={...bindings};delete previousBindings.USERS_OWNER_FILE_MANAGED_MODE;
  assert.ok(privateOwner(previousBindings)?.selfPublish);
- const worker=runtime({bindings:paired?{...bindings,ECV_TEST_PAIR:'local-p325',USERS_RECRUITMENT_STAGES:'8,9,10,11,12,13'}:bindings,r2Buckets:{[r2name]:'ecv-local-v69-composition'},outboundService:async req=>{
+ const ordinary=process.env.ECV_FILE_TEST==='ordinary'&&paired;
+ const worker=runtime({...(ordinary&&policy?{serviceBindings:{ECV_IMAGE_POLICY:async request=>{
+  const {site,revision,slot,current,decision}=await request.json();
+  const catalog={siteId:site,revision,projectIds:slot==='avatar'?[]:[slot.slice(8)],references:{[slot]:current},
+    files:current?[{id:current,state:'ready',kind:slot==='avatar'?'avatar':'image'}]:[]};
+  if(decision!==null)policy.decide(catalog,slot,current,decision);
+  return Response.json(policy.read(catalog,slot));
+ }}}:{}),bindings:paired?{...bindings,...(ordinary?{ECV_FILE_WORKSPACE:'owner-recruit-v1'}:{ECV_TEST_PAIR:'local-p325'}),USERS_RECRUITMENT_STAGES:'8,9,10,11,12,13'}:bindings,r2Buckets:{[r2name]:'ecv-local-v69-composition'},outboundService:async req=>{
   const url=new URL(req.url);assert.equal(url.origin,endpoint,'all external network denied; only in-process synthetic auth/db');
   if(url.pathname.startsWith('/auth/v1/')){
     const who=auth.principal(req),result=await auth.fetch(req);

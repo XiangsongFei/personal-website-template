@@ -493,7 +493,7 @@ function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=fal
       {file?<><strong title={file.name}>{file.name}</strong><small>{localType[assetMime(file.kind)]} · {displaySize(file.size,locale)}</small></>:
         (pdf||project)&&<small>{pdf?t('尚未选择文件','No file selected'):t('尚未关联图片','No image assigned')}</small>}
       {!file&&!project&&<NativeLimits kind={kind}/>}
-      {imageReview&&showProjectThumbnail&&!pdf&&workspace.scope&&<ImagePermission key={workspace.scope+slot+(file?.id??'')} scope={workspace.scope} slot={slot} asset={file?.id}/>}
+      {(imageReview||workspace.catalog?.capabilities.imageConsent)&&showProjectThumbnail&&!pdf&&workspace.scope&&<ImagePermission key={workspace.scope+slot+(file?.id??'')} scope={workspace.scope} slot={slot} asset={file?.id}/>}
     </>}>
     <MediaSlotActions project={project} pdf={pdf} hasFile={!!file} actions={<>
       {pick}{library}{project&&view}{remove}

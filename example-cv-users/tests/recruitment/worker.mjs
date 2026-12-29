@@ -8,12 +8,13 @@ export const origin = env.USERS_APP_ORIGIN;
 export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead) {
   const f = siteFixture ?? (await fixture(t)),
     unknown = [];
-  const paired=process.env.ECV_P325==='paired'&&!!siteFixture&&memberRead===undefined&&stages==='8,9,10,11,12,13';
+  const ordinary=process.env.ECV_FILE_TEST==='ordinary';
+  const paired=(ordinary||process.env.ECV_P325==='paired')&&!!siteFixture&&memberRead===undefined&&stages==='8,9,10,11,12,13';
   const mf = runtime({
     ...(paired?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-pause-test'}}:{}),
     bindings: {
       ...env,
-      ...(paired?{ECV_TEST_PAIR:'local-p325',USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'}:{}),
+      ...(paired?{...(ordinary?{ECV_FILE_WORKSPACE:'owner-recruit-v1'}:{ECV_TEST_PAIR:'local-p325'}),USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'}:{}),
       ...(siteFixture
         ? {
             USERS_S5_SITE_MODE: 'workspace-v1',
@@ -85,7 +86,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
             : {}),
           ...extra,
         },
-        ...(data ? { body: JSON.stringify(data) } : {}),
+        ...(data ? { body: data instanceof Uint8Array ? data : JSON.stringify(data) } : {}),
       });
       for (const line of response.headers.getSetCookie()) {
         const part = line.split(';')[0],
