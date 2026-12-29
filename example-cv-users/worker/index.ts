@@ -166,7 +166,13 @@ export default {
         if (namespace.replace(/\/+$/, '') === '/dashboard/files' &&
             (!(privateAssets || fileExperience || pdfShareOwner) || url.pathname !== '/dashboard/files'))
             return closedFileRoute();
-        if (namespace.replace(/\/+$/, '') === '/dashboard/shares' &&
+        // A pre-recruitment S5 bookmark may reach sign-in only. Never
+        // render a shares page or enable a file adapter for that profile.
+        const legacyShareBookmark = url.pathname === '/dashboard/shares' && !url.search &&
+            (request.method === 'GET' || request.method === 'HEAD') &&
+            !hasRecruitment && websiteSelected && !attachmentsClosed &&
+            privateOwnerBindings(env)?.general === true && !ordinaryFiles && !pdfShareOwner;
+        if (namespace.replace(/\/+$/, '') === '/dashboard/shares' && !legacyShareBookmark &&
             (!(fileExperience || pdfShareOwner) || url.pathname !== '/dashboard/shares'))
             return closedFileRoute();
         if ([...reservedFilePaths, ...assetAliases].some(prefix => namespace === prefix || namespace.startsWith(prefix + '/')))
@@ -248,10 +254,14 @@ export default {
             }
             if (!user) failure ??= session?.transient();
             if (!user && !failure && !checking) {
-                const response = new Response(null, { status: 303, headers: { Location: landing ? continueAt('/login',url.search) : '/login', 'Cache-Control': 'private, no-store' } });
+                // Carry only a validated explicit language. The fragment is display-only.
+                const language = managedEnterprise && creationQuery(url.search).get('lang');
+                const login = language ? '/login?lang=' + language + '#enterprise' : '/login';
+                const response = new Response(null, { status: 303, headers: { Location: landing ? continueAt('/login',url.search) : login, 'Cache-Control': 'private, no-store' } });
                 return session ? session.apply(response) : response;
             }
         }
+        if (legacyShareBookmark) return closedFileRoute();
         // This presentation key scopes in-memory edits. It is never an authorization input.
         const workspaceDraftScope = user ? await workspaceScope(user.id, user.sessionId) : undefined;
         if (request.method === 'HEAD' && url.pathname === '/dashboard/files' && fileExperience && !privateAssets && workspaceDraftScope && session) {
