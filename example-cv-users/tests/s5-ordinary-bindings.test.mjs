@@ -1,7 +1,8 @@
 // Exercise the compiled Worker, including the file dispatch before S5 authorization.
 // All identities are synthetic. No storage connection or provider is used.
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test,{after} from 'node:test';
+import {productionFixture} from './fixtures/production-shaped.mjs';
 import {runtime} from './runtime.mjs';
 import {TARGET} from '../lib/config.ts';
 import {TEST_KEY} from './auth-fixture.mjs';
@@ -17,6 +18,7 @@ const base={
   USERS_OWNER_AI_OPENAI_KEY:'sk-proj-SYNTHETIC_ONLY_DO_NOT_CALL',
 };
 const mode={USERS_OWNER_FILE_MANAGED_MODE:'v41-native-r2-v1'};
+const directory=productionFixture(after);
 const matrix=[
   ['V82 recruitment without files',{USERS_RECRUITMENT_STAGES:'8,9,10,11,12,13'},false,'text'],
   ['unapproved combined configuration remains closed',{...mode,USERS_RECRUITMENT_STAGES:'8,9,10,11,12,13'},true],
@@ -35,7 +37,7 @@ const matrix=[
 for(const [label,extra,bucket,profile] of matrix){
   test('S5 ordinary configuration: '+label,async t=>{
     const worker=runtime({bindings:{...base,...extra},
-      r2Buckets:bucket?{USERS_PRIVATE_FILE_R2:'synthetic-s5-only'}:{}});
+      r2Buckets:bucket?{USERS_PRIVATE_FILE_R2:'synthetic-s5-only'}:{}},directory);
     t.after(()=>worker.dispose());
     const get=async (path,method='GET')=>{
       const r=await worker.dispatchFetch(origin+path,{method,redirect:'manual'});
