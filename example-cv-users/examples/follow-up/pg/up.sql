@@ -71,6 +71,16 @@ BEGIN
    IF initial THEN RAISE EXCEPTION 'UNAVAILABLE'; END IF;
    r.state:='closed';event_name:='invalidated';
   ELSIF initial THEN
+   -- A new explicit request must not depend on anyone having read the old
+   -- record. Retire only elapsed grants and audit in the same transaction.
+   WITH retired AS (
+    UPDATE exchange SET state='expired',revision=revision+1,updated=ts,
+      visible_until=NULL,selected=NULL
+    WHERE intent=r.intent AND state IN ('waiting','agreed','chosen','confirming','shared')
+      AND updated<=ts AND coalesce(visible_until,deadline)<=ts
+    RETURNING id,revision
+   )
+   INSERT INTO events SELECT id,revision,'timeout','expired',ts FROM retired;
    r.state:='waiting';r.deadline:=ts+interval '72 hours';event_name:='request';
   ELSIF ts>=coalesce(r.visible_until,r.deadline) THEN
    r.state:='expired';event_name:='timeout';
