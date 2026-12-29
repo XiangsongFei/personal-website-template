@@ -607,7 +607,36 @@ export default function Home() {
   const heroIntroMainRef = useRef<HTMLDivElement | null>(null);
   const heroPortraitRef = useRef<HTMLElement | null>(null);
   const [isContactBufferActive, setIsContactBufferActive] = useState(false);
+  const onClassic = () => window.location.origin === "https://example-cv.com" &&
+    ["/demo", "/demo/"].includes(window.location.pathname);
+  useLayoutEffect(() => {
+    if (!onClassic()) return;
+    const restore = () => {
+      const requested = new URL(location.href).searchParams.get("lang");
+      if (requested === "zh" || requested === "en") {
+        hasExplicitLocaleChoiceRef.current = true;
+        setLocale(requested);
+      }
+    };
+    window.addEventListener("popstate", restore);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!onClassic() || !isLocaleReady) return;
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+    try { window.sessionStorage.setItem(preferredLanguageSessionKey, locale); }
+    catch { console.warn("Classic session preference unavailable"); }
+  }, [locale, isLocaleReady]);
   const setPreferredLocale = (nextLocale: Locale) => {
+    if (onClassic()) {
+      const target = new URL(window.location.href);
+      target.searchParams.set("lang", nextLocale);
+      window.history.replaceState(window.history.state, "", target);
+    }
     hasExplicitLocaleChoiceRef.current = true;
   
     try {
