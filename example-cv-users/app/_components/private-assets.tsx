@@ -1,5 +1,6 @@
 'use client';
 
+import {ImagePermission,imageReview} from './png-permission';
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore,type KeyboardEvent,type ReactNode} from 'react';
 import {
   assetId,assetLimit,assetMime,assetReconcileHeader,expectedAssetSha256Header,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
@@ -364,6 +365,46 @@ function NativeLimits({kind}:{kind:AssetKind}){
     t('静态 PDF · 5 MiB · 最多 20 页','Static PDF · 5 MiB · Up to 20 pages'):'PNG · 64 KiB'}</small>;
 }
 
+function DraftPngPicker({workspace,kind,label,primary}:{workspace:RealWorkspace;kind:'avatar'|'image';label:string;primary:boolean}){
+  const {t}=useAssetCopy();
+  const [choice,choose]=useState<File>();
+  const [image,preview]=useState<HTMLImageElement>();
+  const [error,fail]=useState(false);
+  const disabled=!canUpload(workspace.catalog,kind)||!!workspace.pending;
+  useEffect(()=>{
+    if(!choice)return;
+    const src=URL.createObjectURL(choice);
+    let active=true;
+    const img=new Image();
+    img.onload=()=>{if(active)preview(img);};
+    img.onerror=()=>{if(active){fail(true);choose(undefined);}};
+    img.src=src;
+    const stop=watchAccountSession(()=>{preview(undefined);choose(undefined);});
+    return ()=>{active=false;stop?.();URL.revokeObjectURL(src);};
+  },[choice]);
+  function reset(){choose(undefined);preview(undefined);fail(false);}
+  return <>
+    {!choice&&<MediaFilePicker accept="image/png" label={label} primary={primary} disabled={disabled} onSelect={file=>{
+      reset();
+      if(file.type!=='image/png'||!file.size||file.size>assetLimit(kind)){fail(true);return;}
+      choose(file);
+    }}/>}
+    {error&&<small role="alert">{t('请选择有效的 PNG 图片（最多 64 KiB）。','Select a valid PNG up to 64 KiB.')}</small>}
+    {choice&&<>
+      {image&&<span className="media-thumbnail"><canvas width={48} height={48} role="img"
+        aria-label={t('本地预览','Local preview')} ref={canvas=>{
+          if(!canvas)return;
+          const scale=48/Math.max(image.naturalWidth,image.naturalHeight);
+          const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
+          canvas.getContext('2d')?.drawImage(image,(48-width)/2,(48-height)/2,width,height);
+        }}/></span>}
+      <button type="button" className="media-button" disabled={!image||disabled} onClick={()=>{reset();void workspace.upload(kind,choice);}}>
+        {t('确认上传到私人素材库','Confirm private upload')}</button>
+      <button type="button" className="media-button media-button-subtle" onClick={reset}>{t('取消','Cancel')}</button>
+    </>}
+  </>;
+}
+
 function NativeFilePicker({workspace,kind,label,primary=false}:{
   workspace:RealWorkspace;kind:AssetKind;label:string;primary?:boolean;
 }){
@@ -429,7 +470,10 @@ function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=fal
   const options=workspace.catalog?.files.filter(asset=>asset.state==='ready'&&asset.kind===kind)??[];
   const changing=!!workspace.pending||!workspace.catalog||workspace.catalog.capabilities.reference===false;
   const uploadLabel=portrait?t('上传头像','Upload portrait'):project?t('从设备上传','Upload from device'):t('上传文件','Upload file');
-  const pick=<NativeFilePicker workspace={workspace} kind={kind} label={uploadLabel} primary={portrait||!file&&!project}/>;
+  const pick=showProjectThumbnail&&(kind==='avatar'||kind==='image')?
+    <DraftPngPicker key={slot+workspace.scope} workspace={workspace} kind={kind} primary={portrait&&!file}
+      label={file?(portrait?t('更换头像','Replace portrait'):t('更换图片','Replace image')):uploadLabel}/>:
+    <NativeFilePicker workspace={workspace} kind={kind} label={uploadLabel} primary={portrait||!file&&!project}/>;
   const library=<MediaLibraryPicker title={title} options={options} selected={file?.id} disabled={changing}
     onSelect={id=>void workspace.assign(slot,id)}
     thumbnail={()=> <span className="media-thumbnail"><PreviewIcon kind="file"/></span>}/>;
@@ -449,6 +493,7 @@ function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=fal
       {file?<><strong title={file.name}>{file.name}</strong><small>{localType[assetMime(file.kind)]} · {displaySize(file.size,locale)}</small></>:
         (pdf||project)&&<small>{pdf?t('尚未选择文件','No file selected'):t('尚未关联图片','No image assigned')}</small>}
       {!file&&!project&&<NativeLimits kind={kind}/>}
+      {imageReview&&showProjectThumbnail&&!pdf&&workspace.scope&&<ImagePermission key={workspace.scope+slot+(file?.id??'')} scope={workspace.scope} slot={slot} asset={file?.id}/>}
     </>}>
     <MediaSlotActions project={project} pdf={pdf} hasFile={!!file} actions={<>
       {pick}{library}{project&&view}{remove}
