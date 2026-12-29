@@ -51,3 +51,11 @@ test('dedicated workspaces verify every visit without querying S5 publication ad
     assert.equal(row.site,0);
   }
 });
+
+test('enterprise login keeps a single explicit language and no unrelated intent',async t=>{
+ const f=await setup(t);
+ for(const [query,dest] of [['?lang=en&create=classic','/login?lang=en#enterprise'],['?lang=zh','/login?lang=zh#enterprise'],['?lang=zh&lang=en','/login'],['?lang=fr','/login'],['','/login']]){
+  const res=await f.mf.dispatchFetch(origin+'/dashboard/enterprise'+query,{redirect:'manual'});
+  assert.equal(res.status,303);assert.equal(res.headers.get('location'),dest);
+ }
+});

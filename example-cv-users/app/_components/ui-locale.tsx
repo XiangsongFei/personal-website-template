@@ -108,6 +108,11 @@ export function PageIntro({ title, description }: { title: string; description?:
   return <><h1>{t(title)}</h1>{description && <p className="account-description">{t(description)}</p>}</>;
 }
 
+export function LoginIntro() {
+  const enterprise = useAccountReady() && window.location.hash === '#enterprise';
+  return <PageIntro title="欢迎回来" description={enterprise ? '登录以进入企业工作台。' : '登录以继续管理你的个人网站。'} />;
+}
+
 const subscribeReady = () => () => undefined;
 export function useAccountReady() {
   return useSyncExternalStore(subscribeReady, () => true, () => false);

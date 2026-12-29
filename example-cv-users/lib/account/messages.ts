@@ -50,6 +50,7 @@ const english: Readonly<Record<string, string>> = {
   "账户中心": "Account",
   "界面语言": "Interface language",
   "欢迎回来": "Welcome back",
+  "登录以进入企业工作台。": "Sign in to access your organization workspace.",
   "登录以继续管理你的个人网站。": "Sign in to continue managing your personal website.",
   "注册账号": "Create an account",
   "忘记密码": "Forgot password",
