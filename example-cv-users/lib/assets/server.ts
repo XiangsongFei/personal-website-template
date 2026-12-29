@@ -323,6 +323,11 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
       try{name=filename(decodeURIComponent(request.headers.get('x-asset-name')??''));}catch{/* malformed filename */}
       if(!assetKind(kind)||!assetId(key)||!name||request.headers.get('content-type')!==assetMime(kind))
         return deny('INVALID_CONTENT',400);
+      // Native file names are shown to the owner on download. A supplied
+      // extension must match the type before reserving an object. The upload
+      // service still validates the actual bytes independently.
+      if(native&&name.includes('.')&&!name.toLowerCase().endsWith(assetMime(kind)==='image/png'?'.png':'.pdf'))
+        return deny('INVALID_CONTENT',400);
       if(native||env.USERS_MODE==='production'){
         await checkOwnerUploadAdmission(env,auth,kind);
         request.signal.throwIfAborted();

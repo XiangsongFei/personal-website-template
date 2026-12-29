@@ -11,7 +11,6 @@ import {pathToFileURL} from 'node:url';
 import {TARGET} from '../lib/config.ts';
 import {assembleClosedInstall} from '../scripts/s5/assemble-closed-install.mjs';
 import {startPostgres} from '../scripts/s5/local-postgres.mjs';
-import {jsonSQL} from '../scripts/s5/postgres-repository.mjs';
 import {prepareManagedFixture} from './fixtures/s5-managed/install.mjs';
 
 const candidate=name=>readFileSync(new URL('../supabase/candidates/'+name+'.sql',import.meta.url),'utf8');
@@ -28,7 +27,7 @@ export async function setupPilot(t){
 }
 
 // Can emulate either issuer, but never connects to a remote host.
-export async function socketPredecessor(t,project,extraCases=''){
+export async function socketPredecessor(t,project,extraCases='',filesFixture){
   assert.match(project,/^[a-z0-9]{20}$/);
   const db=await startPostgres({roleFixture:true});
   t.after(()=>db.close());
@@ -48,7 +47,12 @@ export async function socketPredecessor(t,project,extraCases=''){
   assert.ok(start>0&&end>start);
   const body=managed.slice(start,end);
   assert.equal(body.split(TARGET).length,2);
-  const dispatcher=body.replace(TARGET,project).replace('   ELSE RAISE insufficient_privilege;',()=>extraCases+'\n   ELSE RAISE insufficient_privilege;');
+  const dispatcher=filesFixture?.dispatcher??body.replace(TARGET,project).replace('   ELSE RAISE insufficient_privilege;',()=>extraCases+'\n   ELSE RAISE insufficient_privilege;');
+  if(filesFixture)assert.equal(project,TARGET,'local composition must match the current compiled target');
+  const fileSetup=filesFixture?`GRANT ecv_product_writer TO postgres WITH ADMIN FALSE,INHERIT FALSE,SET TRUE GRANTED BY postgres;
+    ${filesFixture.closedObjects}
+    REVOKE ecv_product_writer FROM postgres GRANTED BY postgres RESTRICT;`:
+    'CREATE SCHEMA cv_v41_files; CREATE TABLE cv_v41_files.runtime(singleton boolean PRIMARY KEY,enabled boolean NOT NULL); INSERT INTO cv_v41_files.runtime VALUES(true,false);';
   await sql(`BEGIN;
     UPDATE cv_product_private.runtime SET project_ref='${project}',auth_issuer='https://${project}.supabase.co/auth/v1';
     ALTER TABLE cv_product_private.runtime ADD COLUMN activated_at timestamptz DEFAULT clock_timestamp(),
@@ -83,9 +87,7 @@ export async function socketPredecessor(t,project,extraCases=''){
       FOR EACH ROW EXECUTE FUNCTION cv_product_private.record_credential_change();
     UPDATE cv_product_private.runtime SET trigger_definition=pg_get_triggerdef(t.oid)
        FROM pg_trigger t WHERE tgrelid='auth.users'::regclass AND tgname='ecv_owner_credential_changed';
-    CREATE SCHEMA cv_v41_files;
-    CREATE TABLE cv_v41_files.runtime(singleton boolean PRIMARY KEY,enabled boolean NOT NULL);
-    INSERT INTO cv_v41_files.runtime VALUES(true,false);
+${fileSetup}
     GRANT ecv_product_request TO postgres WITH ADMIN FALSE,INHERIT FALSE,SET TRUE GRANTED BY postgres;
     GRANT CREATE ON SCHEMA cv_product_gate TO ecv_product_request;
     SET LOCAL ROLE ecv_product_request;

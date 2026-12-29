@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:">
+<title>Example CV · PNG Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:4vh 5%;max-width:880px;background:#f7f7f1;color:#173f36;font:16px/1.6 system-ui}header,section,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{border-bottom:1px solid #b5c6ba;padding-bottom:12px;letter-spacing:1px}h1{font-size:clamp(24px,4vw,34px);margin-bottom:0}p{margin:.5rem 0 1rem}section{justify-content:start}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin:20px 0;background:white;border-radius:12px;padding:12px;gap:16px}article{text-align:center;font-weight:600}article div{width:90px;height:90px;display:grid;place-items:center;font:32px Georgia;background:#e9eee7;border-radius:16px;margin:10px auto;overflow:hidden}img{width:100%;height:100%;object-fit:contain}button,select,label{min-height:44px;padding:9px 14px;font:inherit;font-size:15px;border:1px solid #9bb6a9;color:inherit;border-radius:8px;background:white;cursor:pointer}button:disabled,select:disabled{opacity:.5;cursor:default}button:not(:disabled):hover,label:hover{background:#dfebdf}#save,#publish{background:#155043;color:white}footer{padding-top:18px;border-top:1px solid #b5c6ba}#status{min-height:2em;color:#774921}input{max-width:100%}
+</style>
+<header><b>EXAMPLE_CV　/　PNG LAB</b><button id="lang" data-en="中文">English</button></header>
+<h1 data-en="Avatar and project images">头像与项目图片</h1>
+<p data-en="Local simulation only. Use a sample or choose a synthetic PNG up to 64 KiB. No network uploads.">仅模拟上传。选择样例或不超过 64 KiB 的合成 PNG。图片只留在当前页面。</p>
+<section><select id="slot" aria-label="Slot"><option value="avatar" data-en="Avatar">个人头像</option><option value="project" data-en="Project 1">项目配图 1</option><option value="project2" data-en="Project 2">项目配图 2</option><option value="project3" data-en="Project 3">项目配图 3</option></select><button id="addProject" data-en="Add sample project">添加合成项目</button>
+<button id="A" data-en="Sample A">样例 A</button><button id="B" data-en="Sample B">样例 B</button><input id="file" aria-label="PNG" type="file" accept="image/png"></section>
+<main><article><span data-en="Before · default">原有默认</span><div id="original"></div></article><article><span data-en="Preview">本次预览</span><div id="current"></div></article><article><span data-en="Private draft">私人草稿</span><div id="draft"></div></article><article><span data-en="Visitor">访客所见</span><div id="visitor"></div></article></main>
+<p data-en="Images are private by default. Publishing updates all approved images. No PDF, job or employer sharing.">图片默认私人。主动发布会更新全部已授权图片。本人 PDF、求职及企业端不使用。</p>
+<section><label><input type="checkbox" id="grant"><span data-en="Allow this saved image on my site">允许网站公开此已保存图片</span></label>
+<button id="revoke" data-en="Revoke website access">撤回网站授权</button></section><br>
+<section><button id="save"  data-en="Confirm upload and save">确认上传并保存草稿</button><button id="cancel" data-en="Cancel">取消修改</button><button id="detach" data-en="Remove image">恢复默认 / 解除引用</button><button id="publish" data-en="Simulate publish">模拟主动发布</button></section>
+<p id="status" role="status"></p>
+<footer><section><select id="versions" aria-label="History"></select><button id="restore" data-en="Restore draft">恢复到草稿</button></section><button id="network"></button></footer>
+<script type="module" src="./demo.mjs"></script></html>

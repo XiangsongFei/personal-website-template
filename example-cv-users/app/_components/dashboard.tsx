@@ -103,7 +103,7 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
 }) {
   const {locale} = useUiLocale();
   const shares=useShareNavigation();
-  const {textRehearsal,talent,recruitment}=usePreviewCapabilities();
+  const {textRehearsal,talent,recruitment,privateAssets}=usePreviewCapabilities();
   const ai=useAiMode();
   const inEditor = section !== 'recruitment' && section !== 'platform' && section !== 'agent' && section !== 'matching' && section !== 'notifications' && section !== 'enterprise' && section !== 'privacy' && section !== 'ai' && section !== 'shares' && section !== 'overview' && section !== 'website' && section !== 'files' && section !== 'history' && section !== 'account' && section !== 'password';
 
@@ -112,8 +112,8 @@ function DashboardNavigation({onNavigate,onPreview,onEditorNavigate,onSettings,s
       <summary><DashboardIcon kind={group.id}/><span>{locale === 'zh' ? group.zh : group.en}</span><DashboardIcon kind="chevron"/></summary>
       <ul>{group.items.map(item => {
         if(item.id==='recruitment'&&!recruitment||item.id==='privacy'&&recruitment&&!talent)return null;
-        if(item.id==='shares'&&!shares||item.id==='files'&&textRehearsal==='owner')return null;
-        const href=item.id==='privacy'&&talent?'/dashboard/talent':item.id==='publish'&&textRehearsal&&textRehearsal!=='owner'?'/dashboard/website#release-title':item.id==='files'&&fileNavigation?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
+        if(item.id==='shares'&&!shares||item.id==='files'&&textRehearsal==='owner'&&!privateAssets)return null;
+        const href=item.id==='privacy'&&talent?'/dashboard/talent':item.id==='publish'&&textRehearsal&&textRehearsal!=='owner'?'/dashboard/website#release-title':item.id==='files'&&(fileNavigation||privateAssets)?'/dashboard/files':item.id==='ai'&&ai!=='closed'?'/dashboard/ai':item.href;
         const childActive = item.children?.some(child => child.id === section);
         const custom = customSectionTitle(draft, item.id, locale);
         const unsaved = dirtyModules.some(module => module === item.id ||

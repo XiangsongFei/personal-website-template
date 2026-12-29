@@ -366,7 +366,11 @@ async function inlineMock(){
   const beforeSave=fixture.editor.previewSections(fixture.sites.get(fixture.auth.ids.A).id).find(row=>row.section==='projects');
   assert.equal(beforeSave.content.entries[0].translations.en.title,'');
   assert.equal(fixture.editor.writes,0);
+  // Source Tab moves focus. Only Tab in the target may adopt a suggestion.
   await focus(projectZh);await browser.native.tab();
+  assert.equal(await getField(projectEn),'');
+  assert.equal(fixture.editor.writes,0);
+  await focus(projectEn);await browser.native.tab();
   await browser.ready('return document.querySelector(arguments[0]).value==="Community Map";',projectEn);
   assert.equal(fixture.editor.writes,0);
   // An explicit user save uses the unchanged S4.7 endpoint after adoption.
@@ -441,6 +445,13 @@ async function inlineMock(){
   assert.equal(fixture.events.filter(row=>row.action==='reserve').length,beforeQueue+2);
   mark('only the newest edit dispatches after the previous in-flight request has settled');
 
+  // Reusing the same source and target is a cache hit, not an in-flight
+  // request. Check that contract, then start a fresh translation session.
+  const cachedCount=aiRequests().length;
+  await field(projectZh,'another title');await field(projectZh,'社区地图');
+  await includes('.inline-translation-chip','View');
+  assert.equal(aiRequests().length,cachedCount);
+  await settings(false);await settings(true);await openProject();
   const finish=Promise.withResolvers();fixture.controls.holdFinish=finish.promise;
   const previousFinishes=fixture.events.filter(row=>row.action==='finish').length;
   await field(projectZh,'another title');await field(projectZh,'社区地图');

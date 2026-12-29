@@ -5,7 +5,7 @@ import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/s
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
-import {privateDashboard,privateOwner} from '../lib/site/private-owner';
+import {syntheticPair,privateDashboard,privateOwner,privateOwnerBindings} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
@@ -80,6 +80,11 @@ export default {
         const websiteSelected=env.USERS_MODE==='production'&&(
             env.USERS_S5_SITE_MODE!==undefined||env.USERS_S5_PUBLISH_MODE!==undefined||env.USERS_S5_OWNER_PIN!==undefined);
         const attachmentsClosed=hasRecruitment||(websiteSelected&&!privateOwner(env));
+        // The mixed recruitment profile remains closed. Only the exact private
+        // ordinary pair in the independent S5 rehearsal can select the catalog.
+        const pair=hasRecruitment&&syntheticPair(env)&&enabledStages(env).length>0&&!!privateOwner(env);
+        const ordinaryFiles=(!hasRecruitment||pair)&&websiteSelected&&privateOwnerBindings(env)?.ordinaryFiles===true;
+        const catalogClosed=(attachmentsClosed&&!pair)||(websiteSelected&&!ordinaryFiles);
         const recipientOrigin=shareRecipientOrigin(env);
         if(attachmentsClosed&&recipientOrigin&&url.origin===recipientOrigin)return shareUnavailable();
         if(recipientOrigin&&url.origin===recipientOrigin){
@@ -117,7 +122,7 @@ export default {
             return closedFileRoute();
         if(attachmentsClosed&&(namespace===ownerSharePath||namespace.startsWith(ownerSharePath+'/')||
             namespace.replace(/\/+$/,'')==='/dashboard/shares'))return shareUnavailable();
-        if(attachmentsClosed&&(namespace===filesPath||namespace.startsWith(filesPath+'/')||
+        if(catalogClosed&&(namespace===filesPath||namespace.startsWith(filesPath+'/')||
             namespace.replace(/\/+$/,'')==='/dashboard/files'))return closedFileRoute();
         if(namespace.startsWith('/api/recruitment'))return namespace===pagePath&&pagePath===url.pathname&&namespace==='/api/recruitment'?recruitApi(request,env):closedFileRoute();
         const management = url.pathname === '/dashboard/management';
@@ -137,13 +142,13 @@ export default {
         if(namespace==='/api/talent')return talentAPI(request,env);
         if(namespace.startsWith('/dashboard/talent')&&(!talentEnabled(env)||url.pathname!==namespace))
             return closedFileRoute();
-        const ownerCatalog=!attachmentsClosed&&ownerCatalogEnabled(env);
-        const privateAssets=!attachmentsClosed&&(assetsEnabled(env)||ownerCatalog);
+        const ownerCatalog=!catalogClosed&&ownerCatalogEnabled(env);
+        const privateAssets=!catalogClosed&&(assetsEnabled(env)||ownerCatalog);
         const pdfShareOwner=!attachmentsClosed&&shareOwnerEnabled(env);
         if(namespace.replace(/\/+$/,'')===ownerSharePath||namespace.startsWith(ownerSharePath+'/'))
             return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
         if(namespace===recipientSharePath||namespace.startsWith(recipientSharePath+'/'))return shareUnavailable();
-        const fileExperience=env.USERS_MODE==='production'&&!attachmentsClosed;
+        const fileExperience=env.USERS_MODE==='production'&&!websiteSelected&&!attachmentsClosed;
         if(ownerCatalog&&url.pathname===filesPath&&request.method==='GET')return ownerCatalogAPI(request,env);
         if(ownerReferenceEnabled(env)&&pagePath===url.pathname&&namespace===pagePath&&ownerReferenceRoute(url.pathname,request.method))
             return ownerReferenceAPI(request,env);
@@ -279,14 +284,15 @@ export default {
         }
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
-        const ownerFileHistory=!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
+        const ownerFileHistory=!websiteSelected&&!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         // Standalone consoles do not render personal publishing controls.
         // Keep the verified workspace and signed module check above intact.
         const personalShell = dashboard && !management && !managedEnterprise;
         const ownerReview=!!(personalShell&&session&&user?.passwordPurpose&&workspaceDraftScope&&request.method==='GET'
             &&await privateDashboard(env,session,user.id,workspaceDraftScope));
-        if(ownerReview&&['/dashboard/files','/dashboard/shares'].includes(pagePath))return closedFileRoute();
+        // S5's previous text-only restriction still applies to shares and to unbound files.
+        if(ownerReview&&(pagePath==='/dashboard/shares'||pagePath==='/dashboard/files'&&!privateAssets))return closedFileRoute();
         const textRehearsal=ownerReview?'owner':textRehearsalEnabled(env)
             ?env.USERS_S5_MANAGED_MODE==='signed-v1'?'managed':env.USERS_J6_OWNER_MODE==='text-postgres'?'postgres':'memory':false;
         // The text-only binding implements appearance, not restorable J5
