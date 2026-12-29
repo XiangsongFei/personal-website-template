@@ -24,7 +24,8 @@ const numbers=t=>t.normalize('NFKC').match(/\d+(?:[.,]\d+)?%?/g)??[];
 const norm=t=>t.normalize('NFKC').toLowerCase()
  .replace(/必须|必需|须要|需要掌握/gu,'必须').replace(/熟练使用|熟练运用/gu,'熟练使用')
  .replace(/\bis (?:essential|required|mandatory)\b/g,'required').replace(/\bis a plus\b/g,'preferred')
- .replace(/[\s。；，,;:：]+/gu,'').replace(/\.$/u,'');
+ .trim().replace(/[。.]$/u,'').replace(/\s*([,;:。])\s*/gu,'$1').replace(/\s+/gu,' ')
+ .replace(/^([a-z]+) is not needed$/u,'no $1');
 export function compareText(original,proposed){
  if(typeof proposed!=='string'||!proposed.trim())return ['EMPTY'];
  const issues=[];
@@ -88,6 +89,9 @@ export function check(context,proposal,baseline){
   for(const id of row.sources)included.add(id);
  }
  if(facts.some(f=>f.kind==='REQUIRED'&&!included.has(f.source)))issues.add('MISSING_REQUIRED');
+ // A full JD or extraction must retain explicit constraints, including exclusions.
+ if(['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT'].includes(context.task)&&
+   facts.some(f=>!included.has(f.source)&&!['BACKGROUND','UNSPECIFIED'].includes(f.kind)))issues.add('MISSING_CONDITION');
  if(proposal.review.length)issues.add('CONFIRM');
  return finish();
 }

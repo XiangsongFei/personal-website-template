@@ -77,3 +77,17 @@ test('missing and negated differ',()=>{
 test('reject malformed archival evidence',()=>{
  for(const value of [null,{},[],{draft:' ',review:[],evidence:[]}])assert.throws(()=>replay('sample','en',{...archived,result:value}),/ARCHIVE_FORMAT/);
 });
+test('list punctuation and word boundaries cannot disappear',()=>{
+ for(const [a,b]of [['Use A,B','Use AB'],['认证甲，乙','认证甲乙'],['Use C D','Use CD'],['1,200','1200']])assert.ok(compareText(a,b).length);
+ assert.deepEqual(compareText('Use A, B','Use A,B'),[]);
+});
+for(const kind of ['NOT_REQUIRED','PROHIBITED','OPTIONAL','PREFERRED'])test('missing substantive '+kind+' row must be flagged',()=>{
+ const x=structuredClone(sample),ref=structuredClone(expected);
+ x.facts[4].kind=ref.facts[4].kind=kind;
+ x.draft.splice(1,1);
+ const r=check(ctx,x,ref);assert.equal(r.state,'HOLD');assert.ok(r.issues.includes('MISSING_CONDITION'));
+});
+test('negative travel paraphrase preserves meaning',()=>{
+ assert.deepEqual(compareText('No travel','Travel is not needed.'),[]);
+ assert.ok(compareText('No travel','Travel is needed.').length);
+});
