@@ -1,3 +1,4 @@
+import {withActivityList} from './fixtures/s5-managed/activity.mjs';
 // This test only uses an isolated throwaway PostgreSQL container. No external
 // identity, project key, direct network connection or paid model is used.
 import test from 'node:test';
@@ -32,7 +33,7 @@ export async function productionFixture(t){
    ${meter.slice(start,end)}
    GRANT CREATE ON SCHEMA cv_product_api TO ecv_product_writer;
    SET LOCAL ROLE ecv_product_writer;
-   ${read('admin-history/history')}
+   ${withActivityList(read('admin-history/history'))}
    REVOKE ALL ON FUNCTION cv_product_api.private_text_history(uuid,text,text,bigint,bigint,uuid) FROM PUBLIC;
    GRANT EXECUTE ON FUNCTION cv_product_api.private_text_history(uuid,text,text,bigint,bigint,uuid) TO ecv_product_request;
    RESET ROLE;
