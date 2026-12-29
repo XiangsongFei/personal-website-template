@@ -25,11 +25,16 @@ body,h2,h3,p{margin:0}
 .row time{white-space:normal;overflow-wrap:anywhere;text-align:right}
 .row{grid-template-columns:minmax(0,1fr) fit-content(34%)}
 html[lang=zh-CN] .paper{font-family:Arial,"STHeiti","Microsoft YaHei","PingFang SC",sans-serif}
-@page{size:A4 portrait;margin:0}
+@page{size:auto;margin:0}
 @media screen{main{padding:20px 0}}
 @media print{
- html,body{width:210mm;background:white;margin:0;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ :root,body{width:100%;background:white;margin:0;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
  .paper{height:296.8mm;box-shadow:none;margin:0;break-after:page;break-inside:avoid}
  .paper:last-child{break-after:auto}
+}
+/* The screen paginator measures an A4 canvas. Scale the whole sheet on
+   shorter paper so that the measured line breaks and footer stay together. */
+@media print and (max-height: 286mm){
+ .paper{zoom:0.92;margin-inline:auto}
 }
 `;
