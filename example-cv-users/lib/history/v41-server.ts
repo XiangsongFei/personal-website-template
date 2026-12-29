@@ -1,3 +1,5 @@
+import {readCurrentOwnerCatalog} from '../assets/server';
+import {imageService,mediaEvent} from '../assets/image-events';
 import {createSession} from '../auth/session';
 import {TARGET,type UsersEnv} from '../config';
 import {BusinessError,deny} from '../business/protocol.mjs';
@@ -29,6 +31,10 @@ export async function privateTextHistoryAPI(request:Request,env:UsersEnv){
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
     const args=historyCommand(await readDraftCommand(request,2048));
+    if(imageService(env)&&args.operation==='restore'){
+      if((await readCurrentOwnerCatalog(env,auth)).siteId!==args.target)return deny('BUSINESS_DENIED',403);
+      await mediaEvent(env,'restore',{site:args.target});
+    }
     const rpc=createS36RpcTransport({scope:{project:TARGET,privateOrigin:product.endpoint,authIssuer:auth.authIssuer},
       project:auth.project,endpoint:product.endpoint,mtls:product.mtls,identity:auth.identity,enabled:true,
       knownNotFound:true,rpcResponseLimit:()=>privateTextHistoryResponseLimit,

@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
 import {resumeTextPath} from '../../lib/editor/resume-text.ts';
 import {sampleText} from '../../scripts/s47/full-text.mjs';
+import {imagePolicy} from '../../lib/assets/image-policy.node.mjs';
 import {imageGrants} from '../../lib/assets/image-grants.mjs';
 import {compositionFixture} from '../v69-j5-composition.mjs';
 import {fill,reserve,profile} from './s5-general.mjs';
@@ -15,7 +16,11 @@ import {origin,button,editor,loginWorkspace} from '../fixtures/s5-general.mjs';
 
 test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews and logout',
   {timeout:180000},async t=>{
-  const ordinary=process.env.ECV_FILE_TEST==='ordinary',policy=imageGrants();
+  const ordinary=process.env.ECV_FILE_TEST==='ordinary';
+  const internal=ordinary?imagePolicy(':memory:'):null;
+  if(internal)t.after(()=>internal.close());
+  let siteId,publicationVersion=0;
+  const policy=internal?{...internal,projection:()=>internal.projected(siteId,publicationVersion)}:imageGrants();
   const {worker,enableOrdinary,png,pdf,errors,f,read}=await compositionFixture(t,ordinary||process.env.ECV_P325==='paired',policy);
   const {chromium}=await import(pathToFileURL(process.env.S5_PLAYWRIGHT_MODULE).href);
   const browser=await chromium.launch({channel:'chrome'});
@@ -59,9 +64,12 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
         const body=Buffer.from(await response.arrayBuffer());
         if(paired&&url.pathname==='/api/sites/publication/releases'&&r.method()==='POST'&&response.ok){
           const cmd=r.postDataJSON(),data=JSON.parse(body);
-          if(data.state==='confirmed'&&cmd.requestId===data.receipt.requestId)policy.confirmed(await privateCatalog(),data.receipt,cmd.action);
+          if(data.state==='confirmed'&&cmd.requestId===data.receipt.requestId){
+            if(ordinary)publicationVersion=data.receipt.pointer.revision;
+            else policy.confirmed(await privateCatalog(),data.receipt,cmd.action);
+          }
         }
-        if(paired&&url.pathname==='/api/sites/history/private-text-v1'&&r.method()==='POST'&&response.ok&&r.postDataJSON().operation==='restore')policy.restore();
+        if(!ordinary&&paired&&url.pathname==='/api/sites/history/private-text-v1'&&r.method()==='POST'&&response.ok&&r.postDataJSON().operation==='restore')policy.restore();
         if(url.pathname==='/api/files/upload'){
           uploads.push(response.status);
           if(loseReply){
@@ -83,7 +91,7 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
       await p.locator('a[href="/dashboard/website"]:visible').first().waitFor();
       await enableOrdinary();
       if(ordinary){
-        const cat=(await a.api('/api/files')).body;
+        const cat=(await a.api('/api/files')).body;siteId=cat.siteId;
         t.diagnostic('ordinary capabilities '+JSON.stringify(cat.capabilities));
         const state=await a.api('/api/image-consent?slot=avatar',undefined,null);
         t.diagnostic('initial consent '+state.code+' '+JSON.stringify(state.body));
@@ -287,6 +295,12 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
           const rows=await projects();const removed=keys[1].slice(8);
           await saveProjects(rows.filter(item=>item.id!==removed));assert.ok(!(await catalog()).projectIds.includes(removed));
           assert.equal((await catalog()).projectIds.length,9);
+          const kept=await projects(),added=sampleText('projects').entries[0];
+          added.translations.zh.title='删除后新增';await saveProjects([...kept,added]);
+          const fresh=await catalog();
+          assert.equal(fresh.projectIds.length,10);assert.ok(fresh.projectIds.includes(added.id));
+          assert.ok(!fresh.projectIds.includes(removed));assert.equal(fresh.references['project:'+added.id],undefined);
+          assert.equal((await again.api('/api/image-consent?slot='+encodeURIComponent('project:'+added.id))).body.granted,undefined);
         }
         const after=await catalog();
         assert.notEqual(after.references[keys[0]],saved.references[keys[0]]);
