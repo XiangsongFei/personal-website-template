@@ -1,7 +1,7 @@
 import {imageService,mediaEvent} from './image-events';
 import {bindV41R2Upload} from './v41-r2-session.ts';
 import {managedOrigin,managedTransport} from '../site/managed-product.ts';
-import {accountFiles,ordinaryPair} from '../site/private-owner';
+import {accountFiles,ordinaryPair,pilotSelected} from '../site/private-owner';
 import {ownerFixedAsset} from '../../worker/owner-fixed-assets.ts';
 import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
@@ -16,7 +16,7 @@ import {productText} from '../site/product-text.ts';
 import {
   assetId,assetKind,assetLimit,assetMime,assetReconcileHeader,assetSha256,expectedAssetSha256Header,filename,filesPath,
   expectedAssetNativeVersionHeader,expectedAssetObjectVersionHeader,confirmedAssetNativeVersionHeader,confirmedAssetObjectVersionHeader,
-  parseCatalog,parseReceipt,pdfLimit,referenceCommand,
+  isPdf,parseCatalog,parseReceipt,pdfLimit,referenceCommand,
 } from './contract';
 import {ownerCatalogOrigin,ownerCatalogResponseLimit,ownerCatalogRoutine,readOwnerCatalogCall,readOwnerCatalogReply}
   from './owner-catalog-contract';
@@ -186,6 +186,14 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
       catalog.capabilities.pdf=uploadCaps.pdf;
     }
     headers.set(workspaceScopeHeader,auth.scope);
+    if(pilotSelected(env)){
+      // This pilot has no PDF library or publication rights. The original
+      // browser print flow uses saved text, independently of the file API.
+      catalog.capabilities={...catalog.capabilities,pngOnly:true,pdf:false};
+      catalog.files=catalog.files.filter(file=>!isPdf(file.kind));
+      delete catalog.references['pdf-zh'];
+      delete catalog.references['pdf-en'];
+    }
     return Response.json(catalog,{headers});
   }catch(error){
     return Response.json({code:error instanceof BusinessError?error.code:'ASSET_UNAVAILABLE'},
@@ -218,6 +226,7 @@ export async function ownerReferenceAPI(request:Request,env:UsersEnv){
       if(request.headers.get('content-type')!=='application/json')return deny('INVALID_INPUT',400);
       const args=referenceCommand(await readDraftCommand(request,2048));
       if(!args)return deny('INVALID_INPUT',400);
+      if(pilotSelected(env)&&args.slot!=='avatar'&&!args.slot.startsWith('project:'))return deny('NOT_FOUND',404);
       call={action:'reference',args};
       writingRequest=args.requestId;
       if(imageService(env)&&(args.slot==='avatar'||args.slot.startsWith('project:'))){
@@ -377,6 +386,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
       try{name=filename(decodeURIComponent(request.headers.get('x-asset-name')??''));}catch{/* malformed filename */}
       if(!assetKind(kind)||!assetId(key)||!name||request.headers.get('content-type')!==assetMime(kind))
         return deny('INVALID_CONTENT',400);
+      if(pilotSelected(env)&&isPdf(kind))return deny('NOT_FOUND',404);
       // Native file names are shown to the owner on download. A supplied
       // extension must match the type before reserving an object. The upload
       // service still validates the actual bytes independently.
@@ -397,6 +407,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
       if(request.headers.get('content-type')!=='application/json')return deny('INVALID_INPUT',400);
       const command=referenceCommand(await readDraftCommand(request,2048));
       if(!command)return deny('INVALID_INPUT',400);
+      if(pilotSelected(env)&&command.slot!=='avatar'&&!command.slot.startsWith('project:'))return deny('NOT_FOUND',404);
       requestId=command.requestId;
       body=JSON.stringify(command);
       forwarded.set('content-type','application/json');
@@ -415,6 +426,10 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
         signal:content||upload?AbortSignal.any([request.signal,timeout]):timeout,
       });
     });
+    if(content&&pilotSelected(env)&&upstream.ok&&upstream.headers.get('content-type')!=='image/png'){
+      await upstream.body?.cancel();
+      return deny('NOT_FOUND',404);
+    }
     if(upstream.redirected||upstream.status>=300&&upstream.status<400){
       await upstream.body?.cancel();
       return deny(writing?'COMMIT_UNKNOWN':'ASSET_UNAVAILABLE',503);

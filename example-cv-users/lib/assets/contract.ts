@@ -17,7 +17,7 @@ export type Asset={
 };
 export type Catalog={
   siteId:string; revision:number; files:Asset[]; references:Record<string,string>; projectIds:string[];
-  capabilities:{png:boolean;pdf:boolean;reference?:boolean;imageConsent?:boolean};
+  capabilities:{png:boolean;pdf:boolean;pngOnly?:boolean;reference?:boolean;imageConsent?:boolean};
 };
 export type Receipt={requestId:string;state:'pending'|'ready'|'failed'|'unknown';assetId?:string;revision?:number};
 
@@ -76,7 +76,7 @@ export function parseCatalog(value:unknown):Catalog|undefined{
     if(!kind||!asset||asset.kind!==kind||asset.state!=='ready'||kind==='image'&&!v.projectIds.includes(slot.slice(8)))return;
     references[slot]=asset.id;
   }
-  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{...(caps.imageConsent===true?{imageConsent:true}:{}),png:caps.png,pdf:caps.pdf,...(caps.reference===undefined?{}:{reference:caps.reference})}};
+  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{...(caps.pngOnly===true?{pngOnly:true}:{}),...(caps.imageConsent===true?{imageConsent:true}:{}),png:caps.png,pdf:caps.pdf,...(caps.reference===undefined?{}:{reference:caps.reference})}};
 }
 export function parseReceipt(value:unknown,requestId:string):Receipt|undefined{
   const v=object(value);
