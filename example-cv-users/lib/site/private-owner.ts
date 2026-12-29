@@ -139,8 +139,19 @@ declare const __ECV_TEST_COMPOSITION__:boolean;
 // Opt-in test build AND a separate synthetic runtime profile. Never part of
 // a normal artifact. Keep all existing per-request checks and pause rules.
 // Opt-in ordinary composition. Does not add history, sharing, a pilot or task access.
+type PilotEnv=UsersEnv & {ECV_FILE_WORKSPACE?:string;ECV_FILE_TEST_DIGEST?:string};
+export function pilotSelected(env:PilotEnv){
+ return env.ECV_FILE_WORKSPACE==='private-pilot-v1'||Object.hasOwn(env,'ECV_FILE_TEST_DIGEST');
+}
+// A separate restricted mode. Losing the account binding never promotes the pilot to general access.
+export async function accountFiles(env:PilotEnv,uid:string|undefined){
+ if(!pilotSelected(env))return true;
+ const target=env.ECV_FILE_TEST_DIGEST;
+ return env.ECV_FILE_WORKSPACE==='private-pilot-v1'&&ordinaryPair(env)&&!!uid&&uuid(uid)&&
+  typeof target==='string'&&/^[a-f0-9]{64}$/.test(target)&&await digest('file-pilot-v1:'+uid)===target;
+}
 export function ordinaryPair(env:UsersEnv & {USERS_RECRUITMENT_STAGES?:string;ECV_FILE_WORKSPACE?:string}){
- return productionBuild&&env.ECV_FILE_WORKSPACE==='owner-recruit-v1'&&
+ return productionBuild&&(env.ECV_FILE_WORKSPACE==='owner-recruit-v1'||env.ECV_FILE_WORKSPACE==='private-pilot-v1')&&
   !Object.hasOwn(env,'ECV_TEST_PAIR')&&!Object.hasOwn(env,'USERS_S5_OWNER_PIN')&&
   env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
   env.USERS_RECRUITMENT_STAGES==='8,9,10,11,12,13'&&!Object.hasOwn(env,'USERS_RECRUITMENT_TASK_ACCESS')&&

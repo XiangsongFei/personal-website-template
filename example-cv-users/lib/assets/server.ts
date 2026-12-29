@@ -1,7 +1,7 @@
 import {imageService,mediaEvent} from './image-events';
 import {bindV41R2Upload} from './v41-r2-session.ts';
 import {managedOrigin,managedTransport} from '../site/managed-product.ts';
-import {ordinaryPair} from '../site/private-owner';
+import {accountFiles,ordinaryPair} from '../site/private-owner';
 import {ownerFixedAsset} from '../../worker/owner-fixed-assets.ts';
 import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
@@ -134,6 +134,7 @@ export async function imageConsentAPI(request:Request,env:UsersEnv){
     if(write?(url.search||request.headers.get('content-type')!=='application/json'):
       ([...url.searchParams].length!==1||!url.searchParams.has('slot')))return deny('INVALID_INPUT',400);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(!await accountFiles(env,auth.uid))return deny('NOT_FOUND',404);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     const command=write?await readDraftCommand(request,512):{slot:url.searchParams.get('slot')};
     if(command instanceof Response)return command;
@@ -171,6 +172,7 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
       return deny('NOT_FOUND',404);
     if(request.headers.get('sec-fetch-site')==='cross-site')return deny('BUSINESS_DENIED',403);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(!await accountFiles(env,auth.uid))return deny('NOT_FOUND',404);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     const reference=ownerReferenceEnabled(env)?callOwnerReference(env,auth,{action:'status',args:{}})
       .then(value=>readOwnerReferenceStatus(value).enabled).catch(()=>false):false;
@@ -208,6 +210,7 @@ export async function ownerReferenceAPI(request:Request,env:UsersEnv){
     if(request.headers.get('sec-fetch-site')==='cross-site'||route.action==='reference'&&request.headers.get('origin')!==url.origin)
       return deny('BUSINESS_DENIED',403);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(!await accountFiles(env,auth.uid))return deny('NOT_FOUND',404);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
     let call:OwnerReferenceCall;
@@ -249,6 +252,7 @@ export async function ownerFileHistoryAPI(request:Request,env:UsersEnv){
       request.method!=='GET'||url.origin!==env.USERS_APP_ORIGIN)return deny('NOT_FOUND',404);
     if(request.headers.get('sec-fetch-site')==='cross-site')return deny('BUSINESS_DENIED',403);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(!await accountFiles(env,auth.uid))return deny('NOT_FOUND',404);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     const history=await resolveFileHistory(revision,()=>readCurrentOwnerCatalog(env,auth),
       exactRevision=>callOwnerReference(env,auth,{action:'history',args:{revision:exactRevision}}));
@@ -346,6 +350,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
     // A cached history pin still needs J5. Standard Owner reads carry no version pin.
     if(native&&pinned&&!ownerFileHistoryEnabled(env))return deny('NOT_FOUND',404);
     const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(!await accountFiles(env,auth.uid))return deny('NOT_FOUND',404);
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
     if(reconcile){

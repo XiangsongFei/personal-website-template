@@ -6,7 +6,7 @@ import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchE
 import {productionBuild} from '../lib/production-build.ts';
 import {previewRoute} from '../lib/workspace-origin';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
-import {ordinaryPair,syntheticPair,privateDashboard,privateOwner,privateOwnerBindings} from '../lib/site/private-owner';
+import {accountFiles,ordinaryPair,syntheticPair,privateDashboard,privateOwner,privateOwnerBindings} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
@@ -146,7 +146,7 @@ export default {
         if(namespace.startsWith('/dashboard/talent')&&(!talentEnabled(env)||url.pathname!==namespace))
             return closedFileRoute();
         const ownerCatalog=!catalogClosed&&ownerCatalogEnabled(env);
-        const privateAssets=!catalogClosed&&(assetsEnabled(env)||ownerCatalog);
+        let privateAssets=!catalogClosed&&(assetsEnabled(env)||ownerCatalog);
         const pdfShareOwner=!attachmentsClosed&&shareOwnerEnabled(env);
         if(namespace.replace(/\/+$/,'')===ownerSharePath||namespace.startsWith(ownerSharePath+'/'))
             return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
@@ -288,9 +288,12 @@ export default {
                 closedFileRoute(failure || access === 'unavailable' ? 503 : 403));
             return session ? session.apply(denied) : denied;
         }
+        const filesAllowed=await accountFiles(env,user?.passwordPurpose?user.id:undefined);
+        if(!filesAllowed&&pagePath==='/dashboard/files')return closedFileRoute();
+        privateAssets=privateAssets&&filesAllowed;
         const siteSession = session;
         const ownerSetup=ownerSetupEnabled(env);
-        const ownerFileHistory=!websiteSelected&&!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
+        const ownerFileHistory=filesAllowed&&!websiteSelected&&!attachmentsClosed&&pagePath==='/dashboard/history'&&!!user?.passwordPurpose&&ownerFileHistoryEnabled(env);
         const privateTextHistory=pagePath==='/dashboard/history'&&textAudience&&privateTextHistoryEnabled(env);
         // Standalone consoles do not render personal publishing controls.
         // Keep the verified workspace and signed module check above intact.

@@ -1,8 +1,8 @@
 import type {UsersEnv} from '../config';
-import {ordinaryPair} from '../site/private-owner';
+import {ordinaryPair,pilotSelected} from '../site/private-owner';
 export function imageService(env:UsersEnv){
   const service=(env as UsersEnv&{ECV_IMAGE_POLICY?:Fetcher}).ECV_IMAGE_POLICY;
-  return ordinaryPair(env)&&typeof service?.fetch==='function'?service:undefined;
+  return !pilotSelected(env)&&ordinaryPair(env)&&typeof service?.fetch==='function'?service:undefined;
 }
 export async function mediaEvent(env:UsersEnv,op:'reference'|'restore'|'prepare'|'commit',body:Record<string,unknown>){
   const service=imageService(env);
