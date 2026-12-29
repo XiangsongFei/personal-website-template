@@ -1,10 +1,11 @@
+import {workspaceOrigin} from '../lib/workspace-origin.ts';
 // Pure configuration check: no Worker, SDK, credential loading or network.
 import test from 'node:test';import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../lib/config.ts',import.meta.url),'utf8');
 const target=source.match(/export const TARGET = '([^']+)';/)[1];
 const code=source.slice(source.indexOf('export function configuration('),source.indexOf('export async function digest(')).replace('export function','function').replace('env: UsersEnv','env');
-const configuration=new Function('TARGET',code+';return configuration;')(target);
+const configuration=new Function('TARGET','workspaceOrigin',code+';return configuration;')(target,workspaceOrigin);
 const key='sb_publishable_NONCREDENTIAL_CONFIGURATION_CHECK';
 test('same build refuses real project at local origin and permits only the documented production or synthetic pair',t=>{
  const base={USERS_PROJECT_REF:target,USERS_SUPABASE_URL:`https://${target}.supabase.co`,USERS_PUBLISHABLE_KEY:key,USERS_APP_ORIGIN:'https://127.0.0.1:8787'};

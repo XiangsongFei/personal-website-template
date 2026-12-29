@@ -1,3 +1,4 @@
+import {workspaceOrigin} from '../lib/workspace-origin.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync} from 'node:fs';
@@ -11,7 +12,7 @@ import {EXECUTOR,ORIGIN,AUTH,PROJECT,LIMITS,STEPS,bindings,createExecutor,valida
 const manifest={sourceSha256:'a'.repeat(64),artifactSha256:'b'.repeat(64),toolingSha256:'c'.repeat(64)};
 const source=readFileSync(new URL('../lib/config.ts',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('export function configuration('),source.indexOf('export async function digest(')).replace('export function','function').replace('env: UsersEnv','env');
-const configuration=new Function('TARGET',code+';return configuration;')(PROJECT);
+const configuration=new Function('TARGET','workspaceOrigin',code+';return configuration;')(PROJECT,workspaceOrigin);
 const batchFor=auth=>({executor:EXECUTOR,id:'S2-USERS-REAL-OFFLINE-20261105',project:PROJECT,origin:ORIGIN,executionBuild:manifest.sourceSha256,
   artifactSha256:manifest.artifactSha256,toolingSha256:manifest.toolingSha256,maxUpstreamRequests:{...LIMITS},expiresAt:Date.now()+30*60000,
   authorization:'OFFLINE_TRANSPORT_TEST',currentPasswordPolicy:'ON',accounts:{A:{email:'user-a@example.invalid',userIdSha256:sha(auth.ids.A)},R:{email:'new-register@example.invalid',userIdSha256:null}}});

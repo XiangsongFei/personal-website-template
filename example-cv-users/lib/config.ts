@@ -1,3 +1,4 @@
+import {workspaceOrigin} from './workspace-origin.ts';
 import {createHash} from 'node:crypto';
 import {v5Worker} from './v5-target.ts';
 import type { RecoveryState } from '../worker/recovery-state';
@@ -5,6 +6,7 @@ import { normalizeEmail } from './account/policy.ts';
 import { stagingCandidate } from './staging-candidate.ts';
 export { normalizeEmail } from './account/policy.ts';
 export interface UsersEnv {
+    ECV_WORKSPACE_PREVIEW?: 'hr'|'ops';
     USERS_MODE: string;
     USERS_PROJECT_REF: string;
     USERS_SUPABASE_URL: string;
@@ -105,7 +107,7 @@ export const COOKIE = { account: '__Host-ecv-users-session', recovery: '__Host-e
 export const POLICY = { path: '/', secure: true, httpOnly: true, sameSite: 'lax' as const };
 export function configuration(env: UsersEnv) {
     if (env.USERS_MODE === 'production') {
-        if (env.USERS_PROJECT_REF !== TARGET || env.USERS_SUPABASE_URL !== `https://${TARGET}.supabase.co` || env.USERS_APP_ORIGIN !== 'https://admin.example-cv.com')
+        if (env.USERS_PROJECT_REF !== TARGET || env.USERS_SUPABASE_URL !== `https://${TARGET}.supabase.co` || !workspaceOrigin(env))
             throw Error('configuration_denied');
     }
     else if (env.USERS_MODE === 'isolated') {

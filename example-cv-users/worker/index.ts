@@ -4,6 +4,7 @@ import {workspaceDenial} from '../lib/recruitment/workspace-denial';
 import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
+import {previewRoute} from '../lib/workspace-origin';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
 import {privateDashboard,privateOwner} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
@@ -76,6 +77,8 @@ export default {
             &&!managedPublishing(env))return closedFileRoute(503);
         // Direct share handlers run before authentication or page admission.
         // A conflicting binding cannot enable them under either private profile.
+        const workspaceRoute=previewRoute(env,request);
+        if(workspaceRoute)return workspaceRoute;
         const hasRecruitment=env.USERS_MODE==='production'&&Object.hasOwn(env,'USERS_RECRUITMENT_STAGES');
         const websiteSelected=env.USERS_MODE==='production'&&(
             env.USERS_S5_SITE_MODE!==undefined||env.USERS_S5_PUBLISH_MODE!==undefined||env.USERS_S5_OWNER_PIN!==undefined);
