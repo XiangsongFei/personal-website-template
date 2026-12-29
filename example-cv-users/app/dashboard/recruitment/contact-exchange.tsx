@@ -12,10 +12,15 @@ export function ContactExchange({scope,intent,record,person,onRenew}:{onRenew:()
  const t=useText(),[data,set]=useState<Exchange>(),[error,fail]=useState(false),[busy,lock]=useState(false);
  const [job,select]=useState('');
  const current=useRef(record);
- const serial=useRef(0),pending=useRef(false);
+ const serial=useRef(0),pending=useRef(false),reading=useRef<number|null>(null);
+ const renew=useRef(onRenew);
+ useEffect(()=>{renew.current=onRenew;},[onRenew]);
  const load=useCallback(async(action='read',revision=0,choice?:number,selectedJob?:string)=>{
-  if(pending.current)return;
+  // Never supersede a valid slow read on the next periodic tick. Focus,
+  // visibility, offline, expiry and writes explicitly invalidate its epoch.
+  if(pending.current||(action==='read'&&reading.current===serial.current))return;
   const write=action!=='read',stamp=++serial.current;
+  if(!write)reading.current=stamp;
   if(write){pending.current=true;lock(true);set(undefined);}
   const begin=performance.now();
   try{
@@ -26,15 +31,15 @@ export function ContactExchange({scope,intent,record,person,onRenew}:{onRenew:()
    if(!r.ok)throw Error('unavailable');
    const next=await r.json() as Exchange;
    if(action==='renew'&&uuid(next.id)&&next.id!==record&&next.state==='waiting'&&!next.stale&&!next.address){
-    if(stamp===serial.current)onRenew();
+    if(stamp===serial.current)renew.current();
     return;
    }
    if((next.id!==record&&!(record===intent&&next.intent===intent&&uuid(next.id)))||!Object.hasOwn(states,next.state)||next.stale)throw Error('changed');
    if(next.address&&(next.state!=='shared'||!Number.isFinite(next.remaining)||Number(next.remaining)<=performance.now()-begin))throw Error('expired');
    if(stamp===serial.current&&!document.hidden){current.current=next.id;set({...next,remaining:Math.max(0,(next.remaining??0)-(performance.now()-begin))});fail(false);}
   }catch{if(stamp===serial.current){set(undefined);fail(true);}}
-  finally{if(write){pending.current=false;lock(false);}}
- },[scope,intent,record,onRenew]);
+  finally{if(reading.current===stamp)reading.current=null;if(write){pending.current=false;lock(false);}}
+ },[scope,intent,record]);
  useEffect(()=>{
   const refresh=()=>{
    serial.current++;set(undefined);
