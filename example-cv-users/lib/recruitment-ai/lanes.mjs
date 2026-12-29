@@ -1,0 +1,89 @@
+import {request}from '../recruitment-prompts/instructions.mjs';
+import {checkedJob,readContext}from './contract.ts';
+import {extract}from './extract.ts';
+import {partition}from './basic.mjs';
+
+const signals=[
+ ['UNSPECIFIED',/未(?:提供|说明|注明|明确)|\b(?:not (?:provided|specified|stated)|unspecified|not been supplied)\b/iu],
+ ['PROHIBITED',/禁止|不得|严禁|\b(?:prohibited|forbidden|must\s+not)\b/iu],
+ ['PREFERRED',/优先|加分|更好|\b(?:preferred|a plus|nice to have)\b/iu],
+ ['NOT_REQUIRED',/不需要|无需|不要求|非必需|不强制|\b(?:not (?:required|needed|mandatory)|no .+ required)\b/iu],
+ ['OPTIONAL',/可选|\boptional\b/iu],
+ ['REQUIRED',/必须|必需|必备|需要|要求(?:掌握|具备|熟悉|使用|能够|会|有)|至少(?:具备|掌握|会|拥有|满足)|\b(?:mandatory|must|required|essential)\b/iu]
+];
+function classify(text){
+ // Only consume the modal inside a negative phrase, not a later positive clause.
+ const negated=/未(?:明确)?要求|不(?:需要|要求)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
+ const positive=text.replace(/\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
+ const strengths=signals.filter(([key,re])=>re.test(key==='REQUIRED'?positive:text)).map(([key])=>key);
+ const logic=[];
+ if(/如果|若|\bif\b/iu.test(text))logic.push('CONDITIONAL');
+ if(/之一|任一|至少|\bat least\b/iu.test(text))logic.push('AT_LEAST_N');
+ if(/\bor\b|或者|或/iu.test(text))logic.push('OR');
+ if(/\band\b|并且|和|与/iu.test(text))logic.push('AND');
+ if(/\bno\b|\bnot\b|禁止|不要求|无需/iu.test(text))logic.push('NOT');
+ const kind=strengths[0]??'UNSPECIFIED';
+ const amount=text.match(/(?:至少|at least)\s*([1-9]\d*|one|two|three|four|five|六|五|四|三|两|二|一)|(?:中|其中)\s*(?:的)?([1-9]\d*|一|两|二|三|四|五|六|七|八|九|十)\s*(?:项|种|个|门)/iu);
+ const raw=amount?.[1]??amount?.[2];
+ const numeric=raw?Number(raw)||({'一':1,'两':2,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,one:1,two:2,three:3,four:4,five:5})[raw.toLowerCase()]:undefined;
+ const minimum=numeric??(logic.includes('OR')||/任一|之一|一种|一项/u.test(text)?1:undefined);
+ const complex=strengths.length>1;
+ const review=complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
+ return {kind:complex?'AMBIGUOUS':kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
+}
+export function groupJob(authority,source,language,revision){
+ const job=checkedJob({jd:source});
+ const access=readContext(authority,{purpose:'job_requirements_extract',language,job});
+ const context=request('REQUIREMENTS_EXTRACT',language,revision,[{scope:'job',text:job.jd}]);
+ let offset=0;
+ const sources=context.source.map(s=>{
+  const start=source.indexOf(s.text,offset);
+  if(start<0)throw Error('SOURCE_RANGE');
+  offset=start+s.text.length;
+  return {...s,start,end:offset,...classify(s.text)};
+ });
+ function linked(item){
+  if(item.start<0||item.end>source.length||source.slice(item.start,item.end)!==item.text)throw Error('SOURCE_RANGE');
+  const ids=sources.filter(s=>s.start<item.end&&s.end>item.start).map(s=>s.id);
+  if(!ids.length)throw Error('SOURCE_MISSING');
+  return {...item,ids};
+ }
+ const items=extract(job);
+ const {buckets,pred}=partition(source,items);
+ const cols={qualifications:[],skills:[],tools:[],languages:[],duties:[],background:[],company:[],benefits:[],location:[],type:[],unconfirmed:[]};
+ const seen=new Set();
+ for(const s of sources){
+  const segments=s.text.split(/(?<=[。！？;；])|[，,](?!\d)/u);
+  let cursor=0;
+  for(const part of segments){
+   const text=part.trim();if(!text)continue;
+   const pos=s.text.indexOf(text,cursor);cursor=pos+text.length;
+   const start=s.start+pos,end=start+text.length;
+   const overlaps=items.filter(x=>x.start>=start&&x.end<=end);
+   const lane=Object.keys(buckets).find(k=>!['skills','tools'].includes(k)&&buckets[k].some(c=>c.start<end&&c.end>start))??'background';
+   let target=lane;
+   if(overlaps.some(x=>x.conflict?.length)||/冲突|待确认|未说明|未提供|not specified/iu.test(text))target='unconfirmed';
+   else if(/^(?:工作地点|地点|location|work location)\s*[:：]/iu.test(text)||overlaps.some(x=>x.category==='location'))target='location';
+   else if(overlaps.some(x=>x.category==='type'||x.category==='mode'))target='type';
+   const meta=classify(text);
+   if(target==='background'&&meta.kind!=='UNSPECIFIED')target='qualifications';
+   if(target==='duties')meta.kind='RESPONSIBILITY';
+   else if(['company','background'].includes(target)&&meta.kind==='UNSPECIFIED')meta.kind='BACKGROUND';
+   cols[target].push(linked({text,start,end,...meta,review:meta.review||s.review||target==='unconfirmed'}));
+  }
+ }
+ // Derived tokens are output only. Freeze the source-clause search space before adding them.
+ const parents=Object.entries(cols).flatMap(([lane,rows])=>rows.map(r=>({lane,r})));
+ for(const p of pred){
+  const key=p.start+':'+p.end;if(seen.has(key))continue;seen.add(key);
+  const parent=parents.find(({r})=>r.start<=p.start&&p.end<=r.end);
+  if(!parent||parent.r.negated||['company','benefits','duties','unconfirmed'].includes(parent.lane)||p.negated||p.excluded||p.ambiguous||p.conflict?.length||['NOT_REQUIRED','PROHIBITED'].includes(parent.r.kind))continue;
+  const language=p.category==='languages'||/^(?:中文|英语|英文|普通话|粤语|汉语|法语|日语|德语|西班牙语|English|Mandarin|Cantonese|French|Spanish|German|Japanese)$/iu.test(p.text);
+  const group=parent.r.logic.some(op=>['OR','AT_LEAST_N','CONDITIONAL'].includes(op))
+    ?{kind:parent.r.kind,source:parent.r.ids[0],minimum:parent.r.minimum,logic:parent.r.logic,text:parent.r.text}:null;
+  const annotation=group?{group,kind:'UNSPECIFIED',strength:'confirm',alternative:true}:{kind:parent.r.kind};
+  cols[language?'languages':p.category==='tools'?'tools':'skills'].push(linked({...p,...annotation,review:true}));
+ }
+ // A suggestion is bound to this job revision. It is never an automatic filter.
+ return {version:'lanes-1.0',sources,columns:cols,revision,organization:access.org,reviewOnly:true,applied:false};
+}
