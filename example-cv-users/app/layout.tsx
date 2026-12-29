@@ -20,7 +20,7 @@ const tabPaint = `(() => {
     // Identical bare requests in two tabs carry the same host cookie.
     // Correct a conflicting landing response once with an explicit language.
     // Never reissue an editor, account, preview, or creation request.
-    if ((location.pathname === '/dashboard' || location.pathname === '/dashboard/') && !location.search && navigator.onLine) {
+    if ((location.pathname === '/dashboard' || location.pathname === '/dashboard/') && (!location.search || location.search === '?personal=1') && navigator.onLine) {
       const target = new URL(location.href);
       target.searchParams.set('lang', choice);
       location.replace(target.href);

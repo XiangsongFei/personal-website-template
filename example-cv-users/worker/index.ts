@@ -312,7 +312,13 @@ export default {
             }
             readSite = async () => site;
         }
-        if (landing && managementDuty && url.search !== '?personal=1') {
+        // A language choice does not cancel an explicit personal landing.
+        const personal = url.searchParams.getAll('personal').length === 1 &&
+            url.searchParams.get('personal') === '1' &&
+            url.searchParams.getAll('lang').length <= 1 &&
+            (!url.searchParams.has('lang') || creationQuery(url.search).has('lang')) &&
+            Array.from(url.searchParams.keys()).every(k => k === 'personal' || k === 'lang');
+        if (landing && managementDuty && !personal) {
             const redirect = new Response(null, { status: 303, headers: {
                 Location: '/dashboard/management', 'Cache-Control': 'private, no-store',
                 'Referrer-Policy': 'no-referrer', Vary: 'Cookie',

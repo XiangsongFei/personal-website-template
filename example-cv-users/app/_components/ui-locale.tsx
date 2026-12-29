@@ -34,12 +34,16 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
   useEffect(() => {
     try {
       const incoming = creationQuery(location.search).get('lang');
-      const saved = incoming ?? window.sessionStorage.getItem(UI_LOCALE_KEY) ?? window.localStorage.getItem(UI_LOCALE_KEY);
+      const saved = incoming ?? tabLanguage() ?? window.sessionStorage.getItem(UI_LOCALE_KEY) ?? window.localStorage.getItem(UI_LOCALE_KEY);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate the client-only language preference after SSR.
       if (saved === 'zh' || saved === 'en') setLocaleState(saved);
       if(incoming)window.sessionStorage.setItem(UI_LOCALE_KEY,incoming);
+      if (pageMetadata(location.pathname,initialLocale) && !tabLanguage()) {
+        rememberTitleLanguage(saved==='en'||saved==='zh'?saved:initialLocale);
+        window.dispatchEvent(new Event('ecv:title-language'));
+      }
     } catch { /* A blocked preference store must not block the form. */ }
-  }, []);
+  }, [initialLocale]);
   useEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     function update(){
