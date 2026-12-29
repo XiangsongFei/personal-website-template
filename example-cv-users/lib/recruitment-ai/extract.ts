@@ -1,7 +1,7 @@
-import {terms} from '../matching/model.ts';
-import {parseRequirements} from '../matching/parser.ts';
-import {vocabularyFor} from '../recruitment/search.ts';
-import {fact,fields,labels,type Field,type JobInput,type Requirement,type Strength} from './contract.ts';
+import {terms} from '#job-source/matching/model';
+import {parseRequirements} from '#job-source/matching/parser';
+import {vocabularyFor} from '#job-source/recruitment/search';
+import {fact,fields,labels,type Field,type JobInput,type Requirement,type Strength} from '#job-source/recruitment-ai/contract';
 
 const extra=['Tableau','Power BI','R','Git','Pandas','Spark','Figma','Looker','A/B testing','AWS','Google Analytics','GA4','Google Analytics 4','Looker Studio','BigQuery',
  'Canva','Notion','Jira','Power Query','FigJam','ProtoPie','FastAPI','pytest','Playwright','BPMN',

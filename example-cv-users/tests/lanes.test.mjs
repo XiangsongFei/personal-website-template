@@ -26,3 +26,20 @@ test('preserve repeated source positions and do not carry data between roles',()
  const r=run('Golang required. Golang required.');assert.equal(r.sources[1].id,'S02');assert.ok(r.sources[1].start>r.sources[0].start);
  assert.doesNotMatch(JSON.stringify(run('Design intern.')),/Golang/);
 });
+test('a heading cannot capture a neighboring requirement',()=>{
+ const {columns:c}=run('Location: Rome, Python is required.');
+ assert.deepEqual(c.location.map(r=>r.text),['Location: Rome']);
+ assert.equal(c.qualifications.find(r=>r.text.includes('Python')).kind,'REQUIRED');
+});
+test('required tools and preferred languages stay separate',()=>{
+ const {columns:c}=run('需要 SQL，英语加分。');
+ assert.equal(c.skills.find(r=>r.text==='SQL').kind,'REQUIRED');
+ assert.ok(!c.tools.some(r=>r.text==='英语'));
+ assert.equal(c.languages.find(r=>r.text==='英语').kind,'PREFERRED');
+});
+test('negative scope takes precedence without affecting the next clause',()=>{
+ const r=run('Must not drive. Travel not required. CAD is optional.');
+ assert.deepEqual(r.sources.map(x=>x.kind),['PROHIBITED','NOT_REQUIRED','OPTIONAL']);
+ assert.equal(r.columns.qualifications[0].kind,'PROHIBITED');
+ assert.equal(run('无需 SQL。').sources[0].kind,'NOT_REQUIRED');
+});

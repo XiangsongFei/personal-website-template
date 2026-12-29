@@ -1,7 +1,7 @@
-import {bytes,type AiLanguage} from '../ai/contract.ts';
-import {hasAssistantDirective} from '../ai/translation-safety.ts';
-import {safeText,validDetails,type Details} from '../recruitment/disclosure.ts';
-import {terms,type Match} from '../matching/model.ts';
+import {bytes,type AiLanguage} from '#job-source/ai/contract';
+import {hasAssistantDirective} from '#job-source/ai/translation-safety';
+import {safeText,validDetails,type Details} from '#job-source/recruitment/disclosure';
+import {terms,type Match} from '#job-source/matching/model';
 
 export const purposes=['job_description_generate','job_description_improve','job_requirements_extract',
   'candidate_summary','interview_questions','invitation_draft'] as const;

@@ -2,7 +2,7 @@ import {groupJob} from '../../lib/recruitment-ai/lanes.mjs';
 const demo={membership:()=>({organization:'demo',actor:'synthetic',role:'hr',verified:true,active:true,canDraft:true,stages:[9]})};
 const root=document.getElementById('columns'),source=document.getElementById('source');
 const add=(p,t,s)=>{const node=document.createElement(t);node.textContent=s;p.append(node);return node;};
-const names={qualifications:'条件及资格',skills:'技能与语言',tools:'工具',duties:'职责',background:'背景',company:'企业介绍',benefits:'薪资与福利',location:'地点',type:'岗位类型',unconfirmed:'待确认'};
+const names={qualifications:'条件及资格',skills:'技能',languages:'语言',tools:'工具',duties:'职责',background:'背景',company:'企业介绍',benefits:'薪资与福利',location:'地点',type:'岗位类型',unconfirmed:'待确认'};
 const kinds={REQUIRED:'必须',PROHIBITED:'明确禁止',NOT_REQUIRED:'明确不要求',OPTIONAL:'可选',PREFERRED:'优先',RESPONSIBILITY:'工作职责',UNSPECIFIED:'未说明',BACKGROUND:'背景',AMBIGUOUS:'待核对'};
 const signals={AND:'同时满足',OR:'任选',AT_LEAST_N:'数量门槛',CONDITIONAL:'条件依赖',NOT:'否定'};
 let revision=0;
