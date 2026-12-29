@@ -1,0 +1,53 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Example CV · 图片隔离演示</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.55 system-ui;color:#153e34;background:#f8f7ef;max-width:1150px;padding:26px 4%;margin:auto}h1{font-size:26px}button,select,a{color:inherit;font:inherit;max-width:100%;background:white;border:1px solid #b8c9bd;border-radius:6px;padding:8px 12px}nav,header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}button{cursor:pointer}button:disabled{opacity:.55}button[data-key=publish]{background:#185641;color:white}section{padding:14px;background:white;border-radius:10px;margin-top:12px;min-width:0}img{max-width:100%;width:100%;aspect-ratio:1.6;object-fit:contain}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}small{display:block;margin:6px 0 10px}#notice{color:#804d10}section button{margin:2px 4px 0 0;font-size:14px}section:first-child{outline:1px solid #c3d4c7}a{display:inline-block} [hidden]{display:none!important}
+</style>
+<header><strong>EXAMPLE_CV · P480</strong><a id="other" hidden target="_blank" rel="noopener">打开访客窗口 ↗</a></header>
+<h1 id="title"></h1><p id="intro"></p><nav id="bar"></nav>
+<p id="notice" role="status"></p><main></main>
+<script>
+const visitor=SIDE,el=id=>document.getElementById(id),main=document.querySelector('main');
+el('title').textContent=visitor?'访客看到的图片':'私人图片与逐图授权';
+el('intro').textContent=visitor?'仅限本机。页面只读取当前获准的派生图。已下载的副本无法收回。':'隔离环境，仅使用合成样本。勾选后还需主动发布，替换新图不会沿用旧授权。';
+let current,busy=false;
+function add(box,tag,text){const n=document.createElement(tag);n.textContent=text;box.append(n);return n}
+function button(box,action,text,item){
+ const b=add(box,'button',text);b.dataset.key=action;
+ b.onclick=async()=>{
+  if(busy)return;
+  if(action==='reload'){await refresh();return}
+  const title=action==='rename'?prompt('新名称',item.title):undefined;
+  if(action==='rename'&&!title)return;
+  if(action==='delete'&&!confirm('删除项目并撤销对应图片授权？'))return;
+  busy=true;
+  try{
+   const r=await fetch('/change',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:action,title,key:item.key,stamp:current.stamp})});
+   if(!r.ok)throw Error((await r.json()).reason);
+   await refresh(action==='restore'?'已恢复私人草稿。旧公开版仍保留，需另行撤销或主动更新。':'操作已记录');
+  }catch(err){el('notice').textContent=(err.message==='CAPACITY'?'已达到容量限制':'操作未确认，请刷新后重试')+' · '+err.message}
+  finally{busy=false}
+ };
+}
+async function refresh(msg=''){
+ const r=await fetch('/list',{cache:'no-store'});if(!r.ok)throw Error('列表暂不可用');
+ current=await r.json();main.replaceChildren();const nav=el('bar');nav.replaceChildren();
+ button(nav,'reload','重新读取');
+ if(!visitor){
+  const first=current.items[0];el('other').hidden=false;el('other').href=current.other;
+  for(const [k,v]of [['add','新增项目'],['publish','主动发布 / 更新'],['allOff','撤销全部'],['restore','恢复首个发布稿到私人草稿']])button(nav,k,v,first);
+ }
+ el('notice').textContent=msg+' · 发布版本 '+current.rev+' · '+current.items.length+' 张'+(visitor?'可见':'私人图片');
+ for(const [i,item]of current.items.entries()){
+  const card=add(main,'section','');card.dataset.position=i;add(card,'strong',item.title);
+  const img=add(card,'img','');img.alt=item.title;img.src=item.url;
+  if(visitor)continue;
+  add(card,'small',(item.granted?'已授权':'未授权')+(item.older?' · 访客仍可查看旧图':item.visible?' · 访客可见':' · 访客不可见'));
+  if(!item.granted)button(card,'grant','授权',item);
+  if(item.visible||item.granted)button(card,'revoke','撤销',item);
+  button(card,'replace','换图',item);
+  if(i){button(card,'rename','改名',item);if(i>1)button(card,'up','上移',item);button(card,'delete','删除项目',item)}
+ }
+}
+refresh().catch(e=>el('notice').textContent=e.message);
+</script></html>

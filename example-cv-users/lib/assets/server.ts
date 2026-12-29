@@ -1,3 +1,4 @@
+import {imageService,mediaEvent} from './image-events';
 import {bindV41R2Upload} from './v41-r2-session.ts';
 import {managedOrigin,managedTransport} from '../site/managed-product.ts';
 import {ordinaryPair} from '../site/private-owner';
@@ -103,7 +104,7 @@ function callOwnerReference(env:UsersEnv,auth:Awaited<ReturnType<typeof authoriz
   return rpc(auth.handle,ownerReferenceRoutine,call);
 }
 
-function readCurrentOwnerCatalog(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>){
+export function readCurrentOwnerCatalog(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>){
   const managed=managedOwnerFileChannel(env), endpoint=managed?.endpoint??ownerCatalogOrigin;
   const settings={project:auth.project,authIssuer:auth.authIssuer,privateOrigin:endpoint,
     registrarHost:new URL(endpoint).hostname,testOnly:false};
@@ -119,11 +120,6 @@ async function checkOwnerUploadAdmission(env:UsersEnv,auth:Awaited<ReturnType<ty
   const [catalog,capabilities]=await Promise.all([readCurrentOwnerCatalog(env,auth),ownerUploadCapabilities(env,auth)]);
   if(!capabilities||capabilities.siteId!==catalog.siteId||
     !(assetMime(kind)==='image/png'?capabilities.png:capabilities.pdf))return deny('ASSET_UNAVAILABLE',503);
-}
-
-function imageService(env:UsersEnv){
-  const service=(env as UsersEnv&{ECV_IMAGE_POLICY?:Fetcher}).ECV_IMAGE_POLICY;
-  return typeof service?.fetch==='function'?service:undefined;
 }
 
 // Owner-only: the client cannot supply a site, file directory, or publication receipt.
@@ -221,6 +217,11 @@ export async function ownerReferenceAPI(request:Request,env:UsersEnv){
       if(!args)return deny('INVALID_INPUT',400);
       call={action:'reference',args};
       writingRequest=args.requestId;
+      if(imageService(env)&&(args.slot==='avatar'||args.slot.startsWith('project:'))){
+        const catalog=await readCurrentOwnerCatalog(env,auth);
+        if(catalog.revision===args.expectedRevision&&catalog.references[args.slot]!==args.assetId)
+          await mediaEvent(env,'reference',{site:catalog.siteId,slot:args.slot,current:args.assetId,revision:catalog.revision});
+      }
     }else{
       call={action:'receipt',args:{requestId:route.requestId}};
     }

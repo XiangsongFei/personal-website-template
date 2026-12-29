@@ -1,3 +1,5 @@
+import {imageService,mediaEvent} from '../assets/image-events';
+import {readCurrentOwnerCatalog} from '../assets/server';
 import {publicationHistoryPath,isCommittedHistoryAction,readHistoryCommand,readHistoryPage,readHistoryDetail,type HistoryListCommand,type HistoryDetailCommand} from './committed-history';
 import {isRenameAction,readRenameCommand,readRenameReply} from './address-rename';
 import {confirmedVersion,normalizeSlug,reservation,siteHost,publicConsent} from './workspace-site';
@@ -181,12 +183,23 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
         catch{return deny('INVALID_INPUT',400);}
       }
     }
+    const images=imageService(env);
+    if(images&&view==='submit'&&command?.action==='publish'){
+      const catalog=await readCurrentOwnerCatalog(env,auth);
+      if(catalog.siteId!==target)return deny('BUSINESS_DENIED',403);
+      await mediaEvent(env,'prepare',{site:target,requestId:command.requestId,version:command.publicationRevision,refs:catalog.references});
+    }
     const body={target,view_key:view,command};
     const reply=await rpc(auth.handle,routine,body);
     try{
       if(pilot?.selfPublish&&view==='status')return Response.json(readSelfStatus(reply,target),{headers});
       const checked=command&&'confirmation' in command?{...body,command:Object.fromEntries(Object.entries(command).filter(([key])=>key!=='confirmation'))}:body;
-      return Response.json(readReleaseReply(reply,readReleaseCall(checked),production),{headers});
+      const result=readReleaseReply(reply,readReleaseCall(checked),production);
+      if(images&&command&&'receipt' in result&&result.state==='confirmed'){
+        const refs=command.action==='publish'?(await readCurrentOwnerCatalog(env,auth)).references:{};
+        await mediaEvent(env,'commit',{site:target,action:command.action,receipt:result.receipt,refs});
+      }
+      return Response.json(result,{headers});
     }catch{return deny('J6_RELEASE_UNAVAILABLE',503);}
   }catch(error){
     return Response.json({code:error instanceof BusinessError?error.code:'J6_RELEASE_UNAVAILABLE'},

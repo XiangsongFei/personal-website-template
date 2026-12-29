@@ -8,6 +8,9 @@ import {pathToFileURL} from 'node:url';
 import {workspaceScopeHeader} from '../../lib/editor/introduction-dto.ts';
 import {resumeTextPath} from '../../lib/editor/resume-text.ts';
 import {sampleText} from '../../scripts/s47/full-text.mjs';
+import {derivativeStore,visitor}from '../../lib/assets/derivatives.node.mjs';
+import {expectedAssetSha256Header}from '../../lib/assets/contract.ts';
+import {imagePolicy} from '../../lib/assets/image-policy.node.mjs';
 import {imageGrants} from '../../lib/assets/image-grants.mjs';
 import {compositionFixture} from '../v69-j5-composition.mjs';
 import {fill,reserve,profile} from './s5-general.mjs';
@@ -15,7 +18,11 @@ import {origin,button,editor,loginWorkspace} from '../fixtures/s5-general.mjs';
 
 test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews and logout',
   {timeout:180000},async t=>{
-  const ordinary=process.env.ECV_FILE_TEST==='ordinary',policy=imageGrants();
+  const ordinary=process.env.ECV_FILE_TEST==='ordinary';
+  const internal=ordinary?imagePolicy(':memory:'):null;
+  if(internal)t.after(()=>internal.close());
+  let siteId,publicationVersion=0;
+  const policy=internal?{...internal,projection:()=>internal.projected(siteId,publicationVersion)}:imageGrants();
   const {worker,enableOrdinary,png,pdf,errors,f,read}=await compositionFixture(t,ordinary||process.env.ECV_P325==='paired',policy);
   const {chromium}=await import(pathToFileURL(process.env.S5_PLAYWRIGHT_MODULE).href);
   const browser=await chromium.launch({channel:'chrome'});
@@ -59,9 +66,12 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
         const body=Buffer.from(await response.arrayBuffer());
         if(paired&&url.pathname==='/api/sites/publication/releases'&&r.method()==='POST'&&response.ok){
           const cmd=r.postDataJSON(),data=JSON.parse(body);
-          if(data.state==='confirmed'&&cmd.requestId===data.receipt.requestId)policy.confirmed(await privateCatalog(),data.receipt,cmd.action);
+          if(data.state==='confirmed'&&cmd.requestId===data.receipt.requestId){
+            if(ordinary)publicationVersion=data.receipt.pointer.revision;
+            else policy.confirmed(await privateCatalog(),data.receipt,cmd.action);
+          }
         }
-        if(paired&&url.pathname==='/api/sites/history/private-text-v1'&&r.method()==='POST'&&response.ok&&r.postDataJSON().operation==='restore')policy.restore();
+        if(!ordinary&&paired&&url.pathname==='/api/sites/history/private-text-v1'&&r.method()==='POST'&&response.ok&&r.postDataJSON().operation==='restore')policy.restore();
         if(url.pathname==='/api/files/upload'){
           uploads.push(response.status);
           if(loseReply){
@@ -83,7 +93,7 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
       await p.locator('a[href="/dashboard/website"]:visible').first().waitFor();
       await enableOrdinary();
       if(ordinary){
-        const cat=(await a.api('/api/files')).body;
+        const cat=(await a.api('/api/files')).body;siteId=cat.siteId;
         t.diagnostic('ordinary capabilities '+JSON.stringify(cat.capabilities));
         const state=await a.api('/api/image-consent?slot=avatar',undefined,null);
         t.diagnostic('initial consent '+state.code+' '+JSON.stringify(state.body));
@@ -115,6 +125,7 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
       await shot('submitting');
       const library=p.locator('.media-file-list');
       await library.getByText('synthetic-avatar.png').waitFor();
+      await waitNotice('文件已进入私人素材库');
       await slot('avatar').locator('.media-library-trigger').click();
       await p.locator('dialog[open] .media-library-item').click();
       const assigned=slot('avatar').locator('img');
@@ -287,6 +298,43 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
           const rows=await projects();const removed=keys[1].slice(8);
           await saveProjects(rows.filter(item=>item.id!==removed));assert.ok(!(await catalog()).projectIds.includes(removed));
           assert.equal((await catalog()).projectIds.length,9);
+          const kept=await projects(),added=sampleText('projects').entries[0];
+          added.translations.zh.title='删除后新增';await saveProjects([...kept,added]);
+          const fresh=await catalog();
+          assert.equal(fresh.projectIds.length,10);assert.ok(fresh.projectIds.includes(added.id));
+          assert.ok(!fresh.projectIds.includes(removed));assert.equal(fresh.references['project:'+added.id],undefined);
+          assert.equal((await again.api('/api/image-consent?slot='+encodeURIComponent('project:'+added.id))).body.granted,undefined);
+        }
+        if(ordinary){
+          const expanded=await projects();
+          while(expanded.length<16){
+            const row=sampleText('projects').entries[0];
+            row.translations.zh.title='关联 '+(expanded.length+1);expanded.push(row);
+          }
+          await saveProjects(expanded);
+          const originalIds=expanded.map(x=>x.id);
+          const addedIds=originalIds.slice(10);
+          for(const [i,id]of addedIds.entries())await set('project:'+id,await put(31+i));
+          const prior=await catalog();
+          assert.equal(prior.projectIds.length,16);
+          const middle=expanded.splice(7,1)[0];
+          const removedSlot='project:'+middle.id;
+          if(prior.references[removedSlot])await set(removedSlot,null);
+          await saveProjects(expanded);
+          const replacement=sampleText('projects').entries[0];
+          expanded.splice(7,0,replacement);expanded.unshift(expanded.pop());
+          expanded[0].translations.zh.title='重排后第十六项';await saveProjects(expanded);
+          await p.reload();
+          const next=await catalog();assert.equal(next.projectIds.length,16);
+          assert.equal(next.references['project:'+replacement.id],undefined);
+          assert.ok(!next.projectIds.includes(middle.id));
+          for(const id of originalIds.filter(id=>id!==middle.id)){
+            const k='project:'+id;assert.equal(next.references[k],prior.references[k]);
+          }
+          await p.goto(editor+'#projects');
+          await p.getByText('重排后第十六项',{exact:true}).first().click();
+          const target=p.locator('[data-media-slot="project:'+expanded[0].id+'"]');
+          await target.locator('img').first().waitFor();await shot('sixteen');
         }
         const after=await catalog();
         assert.notEqual(after.references[keys[0]],saved.references[keys[0]]);
@@ -313,6 +361,38 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
         assert.deepEqual((await last.api('/api/files')).body.references,after.references);
         assert.equal((await read('synthetic-ordinary','https://sites.example-cv.com/synthetic-ordinary')).publicationRevision,4);
         t.diagnostic('Private text restored with file references and public revision preserved');
+        if(ordinary){
+          const store=derivativeStore(':memory:');t.after(()=>store.close());
+          const selected=['avatar',...Object.keys(after.references).filter(k=>k.startsWith('project:')).slice(-3)];
+          const live=async site=>{
+            assert.equal(site,siteId);
+            return (await read('synthetic-ordinary','https://sites.example-cv.com/synthetic-ordinary')).publicationRevision;
+          };
+          const guest=visitor(internal,store,siteId,live);
+          const fetchGuest=path=>guest.serve(new Request('https://guest.example.invalid'+path));
+          for(const k of selected){
+            const asset=after.references[k],row=after.files.find(x=>x.id===asset);
+            const data=await p.evaluate(async({asset,hash,key,scope,header})=>{
+              const r=await fetch('/api/files/'+asset+'/content',{headers:{[key]:hash,[header]:scope},cache:'no-store'});
+              if(!r.ok)throw Error('private read '+r.status);
+              return Array.from(new Uint8Array(await r.arrayBuffer()));
+            },{asset,hash:row.sha256,key:expectedAssetSha256Header,scope:last.scope,header:workspaceScopeHeader});
+            await store.prepare(siteId,asset,new Uint8Array(data),row.sha256);
+            await last.api('/api/image-consent',{slot:k,asset,grant:true});
+          }
+          assert.deepEqual(await guest.links(),{});
+          await act('更新网站','确认更新');
+          const links=await guest.links();assert.equal(Object.keys(links).length,selected.length);
+          for(const k of selected){
+            const res=await fetchGuest(links[k]);assert.equal(res.status,200);assert.match(res.headers.get('cache-control'),/no-store/);
+            assert.ok(!links[k].includes(after.references[k]));
+          }
+          for(const k of selected){
+            await last.api('/api/image-consent',{slot:k,asset:after.references[k],grant:false});
+            assert.equal((await fetchGuest(links[k])).status,404);
+          }
+          assert.deepEqual(await guest.links(),{});t.diagnostic('16 projects, confirmed pointer, private originals to isolated derivatives and complete revocation');
+        }
         t.diagnostic('Three distinct project slots, replacement, detach, private PDF and re-login passed');
       }
       assert.deepEqual(bad,[]);assert.deepEqual(errors,[]);
