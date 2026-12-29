@@ -72,9 +72,11 @@ export function groupJob(authority,source,language,revision){
    cols[target].push(linked({text,start,end,...meta,review:meta.review||s.review||target==='unconfirmed'}));
   }
  }
+ // Derived tokens are output only. Freeze the source-clause search space before adding them.
+ const parents=Object.entries(cols).flatMap(([lane,rows])=>rows.map(r=>({lane,r})));
  for(const p of pred){
   const key=p.start+':'+p.end;if(seen.has(key))continue;seen.add(key);
-  const parent=Object.entries(cols).flatMap(([lane,rows])=>rows.filter(r=>r.start<=p.start&&p.end<=r.end).map(r=>({lane,r}))).at(0);
+  const parent=parents.find(({r})=>r.start<=p.start&&p.end<=r.end);
   if(!parent||parent.r.negated||['company','benefits','duties','unconfirmed'].includes(parent.lane)||p.negated||p.excluded||p.ambiguous||p.conflict?.length||['NOT_REQUIRED','PROHIBITED'].includes(parent.r.kind))continue;
   const language=p.category==='languages'||/^(?:中文|英语|英文|普通话|粤语|汉语|法语|日语|德语|西班牙语|English|Mandarin|Cantonese|French|Spanish|German|Japanese)$/iu.test(p.text);
   const group=parent.r.logic.some(op=>['OR','AT_LEAST_N','CONDITIONAL'].includes(op))

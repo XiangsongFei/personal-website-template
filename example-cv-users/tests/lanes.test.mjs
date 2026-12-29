@@ -69,3 +69,11 @@ test('threshold and alternatives constrain the group only',()=>{
  const en=run('Python or Excel is required.');
  for(const atom of [...en.columns.tools,...en.columns.skills])assert.equal(atom.group.minimum,1);
 });
+for(const source of ['Tools: Git and Docker.','熟练使用 Git 和 Docker。','Tools: Python or SQL. Tools: C++ and Rust.']){
+ test('only original clauses serve as parents: '+source,()=>{
+  const r=run(source);
+  const leaves=[...r.columns.skills,...r.columns.tools];
+  assert.ok(leaves.length>=2);
+  for(const leaf of leaves)assert.equal(source.slice(leaf.start,leaf.end),leaf.text);
+ });
+}
