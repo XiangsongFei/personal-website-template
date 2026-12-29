@@ -86,7 +86,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
             : {}),
           ...extra,
         },
-        ...(data ? { body: JSON.stringify(data) } : {}),
+        ...(data ? { body: data instanceof Uint8Array ? data : JSON.stringify(data) } : {}),
       });
       for (const line of response.headers.getSetCookie()) {
         const part = line.split(';')[0],
