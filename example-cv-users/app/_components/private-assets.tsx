@@ -23,7 +23,7 @@ import {useUiLocale} from './ui-locale';
 import {PreviewIcon} from './preview-icons';
 import type {ProjectDraft} from '../../lib/editor/records';
 
-type Notice='loading'|'uploading'|'pending'|'unknown'|'ready'|'failed'|'denied'|'conflict';
+type Notice='uploaded'|'loading'|'uploading'|'pending'|'unknown'|'ready'|'failed'|'denied'|'conflict';
 const pendingPrefix='ecv-private-file-operation:';
 const pendingStorage=(scope:string)=>pendingPrefix+scope;
 function clearOtherPendingKeys(scope:string){
@@ -110,7 +110,10 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
         notice=receipt?.state??'unknown';
         keep=notice==='unknown'||notice==='pending';
       }
-    }catch{/* Unknown outcomes can only be checked by the same key. */}
+     }catch{
+      // Keep the same request for reconciliation, never create a second upload.
+      notice='unknown';keep=true;
+    }
     finally{
       if(!signal.aborted){
         if(!keep)saveKey(scope);
@@ -118,7 +121,9 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
         if(reference&&(notice==='ready'||notice==='conflict'||notice==='unknown'||notice==='pending'))
           announceSavedPreviewChange(scope,'files');
         if(notice==='ready'||notice==='conflict'){
-          await load(signal);
+          const updated=await load(signal);
+          if(updated&&!signal.aborted&&notice==='ready'&&path==='/upload')
+            setState(current=>current?.scope===scope&&current.notice==='ready'?{...current,notice:'uploaded'}:current);
           if(notice==='conflict'&&!signal.aborted)setState(current=>current?{...current,notice}:current);
         }
         busy.current=false;
@@ -345,6 +350,7 @@ export function AssetNotice({workspace}:{workspace:AssetWorkspace}){
   const notices:Record<Notice,string>={
     loading:t('正在读取文件','Reading files'),uploading:t('正在提交文件操作','Submitting file operation'),
     pending:t('待验证','Awaiting verification'),unknown:t('结果待核对，请勿重新提交','Outcome unknown. Check the original operation.'),
+    uploaded:t('文件已进入私人素材库。请从素材库选择并关联到对应栏目。','Saved to your private library. Select the file from the library to attach it to the intended section.'),
     ready:t('文件目录已核对','File catalog loaded'),failed:t('文件操作失败','File operation failed'),
     denied:t('当前会话或资格不能访问文件','Current session is not authorized'),
     conflict:t('文件引用版本已更新，请重新选择','File references changed. Select again.'),
@@ -463,7 +469,7 @@ function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=fal
   const kind=slotKind(slot);
   if(!kind)return null;
   if(kind==='image'&&!workspace.catalog?.projectIds.includes(slot.slice(8)))
-    return <p className="media-empty">{t('保存项目后可关联图片。','Save the project before attaching an image.')}</p>;
+    return <p className="media-empty">{t('保存项目并展开该项目后可关联图片。','Save and expand the project before attaching an image.')}</p>;
   const pdf=isPdf(kind),portrait=kind==='avatar',project=kind==='image';
   const title=heading??(project?t('项目图片','Project image'):labels[kind]);
   const file=workspace.catalog?.files.find(asset=>asset.id===workspace.catalog?.references[slot]&&asset.state==='ready');

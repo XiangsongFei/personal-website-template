@@ -125,6 +125,7 @@ test('Ordinary files on S5: Chrome, synthetic login, receipt recovery, previews 
       await shot('submitting');
       const library=p.locator('.media-file-list');
       await library.getByText('synthetic-avatar.png').waitFor();
+      await waitNotice('文件已进入私人素材库');
       await slot('avatar').locator('.media-library-trigger').click();
       await p.locator('dialog[open] .media-library-item').click();
       const assigned=slot('avatar').locator('img');
