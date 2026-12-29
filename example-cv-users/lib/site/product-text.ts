@@ -1,3 +1,4 @@
+import {workspaceOrigin} from '../workspace-origin.ts';
 import {managedPublishing} from './managed-publishing.ts';
 import {managedMode,managedOrigin,managedTransport} from './managed-product.ts';
 import {TARGET,type UsersEnv} from '../config.ts';
@@ -19,7 +20,7 @@ export function productText(env:UsersEnv,{ownerAi=false,history=false,ownerFiles
     return managedPublishing(env);
   }
   if(!productSelected(env)||
-    env.USERS_PROJECT_REF!==TARGET||env.USERS_APP_ORIGIN!=='https://admin.example-cv.com'||
+    env.USERS_PROJECT_REF!==TARGET||!workspaceOrigin(env)||
     env.USERS_SUPABASE_URL!=='https://'+TARGET+'.supabase.co'||env.USERS_CURRENT_PASSWORD_POLICY!=='ON')return;
   if([env.USERS_OWNER_TEXT_AUDIENCE,env.USERS_OWNER_QUALIFICATION_HANDOFF_MODE,
     env.USERS_OWNER_QUALIFICATION_HANDOFF,env.USERS_OWNER_QUALIFICATION_ACTIVITY_MODE,
