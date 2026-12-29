@@ -6,7 +6,7 @@ import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchE
 import {productionBuild} from '../lib/production-build.ts';
 import {previewRoute} from '../lib/workspace-origin';
 import {ownerFileHistoryPath} from '../lib/assets/owner-file-history';
-import {syntheticPair,privateDashboard,privateOwner,privateOwnerBindings} from '../lib/site/private-owner';
+import {ordinaryPair,syntheticPair,privateDashboard,privateOwner,privateOwnerBindings} from '../lib/site/private-owner';
 import {managedPublishing} from '../lib/site/managed-publishing';
 import {productText} from '../lib/site/product-text';
 import {requireVpcOwner} from './v5-access';
@@ -30,7 +30,7 @@ import {siteVersionsPath} from '../lib/editor/site-version-persistence';
 import {draftMetadataAPI,draftMetadataEnabled} from '../lib/site/draft-metadata-server';
 import {appearancePath} from '../lib/editor/appearance-persistence';
 import {methodPairsPath} from '../lib/editor/method-pair-persistence';
-import {assetsEnabled,ownerCatalogAPI,ownerCatalogEnabled,ownerReferenceAPI,ownerReferenceEnabled,ownerReferenceRoute,
+import {assetsEnabled,imageConsentAPI,ownerCatalogAPI,ownerCatalogEnabled,ownerReferenceAPI,ownerReferenceEnabled,ownerReferenceRoute,
     ownerFileHistoryAPI,ownerFileHistoryEnabled,nativeFileRoute,privateAssetAdapter,privateAssetsAPI} from '../lib/assets/server';
 import {filesPath} from '../lib/assets/contract';
 import {historyEnabled,historyAPI,historyPublicationEnabled} from '../lib/history/server';
@@ -83,9 +83,8 @@ export default {
         const websiteSelected=env.USERS_MODE==='production'&&(
             env.USERS_S5_SITE_MODE!==undefined||env.USERS_S5_PUBLISH_MODE!==undefined||env.USERS_S5_OWNER_PIN!==undefined);
         const attachmentsClosed=hasRecruitment||(websiteSelected&&!privateOwner(env));
-        // The mixed recruitment profile remains closed. Only the exact private
-        // ordinary pair in the independent S5 rehearsal can select the catalog.
-        const pair=hasRecruitment&&syntheticPair(env)&&enabledStages(env).length>0&&!!privateOwner(env);
+        // Both profiles require the complete authenticated file and recruitment configuration.
+        const pair=hasRecruitment&&(ordinaryPair(env)||syntheticPair(env))&&enabledStages(env).length>0&&!!privateOwner(env);
         const ordinaryFiles=(!hasRecruitment||pair)&&websiteSelected&&privateOwnerBindings(env)?.ordinaryFiles===true;
         const catalogClosed=(attachmentsClosed&&!pair)||(websiteSelected&&!ordinaryFiles);
         const recipientOrigin=shareRecipientOrigin(env);
@@ -152,6 +151,9 @@ export default {
             return namespace===url.pathname?ownerShareAPI(request,env):shareUnavailable();
         if(namespace===recipientSharePath||namespace.startsWith(recipientSharePath+'/'))return shareUnavailable();
         const fileExperience=env.USERS_MODE==='production'&&!websiteSelected&&!attachmentsClosed;
+        if(namespace.startsWith('/api/image-consent'))
+            return ownerCatalog&&pair&&ordinaryPair(env)&&namespace==='/api/image-consent'&&url.pathname===namespace
+                ? imageConsentAPI(request,env):closedFileRoute();
         if(ownerCatalog&&url.pathname===filesPath&&request.method==='GET')return ownerCatalogAPI(request,env);
         if(ownerReferenceEnabled(env)&&pagePath===url.pathname&&namespace===pagePath&&ownerReferenceRoute(url.pathname,request.method))
             return ownerReferenceAPI(request,env);

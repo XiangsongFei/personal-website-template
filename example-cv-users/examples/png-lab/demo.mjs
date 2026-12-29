@@ -1,13 +1,14 @@
 import {privateSite} from './permission.mjs';
 import {project,project2,project3} from './publication.mjs';
-const storage='ecv-private-png';
+const storage='ecv-private-png-v404';
 const saved=JSON.parse(sessionStorage.getItem(storage));
 const encoded=new Map(saved?.raw.assets.map(([id,asset])=>[id,asset.blob]));
 if(saved)for(const [,asset]of saved.raw.assets)asset.blob=new Blob([Uint8Array.from(atob(asset.blob),c=>c.charCodeAt(0))],{type:'image/png'});
 const projects=saved?.projects??[project,project2,project3].map(s=>s.slice(8));
+const names=new Map(saved?.names??[]);
 let w=privateSite(saved,projects);
 function commit(){
- const snapshot={...w.snapshot(),projects};
+ const snapshot={...w.snapshot(),projects,names:[...names]};
  for(const [key,asset] of snapshot.raw.assets)asset.blob=encoded.get(key);
  try{sessionStorage.setItem(storage,JSON.stringify(snapshot));}
  catch(error){sessionStorage.removeItem(storage);throw error;}
@@ -19,7 +20,32 @@ function option(n){
  x.dataset.en='Project '+n;x.dataset.zh=x.text;
  by('slot').append(x);
 }
-for(let n=4;n<=projects.length;n++)option(n);
+function rebuild(index){
+ by('slot').length=1;
+ for(let n=1;n<=projects.length;n++)option(n);
+ by('slot').selectedIndex=index;
+}
+rebuild(0);
+for(const action of ['up','down','rename','removeProject'])by(action).onclick=()=>{
+ const i=by('slot').selectedIndex-1,key=projects[i];
+ if(!key||offline||busy||chosen!==undefined)return;
+ let next=i;
+ if(action==='rename'){
+  const name=by('projectName').value.trim();
+  if(!name)return;
+  names.set(key,name);
+ }else if(action==='removeProject'){
+  if(!confirm(t('删除该合成项目并撤销对应图片授权？','Remove this sample project and revoke its image?')))return;
+  w.revoke(slot());names.delete(key);projects.splice(i,1);
+  const snapshot=w.snapshot();delete snapshot.raw.draft['project:'+key];
+  w=privateSite(snapshot,projects);next=Math.min(i,projects.length-1);
+ }else{
+  next=i+(action==='up'?-1:1);
+  if(next<0||next>=projects.length)return;
+  [projects[next],projects[i]]=[key,projects[next]];
+ }
+ rebuild(next+1);commit();render();
+};
 by('addProject').onclick=()=>{
  if(busy||chosen!==undefined||projects.length>=128)return;
  projects.push(crypto.randomUUID());option(projects.length);
@@ -47,12 +73,17 @@ function render(message=''){
  by('versions').replaceChildren(...w.history().map((_,i)=>new Option(t('公开版本 ','Published v')+i,String(i))));
  by('versions').value=String(Math.max(0,w.live-1));
  for(const el of document.querySelectorAll('button,select,input'))el.disabled=busy;
+ const selected=by('slot').selectedIndex-1;
+ by('projectOps').hidden=selected<0;
+ for(const [i,id] of projects.entries())if(names.has(id))by('slot').options[i+1].textContent=names.get(id);
+ by('projectName').value=names.get(projects[selected])??'';
+ for(const id of ['up','down','rename','removeProject'])by(id).disabled=busy||offline||chosen!==undefined||(id==='up'&&selected===0)||(id==='down'&&selected===projects.length-1);
  by('publish').disabled=busy||offline||chosen!==undefined;
  by('grant').checked=w.current(slot());
  by('grant').disabled=busy||chosen!==undefined||!w.draft[slot()];
  by('revoke').disabled=busy||(!w.visitor[slot()]&&!w.current(slot()));
  by('restore').disabled=busy||offline||chosen!==undefined;
- by('addProject').disabled=busy||chosen!==undefined||projects.length>=128;
+ by('addProject').disabled=busy||offline||chosen!==undefined||projects.length>=128;
  by('save').disabled=busy||chosen===undefined;
  by('slot').disabled=busy||chosen!==undefined;
  by('cancel').disabled=busy||chosen===undefined;

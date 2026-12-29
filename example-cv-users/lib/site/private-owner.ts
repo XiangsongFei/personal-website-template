@@ -138,6 +138,16 @@ export async function workspaceAdmission(owner:NonNullable<ReturnType<typeof pri
 declare const __ECV_TEST_COMPOSITION__:boolean;
 // Opt-in test build AND a separate synthetic runtime profile. Never part of
 // a normal artifact. Keep all existing per-request checks and pause rules.
+// Opt-in ordinary composition. Does not add history, sharing, a pilot or task access.
+export function ordinaryPair(env:UsersEnv & {USERS_RECRUITMENT_STAGES?:string;ECV_FILE_WORKSPACE?:string}){
+ return productionBuild&&env.ECV_FILE_WORKSPACE==='owner-recruit-v1'&&
+  !Object.hasOwn(env,'ECV_TEST_PAIR')&&!Object.hasOwn(env,'USERS_S5_OWNER_PIN')&&
+  env.USERS_MODE==='production'&&env.USERS_PROJECT_REF===TARGET&&
+  env.USERS_RECRUITMENT_STAGES==='8,9,10,11,12,13'&&!Object.hasOwn(env,'USERS_RECRUITMENT_TASK_ACCESS')&&
+  env.USERS_S5_SITE_MODE==='workspace-v1'&&env.USERS_S5_PUBLISH_MODE==='self-publish-v1'&&
+  env.USERS_OWNER_FILE_MANAGED_MODE==='v41-native-r2-v1'&&typeof env.USERS_PRIVATE_FILE_R2?.get==='function'&&
+  typeof env.USERS_PRIVATE_FILE_R2?.put==='function';
+}
 export function syntheticPair(env:UsersEnv & {USERS_RECRUITMENT_STAGES?:string}){
  return typeof __ECV_TEST_COMPOSITION__!=='undefined'&&__ECV_TEST_COMPOSITION__&&
   (env as UsersEnv & {ECV_TEST_PAIR?:string}).ECV_TEST_PAIR==='local-p325'&&
@@ -154,7 +164,7 @@ export function managedRecruitmentStages(env:UsersEnv & {USERS_RECRUITMENT_STAGE
     env.USERS_S5_OWNER_PIN!==undefined||
     ((env.USERS_S5_SITE_MODE!==undefined||env.USERS_S5_PUBLISH_MODE!==undefined)&&
       (env.USERS_S5_SITE_MODE!=='workspace-v1'||env.USERS_S5_PUBLISH_MODE!=='self-publish-v1'))||
-    Object.keys(env).some(k=>k.startsWith('USERS_')&&!recruitmentFields.has(k)&&!(syntheticPair(env)&&ordinaryFileFields.has(k)))||
+    Object.keys(env).some(k=>k.startsWith('USERS_')&&!recruitmentFields.has(k)&&!((ordinaryPair(env)||syntheticPair(env))&&ordinaryFileFields.has(k)))||
     !productText(env))return [];
   const stages=config.split(',').map(Number);
   return new Set(stages).size===stages.length?stages:[];

@@ -1,5 +1,6 @@
 import {bindV41R2Upload} from './v41-r2-session.ts';
 import {managedOrigin,managedTransport} from '../site/managed-product.ts';
+import {ordinaryPair} from '../site/private-owner';
 import {ownerFixedAsset} from '../../worker/owner-fixed-assets.ts';
 import {createSession} from '../auth/session';
 import {businessBinding,createBusinessBinding} from '../business/binding.mjs';
@@ -120,6 +121,52 @@ async function checkOwnerUploadAdmission(env:UsersEnv,auth:Awaited<ReturnType<ty
     !(assetMime(kind)==='image/png'?capabilities.png:capabilities.pdf))return deny('ASSET_UNAVAILABLE',503);
 }
 
+function imageService(env:UsersEnv){
+  const service=(env as UsersEnv&{ECV_IMAGE_POLICY?:Fetcher}).ECV_IMAGE_POLICY;
+  return typeof service?.fetch==='function'?service:undefined;
+}
+
+// Owner-only: the client cannot supply a site, file directory, or publication receipt.
+export async function imageConsentAPI(request:Request,env:UsersEnv){
+  const service=imageService(env),url=new URL(request.url),write=request.method==='POST';
+  const headers=new Headers(assetHeaders);
+  try{
+    if(!service||!ordinaryPair(env)||!ownerReferenceEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||
+      url.pathname!=='/api/image-consent'||(!write&&request.method!=='GET'))return deny('NOT_FOUND',404);
+    if(request.headers.get('sec-fetch-site')==='cross-site'||(write&&request.headers.get('origin')!==url.origin))
+      return deny('BUSINESS_DENIED',403);
+    if(write?(url.search||request.headers.get('content-type')!=='application/json'):
+      ([...url.searchParams].length!==1||!url.searchParams.has('slot')))return deny('INVALID_INPUT',400);
+    const auth=await authorizeDraft(env,createSession(env,request.headers.get('cookie')??'','account',{allowRefresh:false}));
+    if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
+    const command=write?await readDraftCommand(request,512):{slot:url.searchParams.get('slot')};
+    if(command instanceof Response)return command;
+    if(!command||typeof command!=='object'||Array.isArray(command)||
+      (write&&(Object.keys(command).sort().join(',')!=='asset,grant,slot'||typeof command.grant!=='boolean')))
+      return deny('INVALID_INPUT',400);
+    const {slot,asset,grant}=command;
+    if(typeof slot!=='string'||!(slot==='avatar'||(slot.startsWith('project:')&&assetId(slot.slice(8)))))
+      return deny('INVALID_INPUT',400);
+    const catalog=await readCurrentOwnerCatalog(env,auth);
+    if(slot!=='avatar'&&!catalog.projectIds.includes(slot.slice(8)))return deny('NOT_FOUND',404);
+    const current=catalog.references[slot]??null;
+    if(write&&(current!==asset||(grant&&!current)))return deny('WORKSPACE_CHANGED',409);
+    const result=await service.fetch('https://media.internal/owner-choice',{method:'POST',redirect:'manual',
+      signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({site:catalog.siteId,revision:catalog.revision,slot,current,decision:write?grant:null})});
+    if(result.status!==200)return deny('ASSET_UNAVAILABLE',503);
+    const value=await result.json<{granted?:string;visible?:string}>();
+    if(!value||typeof value!=='object'||Array.isArray(value)||
+      (value.granted!==undefined&&value.granted!==current)||(value.visible!==undefined&&!assetId(value.visible)))
+      return deny('ASSET_UNAVAILABLE',503);
+    headers.set(workspaceScopeHeader,auth.scope);
+    return Response.json({granted:value.granted,visible:value.visible},{headers});
+  }catch(error){
+    return Response.json({code:error instanceof BusinessError?error.code:'ASSET_UNAVAILABLE'},
+      {status:error instanceof BusinessError?error.status:503,headers});
+  }
+}
+
 export async function ownerCatalogAPI(request:Request,env:UsersEnv){
   const headers=new Headers(assetHeaders);
   try{
@@ -134,6 +181,7 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
     const upload=ownerUploadCapabilities(env,auth);
     const catalog=await readCurrentOwnerCatalog(env,auth);
     catalog.capabilities.reference=await reference;
+    if(ordinaryPair(env)&&imageService(env)&&catalog.capabilities.reference)catalog.capabilities.imageConsent=true;
     const uploadCaps=await upload;
     if(uploadCaps?.siteId===catalog.siteId){
       catalog.capabilities.png=uploadCaps.png;
