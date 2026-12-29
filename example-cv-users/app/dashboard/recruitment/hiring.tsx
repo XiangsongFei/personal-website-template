@@ -54,6 +54,7 @@ type Ticket = {
 };
 type Team = { capacity?: TaskCapacity; api: API; org: string; writable: boolean; stages: number[] };
 export function JobEditor({
+  materials,
   api,
   org,
   item,
@@ -65,8 +66,10 @@ export function JobEditor({
   item?: Job;
   save?: (id: string) => void;
   showProfile?: () => void;
+  materials?: (draft:string,stage:(value:string)=>void)=>React.ReactNode;
 }) {
   const t = useText();
+  const [materialDraft,stageMaterial] = useState('');
   const [basis] = useState(item?.revision ?? 0);
   const stale = basis !== (item?.revision ?? 0);
   const [title, rename] = useState(item?.title ?? ''),
@@ -86,6 +89,7 @@ export function JobEditor({
           ? t('岗位条件', 'Job requirements')
           : t('对照本人授权版本', 'Compare with my current profile')}
       </h2>
+      {org && materials && !stale && materials(materialDraft,stageMaterial)}
       {!org && (
         <p>
           {t(
