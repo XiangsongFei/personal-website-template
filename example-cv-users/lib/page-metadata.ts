@@ -43,7 +43,8 @@ export function rememberTitleLanguage(language:'zh'|'en',explicit=false){
   }catch{console.warn('Tab title preference unavailable');}
   if(explicit){
     const url=new URL(location.href);
-    if(['zh','en'].includes(url.searchParams.get('lang')??'')&&url.searchParams.get('lang')!==language){
+    const landing=url.pathname==='/dashboard'||url.pathname==='/dashboard/';
+    if((landing||url.searchParams.has('lang'))&&url.searchParams.get('lang')!==language){
       url.searchParams.set('lang',language);
       history.replaceState(history.state,'',url);
     }

@@ -13,10 +13,19 @@ const LocaleContext = createContext<{locale:UiLocale;setLocale:(next:UiLocale)=>
 // Each tab keeps its explicit choice. Local storage is only the default
 // for tabs without an explicit language, never a second source for titles.
 const noTabLanguage=()=>undefined;
+// Enterprise and staff pages use generic titles. Keep their choices separate
+// from the personal landing hint when moving back and forward in one tab.
+function workspaceKey(){
+  const path=location.pathname;
+  if(path==='/dashboard/enterprise'||path==='/dashboard/management')return UI_LOCALE_KEY+path;
+}
 function tabLanguage(){
   const query=new URLSearchParams(location.search).get('lang');
   if(query==='zh'||query==='en')return query;
   try{
+    const key=workspaceKey();
+    const choice=key&&sessionStorage.getItem(key);
+    if(choice==='zh'||choice==='en')return choice;
     const tab=sessionStorage.getItem('ecv-title');
     if(tab==='zh'||tab==='en')return tab;
   }catch{return undefined;}
@@ -34,12 +43,17 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
   useEffect(() => {
     try {
       const incoming = creationQuery(location.search).get('lang');
-      const saved = incoming ?? window.sessionStorage.getItem(UI_LOCALE_KEY) ?? window.localStorage.getItem(UI_LOCALE_KEY);
+      const saved = incoming ?? tabLanguage() ?? window.sessionStorage.getItem(UI_LOCALE_KEY) ?? window.localStorage.getItem(UI_LOCALE_KEY);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Hydrate the client-only language preference after SSR.
       if (saved === 'zh' || saved === 'en') setLocaleState(saved);
-      if(incoming)window.sessionStorage.setItem(UI_LOCALE_KEY,incoming);
+      const key=workspaceKey();
+      if(incoming)window.sessionStorage.setItem(key??UI_LOCALE_KEY,incoming);
+      if (pageMetadata(location.pathname,initialLocale) && !tabLanguage()) {
+        rememberTitleLanguage(saved==='en'||saved==='zh'?saved:initialLocale);
+        window.dispatchEvent(new Event('ecv:title-language'));
+      }
     } catch { /* A blocked preference store must not block the form. */ }
-  }, []);
+  }, [initialLocale]);
   useEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     function update(){
@@ -77,7 +91,11 @@ export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = '
       current.searchParams.set('lang',next);
       history.replaceState(history.state,'',current);
     }
-    try { window.sessionStorage.removeItem(UI_LOCALE_KEY); } catch { console.warn('Tab language storage unavailable'); }
+    try {
+      const key=workspaceKey();
+      if(key)window.sessionStorage.setItem(key,next);
+      else window.sessionStorage.removeItem(UI_LOCALE_KEY);
+    } catch { console.warn('Tab language storage unavailable'); }
     try { window.localStorage.setItem(UI_LOCALE_KEY, next); } catch { /* Best-effort presentation preference. */ }
   } }), [locale,pageTitle]);
   // Keep the same child tree: changing language must not remount forms or recovery effects.
