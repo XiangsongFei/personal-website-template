@@ -262,7 +262,7 @@ export function Mail({
             </>
           )}
           {row.state==='accepted'&&row.company&&row.exchangeRecord&&uuid(row.exchangeRecord)&&
-            <ContactExchange key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person/>}
+            <ContactExchange onRenew={api.resume} key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person/>}
           {allowReport && (
             <button
               onClick={() => {
@@ -353,7 +353,7 @@ export function Sent({
             <code data-sent-ref>{row.id.slice(0, 8)}</code> · {label(row.state)}{' '}
             · {new Date(row.created).toLocaleString()}
             {row.state==='accepted'&&row.own&&canWrite&&row.exchangeRecord&&uuid(row.exchangeRecord)&&
-              <ContactExchange key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person={false}/>}
+              <ContactExchange onRenew={api.resume} key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person={false}/>}
             {row.state === 'pending' && row.own && canWrite && (
               <button
                 onClick={() => {
