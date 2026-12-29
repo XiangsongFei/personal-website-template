@@ -157,7 +157,9 @@ test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only re
  assert.equal((await api(person,'/api/files')).siteId,a.site);
  if(process.env.ECV_CONTACT_TEST==='pg'){
   const {verify}=await import('../contact/test-flow.mjs');
-  await verify({db,person,owner,org,intent:inbox.rows[0].id,change,api,mf});
+  const hr=await setupWorker(t,undefined,db,undefined,true);
+  const enterprise=await hr.session('native-business',false);
+  await verify({db,person,owner:enterprise,org,intent:inbox.rows[0].id,change,api,mf});
  }
  await attach(null);
  assert.equal((await api(person,'/api/files')).references[slot],image);
