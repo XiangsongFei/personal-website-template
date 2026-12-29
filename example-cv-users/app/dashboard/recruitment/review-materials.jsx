@@ -3,7 +3,7 @@ import {useState}from 'react';
 import {confirmBaseline,assertCurrent,examine,suggest,adopt}from '../../../lib/recruitment-review/baseline.mjs';
 import {useUnsaved}from '../talent/unsaved';
 const label={REQUIRED:'必需',PREFERRED:'加分',OPTIONAL:'可选',NOT_REQUIRED:'明确不要求',UNSPECIFIED:'未说明',PROHIBITED:'禁止',RESPONSIBILITY:'职责',BACKGROUND:'背景',AMBIGUOUS:'待确认'};
-const codes={FACT:'事实或原文边界',LOGIC:'组合关系或分组位置',STRENGTH_OR_NEGATION:'强度与否定',WORDING_OR_FACT:'非逐字改写',CONFIRM:'待确认项',MISSING_OR_EXTRA:'项目数量不同',MISSING_CONDITION:'遗漏限制',MISSING_REQUIRED:'遗漏必要条件',CONFLICT:'冲突双方需要说明',NUMBERS:'数字、时间或范围变化',UNSUPPORTED:'可能新增未经确认的事实',OMITTED:'缺少已确认内容',OUT_OF_SCOPE:'超出岗位整理范围',THRESHOLD:'至少数量',CONDITIONAL:'条件前件',MISSING:'缺失信息',NEGATIVE:'否定范围',AND:'同时满足',OR:'任选'};
+const codes={UNVERIFIED_RENDERING:'当前表达未经独立核对，请对照原文或已核对版本',FACT:'事实或原文边界',LOGIC:'组合关系或分组位置',STRENGTH_OR_NEGATION:'强度与否定',WORDING_OR_FACT:'非逐字改写',CONFIRM:'待确认项',MISSING_OR_EXTRA:'项目数量不同',MISSING_CONDITION:'遗漏限制',MISSING_REQUIRED:'遗漏必要条件',CONFLICT:'冲突双方需要说明',NUMBERS:'数字、时间或范围变化',UNSUPPORTED:'可能新增未经确认的事实',OMITTED:'缺少已确认内容',OUT_OF_SCOPE:'超出岗位整理范围',THRESHOLD:'至少数量',CONDITIONAL:'条件前件',MISSING:'缺失信息',NEGATIVE:'否定范围',AND:'同时满足',OR:'任选'};
 const describe=xs=>xs.map(k=>codes[k]||label[k]||k).join('、');
 export function ReviewMaterials({authority,record,adapter,model,draft,stage,persist,readSaved}){
  const [proof,setProof]=useState(),[result,setResult]=useState(),[edit,setEdit]=useState(''),[checked,setChecked]=useState(),[verified,setVerified]=useState(false);
@@ -32,7 +32,8 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  const allowed=checked&&verified&&!checked.issues.length&&checked.text===edit;
  return <section className="review-materials" data-unsaved={dirty||!!(result&&edit!==result.text) }>
  <h3>1　企业原文与确认字段</h3>
- {record.rows.map((r,i)=><p key={i}><b>{r.scope==='profile'?'授权合成资料':'当前岗位'}</b>　{r.text}</p>)}
+ <p>下方建议来自固定样例，编辑上方岗位不会重新生成回答。仅核对以下来源。</p>
+ {record.rows.map((r,i)=><p key={i}><b>{r.scope==='profile'?'授权合成资料':'历史回答的岗位原文'}</b>　{r.text}</p>)}
  <fieldset><legend>请逐项核实原文，模型建议尚未参与</legend>
  {record.conditions.map(([n,span,,kind],i)=><label key={i}>
   <input type="checkbox" checked={checks[i]} onChange={e=>{clear();mark(checks.map((v,k)=>i===k?e.target.checked:v));}}/>
@@ -50,7 +51,8 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  <p>建议字段　{result.result.facts.filter(f=>f.source===s.id).map(f=>f.span+'（'+label[f.kind]+'）').join('、')}</p></div>)}</details>
  <label>编辑建议正文<textarea rows="6" value={edit} onChange={e=>change(e.target.value)}/></label>
  {edit!==result.text&&<div aria-label="修改差异"><del>{result.text}</del><ins>{edit}</ins></div>}
- <div className="s8-row"><button type="button" onClick={()=>change(result.text)}>还原建议</button><button type="button" onClick={()=>attempt(verify)}>重新核实</button>
+ <div className="s8-row"><button type="button" onClick={()=>change(result.text)}>还原建议</button>
+ {record.reviewedRenderings?.map(r=><button type="button" key={r.editorRevision} onClick={()=>change(r.text)}>填入已核对表达</button>)}<button type="button" onClick={()=>attempt(verify)}>重新核实</button>
  <button type="button" onClick={clear}>取消建议</button></div>
  {checked&&!checked.issues.length&&<label><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>已亲自核对正文、数字、否定、组合和未确认内容，不采用模型的结构化判定</label>}
  <button type="button" disabled={!allowed} onClick={()=>attempt(apply)}>采用到未保存草稿</button>

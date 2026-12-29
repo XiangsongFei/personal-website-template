@@ -48,3 +48,14 @@ if(!isMainThread){
   db.reserve(q);m.active=false;assert.throws(()=>db.report('trial'),/DENIED/);
  });
 }
+if(isMainThread)test('a delayed error cannot change the active employer’s reservation',async t=>{
+ let who=actor,fail;
+ const b=usageBook(fixture(t),{membership:()=>who,receipt:()=>new Promise((_,reject)=>{fail=reject;})});
+ t.after(()=>b.close());
+ b.open('trial',2,100);b.reserve(q);
+ const pending=b.reconcile('trial','a');
+ who={...actor,org:'other'};b.open('trial',2,100);b.reserve(q);
+ fail(Error('interrupted'));await assert.rejects(pending,/interrupted/);
+ assert.equal(b.reserve(q).state,'pending');assert.equal(b.report('trial').remaining,30);
+ who=actor;assert.equal(b.reserve(q).state,'unknown');assert.equal(b.report('trial').remaining,30);
+});

@@ -65,14 +65,18 @@ export function usageBook(file,{membership,receipt}){
   const {org,actor}=scope(),row=entry.get(org,batch,request);
   if(!row||row.actor!==actor)throw Error('DENIED');
   if(row.billed!==null)return {state:row.state,amount:row.billed};
+  // The active workspace can change while the receipt is in flight.
+  const holdOriginal=()=>db.prepare(`UPDATE enterprise_usage SET state='unknown'
+   WHERE org=? AND batch=? AND request=? AND actor=? AND fingerprint=? AND billed IS NULL`)
+   .run(org,batch,request,actor,row.fingerprint);
   let record;
   try{record=await receipt({org,batch,request,actor,fingerprint:row.fingerprint});}
-  catch(error){unknown(batch,request);throw error;}
+  catch(error){holdOriginal();throw error;}
   const current=scope();if(current.org!==org||current.actor!==actor)throw Error('DENIED');
-  if(!record||!record.final){unknown(batch,request);return {state:'unknown'};}
+  if(!record||!record.final){holdOriginal();return {state:'unknown'};}
   if(record.final!==true||!valid(record.id)||record.org!==org||record.actor!==actor||record.batch!==batch||record.request!==request||
    record.fingerprint!==row.fingerprint||!int(record.amount)||record.amount>row.hold||!['completed','failed'].includes(record.state)){
-   unknown(batch,request);throw Error('RECEIPT_MISMATCH');
+   holdOriginal();throw Error('RECEIPT_MISMATCH');
   }
   return transaction(()=>{
    const prev=entry.get(org,batch,request);

@@ -31,3 +31,12 @@ test('minimum alternatives, ranges and degree claims retain original scope',()=>
  const f=fixtures[6];assert.ok(examine(authority,make(f),f.rows[0].text.replace('No degree required','Degree required')+' To be confirmed.').issues.length);
  const a=fixtures[0];assert.ok(examine(authority,make(a),a.rows[0].text.replace('Python 和 SQL','Python 或 SQL')).issues.length);
 });
+for(const item of fixtures)test('reviewed expression and source bindings '+item.job,()=>{
+ const b=make(item),text=item.reviewedRenderings[0].text;
+ assert.deepEqual(examine(authority,b,text).issues,[]);
+ for(const edited of [text+' Free board.',text+' 免费接送。',text+' 增加要求。'])
+  assert.throws(()=>adopt(authority,examine(authority,b,edited),edited,true),/HOLD/);
+ const row=structuredClone(item),auth={...authority,resolve:()=>row};
+ row.reviewedRenderings[0].sources.pop();
+ assert.ok(examine(auth,make(row,auth),text).issues.includes('UNVERIFIED_RENDERING'));
+});

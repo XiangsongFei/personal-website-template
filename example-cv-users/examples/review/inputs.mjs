@@ -30,3 +30,22 @@ export const fixtures=scenarios.map(([job,n,language,jd,profile])=>({
 }));
 export const authority={membership:()=>({org:'synthetic-lab',actor:'demo-hr',canDraft:true,role:'hr',active:true,verified:true}),
  resolve:(org,job)=>fixtures.find(x=>x.job===job&&x.org===org)};
+
+// Synthetic editorial records, deliberately independent of the replay loader.
+// Each approved text belongs to exactly one source version and consent grant.
+const checkedExamples=[
+ ['data',4,'岗位：数据分析岗。\n技能与工具（必需）：同时掌握 Python 和 SQL，并至少掌握 Tableau、Power BI 中的一种。\n证书：CFA 可选。\n报酬：未提供工资信息。'],
+ ['garden',3,'职称：园林设计师\n岗位职责：负责公共绿地测绘。\n必需条件：须使用 CAD。\n加分条件：了解本地树种者优先。\n其他说明：不要求管理经验。'],
+ ['software',5,'Software Developer\nMaintain internal tools.\nThe role has no on-call duties.\nWork remotely in Dublin.\nRust or Go is required.'],
+ ['designer',2,'在虚构工作室制作了三套平面设计稿。\n使用 InDesign 进行排版。\n曾为营销团队绘制宣传插画。'],
+ ['mechanical',3,'How would you check a prototype against its assembly drawing? How did you measure flow at three speeds on the fictional pump rig?'],
+ ['hr',2,'您好，虚构青川工作室正在招聘人力资源运营助理，岗位职责包括协调面试日程。如果您有兴趣，想邀请您聊聊这份工作，也听听您在虚构项目中维护团队排班表的经历。'],
+ ['finance',7,'Role: Financial analyst.\nRequired: Excel.\nPreferred: VBA.\nNo degree required.\nPay: Not specified.\nWork arrangement: To be confirmed. The brief states both on-site work in Leeds and fully remote work.'],
+ ['marketing',5,'岗位：市场营销运营。\n技能要求：SQL、R、Python 中至少会两种。\n到岗要求：若驻场，则每周到岗 2 天。\n其他规定：禁止代签。\n语言加分项：英语。']
+];
+for(const [job,count,text] of checkedExamples){
+ const row=fixtures.find(x=>x.job===job);
+ row.reviewedRenderings=[{org:'synthetic-lab',job,task:row.task,revision:'P441-'+job,
+  consent:row.consent,editorRevision:'sample-edit-1',text,
+  sources:Array.from({length:count},(_,i)=>'S'+String(i+1).padStart(2,'0'))}];
+}

@@ -77,6 +77,22 @@ function threshold(text,n){
  });
 }
 const approved=new WeakSet();
+// Example of a conservative wording gate. The trusted record is resolved
+// server-side, separately from the proposal. Never populate this list from the model.
+function knownRendering(basis,text){
+ const row=JSON.parse(basis.record);
+ const tidy=t=>t.normalize('NFC').replace(/\r\n/g,'\n').trim();
+ const original=row.rows.map(x=>x.text).join('\n');
+ if(tidy(original)===tidy(text))return true;
+ const ids=basis.context.source.map(s=>s.id);
+ if(!Array.isArray(row.reviewedRenderings))return false;
+ return row.reviewedRenderings.some(r=>
+  r&&r.revision===basis.revision&&r.task===basis.context.task&&
+  r.org===basis.org&&r.job===basis.job&&r.consent===basis.consent&&
+  typeof r.editorRevision==='string'&&!!r.editorRevision.trim()&&
+  identical(r.sources,ids)&&typeof r.text==='string'&&tidy(r.text)===tidy(text)
+ );
+}
 export function examine(authority,basis,text){
  assertCurrent(authority,basis);
  requireThat(typeof text==='string'&&text.trim()&&text.length<=12000,'EMPTY');
@@ -114,6 +130,7 @@ export function examine(authority,basis,text){
    if(n.op==='CONDITIONAL'&&!/若|如果|\bif\b/iu.test(text))issues.push('CONDITIONAL');
   }
  }
+ if(!knownRendering(basis,text))issues.push('UNVERIFIED_RENDERING');
  const checked=immutable({basis,text,issues:[...new Set(issues)],manual:true});
  approved.add(checked);return checked;
 }
