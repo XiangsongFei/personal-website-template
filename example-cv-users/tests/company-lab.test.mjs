@@ -15,3 +15,12 @@ test('verification, member scope, separated meters, moderation, expiry',async t=
  await ops('standard');assert.equal(s.info().recruiting,50);await ops('month');assert.equal(s.info().status,'expired');
  await assert.rejects(o('ai'));assert.equal(s.info().recruiting,0);
 });
+test('simulated member usage remains distinct from the owner summary',async t=>{
+ const s=companyLab();t.after(()=>s.close());
+ const run=(actor,action)=>s.run(actor,action,s.info().seq);
+ for(const [role,action] of [['owner','apply'],['ops','approve'],['ops','trial'],['owner','join'],['owner','assign'],['owner','ai'],['member','ai']])await run(role,action);
+ const r=await run('member','ai');
+ assert.equal(r.ai.mine.calls,2);assert.equal(r.ai.perspective,'member');
+ assert.equal(s.info().ai.team.calls,3);assert.equal(s.info().ai.mine.calls,1);
+ assert.equal(s.info().ai.perspective,'owner');
+});

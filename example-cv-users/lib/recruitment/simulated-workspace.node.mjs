@@ -18,11 +18,12 @@ export function companyLab(){
   const p=plans.report(org);
   return {simulation:true,now,status:status==='approved'&&expires<=now?'expired':status,expires,member,report,seq:audit.length,
     plan:p.current?.state??'none',recruiting:p.available,trialUsed:p.trialUsed,
-    ai:!initialized||!active()?null:usage.report('demo'),events:audit.map(x=>({...x}))};
+    ai:!initialized||!active()?null:{...usage.report('demo'),perspective:'owner'},events:audit.map(x=>({...x}))};
  }
  async function run(who,action,expected){
   allowed(!busy&&['owner','member','ops'].includes(who)&&expected===audit.length);
   busy=true;actor=who;
+  let personal=null;
   try{
    const owner=who==='owner',ops=who==='ops',p=plans.report(org),current=p.current;
    const change=(op,ref,units=0)=>{
@@ -53,9 +54,14 @@ export function companyLab(){
     case 'week':case 'month':allowed(ops);now+=(action==='week'?7:31)*day;break;
     default:throw Error('UNKNOWN_ACTION');
    }
+   // The console retains the owner summary, but labels the acting member's
+   // own usage independently. Never expose this console as a member API.
+   if(initialized&&active()&&memberRole()==='hr')personal=usage.report('demo').mine;
    audit.push({seq:audit.length+1,who,action,now});
   }finally{actor='owner';busy=false;}
-  return info();
+  const result=info();
+  if(personal)result.ai={...result.ai,mine:personal,perspective:who};
+  return result;
  }
  return {run,info,close:()=>{plans.close();usage.close();}};
 }
