@@ -11,7 +11,7 @@ type Options=Authority & {
 export function createV41R2OwnerUpload({authority,callAdmission,...receipt}:Options){
  const bridge=createR2ReceiptBridge(receipt);
  return {
-  upload:createV41NativeUpload({authority,callAdmission,transport:bridge.transport,sealReady:bridge.sealReady}),
+  upload:createV41NativeUpload({profile:receipt.profile,authority,callAdmission,transport:bridge.transport,sealReady:bridge.sealReady}),
   reconcileExisting:bridge.reconcileExisting,
  };
 }

@@ -25,8 +25,8 @@ function readFixedFileCall(input:unknown){
     (pinned&&(!assetId(row.nativeVersion)||!assetId(row.objectVersion))))throw Error('INVALID_FILE_PIN');
   return row;
 }
-function readFixedFileReply(input:unknown,args:ReturnType<typeof readFixedFileCall>,uid:string,sid:string){
-  const row=readFixedAssetMetadata(input,args.assetId,args.sha256);
+function readFixedFileReply(input:unknown,args:ReturnType<typeof readFixedFileCall>,uid:string,sid:string,profile?:"png-v2"){
+  const row=readFixedAssetMetadata(input,args.assetId,args.sha256,profile);
   if(row.uid!==uid||row.sessionId!==sid||('nativeVersion' in args&&
     (row.nativeVersion!==args.nativeVersion||row.objectVersion!==args.objectVersion)))throw Error('INVALID_FILE_PIN');
   return input;
@@ -87,7 +87,7 @@ export function managedSigner(secret:string){
   };
 }
 
-export function managedTransport(publishable:string,secret:string,{ownerAi=false,history=false,ownerFiles=false,ownerFileHistory=false,fileIngress=false,privateR2Receipt=false}:{privateR2Receipt?:boolean;ownerAi?:boolean;history?:boolean;ownerFiles?:boolean;ownerFileHistory?:boolean;fileIngress?:boolean}={}):Pick<Fetcher,'fetch'>{
+export function managedTransport(publishable:string,secret:string,{ownerAi=false,history=false,ownerFiles=false,ownerFileHistory=false,fileIngress=false,privateR2Receipt=false,profile}:{profile?:"png-v2";privateR2Receipt?:boolean;ownerAi?:boolean;history?:boolean;ownerFiles?:boolean;ownerFileHistory?:boolean;fileIngress?:boolean}={}):Pick<Fetcher,'fetch'>{
   const sign=managedSigner(secret);
   return {async fetch(input,init){
     try{
@@ -107,7 +107,7 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
         encoder.encode(init.body).length>policy.requestLimit)return unknown();
       const args=JSON.parse(init.body);
       if(JSON.stringify(args)!==init.body)return unknown();
-      const call=policy.readCall(args);
+      const call=isR2?readR2ReceiptCall(args,profile):isAdmission?readUploadAdmissionCall(args,profile):policy.readCall(args);
       const fileHistory=isFileReference&&readOwnerReferenceCall(args).action==='history';
       if((fileHistory||isFixed&&'nativeVersion' in args)&&!ownerFileHistory)return unknown();
       // Extract binding fields only. Auth has already checked the login/account.
@@ -115,7 +115,7 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
       const {sub,session_id,iat,iss,aud,role}=decodeJwt(auth.slice(7));
       if(!uuid(sub)||!uuid(session_id)||!Number.isSafeInteger(iat)||iss!==managedOrigin+'/auth/v1'||
         aud!=='authenticated'||role!=='authenticated')return unknown();
-      if(isR2){const receipt=readR2ReceiptCall(args);if(receipt.uid!==sub||receipt.sid!==session_id)return unknown();}
+      if(isR2){const receipt=readR2ReceiptCall(args,profile);if(receipt.uid!==sub||receipt.sid!==session_id)return unknown();}
       const payload=JSON.stringify({v:1,project:TARGET,uid:sub,sid:session_id,iat,
         at:Math.floor(Date.now()/1000),nonce:crypto.randomUUID(),op:policy.routine,args});
       const proof=await sign(payload);
@@ -125,10 +125,10 @@ export function managedTransport(publishable:string,secret:string,{ownerAi=false
           'Content-Profile':'public','Accept-Profile':'public'},body:JSON.stringify({payload,proof})});
       const data=await readManagedResult(response,response.status===200?(fileHistory?fileHistoryResponseLimit:policy.responseLimit):4096);
       init.signal.throwIfAborted();
-      if(response.status===200)return Response.json(isR2?readR2ReceiptReply(data,readR2ReceiptCall(args)):isAdmission?readUploadAdmissionReply(data,readUploadAdmissionCall(args)):
-        isFixed?readFixedFileReply(data,readFixedFileCall(args),String(sub),String(session_id)):ai?ownerAiPolicy.readReply(data,readOwnerAiCall(args)):
+      if(response.status===200)return Response.json(isR2?readR2ReceiptReply(data,readR2ReceiptCall(args,profile)):isAdmission?readUploadAdmissionReply(data,readUploadAdmissionCall(args,profile),profile):
+        isFixed?readFixedFileReply(data,readFixedFileCall(args),String(sub),String(session_id),profile):ai?ownerAiPolicy.readReply(data,readOwnerAiCall(args)):
         isHistory?privateTextHistoryPolicy.readReply(data,privateTextHistoryPolicy.readCall(args)):
-        isFileCatalog?readOwnerCatalogReply(data):
+        isFileCatalog?readOwnerCatalogReply(data,profile):
         isFileReference?readOwnerReferenceReply(data,readOwnerReferenceCall(args)):
         (policy as typeof managedTextPolicies[number]).readReply(data,call));
       if(response.status===401&&data?.code==='42501')return Response.json({code:'42501'},{status:403});

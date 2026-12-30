@@ -12,7 +12,8 @@ type Session=Awaited<ReturnType<typeof authorizeDraft>>;
 const denied=()=>deny('BUSINESS_DENIED',403);
 // The caller must pass authorizeDraft's original handle. No credential,
 // owner or workspace is taken from the upload request's JSON or headers.
-export async function bindV41R2Upload({auth,publishable,signingSecret,bucket,signal}:{
+export async function bindV41R2Upload({auth,publishable,signingSecret,bucket,signal,profile}:{
+ profile?:"png-v2";
  auth:Session; publishable:string; signingSecret:string;
  bucket:Pick<R2Bucket,'get'|'put'>; signal:AbortSignal;
 }){
@@ -22,11 +23,11 @@ export async function bindV41R2Upload({auth,publishable,signingSecret,bucket,sig
   return denied();
  const {uid,session_id:sid}=accountContext(auth.handle);
  if(uid!==auth.uid)return denied();
- const transport=managedTransport(publishable,signingSecret,{fileIngress:true});
+ const transport=managedTransport(publishable,signingSecret,{fileIngress:true,profile});
  const accessToken=withCredential(auth.handle,(value:string)=>value) as string;
  async function admission(input:unknown,requestSignal:AbortSignal){
   accountContext(auth.handle);
-  const call=readUploadAdmissionCall(input);
+  const call=readUploadAdmissionCall(input,profile);
   const deadline=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(5000)]);
   deadline.throwIfAborted();
   const response=await transport.fetch(managedOrigin+'/rpc/'+uploadAdmissionRoutine,{
@@ -36,14 +37,14 @@ export async function bindV41R2Upload({auth,publishable,signingSecret,bucket,sig
   if(response.status===403)return denied();
   if(response.status===409)return deny('ASSET_CONFLICT',409);
   if(!response.ok)return deny('NATIVE_STORAGE_UNPROVEN',503);
-  return readUploadAdmissionReply(await response.json(),call);
+  return readUploadAdmissionReply(await response.json(),call,profile);
  }
  const status=(s:AbortSignal)=>admission({action:'status',args:{}},s).then(readOwnerUploadCapabilities);
  const {siteId}=await status(signal);
  const actor=Object.freeze({uid,sid,siteId});
- const receipts=privateR2ReceiptCommands(publishable,signingSecret,{accessToken,...actor});
+ const receipts=privateR2ReceiptCommands(publishable,signingSecret,{accessToken,...actor},profile);
  const adapter=createV41R2OwnerUpload({
-  bucket,
+  bucket,profile,
   async authority(request){
    if(request.headers.get('authorization')!=='Bearer '+accessToken)return denied();
    accountContext(auth.handle);

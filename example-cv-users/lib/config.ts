@@ -6,6 +6,8 @@ import { normalizeEmail } from './account/policy.ts';
 import { stagingCandidate } from './staging-candidate.ts';
 export { normalizeEmail } from './account/policy.ts';
 export interface UsersEnv {
+  ECV_FILE_WORKSPACE?:string;
+  ECV_FILE_PHOTO_MODE?:string;
     ECV_WORKSPACE_PREVIEW?: 'hr'|'ops';
     USERS_MODE: string;
     USERS_PROJECT_REF: string;

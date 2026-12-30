@@ -5,7 +5,7 @@ import {readOwnerUploadCapabilities} from './owner-upload-contract.ts';
 export const uploadAdmissionOrigin='https://owner-file-admission.internal.example-cv.com';
 export const uploadAdmissionRoutine='owner_upload_admission';
 
-export function readUploadAdmissionCall(value:unknown){
+export function readUploadAdmissionCall(value:unknown,profile?:"png-v2"){
   const {action,args}=exact(value,['action','args']);
   if(action==='status')return {action,args:exact(args,[])};
   if(action==='receipt'||action==='reconcile'){
@@ -16,12 +16,12 @@ export function readUploadAdmissionCall(value:unknown){
     const input=exact(args,['requestId','kind','name','size','digest','fingerprint']);
     if(assetId(input.requestId)&&assetKind(input.kind)&&typeof input.name==='string'&&filename(input.name)===input.name&&
        assetSha256(input.digest)&&assetSha256(input.fingerprint)&&Number.isSafeInteger(input.size)&&
-       input.size>0&&input.size<=assetLimit(input.kind))return {action,args:input};
+       input.size>0&&input.size<=assetLimit(input.kind,profile))return {action,args:input};
   }
   return deny('INVALID_INPUT',400);
 }
 
-export function readUploadAdmissionReply(value:unknown,{action,args}:ReturnType<typeof readUploadAdmissionCall>){
+export function readUploadAdmissionReply(value:unknown,{action,args}:ReturnType<typeof readUploadAdmissionCall>,profile?:"png-v2"){
   if(action==='status')return readOwnerUploadCapabilities(value);
   if(action==='receipt'){
     const row=parseReceipt(value,args.requestId);
@@ -43,7 +43,7 @@ export function readUploadAdmissionReply(value:unknown,{action,args}:ReturnType<
   const row=exact(claim,['id','requestId','siteId','objectVersion','kind','size','sha256']);
   if(!assetId(row.id)||!assetId(row.siteId)||!assetId(row.objectVersion)||row.requestId!==args.requestId||
     !assetKind(row.kind)||!assetSha256(row.sha256)||!Number.isSafeInteger(row.size)||row.size<1||
-    row.size>assetLimit(row.kind)||
+    row.size>assetLimit(row.kind,profile)||
     (action!=='reconcile'&&(row.kind!==args.kind||row.size!==args.size||row.sha256!==args.digest)))return deny('RESULT_UNKNOWN',503);
   return {claim:row};
 }

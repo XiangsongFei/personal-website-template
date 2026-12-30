@@ -13,14 +13,14 @@ export const {handle:handleOwnerUploadAdmissionRpc,start:startOwnerUploadAdmissi
 export function createOrdinaryNativeUpload({authority,callAdmission,transport,sealReady,recoverUpload,observeWrite}){
   return compose(createOwnerUploadAdapter,{authority,callAdmission,transport,sealReady,recoverUpload,observeWrite});
 }
-export function createV41NativeUpload({authority,callAdmission,transport,sealReady}){
-  return compose(createV41OwnerUploadAdapter,{authority,callAdmission,transport,sealReady});
+export function createV41NativeUpload({authority,callAdmission,transport,sealReady,profile}){
+  return compose(createV41OwnerUploadAdapter,{authority,callAdmission,transport,sealReady,profile});
 }
-function compose(createAdapter,{authority,callAdmission,transport,sealReady,recoverUpload,observeWrite}){
+function compose(createAdapter,{authority,callAdmission,transport,sealReady,recoverUpload,observeWrite,profile}){
   if(typeof callAdmission!=='function'||typeof sealReady!=='function')return deny('NATIVE_STORAGE_UNPROVEN',503);
   async function admitted(actor,action,args,signal){
-    const call=readUploadAdmissionCall({action,args});
-    return readUploadAdmissionReply(await callAdmission(actor,uploadAdmissionRoutine,call,signal),call);
+    const call=readUploadAdmissionCall({action,args},profile);
+    return readUploadAdmissionReply(await callAdmission(actor,uploadAdmissionRoutine,call,signal),call,profile);
   }
   async function recover(actor,receipt,signal){
     if(receipt?.state!=='pending'||!recoverUpload)return receipt;
@@ -29,7 +29,7 @@ function compose(createAdapter,{authority,callAdmission,transport,sealReady,reco
     return result;
   }
   return createAdapter({
-    authority,transport,observeWrite,
+    authority,transport,observeWrite,profile,
     async uploadCapabilities(actor,signal){
       return admitted(actor,'status',{},signal);
     },

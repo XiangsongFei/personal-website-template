@@ -22,7 +22,7 @@ export type Asset={
 };
 export type Catalog={
   siteId:string; revision:number; files:Asset[]; references:Record<string,string>; projectIds:string[];
-  capabilities:{png:boolean;pdf:boolean;pngOnly?:boolean;photoProfile?:PhotoProfile;reference?:boolean;imageConsent?:boolean};
+  capabilities:{png:boolean;pdf:boolean;pngOnly?:boolean;photoProfile?:PhotoProfile;legacyWriteOnly?:boolean;reference?:boolean;imageConsent?:boolean};
 };
 export type Receipt={requestId:string;state:'pending'|'ready'|'failed'|'unknown';assetId?:string;revision?:number};
 
@@ -34,7 +34,7 @@ export function assetKind(value:unknown):value is AssetKind {
 }
 export const isPdf=(kind:AssetKind)=>kind==='pdf-zh'||kind==='pdf-en';
 export const assetMime=(kind:AssetKind)=>isPdf(kind)?'application/pdf':'image/png';
-export const assetLimit=(kind:AssetKind)=>isPdf(kind)?pdfLimit:pngLimit;
+export const assetLimit=(kind:AssetKind,profile?:PhotoProfile)=>kind==='avatar'||kind==='image'?photoLimitBytes(kind,profile):pdfLimit;
 export function filename(value:unknown){
   if(typeof value!=='string')return;
   const name=value.normalize('NFC').trim();
@@ -83,7 +83,7 @@ export function parseCatalog(value:unknown):Catalog|undefined{
     if(!kind||!asset||asset.kind!==kind||asset.state!=='ready'||kind==='image'&&!v.projectIds.includes(slot.slice(8)))return;
     references[slot]=asset.id;
   }
-  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{...(profile?{photoProfile:profile}:{}),...(caps.pngOnly===true?{pngOnly:true}:{}),...(caps.imageConsent===true?{imageConsent:true}:{}),png:caps.png,pdf:caps.pdf,...(caps.reference===undefined?{}:{reference:caps.reference})}};
+  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{...(profile?{photoProfile:profile}:{}),...(caps.legacyWriteOnly===true?{legacyWriteOnly:true}:{}),...(caps.pngOnly===true?{pngOnly:true}:{}),...(caps.imageConsent===true?{imageConsent:true}:{}),png:caps.png,pdf:caps.pdf,...(caps.reference===undefined?{}:{reference:caps.reference})}};
 }
 export function parseReceipt(value:unknown,requestId:string):Receipt|undefined{
   const v=object(value);

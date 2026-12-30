@@ -136,7 +136,7 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
   const upload=(kind:AssetKind,file:File)=>{
     if(!scope||!visible||visible.pending||!canUpload(visible.catalog,kind))return;
     const name=filename(file.name);
-    if(!name||file.type!==assetMime(kind)||file.size<1||file.size>((kind==='avatar'||kind==='image')?photoLimitBytes(kind,visible.catalog?.capabilities.photoProfile):assetLimit(kind))){
+    if(!name||file.type!==assetMime(kind)||file.size<1||file.size>((kind==='avatar'||kind==='image')?photoLimitBytes(kind,visible.catalog?.capabilities.legacyWriteOnly?undefined:visible.catalog?.capabilities.photoProfile):assetLimit(kind))){
       setState({...visible,notice:'failed'});
       return;
     }
@@ -389,7 +389,7 @@ function DraftPngPicker({workspace,kind,label,primary,direct=false}:{direct?:boo
   async function selectPhoto(file:File){
     reset();const c=new AbortController();task.current=c;working(true);
     try{
-      const output=await preparePhoto(file,kind,c.signal,workspace.catalog?.capabilities.photoProfile);
+      const output=await preparePhoto(file,kind,c.signal,workspace.catalog?.capabilities.legacyWriteOnly?undefined:workspace.catalog?.capabilities.photoProfile);
       if(c.signal.aborted)return;
       if(direct&&file.type==='image/png'&&file.size<=assetLimit(kind))void workspace.upload(kind,output);
       else choose(output);
