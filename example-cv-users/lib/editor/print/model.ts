@@ -29,7 +29,7 @@ export type PrintOptions = {
   contacts: readonly Channel[];
 };
 type Section = PrintOptions['hidden'][number];
-type Entry = {section: Section; title?: string; date?: string; meta?: string; body?: string; href?:string};
+type Entry = {pictureSlot?:string; section: Section; title?: string; date?: string; meta?: string; body?: string; href?:string};
 type Line = string | undefined | null;
 const join = (...parts: Line[]) => parts.filter(p => p?.trim()).join(' · ');
 
@@ -51,7 +51,7 @@ export function printModel(value: unknown, {language:l,hidden,contacts}:PrintOpt
   }
   for(const item of draft.projects){
     const x=projectDisplay(item,l);
-    add('projects',{title:x.title,date:x.period,meta:join(x.subtitle,...x.methods.map(m=>m.value)),body:x.description,href:x.href});
+    add('projects',{pictureSlot:'project:'+item.clientId.slice(6),title:x.title,date:x.period,meta:join(x.subtitle,...x.methods.map(m=>m.value)),body:x.description,href:x.href});
   }
   for(const item of draft.education){
     const x=educationDisplay(item,l);

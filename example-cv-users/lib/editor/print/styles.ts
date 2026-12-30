@@ -8,6 +8,9 @@ body,h2,h3,p{margin:0}
 .contacts{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 20px;font-size:10pt;color:#415851;margin:10px 0 0}
 .paper a{color:inherit;text-decoration:underline;text-decoration-color:#a4bfaf;text-underline-offset:3px;overflow-wrap:anywhere}
 .mast{border-bottom:2px solid var(--green);padding-bottom:16px}
+.mast.with-avatar{display:flow-root;min-height:28mm}
+.print-avatar{float:right;width:24mm;height:26mm;object-fit:contain;margin-left:5mm}
+.print-project{display:block;object-fit:contain;object-position:left center;width:100%;height:36mm;margin:2mm 0}
 .mast.cont{font-size:12pt;font-weight:600;letter-spacing:.4px;color:var(--green);border-bottom-width:1px;padding-bottom:9px}
 .unit{padding-top:12px;overflow-wrap:anywhere}
 .unit h3{font-size:12.5pt;color:var(--green);font-weight:650;letter-spacing:.55px;border-top:1px solid #d3dfd9;padding-top:13px;margin-top:6px;margin-bottom:6px}
