@@ -47,3 +47,32 @@ test('single synthetic origin, independent grants and withdrawal across two stor
  gate.generation++;assert.deepEqual(await list(b),[]);
  doc.approved=false;assert.equal((await read(a)).status,404);
 });
+
+test('publication order, sparse slots, reordering and removal are independent of grant order',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'order-')),site=randomUUID(),origin='https://studio.example.invalid';
+ const policy=imagePolicy(join(dir,'policy')),store=derivativeStore(join(dir,'media'));
+ t.after(()=>{policy.close();store.close();rmSync(dir,{recursive:true});});
+ const gate={site,origin,generation:1,ready:true,approved:true,reconciled:true,cacheCleared:true};
+ const doc={site,origin,published:true,revision:0,approved:true};
+ const service=controlledSite({site,origin,generation:1,control:async()=>gate,publication:async()=>doc,policy,store});
+ const keys=['avatar','project:'+randomUUID(),'project:'+randomUUID()];
+ const refs=Object.fromEntries(keys.map(k=>[k,randomUUID()]));
+ for(const slot of keys.slice().reverse()){
+  await store.prepare(site,refs[slot],fixturePng,createHash('sha256').update(fixturePng).digest('hex'));
+  policy.apply('owner-choice',{site,slot,current:refs[slot],revision:1,decision:true});
+ }
+ async function update(slots){
+  const requestId=randomUUID();
+  policy.apply('prepare',{site,refs,version:doc.revision,requestId});
+  doc.revision++;doc.imageSlots=slots;
+  policy.apply('commit',{site,refs,action:'publish',receipt:{requestId,site_id:site,changed:true,pointer:{revision:doc.revision}}});
+  const result=await(await service.fetch(new Request(origin+'/images/manifest'))).json();
+  const handles=policy.projected(site,doc.revision);
+  assert.deepEqual(result.images,slots.filter(x=>handles[x]).map(x=>'/images/'+handles[x]+'.png'));
+  assert.deepEqual(result.positions,slots.flatMap((x,i)=>handles[x]?[i]:[]));
+  assert.ok(!JSON.stringify(result).includes('project:'));
+ }
+ await update(keys);await update([keys[0],keys[2],keys[1]]);
+ policy.apply('owner-choice',{site,slot:keys[1],current:refs[keys[1]],revision:2,decision:false});
+ await update(keys);
+});

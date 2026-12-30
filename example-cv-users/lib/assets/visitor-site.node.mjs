@@ -26,9 +26,20 @@ export function controlledSite({origin,site,generation,policy,store,publication,
     const revision=await version();
     if(!revision)return deny();
     const links=await reader.links();
-    if(await version()!==revision)return deny();
-    // Only anonymous handles and their published order. Never expose private slot IDs.
-    return Response.json({revision,images:Object.values(links)},{headers});
+    const snapshot=await publication(site);
+    if(!accepted(snapshot)||snapshot.published!==true||snapshot.revision!==revision)return deny();
+    // Read order only from the same trusted, immutable published revision.
+    // Plain gallery clients without placement information retain their old contract.
+    const slots=snapshot.imageSlots;
+    if(slots===undefined)return Response.json({revision,images:Object.values(links)},{headers});
+    if(!Array.isArray(slots)||new Set(slots).size!==slots.length||
+       !slots.every(k=>k==='avatar'||(typeof k==='string'&&k.startsWith('project:')&&assetId(k.slice(8)))))return deny();
+    const images=[],positions=[];
+    for(const [position,slot] of slots.entries()){
+     if(!Object.hasOwn(links,slot))continue;
+     images.push(links[slot]);positions.push(position);
+    }
+    return Response.json({revision,images,positions},{headers});
    }
    return await reader.serve(request);
   }catch(error){
