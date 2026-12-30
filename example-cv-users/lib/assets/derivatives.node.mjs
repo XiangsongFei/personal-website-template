@@ -1,3 +1,4 @@
+import {gatedVisitor} from './recovery-gate.node.mjs';
 // Trusted server-side interface. No public URL accepts an asset ID, a site ID,
 // a private storage key or content supplied by the visitor.
 import { DatabaseSync } from 'node:sqlite';
@@ -63,4 +64,15 @@ export function visitor(policy, store, site, published) {
       return response;
     }
   };
+}
+
+// An offline restoration candidate must receive its externally assigned
+// generation from the operator. Never derive it from a restored database.
+export function restoredVisitor(policy,store,site,published,generation,control) {
+  if(typeof control!=='function')throw Error('RECOVERY_AUTHORITY');
+  return gatedVisitor(visitor(policy,store,site,published),generation,async()=>{
+    const checkpoint=await control(site);
+    if(checkpoint?.site!==site||checkpoint.reconciled!==true||checkpoint.cacheCleared!==true)return null;
+    return checkpoint;
+  });
 }
