@@ -139,7 +139,7 @@ declare const __ECV_TEST_COMPOSITION__:boolean;
 // Opt-in test build AND a separate synthetic runtime profile. Never part of
 // a normal artifact. Keep all existing per-request checks and pause rules.
 // Opt-in ordinary composition. Does not add history, sharing, a pilot or task access.
-import {inFilePilot} from './file-pilot.ts';
+import {inFilePilot} from './file-pilot';
 type PilotEnv=UsersEnv & {ECV_FILE_WORKSPACE?:string;ECV_FILE_TEST_DIGEST?:string};
 export function pilotSelected(env:PilotEnv){
  return env.ECV_FILE_WORKSPACE==='private-pilot-v1'||Object.hasOwn(env,'ECV_FILE_TEST_DIGEST');
