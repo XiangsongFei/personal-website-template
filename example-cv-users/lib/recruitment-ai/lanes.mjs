@@ -8,14 +8,16 @@ const signals=[
  ['UNSPECIFIED',/未(?:提供|说明|注明|明确)|\b(?:not (?:provided|specified|stated)|unspecified|not been supplied)\b/iu],
  ['PROHIBITED',/禁止|不得|严禁|\b(?:prohibited|forbidden|must\s+not)\b/iu],
  ['PREFERRED',/优先|加分|更好|\b(?:preferred|a plus|nice to have)\b/iu],
- ['NOT_REQUIRED',/\bneed\s+not\b|不需要|无需|不要求|非必需|非必备|不强制|不是必需|\b(?:not (?:required|needed|mandatory)|no .+ required)\b/iu],
+ ['NOT_REQUIRED',/\bneed\s+not\b|不需要|无需|不要求|非必需|非必备|不强制|不是必需|\b(?:not (?:required|needed|mandatory|essential)|no .+ required)\b/iu],
  ['OPTIONAL',/可选|\boptional\b/iu],
  ['REQUIRED',/(?:需|须)(?:具备|掌握|熟悉|使用|能够|会|有)|必须|必需|必备|需要|要求(?:掌握|具备|熟悉|使用|能够|会|有)|至少(?:具备|掌握|会|拥有|满足)|\b(?:mandatory|must|required|essential)\b/iu]
 ];
-function classify(text){
+function classify(original){
+ // Expand negation only for matching. Keep the exact source and offsets for citations.
+ const text=original.replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
  // Only consume the modal inside a negative phrase, not a later positive clause.
  const negated=absence.test(text)||/\bneed\s+not\b|非必需|非必备|不是必需|未(?:明确)?要求|不(?:需要|要求)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
- const positive=text.replace(new RegExp(absence.source,'giu'),' ').replace(/非必需|非必备|不是必需|\bneed\s+not\b|\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
+ const positive=text.replace(new RegExp(absence.source,'giu'),' ').replace(/非必需|非必备|不是必需|\bneed\s+not\b|\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory|essential)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
  const strengths=signals.filter(([key,re])=>re.test(key==='REQUIRED'?positive:text)).map(([key])=>key);
  if(absence.test(text)&&!strengths.includes('NOT_REQUIRED'))strengths.push('NOT_REQUIRED');
  const logic=[];

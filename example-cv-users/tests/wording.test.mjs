@@ -21,3 +21,13 @@ for(const [s,kind] of [
  assert.equal(result.applied,false)
  })
 }
+for(const [phrase,kind] of [
+ ["Certification isn't mandatory.",'NOT_REQUIRED'],['References aren’t required.','NOT_REQUIRED'],
+ ["Assistants needn't have prior experience.",'NOT_REQUIRED'],['A permit is not essential.','NOT_REQUIRED'],
+ ["Delegates mustn't contact customers.",'PROHIBITED'],['Applicants must provide a sample.','REQUIRED']
+])test('local contraction '+phrase,()=>{
+ const r=groupJob(actor,phrase,'en','v2');
+ assert.equal(r.sources[0].kind,kind);
+ assert.equal(r.sources[0].text,phrase);
+ assert.equal(r.applied,false);
+});
