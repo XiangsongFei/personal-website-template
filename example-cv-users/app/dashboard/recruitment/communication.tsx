@@ -333,6 +333,10 @@ export function Sent({
   const t = useText(),
     label = useLabels();
   const [page, go] = useState(0);
+  // Row reads temporarily unmount exchanges on offline/revalidation.
+  // Keep only a local selection per owner, organization and exact intent.
+  const [selection, chooseJob] = useState<Record<string,string>>({});
+  const choiceKey=(row:Intent)=>JSON.stringify([api.scope,org,row.id,row.exchangeRecord]);
   const { data, error } = useRead<{ items: Intent[]; more: boolean }>(api, {
     op: 'sent',
     org,
@@ -353,7 +357,9 @@ export function Sent({
             <code data-sent-ref>{row.id.slice(0, 8)}</code> · {label(row.state)}{' '}
             · {new Date(row.created).toLocaleString()}
             {row.state==='accepted'&&row.own&&canWrite&&row.exchangeRecord&&uuid(row.exchangeRecord)&&
-              <ContactExchange onRenew={api.resume} key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person={false}/>}
+              <ContactExchange onRenew={api.resume} key={api.scope+row.exchangeRecord} scope={api.scope} record={row.exchangeRecord} intent={row.id} person={false}
+                draftJob={selection[choiceKey(row)]}
+                onJobChange={job=>chooseJob(old=>({...old,[choiceKey(row)]:job}))}/>}
             {row.state === 'pending' && row.own && canWrite && (
               <button
                 onClick={() => {
