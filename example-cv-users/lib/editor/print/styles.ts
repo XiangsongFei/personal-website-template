@@ -39,6 +39,7 @@ html[lang=zh-CN] .paper{font-family:Arial,"STHeiti","Microsoft YaHei","PingFang 
 /* The screen paginator measures an A4 canvas. Scale the whole sheet on
    shorter paper so that the measured line breaks and footer stay together. */
 @media print and (max-height: 286mm){
+ main[data-measuring] .paper{zoom:1}
  .paper{zoom:0.92;margin-inline:auto}
 }
 /* Safari can paginate a full-height flex item before applying zoom.

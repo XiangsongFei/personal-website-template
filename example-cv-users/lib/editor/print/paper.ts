@@ -31,7 +31,7 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions,p
   doc.documentElement.lang=options.language==='zh'?'zh-CN':'en';
   doc.title=t.footer;
   doc.head.replaceChildren(el('style','',paperStyles));
-  const pages=el('main');doc.body.replaceChildren(pages);
+  const pages=el('main');pages.setAttribute('data-measuring','');doc.body.replaceChildren(pages);
   function sheet(){
     const paper=el('section','paper'),mast=el('div','mast');
     if(pages.childElementCount){
@@ -53,7 +53,7 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions,p
     return content;
   }
   let content=sheet();
-  const fits=()=>content.lastElementChild!.getBoundingClientRect().bottom<=content.getBoundingClientRect().bottom-(pictures?.size?24:5);
+  const fits=()=>content.lastElementChild!.getBoundingClientRect().bottom<=content.getBoundingClientRect().bottom-5;
   let previous='';
   for(const row of model.rows){
     let unit=el('div','unit');
@@ -112,5 +112,6 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions,p
   for(const box of pages.querySelectorAll<HTMLElement>('.content,.paper')){
     if(!box.clientHeight||box.scrollHeight>box.clientHeight||box.scrollWidth>box.clientWidth)throw Error('PRINT_LAYOUT');
   }
+  pages.removeAttribute('data-measuring');
   return n;
 }
