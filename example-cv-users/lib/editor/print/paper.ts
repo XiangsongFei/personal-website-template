@@ -53,7 +53,7 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions,p
     return content;
   }
   let content=sheet();
-  const fits=()=>content.lastElementChild!.getBoundingClientRect().bottom<=content.getBoundingClientRect().bottom-5;
+  const fits=()=>content.lastElementChild!.getBoundingClientRect().bottom<=content.getBoundingClientRect().bottom-(pictures?.size?24:5);
   let previous='';
   for(const row of model.rows){
     let unit=el('div','unit');
