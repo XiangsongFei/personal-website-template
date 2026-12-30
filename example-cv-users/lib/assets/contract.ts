@@ -7,6 +7,11 @@ export const expectedAssetObjectVersionHeader='x-asset-expected-object-version';
 export const confirmedAssetNativeVersionHeader='x-asset-native-version';
 export const confirmedAssetObjectVersionHeader='x-asset-object-version';
 export const pngLimit=65_536;
+// V2 is only negotiated through a versioned owner catalog. Legacy callers
+// (including the native v41 writer) keep the original byte limit.
+export type PhotoProfile='png-v2';
+export const photoLimitBytes=(kind:'avatar'|'image',profile?:PhotoProfile)=>
+  profile==='png-v2'?(kind==='avatar'?256:800)*1024:pngLimit;
 export const pdfLimit=5*1024*1024;
 export const maxFiles=64;
 export const assetKinds=['avatar','image','pdf-zh','pdf-en'] as const;
@@ -17,7 +22,7 @@ export type Asset={
 };
 export type Catalog={
   siteId:string; revision:number; files:Asset[]; references:Record<string,string>; projectIds:string[];
-  capabilities:{png:boolean;pdf:boolean;pngOnly?:boolean;reference?:boolean;imageConsent?:boolean};
+  capabilities:{png:boolean;pdf:boolean;pngOnly?:boolean;photoProfile?:PhotoProfile;reference?:boolean;imageConsent?:boolean};
 };
 export type Receipt={requestId:string;state:'pending'|'ready'|'failed'|'unknown';assetId?:string;revision?:number};
 
@@ -46,9 +51,9 @@ function object(value:unknown):Record<string,unknown>|undefined{
 }
 const natural=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;
 
-export function parseAsset(value:unknown):Asset|undefined{
+export function parseAsset(value:unknown,profile?:PhotoProfile):Asset|undefined{
   const v=object(value);
-  if(!v||!assetId(v.id)||!assetKind(v.kind)||!natural(v.size)||v.size<1||v.size>assetLimit(v.kind)||
+  if(!v||!assetId(v.id)||!assetKind(v.kind)||!natural(v.size)||v.size<1||v.size>((v.kind==='avatar'||v.kind==='image')?photoLimitBytes(v.kind,profile):assetLimit(v.kind))||
     !assetSha256(v.sha256)||
     (v.state!=='ready'&&v.state!=='pending'&&v.state!=='failed'))return;
   const name=filename(v.name);
@@ -62,10 +67,12 @@ export function parseCatalog(value:unknown):Catalog|undefined{
   const caps=object(v.capabilities), refs=object(v.references);
   if(!caps||typeof caps.png!=='boolean'||typeof caps.pdf!=='boolean'||
     (caps.reference!==undefined&&typeof caps.reference!=='boolean')||!refs||Object.keys(refs).length>128)return;
+  if(caps.photoProfile!==undefined&&caps.photoProfile!=='png-v2')return;
+  const profile=caps.photoProfile;
   const files:Asset[]=[];
   const byId=new Map<string,Asset>();
   for(const item of v.files){
-    const asset=parseAsset(item);
+    const asset=parseAsset(item,profile);
     if(!asset||byId.has(asset.id))return;
     files.push(asset);
     byId.set(asset.id,asset);
@@ -76,7 +83,7 @@ export function parseCatalog(value:unknown):Catalog|undefined{
     if(!kind||!asset||asset.kind!==kind||asset.state!=='ready'||kind==='image'&&!v.projectIds.includes(slot.slice(8)))return;
     references[slot]=asset.id;
   }
-  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{...(caps.pngOnly===true?{pngOnly:true}:{}),...(caps.imageConsent===true?{imageConsent:true}:{}),png:caps.png,pdf:caps.pdf,...(caps.reference===undefined?{}:{reference:caps.reference})}};
+  return {siteId:v.siteId,revision:v.revision,files,references,projectIds:v.projectIds,capabilities:{...(profile?{photoProfile:profile}:{}),...(caps.pngOnly===true?{pngOnly:true}:{}),...(caps.imageConsent===true?{imageConsent:true}:{}),png:caps.png,pdf:caps.pdf,...(caps.reference===undefined?{}:{reference:caps.reference})}};
 }
 export function parseReceipt(value:unknown,requestId:string):Receipt|undefined{
   const v=object(value);

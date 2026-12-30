@@ -1,4 +1,4 @@
-import {expectedAssetSha256Header,filesPath,parseCatalog,pngLimit,type Catalog} from '../../assets/contract';
+import {expectedAssetSha256Header,filesPath,parseCatalog,photoLimitBytes,type Catalog} from '../../assets/contract';
 import {workspaceScopeHeader} from '../introduction-dto';
 
 export type PictureChoice={catalog:Catalog;avatar:boolean;projects:boolean};
@@ -10,7 +10,7 @@ export async function checkReferences(scope:string,catalog:Catalog,signal:AbortS
  if(!r.ok||r.headers.get(workspaceScopeHeader)!==scope)throw Error('FILES_UNAVAILABLE');
  const latest=parseCatalog(await r.json());
  const refs=(c:Catalog)=>JSON.stringify(Object.entries(c.references).sort());
- if(!latest||latest.siteId!==catalog.siteId||latest.revision!==catalog.revision||refs(latest)!==refs(catalog))throw Error('FILES_CHANGED');
+ if(!latest||latest.siteId!==catalog.siteId||latest.capabilities.photoProfile!==catalog.capabilities.photoProfile||latest.revision!==catalog.revision||refs(latest)!==refs(catalog))throw Error('FILES_CHANGED');
 }
 
 export async function loadPictures(scope:string,choice:PictureChoice,slots:Set<string>,urls:Set<string>,signal:AbortSignal){
@@ -26,7 +26,7 @@ export async function loadPictures(scope:string,choice:PictureChoice,slots:Set<s
    signal:AbortSignal.any([signal,AbortSignal.timeout(12000)])});
   if(!r.ok||r.headers.get(workspaceScopeHeader)!==scope||r.headers.get('content-type')!=='image/png')throw Error('IMAGE_UNAVAILABLE');
   const bytes=await r.arrayBuffer();
-  if(bytes.byteLength!==file.size||bytes.byteLength>pngLimit)throw Error('IMAGE_LENGTH');
+  if(bytes.byteLength!==file.size||bytes.byteLength>photoLimitBytes(slot==='avatar'?'avatar':'image',catalog.capabilities.photoProfile))throw Error('IMAGE_LENGTH');
   const hash=await crypto.subtle.digest('SHA-256',bytes);
   if(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')!==file.sha256)throw Error('IMAGE_CHANGED');
   signal.throwIfAborted();

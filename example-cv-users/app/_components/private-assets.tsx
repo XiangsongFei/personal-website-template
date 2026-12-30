@@ -6,7 +6,7 @@ import {emptyDraft} from '../../lib/editor/draft';
 import {ImagePermission,imageReview} from './png-permission';
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore,type KeyboardEvent,type ReactNode} from 'react';
 import {
-  assetId,assetLimit,assetMime,assetReconcileHeader,expectedAssetSha256Header,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
+  assetId,assetLimit,photoLimitBytes,assetMime,assetReconcileHeader,expectedAssetSha256Header,filesPath,filename,isPdf,maxFiles,parseCatalog,parseReceipt,slotKind,
   type Asset,type AssetKind,type Catalog,
 } from '../../lib/assets/contract';
 import {announceSavedPreviewChange} from '../../lib/editor/saved-preview-change';
@@ -136,7 +136,7 @@ export function usePrivateAssets(scope:string|undefined,enabled:boolean){
   const upload=(kind:AssetKind,file:File)=>{
     if(!scope||!visible||visible.pending||!canUpload(visible.catalog,kind))return;
     const name=filename(file.name);
-    if(!name||file.type!==assetMime(kind)||file.size<1||file.size>assetLimit(kind)){
+    if(!name||file.type!==assetMime(kind)||file.size<1||file.size>((kind==='avatar'||kind==='image')?photoLimitBytes(kind,visible.catalog?.capabilities.photoProfile):assetLimit(kind))){
       setState({...visible,notice:'failed'});
       return;
     }
@@ -389,7 +389,7 @@ function DraftPngPicker({workspace,kind,label,primary,direct=false}:{direct?:boo
   async function selectPhoto(file:File){
     reset();const c=new AbortController();task.current=c;working(true);
     try{
-      const output=await preparePhoto(file,kind,c.signal);
+      const output=await preparePhoto(file,kind,c.signal,workspace.catalog?.capabilities.photoProfile);
       if(c.signal.aborted)return;
       if(direct&&file.type==='image/png'&&file.size<=assetLimit(kind))void workspace.upload(kind,output);
       else choose(output);
