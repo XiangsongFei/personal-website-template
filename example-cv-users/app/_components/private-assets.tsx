@@ -1,5 +1,8 @@
 'use client';
 
+import {photoAccept,preparePhoto} from '../../lib/assets/prepare-photo';
+import {resumeTextPath,parseTextSnapshot,applyTextContent} from '../../lib/editor/resume-text';
+import {emptyDraft} from '../../lib/editor/draft';
 import {ImagePermission,imageReview} from './png-permission';
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore,type KeyboardEvent,type ReactNode} from 'react';
 import {
@@ -368,14 +371,32 @@ function canUpload(catalog:Catalog|undefined,kind:AssetKind){
 function NativeLimits({kind}:{kind:AssetKind}){
   const {t}=useAssetCopy();
   return <small className="media-format">{isPdf(kind)?
-    t('静态 PDF · 5 MiB · 最多 20 页','Static PDF · 5 MiB · Up to 20 pages'):'PNG · 64 KiB'}</small>;
+    t('静态 PDF · 5 MiB · 最多 20 页','Static PDF · 5 MiB · Up to 20 pages'):t('照片 · 原图最多 ','Photos · up to ')+(kind==='avatar'?10:15)+' MiB · JPG / PNG / WebP'}</small>;
 }
 
-function DraftPngPicker({workspace,kind,label,primary}:{workspace:RealWorkspace;kind:'avatar'|'image';label:string;primary:boolean}){
+function DraftPngPicker({workspace,kind,label,primary,direct=false}:{direct?:boolean;workspace:RealWorkspace;kind:'avatar'|'image';label:string;primary:boolean}){
   const {t}=useAssetCopy();
   const [choice,choose]=useState<File>();
   const [image,preview]=useState<HTMLImageElement>();
-  const [error,fail]=useState(false);
+  const [problem,fail]=useState('');
+  const [processing,working]=useState(false);
+  const task=useRef<AbortController|null>(null);
+  useEffect(()=>{
+    const cancel=()=>{task.current?.abort();working(false);choose(undefined);preview(undefined);};
+    const stop=watchAccountSession(cancel,true);
+    return ()=>{task.current?.abort();stop?.();};
+  },[workspace.scope]);
+  async function selectPhoto(file:File){
+    reset();const c=new AbortController();task.current=c;working(true);
+    try{
+      const output=await preparePhoto(file,kind,c.signal);
+      if(c.signal.aborted)return;
+      if(direct&&file.type==='image/png'&&file.size<=assetLimit(kind))void workspace.upload(kind,output);
+      else choose(output);
+    }catch(e){
+      if(!c.signal.aborted)fail(e instanceof Error?e.message:'FORMAT');
+    }finally{if(!c.signal.aborted)working(false);}
+  }
   const disabled=!canUpload(workspace.catalog,kind)||!!workspace.pending;
   useEffect(()=>{
     if(!choice)return;
@@ -383,19 +404,19 @@ function DraftPngPicker({workspace,kind,label,primary}:{workspace:RealWorkspace;
     let active=true;
     const img=new Image();
     img.onload=()=>{if(active)preview(img);};
-    img.onerror=()=>{if(active){fail(true);choose(undefined);}};
+    img.onerror=()=>{if(active){fail("FORMAT");choose(undefined);}};
     img.src=src;
     const stop=watchAccountSession(()=>{preview(undefined);choose(undefined);});
     return ()=>{active=false;stop?.();URL.revokeObjectURL(src);};
   },[choice]);
-  function reset(){choose(undefined);preview(undefined);fail(false);}
+  function reset(){task.current?.abort();working(false);choose(undefined);preview(undefined);fail('');}
   return <>
-    {!choice&&<MediaFilePicker accept="image/png" label={label} primary={primary} disabled={disabled} onSelect={file=>{
-      reset();
-      if(file.type!=='image/png'||!file.size||file.size>assetLimit(kind)){fail(true);return;}
-      choose(file);
-    }}/>}
-    {error&&<small role="alert">{t('请选择有效的 PNG 图片（最多 64 KiB）。','Select a valid PNG up to 64 KiB.')}</small>}
+    {!choice&&!processing&&<MediaFilePicker accept={photoAccept} label={label} primary={primary} disabled={disabled} onSelect={file=>void selectPhoto(file)}/>}
+    {processing&&<><small role="status">{t('正在本机处理图片…','Preparing image locally…')}</small><button type="button" className="media-button" onClick={reset}>{t('取消','Cancel')}</button></>}
+    {problem&&<small role="alert">{problem==='SIZE'?t('文件为空或超出原图大小限制。','Empty file or original too large.'):
+      problem==='DIMENSIONS'?t('请选择不超过 2400 万像素、最长边 8192 像素的图片。','Choose up to 24 MP and 8192 px per side.'):
+      problem==='HEIF'?t('此浏览器无法读取 HEIC，请选择 JPG 或 PNG。','HEIC is unavailable here. Choose JPG or PNG.'):
+      t('图片无效或无法处理，请使用 JPG、PNG 或 WebP。','Cannot process this image. Choose JPG, PNG or WebP.')}</small>}
     {choice&&<>
       {image&&<span className="media-thumbnail"><canvas width={48} height={48} role="img"
         aria-label={t('本地预览','Local preview')} ref={canvas=>{
@@ -404,6 +425,7 @@ function DraftPngPicker({workspace,kind,label,primary}:{workspace:RealWorkspace;
           const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
           canvas.getContext('2d')?.drawImage(image,(48-width)/2,(48-height)/2,width,height);
         }}/></span>}
+      {image&&<small>{image.naturalWidth} × {image.naturalHeight} · PNG · {Math.ceil(choice.size/1024)} KiB{Math.min(image.naturalWidth,image.naturalHeight)<128?t(' · 分辨率较低',' · Low resolution'):''}</small>}
       <button type="button" className="media-button" disabled={!image||disabled} onClick={()=>{reset();void workspace.upload(kind,choice);}}>
         {t('确认上传到私人素材库','Confirm private upload')}</button>
       <button type="button" className="media-button media-button-subtle" onClick={reset}>{t('取消','Cancel')}</button>
@@ -414,6 +436,7 @@ function DraftPngPicker({workspace,kind,label,primary}:{workspace:RealWorkspace;
 function NativeFilePicker({workspace,kind,label,primary=false}:{
   workspace:RealWorkspace;kind:AssetKind;label:string;primary?:boolean;
 }){
+  if(kind==='avatar'||kind==='image')return <DraftPngPicker workspace={workspace} kind={kind} label={label} primary={primary} direct/>;
   return <MediaFilePicker accept={assetMime(kind)} label={label} primary={primary}
     disabled={!canUpload(workspace.catalog,kind)||!!workspace.pending}
     onSelect={file=>void workspace.upload(kind,file)}/>;
@@ -484,6 +507,7 @@ function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=fal
     onSelect={id=>void workspace.assign(slot,id)}
     thumbnail={()=> <span className="media-thumbnail"><PreviewIcon kind="file"/></span>}/>;
   const remove=file&&<button type="button" className="media-button media-button-subtle" disabled={changing}
+    title={t('仅解除关联，原文件保留在素材库。','Detach only. The file stays in your library.')}
     onClick={()=>void workspace.assign(slot,null)}>{portrait?t('移除头像','Remove portrait'):
       project?t('移除图片','Remove image'):t('移除简历','Remove résumé')}</button>;
   const download=file&&pdf&&<PrivatePdfDownload scope={workspace.scope} asset={file} label={t('下载','Download')} buttonClass="media-button"/>;
@@ -509,7 +533,21 @@ function RealAssetSlot({workspace,slot,initials,heading,showProjectThumbnail=fal
 
 export function FilesWorkspace({scope,enabled,experience,share}:{scope:string|undefined;enabled:boolean;experience:boolean;share:boolean}){
   const draft=useWorkspaceSnapshot()?.draft;
-  const projects=draft?.projects??[];
+  const [saved,setSaved]=useState<{scope:string;rows:readonly ProjectDraft[]}>();
+  useEffect(()=>{
+    if(!enabled||!scope)return;
+    const controller=new AbortController();
+    async function load(){
+      const r=await fetch(resumeTextPath+'/projects',{headers:{[workspaceScopeHeader]:scope!},credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal});
+      if(!r.ok||r.headers.get(workspaceScopeHeader)!==scope)throw Error('SCOPE');
+      const v=parseTextSnapshot(await r.json(),'projects');
+      if(!v)throw Error('PROJECTS');
+      if(!controller.signal.aborted)setSaved({scope:scope!,rows:applyTextContent(emptyDraft,'projects',v.content).projects});
+    }
+    void load().catch(()=>{if(!controller.signal.aborted)setSaved(undefined);});
+    return ()=>controller.abort();
+  },[scope,enabled]);
+  const projects=enabled&&saved&&saved.scope===scope?saved.rows:draft?.projects??[];
   const workspace=useAssetWorkspace(scope,enabled,experience,experienceProjectIds(projects));
   if(experience&&!enabled)return <LocalFilesWorkspace scope={scope} workspace={workspace?.mode==='experience'?workspace:undefined} projects={projects} initials={draft?.profile.shared.avatarInitials}/>;
   return <RealFilesWorkspace workspace={workspace?.mode==='real'?workspace:undefined} share={share}
@@ -605,8 +643,8 @@ function RealFilesWorkspace({workspace,share,projects,initials}:{workspace?:Real
     {workspace&&catalog&&<MediaSections
       portrait={<RealAssetSlot workspace={workspace} slot="avatar" initials={initials}/>}
       resumes={!caps?.pngOnly&&<><RealAssetSlot workspace={workspace} slot="pdf-zh"/><RealAssetSlot workspace={workspace} slot="pdf-en"/></>}
-      projects={catalog.projectIds.length?catalog.projectIds.map((id,index)=><RealAssetSlot key={id} workspace={workspace}
-        slot={'project:'+id} heading={names.get(id)||t('项目','Project')+' '+(index+1)}/>):undefined}
+      projects={catalog.projectIds.length?catalog.projectIds.map(id=><RealAssetSlot key={id} workspace={workspace}
+        slot={'project:'+id} heading={names.get(id)||t('项目','Project')+' '+id.slice(0,8)}/>):undefined}
       imageLimits={<NativeLimits kind="image"/>}
       library={<>
         <MediaDirectoryHeading summary={files.length+' / '+maxFiles+' '+t('个文件','files')}>
@@ -697,7 +735,7 @@ function MediaFilePicker({accept,label,primary,disabled,onSelect}:{
   const field=useRef<HTMLInputElement>(null);
   return <>
     <button type="button" className={primary?'media-button media-button-primary':'media-button'} disabled={disabled}
-      onClick={()=>field.current?.click()}>{label}</button>
+      onClick={event=>{if(accept===photoAccept)event.stopPropagation();field.current?.click();}}>{label}</button>
     <input className="media-file-input" type="file" ref={field} hidden disabled={disabled} accept={accept} aria-label={label}
       onChange={event=>{
         const file=event.currentTarget.files?.[0];
