@@ -3,7 +3,7 @@ import {workspaceScopeHeader} from '../introduction-dto';
 import {watchSavedPreviewChanges} from '../saved-preview-change';
 import {parseSavedPreview,sameSavedPreview,savedPreviewPath,type SavedPreviewSnapshot} from '../saved-preview';
 import {checkProductSession} from '../session-check';
-import {printModel,type PrintOptions} from './model.ts';
+import {printModel,type PrintOptions} from './model';
 import {checkReferences,loadPictures,type PictureChoice} from './pictures';
 import {renderPaper} from './paper';
 
