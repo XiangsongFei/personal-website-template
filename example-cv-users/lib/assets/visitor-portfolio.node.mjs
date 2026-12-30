@@ -38,6 +38,12 @@ export function portfolio(config){
   const snap=publicSnapshot(await publication(site));
   return snap?.origin===origin&&snap.site===site?snap:null;
  };
+ async function active(expected){
+  const gate=await config.control(site);
+  if(!Number.isSafeInteger(config.generation)||config.generation<1||gate?.site!==site||gate.origin!==origin||gate.approved!==true||
+     gate.ready!==true||gate.reconciled!==true||gate.cacheCleared!==true||gate.generation!==config.generation)return 0;
+  return JSON.stringify(await get())===JSON.stringify(expected)?expected.revision:0;
+ }
  const service=controlledSite({...config,publication:get});
  const closed=()=>new Response(null,{status:404,headers});
  return {async fetch(req){
@@ -52,10 +58,26 @@ export function portfolio(config){
    const map=placements(parsed,snapshot.revision,snapshot.imageSlots.length);
    if(JSON.stringify(await get())!==JSON.stringify(snapshot)||parsed.revision!==snapshot.revision)return closed();
    if(u.pathname!=='/'){
+    if(config.variants){
+     const match=/^\/images\/([a-f0-9-]{36})\.(thumb|detail)\.webp$/u.exec(u.pathname);
+     if(!match)return closed();
+     const entry=[...map.entries()].find(([,url])=>url==='/images/'+match[1]+'.png');
+     if(!entry||(!entry[0]&&match[2]==='detail'))return closed();
+     return await config.policy.serve(site,snapshot.imageSlots[entry[0]],match[1],{
+      published:()=>active(snapshot),derivative:config.variants,tier:match[2]});
+    }
     if(![...map.values()].includes(u.pathname))return closed();
     return service.fetch(req);
    }
-   const img=i=>map.has(i)?'<img alt="" src="'+map.get(i)+'">':'';
+   function img(i){
+    if(!map.has(i))return '';
+    const path=map.get(i);
+    if(!config.variants)return '<img alt="" src="'+path+'">';
+    const root=path.slice(0,-4);
+    const preview='<img alt="" src="'+root+'.thumb.webp">';
+    if(!i)return preview;
+    return '<a href="'+root+'.detail.webp" target="_blank" rel="noopener noreferrer" aria-label="查看大图 / View full image">'+preview+'</a>';
+   }
    const body='<!DOCTYPE html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+
     escape(snapshot.name)+'</title><style>body{margin:5vh auto;max-width:48rem;padding:20px;font:17px/1.6 system-ui;color:#154335;overflow-wrap:anywhere}img{max-width:100%;height:auto}article{border-top:1px solid #ccd9d2;margin-top:2em}header img{width:96px}</style><main><p>Example CV · 虚构测试站 / Synthetic portfolio</p><header>'+
     img(0)+'<h1>'+escape(snapshot.name)+'</h1></header>'+snapshot.projects.map((p,i)=>'<article><h2>'+escape(p.title)+'</h2>'+img(i+1)+'</article>').join('')+'</main></html>';
