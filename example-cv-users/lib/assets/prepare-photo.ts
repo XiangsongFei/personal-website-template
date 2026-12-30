@@ -1,4 +1,4 @@
-import {pngLimit,filename} from './contract';
+import {pngLimit,filename,photoLimitBytes,type PhotoProfile} from './contract';
 import {inspectLocalImage} from './local-image-structure';
 
 export const photoAccept='image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif';
@@ -6,9 +6,9 @@ export const photoLimit=(kind:'avatar'|'image')=>(kind==='avatar'?10:15)*1024*10
 
 // Canvas encoders can include colour and density chunks. Only emit the
 // non-interlaced 8-bit subset accepted by the existing private PNG service.
-async function encode(canvas:HTMLCanvasElement){
+async function encode(canvas:HTMLCanvasElement,limit:number){
  const blob=await new Promise<Blob>((ok,fail)=>canvas.toBlob(v=>v?ok(v):fail(Error('ENCODE')),'image/png'));
- if(blob.size>pngLimit+16384)return;
+ if(blob.size>limit+16384)return;
  const bytes=new Uint8Array(await blob.arrayBuffer()),view=new DataView(bytes.buffer);
  const chunks=[bytes.slice(0,8)];
  for(let p=8;p<bytes.length;){
@@ -20,10 +20,11 @@ async function encode(canvas:HTMLCanvasElement){
   p=end;
  }
  const clean=new Blob(chunks,{type:'image/png'});
- if(clean.size<=pngLimit)return clean;
+ if(clean.size<=limit)return clean;
 }
 
-export async function preparePhoto(file:File,kind:'avatar'|'image',signal:AbortSignal){
+export async function preparePhoto(file:File,kind:'avatar'|'image',signal:AbortSignal,profile?:PhotoProfile){
+ const limit=photoLimitBytes(kind,profile);
  if(!file.size||file.size>photoLimit(kind))throw Error('SIZE');
  const bytes=new Uint8Array(await file.arrayBuffer());
  signal.throwIfAborted();
@@ -58,30 +59,43 @@ export async function preparePhoto(file:File,kind:'avatar'|'image',signal:AbortS
   const canvas=document.createElement('canvas');
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx)throw Error('ENCODE');
-  const preferred=kind==='avatar'?640:1280;
-  let size=Math.min(preferred,Math.max(w,h));
+  const enhanced=profile==='png-v2';
+  const preferred=enhanced?(kind==='avatar'?512:1600):(kind==='avatar'?640:1280);
+  // The same two-million-pixel decoder also applies to nearly square originals.
+  const pixelBound=Math.floor(Math.sqrt(2000000/(w*h))*Math.max(w,h));
+  let size=Math.min(preferred,pixelBound,Math.max(w,h));
   while(size>=100||size===Math.max(w,h)){
    signal.throwIfAborted();
    const scale=size/Math.max(w,h);
    canvas.width=Math.max(1,Math.round(w*scale));
    canvas.height=Math.max(1,Math.round(h*scale));
-   ctx.imageSmoothingQuality='high';ctx.drawImage(src,0,0,canvas.width,canvas.height);
-   for(const bits of [8,5,4]){
+   ctx.imageSmoothingQuality='high';
+   if(enhanced&&typeof createImageBitmap==='function'){
+    const thumb=await createImageBitmap(src,{resizeWidth:canvas.width,resizeHeight:canvas.height,resizeQuality:'high'});
+    try{ctx.drawImage(thumb,0,0);}finally{thumb.close();}
+   }else ctx.drawImage(src,0,0,canvas.width,canvas.height);
+   // Prefer a full-colour, lossless pass for screenshots, including fine text.
+   const original=enhanced?ctx.getImageData(0,0,canvas.width,canvas.height):null;
+   for(const bits of enhanced?[8,6,5,4]:[8,5,4]){
     signal.throwIfAborted();
     if(bits<8){
-     const frame=ctx.getImageData(0,0,canvas.width,canvas.height);
+     const frame=original?new ImageData(original.data.slice(),canvas.width,canvas.height):ctx.getImageData(0,0,canvas.width,canvas.height);
      const unit=255/((1<<bits)-1);
-     for(let i=0;i<frame.data.length;i++)if(i%4!==3)frame.data[i]=Math.round(frame.data[i]/unit)*unit;
+     for(let i=0;i<frame.data.length;i++)if(i%4!==3){
+      const channel=frame.data[i];
+      frame.data[i]=enhanced?Math.min(255,Math.floor(channel*2**bits/256)*2**(8-bits)+2**(7-bits)):Math.round(channel/unit)*unit;
+     }
      ctx.putImageData(frame,0,0);
     }
-    const output=await encode(canvas);
+    const output=await encode(canvas,limit);
+    signal.throwIfAborted();
     signal.throwIfAborted();
     if(output){
      const name=filename(file.name.replace(/\.[^.]*$/u,'')+'.png')??'photo.png';
      return new File([output],name,{type:'image/png'});
     }
    }
-   size=Math.floor(size*.8);
+   size=Math.floor(size*(enhanced ? 0.9 : 0.8));
   }
   throw Error('ENCODE');
  }finally{URL.revokeObjectURL(url);}
