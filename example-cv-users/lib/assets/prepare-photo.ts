@@ -23,6 +23,18 @@ async function encode(canvas:HTMLCanvasElement,limit:number){
  if(clean.size<=limit)return clean;
 }
 
+export function scaledDimensions(w:number,h:number,size:number){
+ const scale=size/Math.max(w,h);
+ let width=Math.max(1,Math.round(w*scale));
+ let height=Math.max(1,Math.round(h*scale));
+ // Integer rounding can still exceed the decoder limit by a partial row.
+ if(width*height>2000000){
+  if(width>=height)height=Math.floor(2000000/width);
+  else width=Math.floor(2000000/height);
+ }
+ return {width,height};
+}
+
 export async function preparePhoto(file:File,kind:'avatar'|'image',signal:AbortSignal,profile?:PhotoProfile){
  const limit=photoLimitBytes(kind,profile);
  if(!file.size||file.size>photoLimit(kind))throw Error('SIZE');
@@ -66,9 +78,9 @@ export async function preparePhoto(file:File,kind:'avatar'|'image',signal:AbortS
   let size=Math.min(preferred,pixelBound,Math.max(w,h));
   while(size>=100||size===Math.max(w,h)){
    signal.throwIfAborted();
-   const scale=size/Math.max(w,h);
-   canvas.width=Math.max(1,Math.round(w*scale));
-   canvas.height=Math.max(1,Math.round(h*scale));
+   const dimensions=scaledDimensions(w,h,size);
+   canvas.width=dimensions.width;
+   canvas.height=dimensions.height;
    ctx.imageSmoothingQuality='high';
    if(enhanced&&typeof createImageBitmap==='function'){
     const thumb=await createImageBitmap(src,{resizeWidth:canvas.width,resizeHeight:canvas.height,resizeQuality:'high'});
@@ -81,9 +93,12 @@ export async function preparePhoto(file:File,kind:'avatar'|'image',signal:AbortS
     if(bits<8){
      const frame=original?new ImageData(original.data.slice(),canvas.width,canvas.height):ctx.getImageData(0,0,canvas.width,canvas.height);
      const unit=255/((1<<bits)-1);
+     // Same midpoint as the power-of-two expression for every byte.
+     const shift=8-bits;
+     const half=1<<(shift-1);
      for(let i=0;i<frame.data.length;i++)if(i%4!==3){
       const channel=frame.data[i];
-      frame.data[i]=enhanced?Math.min(255,Math.floor(channel*2**bits/256)*2**(8-bits)+2**(7-bits)):Math.round(channel/unit)*unit;
+      frame.data[i]=enhanced?((channel>>shift)<<shift)+half:Math.round(channel/unit)*unit;
      }
      ctx.putImageData(frame,0,0);
     }

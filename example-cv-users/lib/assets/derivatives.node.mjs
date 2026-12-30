@@ -1,3 +1,4 @@
+import {inspectPhoto} from './photo-intake.node.mjs';
 import {gatedVisitor} from './recovery-gate.node.mjs';
 // Trusted server-side interface. No public URL accepts an asset ID, a site ID,
 // a private storage key or content supplied by the visitor.
@@ -17,7 +18,17 @@ export function derivativeStore(filename) {
   async function prepare(site, asset, input, expected) {
     if (!assetId(site) || !assetId(asset) || !(input instanceof Uint8Array) ||
         !input.length || input.length > pngLimit) throw Error('IMAGE_INPUT');
-    const source = Buffer.from(input);
+    return derive(site,asset,Buffer.from(input),expected);
+  }
+  // For a trusted caller only. Resolve the immutable private version and
+  // authorisation separately. Never accept the profile from a visitor.
+  async function prepareV2(site,asset,stream,pin,signal){
+    if(!assetId(site)||!assetId(asset)||!pin||pin.profile!=='png-v2')throw Error('PHOTO_PROFILE');
+    const checked=await inspectPhoto(stream,pin.kind,pin.profile,signal);
+    signal.throwIfAborted();
+    return derive(site,asset,checked.bytes,pin.sha256,signal);
+  }
+  async function derive(site,asset,source,expected,signal){
     const digest = createHash('sha256').update(source).digest('hex');
     if (expected !== digest) throw Error('IMAGE_VERSION');
     const prior = find.get(site,asset);
@@ -31,11 +42,12 @@ export function derivativeStore(filename) {
       const body = await img.rotate().resize(192,192,{fit:'inside',withoutEnlargement:true})
         .png({palette:true,colours:128,compressionLevel:9}).toBuffer();
       if (!body.length || body.length>pngLimit || body.equals(source)) throw Error('DERIVATIVE_UNAVAILABLE');
+      signal?.throwIfAborted();
       add.run(site,asset,digest,body);
       if (find.get(site,asset)?.source_hash!==digest) throw Error('IMMUTABLE_SOURCE');
     }
   }
-  return { prepare, derivative:async({site,asset})=>find.get(site,asset)?.body,close:()=>db.close() };
+  return { prepare, prepareV2, derivative:async({site,asset})=>find.get(site,asset)?.body,close:()=>db.close() };
 }
 
 // Resolve every request against both the approved publication and live permission.
