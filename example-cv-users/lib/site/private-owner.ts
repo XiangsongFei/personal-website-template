@@ -139,6 +139,7 @@ declare const __ECV_TEST_COMPOSITION__:boolean;
 // Opt-in test build AND a separate synthetic runtime profile. Never part of
 // a normal artifact. Keep all existing per-request checks and pause rules.
 // Opt-in ordinary composition. Does not add history, sharing, a pilot or task access.
+import {inFilePilot} from './file-pilot';
 type PilotEnv=UsersEnv & {ECV_FILE_WORKSPACE?:string;ECV_FILE_TEST_DIGEST?:string};
 export function pilotSelected(env:PilotEnv){
  return env.ECV_FILE_WORKSPACE==='private-pilot-v1'||Object.hasOwn(env,'ECV_FILE_TEST_DIGEST');
@@ -148,7 +149,7 @@ export async function accountFiles(env:PilotEnv,uid:string|undefined){
  if(!pilotSelected(env))return true;
  const target=env.ECV_FILE_TEST_DIGEST;
  return env.ECV_FILE_WORKSPACE==='private-pilot-v1'&&ordinaryPair(env)&&!!uid&&uuid(uid)&&
-  typeof target==='string'&&/^[a-f0-9]{64}$/.test(target)&&await digest('file-pilot-v1:'+uid)===target;
+  inFilePilot(target,await digest('file-pilot-v1:'+uid));
 }
 export function ordinaryPair(env:UsersEnv & {USERS_RECRUITMENT_STAGES?:string;ECV_FILE_WORKSPACE?:string}){
  return productionBuild&&(env.ECV_FILE_WORKSPACE==='owner-recruit-v1'||env.ECV_FILE_WORKSPACE==='private-pilot-v1')&&
