@@ -8,9 +8,9 @@ const unavailable=()=>deny('ASSET_UNAVAILABLE',503);
 const missing=()=>deny('ASSET_NOT_AVAILABLE',404);
 const notFound=()=>new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}});
 const enc=new TextEncoder();
-function storageKey(s:Scope){
+function storageKey(s:Scope,profile?:"png-v2"){
   if(![s.siteId,s.assetId,s.objectVersion].every(assetId)||!assetKind(s.kind)||
-    !Number.isSafeInteger(s.size)||s.size<1||s.size>assetLimit(s.kind)||!assetSha256(s.sha256))return unavailable();
+    !Number.isSafeInteger(s.size)||s.size<1||s.size>assetLimit(s.kind,profile)||!assetSha256(s.sha256))return unavailable();
   return assetObjectKey({site_id:s.siteId,asset_id:s.assetId,object_version:s.objectVersion,mime_type:assetMime(s.kind)});
 }
 async function pin(key:string,v:string){
@@ -20,9 +20,9 @@ async function pin(key:string,v:string){
   const h=await sha256(enc.encode(JSON.stringify(['ecv-r2-object-pin/v1',key,v])));
   return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20,32)].join('-');
 }
-export async function getPinnedR2(bucket:Pick<R2Bucket,'get'>,scope:Receipted,signal:AbortSignal){
+export async function getPinnedR2(bucket:Pick<R2Bucket,'get'>,scope:Receipted,signal:AbortSignal,profile?:"png-v2"){
   if(typeof bucket?.get!=='function'||!assetId(scope.nativeVersion))return unavailable();
-  const key=storageKey(scope);
+  const key=storageKey(scope,profile);
   signal.throwIfAborted();
   const obj=await bucket.get(key);
   if(!obj)return notFound();
@@ -35,9 +35,9 @@ export async function getPinnedR2(bucket:Pick<R2Bucket,'get'>,scope:Receipted,si
   return new Response(obj.body,{headers:{'Content-Type':assetMime(scope.kind),'Content-Length':String(scope.size),'Cache-Control':'private, no-store'}});
 }
 // Needs a separate trusted server-side seal. Does not mark the catalog ready.
-export async function putAndVerifyR2(bucket:Pick<R2Bucket,'get'|'put'>,scope:Scope,bytes:Uint8Array,signal:AbortSignal){
+export async function putAndVerifyR2(bucket:Pick<R2Bucket,'get'|'put'>,scope:Scope,bytes:Uint8Array,signal:AbortSignal,profile?:"png-v2"){
   if(typeof bucket?.put!=='function'||typeof bucket?.get!=='function')return unavailable();
-  const key=storageKey(scope);
+  const key=storageKey(scope,profile);
   if(bytes.byteLength!==scope.size||await sha256(bytes)!==scope.sha256)return missing();
   signal.throwIfAborted();
   const created=await bucket.put(key,new Uint8Array(bytes),{
@@ -45,12 +45,12 @@ export async function putAndVerifyR2(bucket:Pick<R2Bucket,'get'|'put'>,scope:Sco
   });
   if(!created||created.key!==key)return unavailable();
   const nativeVersion=await pin(key,created.version);
-  return await verifyExistingR2(bucket,scope,signal,nativeVersion)??unavailable();
+  return await verifyExistingR2(bucket,scope,signal,nativeVersion,profile)??unavailable();
 }
 
 // Reconciliation can attest an existing immutable object, but never creates one.
-export async function verifyExistingR2(bucket:Pick<R2Bucket,'get'>,scope:Scope,signal:AbortSignal,expectedVersion?:string){
-  const key=storageKey(scope);
+export async function verifyExistingR2(bucket:Pick<R2Bucket,'get'>,scope:Scope,signal:AbortSignal,expectedVersion?:string,profile?:"png-v2"){
+  const key=storageKey(scope,profile);
   signal.throwIfAborted();
   const object=await bucket.get(key);
   if(!object){

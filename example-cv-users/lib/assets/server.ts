@@ -43,13 +43,20 @@ function fileHistoryModeEnabled(env:UsersEnv){
   return draftMetadataEnabled(env);
 }
 
+// Only deployment configuration may opt the existing private pilot into
+// larger objects. Read-only rollout keeps uploads at the legacy limit.
+function photoProfile(env:UsersEnv,write=false){
+  if(!pilotSelected(env)||!ordinaryPair(env)||env.ECV_FILE_WORKSPACE!=='private-pilot-v1')return;
+  // Retained V2 pins must still be readable after stopping new V2 uploads.
+  if(!write||env.ECV_FILE_PHOTO_MODE==='png-v2')return 'png-v2' as const;
+}
 function managedOwnerFileChannel(env:UsersEnv){
   if(env.USERS_OWNER_FILE_MANAGED_MODE!==nativeOwnerFileMode||
     typeof env.USERS_PRIVATE_FILE_R2?.get!=='function'||typeof env.USERS_PRIVATE_FILE_R2?.put!=='function'||
     [env.USERS_PRIVATE_ASSETS,env.USERS_PRIVATE_ASSET_CONTENT,env.USERS_OWNER_FILE_CATALOG_RPC,
      env.USERS_OWNER_FILE_REFERENCE_RPC,env.USERS_OWNER_FILE_UPLOAD,env.USERS_OWNER_FILE_UPLOAD_MODE]
       .some(binding=>binding!==undefined))return;
-  return productText(env,{ownerFiles:true,ownerFileHistory:fileHistoryModeEnabled(env)});
+  return productText(env,{profile:photoProfile(env),ownerFiles:true,ownerFileHistory:fileHistoryModeEnabled(env)});
 }
 
 function nativeOwnerFilesEnabled(env:UsersEnv){
@@ -114,7 +121,7 @@ export function readCurrentOwnerCatalog(env:UsersEnv,auth:Awaited<ReturnType<typ
       if(name!==ownerCatalogRoutine)return deny('INVALID_INPUT',400);
       readOwnerCatalogCall(input);
     }});
-  return rpc(auth.handle,ownerCatalogRoutine,{}).then(readOwnerCatalogReply);
+  return rpc(auth.handle,ownerCatalogRoutine,{}).then((row:unknown)=>readOwnerCatalogReply(row,photoProfile(env)));
 }
 async function checkOwnerUploadAdmission(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,kind:Parameters<typeof assetMime>[0]){
   const [catalog,capabilities]=await Promise.all([readCurrentOwnerCatalog(env,auth),ownerUploadCapabilities(env,auth)]);
@@ -190,6 +197,10 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
       // This pilot has no PDF library or publication rights. The original
       // browser print flow uses saved text, independently of the file API.
       catalog.capabilities={...catalog.capabilities,pngOnly:true,pdf:false};
+      if(photoProfile(env)&&!photoProfile(env,true)){
+        if(catalog.files.some(file=>file.size>assetLimit(file.kind)))catalog.capabilities.legacyWriteOnly=true;
+        else delete catalog.capabilities.photoProfile;
+      }
       catalog.files=catalog.files.filter(file=>!isPdf(file.kind));
       delete catalog.references['pdf-zh'];
       delete catalog.references['pdf-en'];
@@ -303,13 +314,13 @@ function reconcileRequestId(path:string,method:string){
   if(assetId(id)&&action==='reconcile'&&!extra.length)return id;
 }
 function nativeUpload(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,signal:AbortSignal){
-  return bindV41R2Upload({auth,signal,publishable:env.USERS_PUBLISHABLE_KEY!,
+  return bindV41R2Upload({auth,signal,profile:photoProfile(env),publishable:env.USERS_PUBLISHABLE_KEY!,
    signingSecret:env.USERS_PRODUCT_RPC_SECRET!,bucket:env.USERS_PRIVATE_FILE_R2!});
 }
 async function nativeRead(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeDraft>>,id:string,digest:string,
                        nativeVersion:string|null,objectVersion:string|null,signal:AbortSignal){
   const publishable=env.USERS_PUBLISHABLE_KEY!;
-  const rpc=managedTransport(publishable,env.USERS_PRODUCT_RPC_SECRET!,{fileIngress:true,ownerFileHistory:ownerFileHistoryEnabled(env)});
+  const rpc=managedTransport(publishable,env.USERS_PRODUCT_RPC_SECRET!,{fileIngress:true,profile:photoProfile(env),ownerFileHistory:ownerFileHistoryEnabled(env)});
   return withCredential(auth.handle,(token:string)=>{
     const headers=new Headers({authorization:'Bearer '+token,[expectedAssetSha256Header]:digest});
     if(nativeVersion&&objectVersion){
@@ -324,7 +335,7 @@ async function nativeRead(env:UsersEnv,auth:Awaited<ReturnType<typeof authorizeD
         body:JSON.stringify({assetId:id,sha256:digest,...(nativeVersion&&objectVersion?{nativeVersion,objectVersion}:{})}),
       })},
       USERS_PRIVATE_FILE_R2:env.USERS_PRIVATE_FILE_R2!,
-    },async()=>deny('ASSET_NOT_AVAILABLE',404));
+    },async()=>deny('ASSET_NOT_AVAILABLE',404),photoProfile(env));
   });
 
 }
@@ -396,7 +407,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
         await checkOwnerUploadAdmission(env,auth,kind);
         request.signal.throwIfAborted();
       }
-      const bytes=await boundedBytes(request.body,assetLimit(kind));
+      const bytes=await boundedBytes(request.body,assetLimit(kind,photoProfile(env,true)));
       requestId=key;
       body=bytes.buffer;
       forwarded.set('content-type',assetMime(kind));
@@ -452,7 +463,7 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
         await upstream.body?.cancel();
         return deny('ASSET_NOT_AVAILABLE',404);
       }
-      const bytes=await boundedBytes(upstream.body,mime==='image/png'?assetLimit('image'):pdfLimit);
+      const bytes=await boundedBytes(upstream.body,mime==='image/png'?assetLimit('image',photoProfile(env)):pdfLimit);
       if(await sha256(bytes)!==digest)return deny('ASSET_NOT_AVAILABLE',404);
       if(nativeVersion&&objectVersion){
         headers.set(confirmedAssetNativeVersionHeader,nativeVersion);

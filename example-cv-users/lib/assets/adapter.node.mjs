@@ -4,6 +4,7 @@ import {
 } from './contract.ts';
 import {preparePrivatePng, privatePngResponse} from '../business/private-png-content.node.mjs';
 import {BusinessError, deny, sha256} from '../business/protocol.mjs';
+import {validateBoundedPNG} from '../business/storage-png-validator.node.mjs';
 import {validateResumePdf} from './pdf.node.mjs';
 import {ownerUploadCapabilitiesPath,ownerUploadOrigin,readOwnerUploadCapabilities} from './owner-upload-contract.ts';
 
@@ -25,16 +26,18 @@ async function bodyBytes(request, limit) {
   return Buffer.concat(pieces, size);
 }
 
-async function inspectedUpload(request, actor) {
+async function inspectedUpload(request, actor, profile) {
   const kind = request.headers.get('x-asset-kind');
   const requestId = request.headers.get('x-request-id');
   let name;
   try { name = filename(decodeURIComponent(request.headers.get('x-asset-name') ?? '')); } catch { invalid(); }
   if (!assetKind(kind) || !assetId(requestId) || !name || request.headers.get('content-type') !== assetMime(kind)) invalid();
-  const bytes = await bodyBytes(request, assetLimit(kind));
+  const bytes = await bodyBytes(request, assetLimit(kind,profile));
   let png;
   if (isPdf(kind)) {
     await validateResumePdf(bytes);
+  } else if(profile==='png-v2'){
+    if(!validateBoundedPNG(bytes,{mime_type:'image/png',maxPixels:2000000}).valid)invalid();
   } else {
     png = await preparePrivatePng({
       request_id: requestId, site_id: actor.siteId, original_filename: name,
@@ -68,13 +71,13 @@ export function createOwnerUploadAdapter({authority,repository,transport,uploadC
 }
 
 // V41 checks the actual password session and site in the signed SQL.
-export function createV41OwnerUploadAdapter({authority,repository,transport,uploadCapabilities}) {
+export function createV41OwnerUploadAdapter({authority,repository,transport,uploadCapabilities,profile}) {
   if(![authority,repository?.admitUpload,repository?.sealReady,repository?.lookupUpload,
      transport?.writeAndVerify,uploadCapabilities].every(value=>typeof value==='function'))
     return deny('NATIVE_STORAGE_UNPROVEN',503);
-  return assetAdapter({authority,repository,transport},ownerUploadOrigin,uploadCapabilities,true);
+  return assetAdapter({authority,repository,transport},ownerUploadOrigin,uploadCapabilities,true,profile);
 }
-function assetAdapter({authority,repository,transport,observeWrite},endpoint,uploadCapabilities,v41Session=false) {
+function assetAdapter({authority,repository,transport,observeWrite},endpoint,uploadCapabilities,v41Session=false,profile=undefined) {
   const ordinary=typeof uploadCapabilities==='function';
   return async function handle(request) {
     const target = new URL(request.url);
@@ -149,7 +152,7 @@ function assetAdapter({authority,repository,transport,observeWrite},endpoint,upl
           const caps=readOwnerUploadCapabilities(await uploadCapabilities(actor,request.signal));
           if(caps.siteId!==actor.siteId||!(isPdf(kind)?caps.pdf:caps.png))return deny('NATIVE_STORAGE_UNPROVEN',503);
         }
-        const input = await inspectedUpload(request, actor);
+        const input = await inspectedUpload(request, actor, profile);
         writeKey = input.requestId;
         const {bytes, png, ...intent} = input;
         // A settled receipt can replay. A previously admitted operation is

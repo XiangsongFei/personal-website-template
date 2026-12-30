@@ -56,6 +56,11 @@ async function setup(t) {
         );
       const actorHash = await pin('cv_product_private.actor(boolean)'),
         dispatchHash = await pin('cv_product_gate.dispatch(text,text)');
+      if(process.env.ECV_SYNTHETIC_PHOTOS)await sql(`BEGIN;
+ ALTER TABLE cv_v41_files.runtime ADD COLUMN history_enabled boolean NOT NULL DEFAULT false;
+ ${read('j5-managed-history/ordinary-retention')}
+ ${read('j5-managed-history/replace-file-reads')}
+ COMMIT;`,true);
       await execute('private', productionInstall({ actorHash, dispatchHash }));
       await execute('workspace', generalInstall(actorHash));
       await execute('private control', privateControl('enable-private'));
@@ -171,6 +176,10 @@ test('one native PG stack, GoTrue, PostgREST, S5, file catalog and human-only re
  assert.equal((await api(person,'/api/files')).references[slot],image);
  assert.equal((await api(owner,'/api/files')).siteId,b.site);
  assert.deepEqual((await api(owner,'/api/files')).references,{});
+ if(process.env.ECV_SYNTHETIC_PHOTOS){
+  const {verifyHd}=await import('./hd-check.mjs');
+  await verifyHd({db,a,b,t,api,person,slot,legacy:image});
+ }
  const details=await api(person,'/api/sites/publication/releases');
  assert.ok(details);
  const {org}=await change(owner,'createOrg',{name:'Fictional Studio'});

@@ -7,15 +7,15 @@ import {managedOrigin,managedTransport} from './managed-product.ts';
 // The receipt commands are never exported as a browser/Edge/Fetch route.
 export function privateR2ReceiptCommands(publishable:string, signingSecret:string, auth:{
   accessToken:string; uid:string; sid:string; siteId:string;
-}){
+},profile?:"png-v2"){
   const {accessToken,uid,sid,siteId}=auth;
   if(![uid,sid,siteId].every(assetId))throw Error('R2_SESSION_SCOPE_INVALID');
   const {sub,session_id,iss,aud,role}=decodeJwt(accessToken);
   if(sub!==uid||session_id!==sid||iss!==managedOrigin+'/auth/v1'||aud!=='authenticated'||role!=='authenticated')
     throw Error('R2_SESSION_SCOPE_INVALID');
-  const rpc=managedTransport(publishable,signingSecret,{ownerFiles:true,fileIngress:true,privateR2Receipt:true});
+  const rpc=managedTransport(publishable,signingSecret,{ownerFiles:true,fileIngress:true,privateR2Receipt:true,profile});
   async function call(action:'reserve'|'seal', command:Record<string,unknown>, signal:AbortSignal){
-    const row=readR2ReceiptCall({...command,action});
+    const row=readR2ReceiptCall({...command,action},profile);
     if(row.uid!==uid||row.sid!==sid||row.siteId!==siteId)throw Error('R2_SESSION_SCOPE_INVALID');
     signal.throwIfAborted();
     const response=await rpc.fetch(managedOrigin+'/rpc/'+r2ReceiptRoutine,{

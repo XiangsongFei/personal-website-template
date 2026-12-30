@@ -52,7 +52,7 @@ async function inspect(response:Response){
 
 // Separate service entry point for the private content binding. The repository
 // verifies the bearer session and current Owner before and after the storage read.
-export async function ownerFixedAsset(request:Request,env:Env,fetchStorage:typeof fetch=fetch){
+export async function ownerFixedAsset(request:Request,env:Env,fetchStorage:typeof fetch=fetch,profile?:"png-v2"){
   try{
     const url=new URL(request.url);
     const id=contentPath.exec(url.pathname)?.[1];
@@ -83,7 +83,7 @@ export async function ownerFixedAsset(request:Request,env:Env,fetchStorage:typeo
         return unavailable();
       }
       try{
-        return readFixedAssetMetadata(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readAtMost(response,2048))),id,digest);
+        return readFixedAssetMetadata(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readAtMost(response,2048))),id,digest,profile);
       }catch{return unavailable();}
     };
 
@@ -94,7 +94,7 @@ export async function ownerFixedAsset(request:Request,env:Env,fetchStorage:typeo
     let response:Response;
     if(selected.backend==='r2'){
       if(!env.USERS_PRIVATE_FILE_R2)return unavailable();
-      response=await getPinnedR2(env.USERS_PRIVATE_FILE_R2,{...selected,assetId:id,sha256:digest},signal);
+      response=await getPinnedR2(env.USERS_PRIVATE_FILE_R2,{...selected,assetId:id,sha256:digest},signal,profile);
     }else {
       const target=new URL('/storage/v1/object/'+ASSET_BUCKET+'/'+key,storageOrigin);
       target.searchParams.set('versionId',selected.nativeVersion);

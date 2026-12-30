@@ -8,6 +8,7 @@ type Claim=Omit<StorageScope,'assetId'>&{id:string,requestId:string};
 type Verification={nativeVersion:string,size:number,sha256:string};
 type Command=StorageScope&{uid:string,sid:string,requestId:string,nativeVersion?:string};
 type BridgeOptions={
+ profile?:"png-v2";
  bucket:Pick<R2Bucket,'get'|'put'>;
  confirmCurrent:(actor:Actor,signal:AbortSignal)=>Promise<boolean>;
  reserve:(value:Command,signal:AbortSignal)=>Promise<unknown>;
@@ -16,7 +17,7 @@ type BridgeOptions={
 const closed=()=>deny('NATIVE_STORAGE_UNPROVEN',503);
 // Internal server composition only. Never accept an R2 proof or actor from
 // browser input; the unchanged admission route supplies the frozen claim.
-export function createR2ReceiptBridge({bucket,confirmCurrent,reserve,seal}:BridgeOptions){
+export function createR2ReceiptBridge({bucket,confirmCurrent,reserve,seal,profile}:BridgeOptions){
  const pending=new WeakMap<object,{actor:Actor,claim:Claim,command:Command,observed:Verification}>();
  function scope(actor:Actor,claim:Claim){
   if(actor.siteId!==claim.siteId||![actor.uid,actor.sid,actor.siteId,claim.id,claim.requestId,claim.objectVersion].every(assetId))return closed();
@@ -39,7 +40,7 @@ export function createR2ReceiptBridge({bucket,confirmCurrent,reserve,seal}:Bridg
    if(await confirmCurrent(actor,signal)!==true)return deny('BUSINESS_DENIED',403);
    const lease=parseReceipt(await reserve(command,signal),command.requestId);
    if(lease?.state!=='pending'||lease.assetId!==command.assetId)return closed();
-   const observed=await putAndVerifyR2(bucket,command,input.bytes,signal);
+   const observed=await putAndVerifyR2(bucket,command,input.bytes,signal,profile);
    const handle=Object.freeze({});
    pending.set(handle,{actor,claim,command,observed});
    return handle;
@@ -54,7 +55,7 @@ export function createR2ReceiptBridge({bucket,confirmCurrent,reserve,seal}:Bridg
    const command=scope(actor,claim);
    signal.throwIfAborted();
    if(await confirmCurrent(actor,signal)!==true)return deny('BUSINESS_DENIED',403);
-   const observed=await verifyExistingR2(bucket,command,signal);
+   const observed=await verifyExistingR2(bucket,command,signal,undefined,profile);
    if(!observed)return {state:'pending',requestId:command.requestId,assetId:command.assetId} as const;
    return sealVerified(actor,command,observed,signal);
   },
