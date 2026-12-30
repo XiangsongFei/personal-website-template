@@ -12,5 +12,8 @@ export function readOwnerCatalogReply(value:unknown,profile?:'png-v2'){
     {...input,capabilities:{...input.capabilities,photoProfile:profile}}:value);
   if(!catalog||catalog.capabilities.png||catalog.capabilities.pdf||catalog.capabilities.reference!==false)
     return deny('ASSET_UNAVAILABLE',503);
+  // Two RPC decoding layers must preserve an explicit database opt-in.
+  // A pre-upgrade catalog lacking the flag is read-compatible only.
+  if(profile)catalog.capabilities.legacyWriteOnly=input?.capabilities?.legacyWriteOnly!==false;
   return catalog;
 }

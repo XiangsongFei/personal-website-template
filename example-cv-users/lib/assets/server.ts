@@ -127,6 +127,7 @@ async function checkOwnerUploadAdmission(env:UsersEnv,auth:Awaited<ReturnType<ty
   const [catalog,capabilities]=await Promise.all([readCurrentOwnerCatalog(env,auth),ownerUploadCapabilities(env,auth)]);
   if(!capabilities||capabilities.siteId!==catalog.siteId||
     !(assetMime(kind)==='image/png'?capabilities.png:capabilities.pdf))return deny('ASSET_UNAVAILABLE',503);
+  return catalog.capabilities.legacyWriteOnly===false&&photoProfile(env,true)==='png-v2';
 }
 
 // Owner-only: the client cannot supply a site, file directory, or publication receipt.
@@ -197,7 +198,7 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
       // This pilot has no PDF library or publication rights. The original
       // browser print flow uses saved text, independently of the file API.
       catalog.capabilities={...catalog.capabilities,pngOnly:true,pdf:false};
-      if(photoProfile(env)&&!photoProfile(env,true)){
+      if(photoProfile(env)&&(!photoProfile(env,true)||catalog.capabilities.legacyWriteOnly!==false)){
         if(catalog.files.some(file=>file.size>assetLimit(file.kind)))catalog.capabilities.legacyWriteOnly=true;
         else delete catalog.capabilities.photoProfile;
       }
@@ -403,11 +404,12 @@ export async function privateAssetsAPI(request:Request,env:UsersEnv){
       // service still validates the actual bytes independently.
       if(native&&name.includes('.')&&!name.toLowerCase().endsWith(assetMime(kind)==='image/png'?'.png':'.pdf'))
         return deny('INVALID_CONTENT',400);
+      let hd=false;
       if(native||env.USERS_MODE==='production'){
-        await checkOwnerUploadAdmission(env,auth,kind);
+        hd=await checkOwnerUploadAdmission(env,auth,kind);
         request.signal.throwIfAborted();
       }
-      const bytes=await boundedBytes(request.body,assetLimit(kind,photoProfile(env,true)));
+      const bytes=await boundedBytes(request.body,assetLimit(kind,hd?'png-v2':undefined));
       requestId=key;
       body=bytes.buffer;
       forwarded.set('content-type',assetMime(kind));

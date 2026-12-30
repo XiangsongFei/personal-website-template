@@ -26,5 +26,17 @@ BEGIN
   EXECUTE replace(statement,r.needle,
     'CASE WHEN k NOT IN (''avatar'',''image'') THEN 5242880 WHEN EXISTS(SELECT FROM cv_v41_files.runtime WHERE singleton AND enabled AND u=ANY(photo_owners)) THEN CASE k WHEN ''avatar'' THEN 262144 ELSE 819200 END ELSE 65536 END');
  END LOOP;
+ SELECT prosrc,pg_get_functiondef(oid) INTO STRICT body,statement FROM pg_proc
+ WHERE oid=to_regprocedure('cv_v41_files.owner_slots(text,jsonb)') AND pg_get_userbyid(proowner)='ecv_product_writer'
+ AND prosecdef AND proconfig=ARRAY['search_path=""'];
+ IF encode(sha256(convert_to(body,'UTF8')),'hex')<>'2626ec492d1a211be1fa2897826bc8fc4613751f2aeb32718e63651c663e98a8' THEN RAISE EXCEPTION 'SLOT_PREIMAGE_CHANGED'; END IF;
+    IF strpos(statement,$old$'capabilities',jsonb_build_object('png',false,'pdf',false,'reference',false)$old$)=0 THEN
+      RAISE EXCEPTION 'CATALOG_PREIMAGE_CHANGED';
+    END IF;
+    statement:=replace(statement,$old$'capabilities',jsonb_build_object('png',false,'pdf',false,'reference',false)$old$,
+      $new$'capabilities',jsonb_build_object('png',false,'pdf',false,'reference',false,
+        'legacyWriteOnly',NOT EXISTS(SELECT FROM cv_v41_files.runtime WHERE singleton AND enabled AND u=ANY(photo_owners)))$new$);
+ EXECUTE statement;
+
 END $check$;
 COMMIT;
