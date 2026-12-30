@@ -4,6 +4,7 @@ import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {replayAdapter} from '../../lib/recruitment-review/baseline.mjs';
+import {sourceDrafts} from '../../lib/recruitment-review/source-draft.node.mjs';
 import {draftService} from '../../lib/recruitment-review/drafts.node.mjs';
 import {usageBook} from '../../lib/recruitment-review/usage.node.mjs';
 import {authority} from './inputs.mjs';
@@ -17,6 +18,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 const scope=new AsyncLocalStorage();
 const membership=()=>{const current=scope.getStore();return current&&sessions.get(current.token)===current.actor?{...authority.membership(),actor:current.actor,role:'owner',organization:'synthetic-lab',stages:[9]}:null;};
 const auth={...authority,membership};
+const custom=sourceDrafts(store,auth);
 const drafts=draftService(store,auth,adapter);
 const meter=usageBook(store,{membership,receipt:async key=>({...key,id:'sim-'+key.request,final:true,state:'completed',amount:12})});
 const sessions=new Map();
@@ -61,6 +63,9 @@ const server=createServer(async(req,res)=>{
     meter.open('demo',100,6000);
     return {actor,row,lanes,usage:meter.report('demo')};
    }
+   if(cmd.action==='work')return custom.read();
+   if(cmd.action==='inspect')return custom.inspect(cmd);
+   if(cmd.action==='store')return custom.save(cmd);
    if(cmd.action==='save')return drafts.save(cmd);
    if(cmd.action==='simulate'){
     const row=auth.resolve(membership().org,cmd.job);
@@ -82,5 +87,5 @@ const server=createServer(async(req,res)=>{
 server.listen(0,'127.0.0.1');await once(server,'listening');
 const base=new URL('http://127.0.0.1:'+server.address().port);
 console.log(base.href);
-function stop(){server.close(()=>{drafts.close();meter.close();});}
+function stop(){server.close(()=>{custom.close();drafts.close();meter.close();});}
 process.once('SIGTERM',stop);process.once('SIGINT',stop);

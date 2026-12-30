@@ -40,7 +40,7 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  const allowed=!saving&&checked&&verified&&!checked.issues.length&&checked.text===edit;
  return <section inert={saving} className="review-materials" data-unsaved={dirty||!!(result&&edit!==result.text) }>
  <h3>1&#12288;企业原文与确认字段</h3>
- <p>下方建议来自固定样例，编辑上方岗位不会重新生成回答。仅核对以下来源。</p>
+ <p>下方建议来自固定样例，编辑岗位条件不会重新生成回答。仅核对以下来源。</p>
  {record.rows.map((r,i)=><p key={i}><b>{r.scope==='profile'?'授权合成资料':'历史回答的岗位原文'}</b>&#12288;{r.text}</p>)}
  <fieldset><legend>请逐项核实原文，模型建议尚未参与</legend>
  {record.conditions.map(([n,span,,kind],i)=><label key={i}>
