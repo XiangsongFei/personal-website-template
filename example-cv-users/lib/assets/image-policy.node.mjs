@@ -80,7 +80,7 @@ export function imagePolicy(filename){
   if(s.version!==version)return {};
   return Object.fromEntries(Object.entries(s.live).map(([k,v])=>[k,v.handle]));
  }
- async function serve(site,slot,handle,{published,derivative}){
+ async function serve(site,slot,handle,{published,derivative,tier}){
   const closed=()=>new Response(null,{status:404,headers:{'cache-control':'no-store'}});
   if(!id(site)||!allowed(slot)||!id(handle))return closed();
   const rev=await published(site);
@@ -88,7 +88,15 @@ export function imagePolicy(filename){
   const state=JSON.parse(db.prepare('SELECT state FROM sites WHERE site=?').get(site).state);
   const asset=state.live[slot]?.asset;
   if(!asset||state.live[slot].handle!==handle)return closed();
-  const data=await derivative({site,asset,version:rev,slot});
+  if(tier!==undefined&&tier!=='thumb'&&tier!=='detail')return closed();
+  const data=await derivative({site,asset,version:rev,slot,...(tier?{tier}:{})});
+  if(tier){
+   if(!(data instanceof Uint8Array)||data.length<16||data.length>(tier==='thumb'?204800:1572864)||
+     Buffer.from(data.subarray(0,4)).toString('ascii')!=='RIFF'||Buffer.from(data.subarray(8,12)).toString('ascii')!=='WEBP')return closed();
+   if(await published(site)!==rev||projected(site,rev)[slot]!==handle)return closed();
+   return new Response(data,{headers:{'content-type':'image/webp','cache-control':'private, no-store','cdn-cache-control':'no-store',
+    'cross-origin-resource-policy':'same-origin','x-content-type-options':'nosniff','x-robots-tag':'noindex'}});
+  }
   if(!(data instanceof Uint8Array)||data.length<8||data.length>65536||!Buffer.from(data.subarray(0,8)).equals(Buffer.from([137,80,78,71,13,10,26,10])))return closed();
   if(await published(site)!==rev||projected(site,rev)[slot]!==handle)return closed();
   return new Response(data,{headers:{'content-type':'image/png','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
