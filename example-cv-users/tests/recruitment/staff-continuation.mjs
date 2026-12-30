@@ -23,6 +23,13 @@ import {StaffConsole} from './app/dashboard/recruitment/staff-console';
 createRoot(document.getElementById('app')).render(<UiLocaleProvider pageTitle="dashboard"><StaffConsole scope="synthetic" enabled={[9,10,13]} duty={location.pathname.slice(1)} /></UiLocaleProvider>);
 `,
   },
+  plugins: [{
+    name: 'in-memory-workspace-navigation',
+    setup(ctx) {
+      ctx.onResolve({filter:/^vinext\/shims\/navigation$/}, () => ({path:'pathname',namespace:'fixture'}));
+      ctx.onLoad({filter:/^pathname$/,namespace:'fixture'}, () => ({contents:'export function usePathname(){return window.location.pathname}'}));
+    },
+  }],
   bundle: true,
   jsx: 'automatic',
   write: false,
