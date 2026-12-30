@@ -265,7 +265,7 @@ export function SitePreviewDialog({draft,scope,dirty,guides,modified,showExample
         className="site-preview-retry" onClick={()=>{setSaved({state:'loading'});setRequest(n=>n+1);}}>
         {text('重新读取','Read again')}</button>}
       {!settings&&product&&source==='saved'&&savedEnabled&&!exampleSaved&&!covered&&!sessionChanged&&
-        (saved.state==='ready'?<SavedPrint key={language+':'+request} scope={scope} snapshot={saved.snapshot}
+        (saved.state==='ready'?<SavedPrint catalog={saved.catalog} key={language+':'+request} scope={scope} snapshot={saved.snapshot}
           language={language} hidden={appearance.hidden} dirty={dirty} hasSettings={!!owner}/>:
           saved.state==='no-site'?<span>{text('还没有可打印的已保存资料。','There is no saved résumé to print yet.')}</span>:null)}
       {mapped?.revisions&&<details className="site-preview-revisions">

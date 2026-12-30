@@ -11,7 +11,13 @@ const titles={
 };
 
 // Render only into a dedicated preview document. Never replace the editor.
-export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions){
+export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions,pictures?:import('./pictures').PrintPictures){
+  function picture(slot:string,cls:string){
+    const url=pictures?.get(slot);
+    if(!url)return;
+    const img=doc.createElement('img');img.className=cls;img.alt='';img.src=url;
+    return img;
+  }
   const model=printModel(snapshot,options);
   const t=titles[options.language];
   function el(tag:string,cls='',text=''){
@@ -31,6 +37,8 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions){
     if(pages.childElementCount){
       mast.classList.add('cont');mast.textContent=model.name||t.footer;
     }else{
+      const avatar=picture('avatar','print-avatar');
+      if(avatar){mast.classList.add('with-avatar');append(mast,avatar);}
       append(mast,el('h2','',model.name||t.footer));
       if(model.addresses.length){
         const contacts=el('div','contacts');append(contacts,...model.addresses.map(link));append(mast,contacts);
@@ -57,6 +65,8 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions){
       append(title,el('strong','',row.title),el('time','',row.date));append(unit,title);
     }
     if(row.meta)append(unit,el('div','meta',row.meta));
+    const photo=row.pictureSlot?picture(row.pictureSlot,'print-project'):undefined;
+    if(photo)append(unit,photo);
     if(row.body)append(unit,el('p','',row.body));
     if(row.href)append(unit,link(row.href));
     append(content,unit);
@@ -71,7 +81,7 @@ export function renderPaper(doc:Document,snapshot:unknown,options:PrintOptions){
     // Preserve all text in reading order, and split only at grapheme boundaries.
     const source=[row.title,row.date,row.meta,row.body].filter(Boolean).join('\n');
     const heading=unit.querySelector('h3');
-    unit.replaceChildren(...(heading?[heading]:[]));
+    unit.replaceChildren(...(heading?[heading]:[]),...(photo?[photo]:[]));
     let paragraph=el('p','',source);append(unit,paragraph);
     const parts=Array.from(new Intl.Segmenter(options.language).segment(source),part=>part.segment);
     let start=0;
