@@ -6,10 +6,14 @@ import {tasks} from '../recruitment-prompts/instructions.mjs';
 const valid=s=>typeof s==='string'&&/^[a-z0-9][a-z0-9_.-]{0,99}$/iu.test(s);
 const int=n=>Number.isSafeInteger(n)&&n>=0;
 const digest=s=>createHash('sha256').update(s).digest('hex');
-export function usageBook(file,{membership,receipt}){
+export function usageBook(file,{membership,receipt,shared}){
+ if(shared!==undefined&&(!shared||!int(shared.calls)||!int(shared.occupied)||
+    shared.calls>100||shared.occupied>3_000_000_000))throw Error('BUDGET');
  if(typeof membership!=='function'||typeof receipt!=='function')throw Error('CONFIG');
  const db=new DatabaseSync(file);
  db.exec(`PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
+ CREATE TABLE IF NOT EXISTS enterprise_carry(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),batch TEXT NOT NULL,calls INTEGER NOT NULL,occupied INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS enterprise_budget(
  org TEXT,batch TEXT,requests INTEGER NOT NULL,cap INTEGER NOT NULL,PRIMARY KEY(org,batch));
  CREATE TABLE IF NOT EXISTS enterprise_usage(
@@ -45,10 +49,21 @@ export function usageBook(file,{membership,receipt}){
   if(!valid(batch)||!valid(request)||!Object.hasOwn(tasks,task)||!valid(version)||typeof content!=='string'||!content.trim()||!int(hold)||!hold)throw Error('INVALID');
   const hash=digest(JSON.stringify([org,batch,actor,task,version,content,hold]));
   return transaction(()=>{
+   // The provider trial has one previously reconciled opening balance.
+   // Pin it before dispatch and never silently reopen a spent trial on restart.
+   if(shared)db.prepare('INSERT INTO enterprise_carry VALUES(1,?,?,?) ON CONFLICT DO NOTHING')
+     .run(batch,shared.calls,shared.occupied);
+   const opening=db.prepare('SELECT * FROM enterprise_carry WHERE singleton=1').get();
+   if(opening&&(!shared||opening.batch!==batch||opening.calls!==shared.calls||
+      opening.occupied!==shared.occupied))throw Error('BATCH_CONFLICT');
    const prev=entry.get(org,batch,request);
    if(prev){
     if(prev.fingerprint!==hash)throw Error('REQUEST_CONFLICT');
     return {dispatch:false,state:prev.state};
+   }
+   if(opening){
+    const total=db.prepare('SELECT count(*) AS calls,coalesce(sum(coalesce(billed,hold)),0) AS occupied FROM enterprise_usage').get();
+    if(total.calls>=100-opening.calls||hold>3_000_000_000-opening.occupied-total.occupied)throw Error('LIMIT');
    }
    const b=budget.get(org,batch),s=summary.get(org,batch,null,null);
    if(!b||s.calls>=b.requests||hold>b.cap-s.occupied)throw Error('LIMIT');
@@ -79,6 +94,13 @@ export function usageBook(file,{membership,receipt}){
    holdOriginal();throw Error('RECEIPT_MISMATCH');
   }
   return transaction(()=>{
+   // The provider trial has one previously reconciled opening balance.
+   // Pin it before dispatch and never silently reopen a spent trial on restart.
+   if(shared)db.prepare('INSERT INTO enterprise_carry VALUES(1,?,?,?) ON CONFLICT DO NOTHING')
+     .run(batch,shared.calls,shared.occupied);
+   const opening=db.prepare('SELECT * FROM enterprise_carry WHERE singleton=1').get();
+   if(opening&&(!shared||opening.batch!==batch||opening.calls!==shared.calls||
+      opening.occupied!==shared.occupied))throw Error('BATCH_CONFLICT');
    const prev=entry.get(org,batch,request);
    if(prev.billed!==null){
     if(prev.receipt!==record.id||prev.billed!==record.amount||prev.state!==record.state)throw Error('RECEIPT_CONFLICT');

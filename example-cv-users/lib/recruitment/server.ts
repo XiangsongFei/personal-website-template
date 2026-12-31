@@ -1,3 +1,4 @@
+import { editorEnabled, editorGateway } from '../recruitment-review/workspace-gateway.mjs';
 import { decodeJwt } from 'jose';
 import { managedRecruitmentStages as enabledStages } from '../site/private-owner';
 import { TARGET, type UsersEnv } from '../config';
@@ -16,6 +17,7 @@ import { taskCapacity } from './task-capacity';
 import { commands, parseCommand, permits, permitsReceipt, type Cmd } from './contract';
 type ExchangeCommand={op:'workspaceExchange';action:string;record:string;intent:string;revision:number;choice?:number;job?:string};
 export type RecruitEnv = UsersEnv & {
+  ECV_REVIEW_MODE?:string; ECV_REVIEW_ORGS?:string; ECV_REVIEW_SERVICE?:Fetcher;
   ECV_CONTACT_EXCHANGE?:string;
   USERS_RECRUITMENT_STAGES?: string;
   USERS_RECRUITMENT_TASK_ACCESS?: string;
@@ -109,6 +111,13 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand, in
   if(exchangeEnabled(env)&&(cmd.op==='sent'||cmd.op==='inbox')){
     const items=cmd.op==='sent'?data.items:data.rows;
     if(Array.isArray(items))for(const row of items)if(row.state==='accepted'&&(cmd.op==='inbox'||row.own))row.exchangeRecord=row.id;
+  }
+  if (cmd.op==='jobs' || cmd.op==='inspect'){
+    const rows=cmd.op==='jobs'?data:data.items;
+    if (Array.isArray(rows)) for(const row of rows){
+      delete row.assistant;
+      if(enabled.includes(11)&&editorEnabled(env,cmd.org))row.assistant=true;
+    }
   }
   if (cmd.op === 'receipt') {
     const op = data.operation;
@@ -292,7 +301,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
       'account',
       { allowRefresh: false },
     );
-    const { handle, scope } = await authorizeDraft(env, session);
+    const { handle, scope, uid } = await authorizeDraft(env, session);
     if (scope !== req.headers.get(workspaceScopeHeader)) return deny(403);
     const reader = req.body.getReader(),
       raw = new Uint8Array(16384);
@@ -322,13 +331,20 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     }
     let cmd: Cmd | null;
     try {
-      cmd = parseCommand(
-        JSON.parse(
-          new TextDecoder('utf-8', { fatal: true }).decode(
-            raw.subarray(0, size),
-          ),
-        ),
-      );
+      const input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,size)));
+      if(input?.op==='reviewMaterial'){
+        return await withCredential(handle, async (token:string)=>{
+          try{
+            const response=await editorGateway(env,uid,input,enabled,async (query:Cmd)=>{
+              const reply=await send(env,token,query);
+              if(!reply.ok)throw Error(String(reply.status));
+              return reply.json();
+            });
+            return new Response(response.body,{status:response.status,headers:{...headers,'Content-Type':'application/json'}});
+          }catch(error){return deny(error instanceof Error&&error.message==='403'?403:503);}
+        });
+      }
+      cmd = parseCommand(input);
     } catch {
       return deny(400);
     }

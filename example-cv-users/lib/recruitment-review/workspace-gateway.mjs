@@ -1,0 +1,76 @@
+// The only values forwarded to the private service are verified projections.
+// Never forward cookies, the user's token, a browser-supplied identity or a card snapshot.
+import { uuid } from '../business/protocol.mjs';
+import { valid } from '../matching/model.ts';
+
+const tasks = ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT',
+  'AUTHORIZED_PROFILE_SUMMARY','INTERVIEW_QUESTIONS','INVITATION_DRAFT'];
+export function editorEnabled(env,org) {
+  return env.ECV_REVIEW_MODE==='private-v1' && typeof env.ECV_REVIEW_SERVICE?.fetch==='function' &&
+    uuid(org) && typeof env.ECV_REVIEW_ORGS==='string' && env.ECV_REVIEW_ORGS.split(',').includes(org);
+}
+const fail=status=>Response.json({unavailable:true},{status});
+const revision=n=>Number.isSafeInteger(n)&&n>0;
+export async function editorGateway(env,actor,cmd,stages,lookup){
+  if(!editorEnabled(env,cmd.org)||!stages.includes(9)||!stages.includes(11))return fail(404);
+  const {org,job,version,card,consent,task,language,action,request,expected,text,confirmed,proposal}=cmd;
+  if(!uuid(actor)||!tasks.includes(task)||!['zh','en'].includes(language)||
+    !['load','generate','save','adopt','undo'].includes(action)||
+    !uuid(request)||!Number.isSafeInteger(expected)||expected<0||
+    Object.keys(cmd).some(k=>!['op','org','job','version','card','consent','task','language','action','request','expected','text','confirmed','proposal'].includes(k)))
+    return fail(400);
+  const profile=tasks.indexOf(task)>=3, summary=task==='AUTHORIZED_PROFILE_SUMMARY';
+  if(profile?(!uuid(card)||!revision(consent)):(card!==undefined||consent!==undefined))return fail(400);
+  if(summary?(job!==undefined||version!==undefined):(!uuid(job)||!revision(version)))return fail(400);
+  if(['save','adopt'].includes(action)&&(!uuid(proposal)||typeof text!=='string'||!text.trim()||text.length>4000))return fail(400);
+  if(['adopt','undo'].includes(action)&&confirmed!==true)return fail(422);
+  async function resolve(){
+  // Limit the catalogue walk. If membership cannot be confirmed, stay closed.
+  let team;
+  for(let page=0;page<4;page++){
+    const rows=await lookup({op:'organizations',page});
+    if(!Array.isArray(rows))return fail(503);
+    team=rows.find(x=>x.org===org);
+    if(team||rows.length<13)break;
+  }
+  if(!team||team.state!=='approved'||!['owner','admin','hr'].includes(team.role))return fail(403);
+  const basis={org,actor,role:team.role,member:team.memberRef??null,organizationRevision:team.revision};
+  if(!summary){
+    const jobs=await lookup({op:'jobs',org});
+    const current=jobs.find(x=>x.id===job);
+    if(!current||current.revision!==version||!valid(current.spec))return fail(409);
+    basis.job={id:job,version,title:current.title,spec:current.spec};
+  }
+  if(profile){
+    const data=await lookup({op:'inspect',org,id:card,revision:consent});
+    const item=data.items.find(x=>x.id===card&&x.revision===consent);
+    if(!item)return fail(403);
+    if(task==='INVITATION_DRAFT'){
+      if(!stages.includes(10)||!item.contact)return fail(403);
+      basis.company=team.name;
+    }
+    // Identity, external links and contact fields are not part of any prompt.
+    const {projects,experience,education}=item.disclosure;
+    basis.profile={id:card,revision:consent,projects,experience,
+      ...(summary?{education,skills:item.facts.skills}:{})};
+  }
+  return basis;
+  }
+  const basis=await resolve();
+  if(basis instanceof Response)return basis;
+  const body=JSON.stringify({basis,task,language,action,request,expected,
+    ...(['save','adopt'].includes(action)?{text,proposal}:{}),confirmed:confirmed===true});
+  const response=await env.ECV_REVIEW_SERVICE.fetch('https://editor.invalid/internal/materials',{
+    method:'POST',headers:{'Content-Type':'application/json'},body,redirect:'manual',signal:AbortSignal.timeout(15000)
+  });
+  if(!response.ok)return fail([400,403,409,422,429,503,504].includes(response.status)?response.status:503);
+  const result=await response.json();
+  // A generation can outlast a role, job or authorisation. Do not return a stale projection.
+  if(action==='generate'){
+    const current=await resolve();
+    if(current instanceof Response)return current;
+    if(JSON.stringify(current)!==JSON.stringify(basis))return fail(403);
+  }
+  if(result.request!==request||result.action!==action||!Number.isSafeInteger(result.version))return fail(503);
+  return Response.json(result);
+}

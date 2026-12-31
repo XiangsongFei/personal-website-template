@@ -1,0 +1,181 @@
+'use client';
+import {useEffect, useEffectEvent, useRef, useState} from 'react';
+import {useText} from '../talent/shared';
+import {useUnsaved} from '../talent/unsaved';
+import {useUiLocale} from '../../_components/ui-locale';
+
+const operations = {
+  JD_GENERATE: ['生成岗位说明','Generate job description'],
+  JD_OPTIMIZE: ['优化岗位说明','Improve job description'],
+  REQUIREMENTS_EXTRACT: ['整理岗位条件','Extract requirements'],
+  AUTHORIZED_PROFILE_SUMMARY: ['整理授权资料','Summarise authorised facts'],
+  INTERVIEW_QUESTIONS: ['准备面试问题','Prepare interview questions'],
+  INVITATION_DRAFT: ['起草邀请','Draft invitation']
+} as const;
+type Task = keyof typeof operations;
+type Subject = {id:string; revision:number};
+type Props = {org:string; scope:string; job?:Subject; card?:Subject & {contact:boolean}};
+type Action = 'load'|'generate'|'save'|'adopt'|'undo';
+type Row = {
+  version:number; request:string; action:Action; adopted?:boolean; proposal?:string;
+  text?:string; suggestion?:string; source:{id:string;text:string}[];
+  lines?:{sources:string[];text:string}[]; issues?:string[]; mode:string;
+  usage:{calls:number;outstanding:number}; editIssues?:string[]; review?:string[];
+  facts?:{source:string;span:string;kind:string}[];
+};
+
+export function MaterialPanel(props:Props) {
+  const t=useText(), {locale}=useUiLocale();
+  const {card,job,scope,org}=props;
+  const tasks:Task[]=card?['AUTHORIZED_PROFILE_SUMMARY']:['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT'];
+  if(card&&job) {
+    tasks.push('INTERVIEW_QUESTIONS');
+    if(card.contact) tasks.push('INVITATION_DRAFT');
+  }
+  const [open,setOpen]=useState(false);
+  const [chosen,choose]=useState<Task>(tasks[0]);
+  const task=tasks.includes(chosen)?chosen:tasks[0];
+  const dirty=useRef(false);
+  const discard=()=>!dirty.current||window.confirm(t('放弃未保存的建议修改？','Discard unsaved edits?'));
+  return <section className="career-guide">
+    <button type="button" aria-expanded={open} onClick={()=>{
+      if(open&&!discard())return;
+      dirty.current=false;setOpen(!open);
+    }}>{card?t('资料助手','Profile Assistant'):t('岗位助手','Job Assistant')}</button>
+    {open&&<>
+      <select aria-label={t('辅助任务','Assistant task')} value={task} onChange={e=>{
+        if(!discard())return;
+        dirty.current=false;choose(e.target.value as Task);
+      }}>
+        {tasks.map(k=><option key={k} value={k}>{t(operations[k][0],operations[k][1])}</option>)}
+      </select>
+      {card&&!job&&<p>{t('如需面试或邀请草稿，请从已保存岗位查看授权资料。','Open this profile from a saved job for interview or invitation drafts.')}</p>}
+      <MaterialDraft key={[scope,org,job?.id,job?.revision,card?.id,card?.revision,task,locale].join(':')}
+        {...props} task={task} language={locale} onDirty={value=>{dirty.current=value;}}/>
+    </>}
+  </section>;
+}
+
+function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
+  language:string;task:Task;onDirty:(dirty:boolean)=>void
+}){
+  const t=useText();
+  const [row,put]=useState<Row>(),[text,edit]=useState(''),[saved,checkpoint]=useState('');
+  const [note,notify]=useState(''),[problem,report]=useState(false);
+  const [confirmed,confirm]=useState(false),[pending,pause]=useState<Action>();
+  const active=useRef<AbortController|null>(null);
+  const retry=useRef<{key:string;id:string}|null>(null);
+  const dirty=text!==saved||row?.action==='generate';
+  const changedNumbers=row?.editIssues?.includes('NUMBERS');
+  useUnsaved(dirty||!!pending);
+  useEffect(()=>{onDirty(dirty||!!pending);},[dirty,pending,onDirty]);
+  async function perform(action:Action){
+    if(active.current)return;
+    if((action==='load'||action==='generate')&&dirty&&
+       !window.confirm(t('放弃当前未保存的文字？','Discard the unsaved text?')))return;
+    const expected=row?.version??0;
+    const value={
+      op:'reviewMaterial',org,task,language,action,expected,
+      ...(task==='AUTHORIZED_PROFILE_SUMMARY'?{}:{job:job?.id,version:job?.revision}),
+      ...(card?{card:card.id,consent:card.revision}:{}),
+      ...(['save','adopt'].includes(action)?{text,proposal:row?.proposal}:{}),
+      confirmed:action==='undo'||confirmed
+    };
+    const key=JSON.stringify(value);
+    const request=retry.current?.key===key?retry.current.id:crypto.randomUUID();
+    if(action!=='load') retry.current={key,id:request};
+    const ctrl=new AbortController();active.current=ctrl;
+    pause(action);notify('');report(false);
+    try{
+      const response=await fetch('/api/recruitment',{
+        method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Workspace-Draft-Scope':scope},
+        signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(24000)]),
+        body:JSON.stringify({...value,request})
+      });
+      if(!response.ok)throw Error(String(response.status));
+      const next:Row=await response.json();
+      if(active.current!==ctrl)return;
+      const writing=action!=='load'&&action!=='generate';
+      if(next.action!==action||next.request!==request||!Number.isSafeInteger(next.version)||
+         (writing&&(next.version!==expected+1||next.text!==text||next.adopted!==(action==='adopt'))))
+        throw Error('RECEIPT');
+      put(next);confirm(false);retry.current=null;
+      if(action==='generate'){
+        edit(next.suggestion??'');
+        notify(t('建议尚未保存，请核对来源。','Unsaved suggestion. Review the sources.'));
+      }else{
+        edit(next.text??'');checkpoint(next.text??'');
+        notify(action==='load'?t('已读取当前版本。','Current version loaded.'):
+          action==='adopt'?t('已确认采用，仅限私稿。','Adopted in the private draft only.'):
+          action==='undo'?t('已撤销采用，保留草稿。','Adoption undone. Draft retained.'):
+          t('服务端已保存私稿。','Private draft saved on server.'));
+      }
+    }catch(error){
+      if(active.current!==ctrl)return;
+      const code=error instanceof Error?error.message:'';
+      if(code==='403'||code==='404'){
+        put(undefined);edit('');checkpoint('');confirm(false);
+      }
+      report(true);
+      notify(code==='409'?t('版本冲突，请复制修改后重新读取。','Version conflict. Copy your edits and reload.'):
+        code==='403'||code==='404'?t('权限已变更或助手已关闭。','Access changed or assistant disabled.'):
+        code==='429'?t('当前企业试验额度不足。','Enterprise test limit reached.'):
+        code==='422'?t('请先核实来源和正文。','Review the source and draft.'):
+        action==='load'?t('读取失败，请重试。','Read failed. Retry.'):
+        action==='generate'?t('未确认生成结果，请核对用量。','Generation unconfirmed. Check usage.'):
+        t('保存未确认，请重读核对。','Save unconfirmed. Reload to verify.'));
+    }finally{
+      if(active.current===ctrl){active.current=null;pause(undefined);}
+    }
+  }
+  const initialRead=useEffectEvent(()=>perform('load'));
+  useEffect(()=>{
+    let mounted=true;
+    queueMicrotask(()=>{if(mounted)void initialRead();});
+    return ()=>{mounted=false;active.current?.abort();active.current=null;};
+  },[]);
+  return <div data-editing={dirty||!!pending}>
+    <p>{t('只使用已保存的岗位和授权资料，不会发布、发送或更新岗位。','Uses saved job and authorised facts only. Never publishes, sends or updates the job.')}</p>
+    <p role={problem?'alert':'status'}>{pending==='load'?t('读取中…','Loading…'):
+      pending==='generate'?t('生成中…','Generating…'):
+      pending?t('保存中…','Saving…'):note}</p>
+    <button type="button" disabled={!!pending} onClick={()=>void perform('load')}>{t('重新读取','Reload')}</button>
+    {pending==='generate'&&<button type="button" onClick={()=>{
+      active.current?.abort();active.current=null;pause(undefined);
+      notify(t('已取消等待。请先核对用量。','Stopped waiting. Check usage before retrying.'));
+    }}>{t('取消','Cancel')}</button>}
+    {row&&<fieldset disabled={!!pending}>
+      <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):t('待人审','Human review')} · v{row.version}</legend>
+      <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>
+      <p>{t('原文依据','Sources')}</p>
+      {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
+      <button type="button" onClick={()=>void perform('generate')}>{t('生成建议','Generate suggestion')}</button>
+      {row.proposal&&<>
+        <details><summary>{t('原始建议与来源','Suggestion and sources')}</summary>
+          {row.facts?.map((f,i)=><p key={'fact-'+i}>{f.source} · {f.kind} · {f.span}</p>)}
+          {row.review?.map((hint,i)=><p key={'review-'+i}>{hint}</p>)}
+          {row.lines?.map((v,i)=><p key={i}>{v.sources.join(', ')} · {v.text}</p>)}
+        </details>
+        <p>{t('原文与改写均需人工核实。','Verify all sources and edits manually.')} {row.issues?.length?t('系统未独立验证全部事实。','Not all facts could be independently verified.'):null}</p>
+        {!dirty&&changedNumbers&&<p role="alert">{t('数值与建议不一致。请核对并更正，再保存与采用。','Numbers differ. Check, correct and save before adoption.')}</p>}
+        {!dirty&&row.editIssues?.includes('WORDING_OR_FACT')&&
+          <p>{t('已改变措辞，请逐行对照来源。','Wording changed. Compare each line against its source.')}</p>}
+        <label>{t('私人草稿','Private draft')}
+          <textarea aria-label={t('私人草稿','Private draft')} rows={6} maxLength={4000} value={text} onChange={e=>{
+            edit(e.target.value);confirm(false);report(false);
+            notify(t('已修改，尚未保存。','Edited, not saved.'));
+          }}/>
+        </label>
+        <button type="button" disabled={!dirty||!text.trim()} onClick={()=>void perform('save')}>
+          {t('保存私人草稿','Save private draft')}</button>
+        {dirty&&<button type="button" onClick={()=>void perform('load')}>{t('取消修改','Discard edits')}</button>}
+        {!dirty&&row.version>0&&(row.adopted?
+          <button type="button" onClick={()=>void perform('undo')}>{t('撤销采用','Undo adoption')}</button>:
+          <><label><input type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/>
+            {t('已逐项核对原文、条件、数字和不确定项','I verified sources, conditions, numbers and uncertainties.')}</label>
+          <button type="button" disabled={!confirmed||changedNumbers} onClick={()=>void perform('adopt')}>{t('确认采用到私稿','Adopt in private draft')}</button></>)}
+      </>}
+    </fieldset>}
+  </div>;
+}

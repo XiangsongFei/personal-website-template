@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID as id} from 'node:crypto';
+import {editorGateway} from '../lib/recruitment-review/workspace-gateway.mjs';
+import {privateEditor} from '../lib/recruitment-review/workspace.node.mjs';
+import {tasks} from '../lib/recruitment-prompts/instructions.mjs';
+
+const owner=id(), org=id(), org2=id(), job=id(), card=id(), stages=[9,10,11];
+const spec={roles:['analyst'],skills:['sql','python'],cities:[],type:[],years:1,skillMode:'any'};
+function fixture(t,options={}){
+  const dir=mkdtempSync(join(tmpdir(),'ecv-material-'));
+  const calls=[];
+  const adapter={
+    kind:'simulated',
+    async generate(ctx){
+      calls.push(ctx);
+      if(options.offline)throw Error('OFFLINE');
+      const {task,source,contract,revision}=ctx;
+      return {task,contract,revision,conflicts:[],review:[],
+        facts:source.map(s=>({source:s.id,span:s.text,field:'OTHER',kind:'BACKGROUND'})),
+        nodes:source.map((_,i)=>({op:'ATOM',args:[i],n:0})),roots:source.map((_,i)=>i),
+        draft:source.map(s=>({sources:[options.invalid?'S999':s.id],text:s.text}))};
+    },
+    receipt:async key=>options.offline?null:{...key,state:'completed',final:true,amount:1,id:'sim-'+key.request}
+  };
+  const open=()=>privateEditor({file:join(dir,'synthetic.sqlite'),adapter,
+    allocations:[org,org2].map(org=>({org,owner,cap:1000,requests:options.requests??100,hold:10})),batch:'local'});
+  const env={ECV_REVIEW_SERVICE:open(),ECV_REVIEW_MODE:'private-v1',ECV_REVIEW_ORGS:org+','+org2};
+  const restart=()=>{env.ECV_REVIEW_SERVICE.close();env.ECV_REVIEW_SERVICE=open();};
+  t.after(()=>{env.ECV_REVIEW_SERVICE.close();rmSync(dir,{recursive:true});});
+  const lookup=async cmd=>{
+    switch(cmd.op){
+      case 'organizations':return [org,org2].map(org=>({org,revision:2,name:'Example QA',state:'approved',role:options.role??'owner'}));
+      case 'jobs':return [{id:job,title:'Analyst',revision:options.changed?3:2,spec}];
+      case 'inspect':return {items:options.revoked?[]:[{id:card,revision:3,contact:true,
+        disclosure:{name:'Invisible',projects:'Created a program.',experience:'Edited a guide.'},facts:spec}]};
+      default:throw Error('Unexpected business action');
+    }
+  };
+  const act=(change={},actor=owner)=>editorGateway(env,actor,{op:'reviewMaterial',org,job,version:2,
+    task:'JD_GENERATE',action:'load',request:id(),expected:0,language:'en',...change},stages,lookup);
+  return {calls,act,restart,env};
+}
+for(const task of Object.keys(tasks)){
+  test('private draft lifecycle / '+task,async t=>{
+    const {act,calls,restart}=fixture(t);
+    const base={task,...(['AUTHORIZED_PROFILE_SUMMARY','INTERVIEW_QUESTIONS','INVITATION_DRAFT'].includes(task)?{card,consent:3}:{}),
+      ...(task==='AUTHORIZED_PROFILE_SUMMARY'?{job:undefined,version:undefined}:{})};
+    const command={...base,request:id(),action:'generate'};
+    const r=await act(command);assert.equal(r.status,200);
+    const result=await r.json();
+    assert.ok(result.suggestion);assert.equal(result.version,0);assert.equal(result.mode,'simulated');
+    assert.equal((await act(command)).status,200);
+    assert.equal(calls.length,1);assert.equal(calls[0].task,task);
+    assert.doesNotMatch(JSON.stringify(calls[0]),/Invisible/u);
+    assert.ok(!JSON.stringify(calls[0]).includes(owner));
+    assert.equal((await (await act(base)).json()).version,0);
+    const save={...base,action:'save',proposal:result.proposal,text:result.suggestion+'\n',request:id()};
+    assert.equal((await (await act(save)).json()).version,1);
+    assert.equal((await (await act(save)).json()).version,1);
+    assert.equal((await act({...save,text:'Other'})).status,409);
+    restart();
+    assert.equal((await (await act(base)).json()).text,save.text);
+    const adopt={...save,request:id(),action:'adopt',expected:1};
+    assert.equal((await act(adopt)).status,422);
+    const writes=await Promise.all([act({...adopt,confirmed:true}),act({...adopt,request:id(),confirmed:true})]);
+    assert.deepEqual(writes.map(x=>x.status).sort(),[200,409]);
+    assert.equal((await (await act(base)).json()).adopted,true);
+    assert.equal((await (await act({...base,action:'undo',expected:2,confirmed:true})).json()).adopted,false);
+    assert.equal((await (await act({...base,org:org2})).json()).version,0);
+    assert.equal((await (await act(base,id())).json()).version,0);
+  });
+}
+test('authority, denial and source updates',async t=>{
+  const options={role:'hr'};
+  const {act,env,calls}=fixture(t,options);
+  const base={task:'INTERVIEW_QUESTIONS',card,consent:3,action:'generate'};
+  assert.equal((await act(base)).status,200);
+  options.revoked=true;
+  assert.equal((await act(base)).status,403);
+  options.changed=true;
+  assert.equal((await act()).status,409);
+  options.role='viewer';
+  assert.equal((await act()).status,403);
+  assert.equal((await act({actor:owner})).status,400);
+  assert.equal((await act({org:id()})).status,404);
+  env.ECV_REVIEW_MODE='';
+  assert.equal((await act()).status,404);
+  assert.equal(calls.length,1);
+});
+test('budget gates, no repeat on failure',async t=>{
+  const options={requests:1,offline:true};
+  const {act,calls,env,restart}=fixture(t,options);
+  const req={request:id(),action:'generate'};
+  assert.equal((await act(req)).status,504);
+  assert.equal((await act(req)).status,503);
+  assert.equal((await act({...req,request:id()})).status,429);
+  assert.equal((await (await act()).json()).usage.outstanding,10);
+  restart();options.offline=false;
+  const closed=await env.ECV_REVIEW_SERVICE.reconcile({org,actor:owner,request:req.request});
+  assert.equal(closed.amount,1);
+  assert.equal((await (await act()).json()).usage.outstanding,0);
+  assert.equal(calls.length,1);
+});
+test('missing source never creates a proposal',async t=>{
+  const {act}=fixture(t,{invalid:true});
+  assert.equal((await act({action:'generate'})).status,422);
+  assert.equal((await (await act()).json()).version,0);
+});
+
+test('changed numeric wording requires correction before adoption',async t=>{
+  const {act}=fixture(t);
+  const answer=await (await act({action:'generate'})).json();
+  const edit={proposal:answer.proposal,text:answer.suggestion+' 999'};
+  const saved=await (await act({...edit,action:'save'})).json();
+  assert.ok(saved.editIssues.includes('NUMBERS'));
+  assert.equal((await act({...edit,action:'adopt',expected:1,confirmed:true})).status,422);
+  assert.equal((await (await act()).json()).version,1);
+});
