@@ -81,7 +81,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
   }
   const draftChanged=text!==saved||row?.action==='generate';
   const dirty=sourceChanged||draftChanged;
-  const changedNumbers=row?.editIssues?.includes('NUMBERS');
+  const changedNumbers=row?.editIssues?.some(issue=>issue==='NUMBERS'||issue==='CLAIM_CHANGED');
   useUnsaved(dirty||!!pending);
   useEffect(()=>{onDirty(dirty||!!pending);},[dirty,pending,onDirty]);
   async function perform(action:Action){
@@ -191,7 +191,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
           {row.lines?.map((v,i)=><p key={i}>{v.sources.join(', ')} · {v.text}</p>)}
         </details>
         <p>{t('原文与改写均需人工核实。','Verify all sources and edits manually.')} {row.issues?.length?t('系统未独立验证全部事实。','Not all facts could be independently verified.'):null}</p>
-        {!dirty&&changedNumbers&&<p role="alert">{t('数值与建议不一致。请核对并更正，再保存与采用。','Numbers differ. Check, correct and save before adoption.')}</p>}
+        {!dirty&&changedNumbers&&<p role="alert">{t('金额、单位、角色或要求与原建议不一致。请更正或修改原文后重新生成。','Amount, unit, role or condition changed. Correct the edit or revise the source and generate again.')}</p>}
         {!dirty&&row.editIssues?.includes('WORDING_OR_FACT')&&
           <p>{t('已改变措辞，请逐行对照来源。','Wording changed. Compare each line against its source.')}</p>}
         <label>{t('私人草稿','Private draft')}

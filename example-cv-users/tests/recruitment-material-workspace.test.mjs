@@ -178,3 +178,76 @@ test('additional job facts belong to one proposed revision, never the profile or
  assert.equal((await saved.json()).adopted,false)
  assert.equal(calls.length,1)
 })
+
+for(const [language,brief,benefit,neutral] of [
+ ['zh','数据记录员。负责整理周报。','提供免费食宿。','整理归档。'],
+ ['en','Data recorder. Compile reports.','Free accommodation provided.','Organise weekly reports.']
+]){
+ test('unsupported '+language+' perk stays private after restart; remove, save and retry',async t=>{
+  const {act,restart,calls}=fixture(t)
+  const generate=await act({language,action:'generate',brief})
+  assert.equal(generate.status,200)
+  const {proposal,suggestion}=await generate.json()
+  const edit={language,proposal,text:suggestion+'\n'+benefit}
+  assert.equal((await act({...edit,action:'save'})).status,200)
+  restart()
+  const loaded=await(await act({language})).json()
+  assert.equal(loaded.text,edit.text)
+  assert.equal((await act({...edit,action:'adopt',expected:1,confirmed:true})).status,422)
+  assert.ok(loaded.editIssues.includes('CLAIM_CHANGED'))
+  const after=await(await act({language})).json()
+  assert.equal(after.version,1)
+  assert.equal(after.adopted,false)
+  edit.text=suggestion+'\n'+neutral
+  const saved=await act({...edit,action:'save',expected:1})
+  assert.equal(saved.status,200)
+  assert.ok(!(await saved.json()).editIssues.includes('CLAIM_CHANGED'))
+  const retried=await act({...edit,action:'adopt',expected:2,confirmed:true})
+  assert.equal(retried.status,200)
+  assert.equal((await retried.json()).adopted,true)
+  assert.equal(calls.length,1)
+ })
+ test('explicit original '+language+' benefit survives neutral editing and adoption',async t=>{
+  const {act}=fixture(t)
+  const generate=await act({language,action:'generate',brief:brief+' '+benefit})
+  assert.equal(generate.status,200)
+  const {proposal,suggestion}=await generate.json()
+  assert.ok(suggestion.includes(benefit))
+  const edit={language,proposal,text:suggestion+'\n'+neutral}
+  assert.equal((await act({...edit,action:'save'})).status,200)
+  assert.equal((await act({...edit,action:'adopt',expected:1,confirmed:true})).status,200)
+ })
+ test('a valid source ID cannot support an invented '+language+' benefit',async t=>{
+  const {act}=fixture(t,{suffix:'\n'+benefit})
+  assert.equal((await act({language,action:'generate',brief})).status,422)
+ })
+}
+
+for(const [before,after] of [
+ ['Monthly CNY 3000','Daily USD 3000'],
+ ['月薪人民币 3000 元','日薪人民币 3000 元'],
+ ['每月补助 3000 元','每月补助 3000 美元'],
+ ['Annual salary GBP 25000','Annual salary GBP 25000k'],
+ ['THB 250 per hour','THB 250 per shift'],
+ ['薪酬每周 700 元，差旅每日 100 元','薪酬每日 700 元，差旅每周 100 元'],
+ ['Excel is not required','Excel is required'],
+ ['Weekend shifts are optional','Weekend shifts are mandatory'],
+ ['无需出差','必须出差'],
+ ['候选人参与绘图','候选人主导绘图'],
+ ['Role: Analyst','Role: Manager']
+])test('a confirmed edit cannot promote a changed claim: '+after,async t=>{
+ const {act,restart}=fixture(t)
+ const res=await act({action:'generate',brief:before})
+ assert.equal(res.status,200)
+ const answer=await res.json()
+ const text=answer.suggestion.replace(before,after)
+ assert.notEqual(text,answer.suggestion)
+ const edit={text,proposal:answer.proposal}
+ const save=await act({...edit,action:'save'})
+ assert.equal(save.status,200)
+ restart()
+ assert.equal((await act({...edit,action:'adopt',confirmed:true,expected:1})).status,422)
+ const view=await(await act()).json()
+ assert.equal(view.version,1);assert.equal(view.adopted,false)
+ assert.ok(view.editIssues.includes('CLAIM_CHANGED'))
+})
