@@ -60,6 +60,12 @@ export function reviewDelta(base,current,result,strict){
    const a=result.nodes[n.args[0]]
    if(a?.op==='ATOM'&&['NOT_REQUIRED','PROHIBITED'].includes(result.facts[a.args[0]].kind))alerts.add('NEGATION_SCOPE')
   }
+  if(base.task==='AUTHORIZED_PROFILE_SUMMARY'&&result.facts.some(f=>
+    base.source.some(s=>s.id===f.source&&s.scope==='profile')&&
+    (f.kind==='RESPONSIBILITY'||f.field==='DUTY')))alerts.add('CHECK_PROFILE_ACTION');
+  if(base.task==='INVITATION_DRAFT'&&base.source.some(s=>s.scope==='profile')&&
+    !result.draft.some(line=>line.sources?.some(id=>base.source.some(s=>s.id===id&&s.scope==='profile'))))
+    alerts.add('CHECK_PERSONALIZATION');
   const lines=result.draft
   if(!Array.isArray(lines)||!lines.length)throw Error('EMPTY')
   const seenSources=new Set()
