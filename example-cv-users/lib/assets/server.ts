@@ -172,6 +172,15 @@ export async function imageConsentAPI(request:Request,env:UsersEnv){
       for(let at=0;at<bytes.length;at+=12288)encoded+=btoa(String.fromCharCode(...bytes.subarray(at,at+12288)));
       projection={sha256:file.sha256,size:file.size,encoded};
     }
+    if(write&&grant===true&&current&&(env as UsersEnv&{ECV_MEDIA_TRANSFER?:string}).ECV_MEDIA_TRANSFER==='synthetic-v1'){
+      const file=catalog.files.find(f=>f.id===current&&f.state==='ready'&&f.kind===(slot==='avatar'?'avatar':'image'));
+      if(!file)return deny('ASSET_UNAVAILABLE',503);
+      const src=await nativeRead(env,auth,file.id,file.sha256,null,null,AbortSignal.timeout(6000));
+      if(src.status!==200||src.headers.get('content-type')!=='image/png')return deny('ASSET_UNAVAILABLE',503);
+      const bytes=await src.arrayBuffer();
+      if(bytes.byteLength!==file.size||await sha256(new Uint8Array(bytes))!==file.sha256)return deny('ASSET_UNAVAILABLE',503);
+      projection={sha256:file.sha256,size:file.size};
+    }
     const result=await service.fetch('https://media.internal/owner-choice',{method:'POST',redirect:'manual',
       signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},
       body:JSON.stringify({site:catalog.siteId,revision:catalog.revision,slot,current,decision:write?grant:null,projection})});
