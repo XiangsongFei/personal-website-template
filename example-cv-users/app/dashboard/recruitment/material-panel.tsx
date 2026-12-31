@@ -18,6 +18,7 @@ type Props = {org:string; scope:string; job?:Subject; card?:Subject & {contact:b
 type Action = 'load'|'generate'|'save'|'adopt'|'undo';
 type Row = {
   version:number; request:string; action:Action; adopted?:boolean; proposal?:string;
+  brief?:string;history?:{version:number;proposal:string;text:string;brief?:string;source:{id:string;text:string}[]}[];
   text?:string; suggestion?:string; source:{id:string;text:string}[];
   lines?:{sources:string[];text:string}[]; issues?:string[]; mode:string;
   usage:{calls:number;outstanding:number}; editIssues?:string[]; review?:string[];
@@ -65,17 +66,21 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
   const [confirmed,confirm]=useState(false),[pending,pause]=useState<Action>();
   const active=useRef<AbortController|null>(null);
   const retry=useRef<{key:string;id:string}|null>(null);
-  const dirty=text!==saved||row?.action==='generate';
+  const [brief,setBrief]=useState('');
+  const sourceChanged=brief!==(row?.brief??'');
+  const draftChanged=text!==saved||row?.action==='generate';
+  const dirty=sourceChanged||draftChanged;
   const changedNumbers=row?.editIssues?.includes('NUMBERS');
   useUnsaved(dirty||!!pending);
   useEffect(()=>{onDirty(dirty||!!pending);},[dirty,pending,onDirty]);
   async function perform(action:Action){
     if(active.current)return;
-    if((action==='load'||action==='generate')&&dirty&&
+    if(((action==='load'&&dirty)||(action==='generate'&&draftChanged))&&
        !window.confirm(t('放弃当前未保存的文字？','Discard the unsaved text?')))return;
     const expected=row?.version??0;
     const value={
       op:'reviewMaterial',org,task,language,action,expected,
+      ...(action==='generate'&&!card&&brief.trim()?{brief:brief.trim()}:{}),
       ...(task==='AUTHORIZED_PROFILE_SUMMARY'?{}:{job:job?.id,version:job?.revision}),
       ...(card?{card:card.id,consent:card.revision}:{}),
       ...(['save','adopt'].includes(action)?{text,proposal:row?.proposal}:{}),
@@ -100,7 +105,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
       if(next.action!==action||next.request!==request||!Number.isSafeInteger(next.version)||
          (writing&&(next.version!==expected+1||next.text!==text||next.adopted!==(action==='adopt'))))
         throw Error('RECEIPT');
-      put(next);confirm(false);retry.current=null;
+      put(next);setBrief(next.brief??'');confirm(false);retry.current=null;
       if(action==='generate'){
         edit(next.suggestion??'');
         notify(t('建议尚未保存，请核对来源。','Unsaved suggestion. Review the sources.'));
@@ -115,7 +120,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
       if(active.current!==ctrl)return;
       const code=error instanceof Error?error.message:'';
       if(code==='403'||code==='404'){
-        put(undefined);edit('');checkpoint('');confirm(false);
+        put(undefined);setBrief('');edit('');checkpoint('');confirm(false);
       }
       report(true);
       notify(code==='409'?t('版本冲突，请复制修改后重新读取。','Version conflict. Copy your edits and reload.'):
@@ -150,6 +155,24 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
       <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>
       <p>{t('原文依据','Sources')}</p>
       {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
+      {!card&&<label>{t('补充岗位原文（可选）','Additional job notes (optional)')}
+        <textarea maxLength={1800} rows={3} value={brief} onChange={e=>{
+          setBrief(e.target.value);confirm(false);report(false);
+          notify(t('原文已修改，请重新生成并核对。','Source changed. Generate again and review.'));
+        }}/>
+      </label>}
+      {!dirty&&!!row.history?.length&&<details>
+        <summary>{t('最近的私人版本','Recent private versions')}</summary>
+        {row.history.map(older=><div key={older.version}>
+          <p>v{older.version}</p><pre>{older.text}</pre>
+          <button type="button" onClick={()=>{
+            put({...row,action:'generate',adopted:false,proposal:older.proposal,source:older.source,brief:older.brief,
+              lines:[],review:[],facts:[],editIssues:[]});
+            setBrief(older.brief??'');edit(older.text);confirm(false);
+            notify(t('已载入旧稿，保存后生成新版本。','Previous draft loaded. Save to create a new version.'));
+          }}>{t('恢复到编辑区','Restore to editor')}</button>
+        </div>)}
+      </details>}
       <button type="button" onClick={()=>void perform('generate')}>{t('生成建议','Generate suggestion')}</button>
       {row.proposal&&<>
         <details><summary>{t('原始建议与来源','Suggestion and sources')}</summary>
@@ -169,7 +192,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
               :t('已修改，尚未保存。','Edited, not saved.'));
           }}/>
         </label>
-        <button type="button" disabled={!dirty||!text.trim()} onClick={()=>void perform('save')}>
+        <button type="button" disabled={sourceChanged||!draftChanged||!text.trim()} onClick={()=>void perform('save')}>
           {t('保存私人草稿','Save private draft')}</button>
         {dirty&&<button type="button" onClick={()=>void perform('load')}>{t('取消修改','Discard edits')}</button>}
         {!dirty&&row.version>0&&(row.adopted?

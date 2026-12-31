@@ -46,10 +46,13 @@ test('real enterprise pages, signed recruitment reads and isolated material bind
     await open();
     await click('编辑条件');
     await click('岗位助手');
+    const brief='Control room training is optional.'
+    await page.getByLabel('补充岗位原文（可选）').fill(brief)
     await click('生成建议');
     const box=page.getByRole('textbox',{name:'私人草稿',exact:true});
     const text=await box.inputValue();
     assert.ok(text.includes('Analyst'));
+    assert.ok(text.includes(brief));
     await box.fill(text+'\n');
     await click('保存私人草稿');
     await page.getByText('服务端已保存私稿。',{exact:true}).waitFor();
@@ -70,6 +73,12 @@ test('real enterprise pages, signed recruitment reads and isolated material bind
     await open();
     await click('编辑条件');await click('岗位助手');
     assert.equal(await box.inputValue(),text+'\n\n');
+    assert.equal(await page.getByLabel('补充岗位原文（可选）').inputValue(),brief)
+    await page.getByText('最近的私人版本',{exact:true}).click()
+    await page.getByRole('button',{name:'恢复到编辑区'}).last().click()
+    assert.equal(await box.inputValue(),text+'\n')
+    await click('保存私人草稿')
+    await page.getByText('服务端已保存私稿。',{exact:true}).waitFor()
     await open();
     await click('单独复核');await click('资料助手');
     await click('生成建议');

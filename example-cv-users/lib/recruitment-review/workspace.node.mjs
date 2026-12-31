@@ -14,7 +14,7 @@ const requireValue = (v, code) => { if (!v) throw Error(code); };
 const status = { DENIED:403, STALE:409, REQUEST_CONFLICT:409, LIMIT:429, PENDING:503,
   OFFLINE:503, UNKNOWN:504, SOURCE:422, FORMAT:422, CONFIRM:422, NO_BATCH:403 };
 
-function context({basis,task,language},pin) {
+function context({basis,task,language,brief},pin) {
   const {job,profile,company}=basis, en=language==='en', col=en?1:0;
   const rows=[];
   if(job){
@@ -27,6 +27,10 @@ function context({basis,task,language},pin) {
       rows.push({scope:'job',text:labels[field][col]+': '+values.join(any?(en?' or ':' 或 '):(en?' and ':' 和 '))});
     }
     if(spec.years!==null)rows.push({scope:'job',text:labels.years[col]+': '+spec.years});
+    if(brief!==undefined){
+      requireValue(!profile&&typeof brief==='string'&&brief.trim()&&brief.length<=1800,'SOURCE');
+      rows.push({scope:'job',text:brief});
+    }
     if(company)rows.push({scope:'job',text:company});
   }
   if(profile){
@@ -108,7 +112,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
       // Manual edits remain private. Never adopt a changed numeric claim just
       // because a prior proposal had a valid citation.
       if(adopted){
-        verifyLines(ctx,original.lines);
+        verifyLines({...ctx,source:original.source??ctx.source},original.lines);
         requireValue(!editIssues.includes('NUMBERS'),'CONFIRM');
       }
       const doc={version:current.version+1,proposal:undo?current.proposal:proposal,editIssues,
@@ -150,7 +154,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
     verifyLines(ctx,output.draft);
     const text=output.draft.map(line=>line.text).join('\n');
     requireValue(text.length<=4000,'FORMAT');
-    const result={proposal:request,suggestion:text,lines:output.draft,issues:report.issues,
+    const result={proposal:request,brief:cmd.brief,source:ctx.source,suggestion:text,lines:output.draft,issues:report.issues,
       review:output.review, facts:output.facts,nodes:output.nodes,roots:output.roots};
     requireValue(latest(pin).version===expected,'STALE');
     db.prepare('INSERT INTO editor_results VALUES(?,?,?,?,?)').run(m.org,m.actor,request,pin,JSON.stringify(result));
@@ -168,7 +172,16 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
       else if(action==='generate')row={version:cmd.expected,...await generate(cmd,pin,ctx,meter)};
       else row=persist(cmd,pin,ctx);
       const review=row.proposal?answer(m,row.proposal):null;
-      return {...(review?.pin===pin?JSON.parse(review.document):{}),...row,action,request,source:ctx.source,
+      const material=review?.pin===pin?JSON.parse(review.document):{};
+      const history=db.prepare('SELECT document FROM editor_drafts WHERE pin=? AND version<? ORDER BY version DESC LIMIT 5')
+       .all(pin,row.version).map(record=>{
+        const {version,proposal,text}=JSON.parse(record.document);
+        const original=answer(m,proposal);
+        requireValue(original?.pin===pin,'STALE');
+        const linked=JSON.parse(original.document);
+        return {version,proposal,text,brief:linked.brief,source:linked.source??ctx.source};
+       });
+      return {...material,...row,action,request,history,source:material.source??ctx.source,
         usage:meter.report(batch).mine,mode:adapter.kind};
     }finally{meter.close();}
   }
