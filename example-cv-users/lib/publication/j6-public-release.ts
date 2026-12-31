@@ -88,7 +88,16 @@ function htmlResponse(request:Request,language:'zh'|'en',status:number,render:(n
 
 // Standalone public text entry. No account, file or database binding is
 // accepted here. The origin is the root independently derived by the router.
-export function textVisitorResponse(request:Request,origin:string,language:'zh'|'en',body:Uint8Array|null,legacy:boolean){
+export function publicImageScope(body:Uint8Array,origin:string){
+  const {siteId,snapshotId,publicationRevision,snapshot,references}=decodeSnapshot(body,origin);
+  if(references.length||snapshot.files.length||snapshot.basis.files!==0)throw Error('TEXT_ONLY_RELEASE');
+  const projects=snapshot.text.sections.find(row=>row.section==='projects')?.content as {entries:{id:string}[]}|null;
+  const ids=snapshot.appearance?.hidden.includes('projects')?[]:(projects?.entries??[]).map(entry=>entry.id);
+  if(new Set(ids).size!==ids.length||!ids.every(uuid))throw Error('PROJECT_SCOPE');
+  return {site:siteId,origin,snapshot:snapshotId,revision:publicationRevision,projects:ids};
+}
+
+export function textVisitorResponse(request:Request,origin:string,language:'zh'|'en',body:Uint8Array|null,legacy:boolean,display:J6PublicPageFile[]=[]){
   const html=!legacy||language==='en'||wantsHtml(request.headers.get('Accept')??'');
   if(body===null){
     return legacy&&html?htmlResponse(request,language,404,nonce=>j6UnavailablePage(404,language,nonce)):
@@ -103,7 +112,7 @@ export function textVisitorResponse(request:Request,origin:string,language:'zh'|
   if(!legacy&&!profile?.translations.zh.name.trim()&&!profile?.translations.en.name.trim())
     throw Error('INVALID_TEXT_RELEASE');
   const sections=visibleSections(text,appearance?.hidden??[]);
-  if(html)return htmlResponse(request,language,200,nonce=>j6PublicPage(sections,[],appearance,language,nonce,origin,true));
+  if(html)return htmlResponse(request,language,200,nonce=>j6PublicPage(sections,display,appearance,language,nonce,origin,true));
   const variants={...headers,Vary:'Accept','Content-Type':'application/json'};
   return request.method==='HEAD'?new Response(null,{headers:variants}):
     Response.json({publicationRevision,sections,appearance,files:[]},{headers:variants});

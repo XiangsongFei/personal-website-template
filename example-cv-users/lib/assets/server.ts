@@ -1,4 +1,4 @@
-import {imageService,mediaEvent} from './image-events';
+import {imageService,mediaEvent,configuredMedia} from './image-events';
 import {bindV41R2Upload} from './v41-r2-session.ts';
 import {managedOrigin,managedTransport} from '../site/managed-product.ts';
 import {accountFiles,ordinaryPair,pilotSelected} from '../site/private-owner';
@@ -132,10 +132,10 @@ async function checkOwnerUploadAdmission(env:UsersEnv,auth:Awaited<ReturnType<ty
 
 // Owner-only: the client cannot supply a site, file directory, or publication receipt.
 export async function imageConsentAPI(request:Request,env:UsersEnv){
-  const service=imageService(env),url=new URL(request.url),write=request.method==='POST';
+  const url=new URL(request.url),write=request.method==='POST';
   const headers=new Headers(assetHeaders);
   try{
-    if(!service||!ordinaryPair(env)||!ownerReferenceEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||
+    if(!configuredMedia(env)||!ordinaryPair(env)||!ownerReferenceEnabled(env)||url.origin!==env.USERS_APP_ORIGIN||
       url.pathname!=='/api/image-consent'||(!write&&request.method!=='GET'))return deny('NOT_FOUND',404);
     if(request.headers.get('sec-fetch-site')==='cross-site'||(write&&request.headers.get('origin')!==url.origin))
       return deny('BUSINESS_DENIED',403);
@@ -153,6 +153,8 @@ export async function imageConsentAPI(request:Request,env:UsersEnv){
     if(typeof slot!=='string'||!(slot==='avatar'||(slot.startsWith('project:')&&assetId(slot.slice(8)))))
       return deny('INVALID_INPUT',400);
     const catalog=await readCurrentOwnerCatalog(env,auth);
+    const service=imageService(env,catalog.siteId);
+    if(!service)return deny('NOT_FOUND',404);
     if(slot!=='avatar'&&!catalog.projectIds.includes(slot.slice(8)))return deny('NOT_FOUND',404);
     const current=catalog.references[slot]??null;
     if(write&&(current!==asset||(grant&&!current)))return deny('WORKSPACE_CHANGED',409);
@@ -187,7 +189,7 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
     const upload=ownerUploadCapabilities(env,auth);
     const catalog=await readCurrentOwnerCatalog(env,auth);
     catalog.capabilities.reference=await reference;
-    if(ordinaryPair(env)&&imageService(env)&&catalog.capabilities.reference)catalog.capabilities.imageConsent=true;
+    if(ordinaryPair(env)&&imageService(env,catalog.siteId)&&catalog.capabilities.reference)catalog.capabilities.imageConsent=true;
     const uploadCaps=await upload;
     if(uploadCaps?.siteId===catalog.siteId){
       catalog.capabilities.png=uploadCaps.png;
@@ -195,7 +197,7 @@ export async function ownerCatalogAPI(request:Request,env:UsersEnv){
     }
     headers.set(workspaceScopeHeader,auth.scope);
     if(pilotSelected(env)){
-      // This pilot has no PDF library or publication rights. The original
+      // File pilot alone conveys no PDF library or publication rights. The original
       // browser print flow uses saved text, independently of the file API.
       catalog.capabilities={...catalog.capabilities,pngOnly:true,pdf:false};
       if(photoProfile(env)&&(!photoProfile(env,true)||catalog.capabilities.legacyWriteOnly!==false)){
@@ -241,9 +243,9 @@ export async function ownerReferenceAPI(request:Request,env:UsersEnv){
       if(pilotSelected(env)&&args.slot!=='avatar'&&!args.slot.startsWith('project:'))return deny('NOT_FOUND',404);
       call={action:'reference',args};
       writingRequest=args.requestId;
-      if(imageService(env)&&(args.slot==='avatar'||args.slot.startsWith('project:'))){
+      if(configuredMedia(env)&&(args.slot==='avatar'||args.slot.startsWith('project:'))){
         const catalog=await readCurrentOwnerCatalog(env,auth);
-        if(catalog.revision===args.expectedRevision&&catalog.references[args.slot]!==args.assetId)
+        if(imageService(env,catalog.siteId)&&catalog.revision===args.expectedRevision&&catalog.references[args.slot]!==args.assetId)
           await mediaEvent(env,'reference',{site:catalog.siteId,slot:args.slot,current:args.assetId,revision:catalog.revision});
       }
     }else{

@@ -3,7 +3,7 @@ import {readCurrentOwnerCatalog} from '../assets/server';
 import {publicationHistoryPath,isCommittedHistoryAction,readHistoryCommand,readHistoryPage,readHistoryDetail,type HistoryListCommand,type HistoryDetailCommand} from './committed-history';
 import {isRenameAction,readRenameCommand,readRenameReply} from './address-rename';
 import {confirmedVersion,normalizeSlug,reservation,siteHost,publicConsent} from './workspace-site';
-import {privateOwner,ownerHost} from '../site/private-owner';
+import {accountFiles,privateOwner,ownerHost} from '../site/private-owner';
 import {managedPublishing} from '../site/managed-publishing';
 import {managedTextSource} from './managed-text-source';
 import {createSession} from '../auth/session';
@@ -183,7 +183,7 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
         catch{return deny('INVALID_INPUT',400);}
       }
     }
-    const images=imageService(env);
+    const images=imageService(env,target)&&await accountFiles(env,auth.uid);
     if(images&&view==='submit'&&command?.action==='publish'){
       const catalog=await readCurrentOwnerCatalog(env,auth);
       if(catalog.siteId!==target)return deny('BUSINESS_DENIED',403);
