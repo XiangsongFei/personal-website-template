@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { setup } from './worker.mjs';
 import { fixture, facts } from './fixture.mjs';
-import { privateEditor } from '../../lib/recruitment-review/workspace.node.mjs';
+import { materialBinding } from '../../scripts/controlled/private-bindings.mjs';
 import { simulatedMaterials } from '../fixtures/material-adapter.mjs';
 
 export async function workspaceFixture(t) {
@@ -27,7 +27,7 @@ export async function workspaceFixture(t) {
   await f.change('test-author','publishCard',{revision:1,agree:true,search:true,contact:true,
     consentVersion:2,preview:facts,disclosure,show:[...Object.keys(facts),...Object.keys(disclosure)]});
   const dir=mkdtempSync(join(tmpdir(),'material-test-'));
-  const open=()=>privateEditor({file:join(dir,'private.sqlite'),adapter:simulatedMaterials(),
+  const open=()=>materialBinding({file:join(dir,'private.sqlite'),adapter:simulatedMaterials(),
     batch:'isolated',allocations:teams.map(({org,owner})=>({org,owner,cap:1000,requests:100,hold:10}))});
   let editor=open();
   t.after(()=>{editor.close();rmSync(dir,{recursive:true});});
@@ -35,8 +35,8 @@ export async function workspaceFixture(t) {
     assert.equal(req.method,'POST');
     assert.equal(req.headers.has('cookie'),false);
     assert.equal(req.headers.has('authorization'),false);
-    const raw=await req.text();
-    const out=await editor.fetch(req.url,{method:req.method,body:raw});
+    const raw=await req.clone().text();
+    const out=await editor.ECV_REVIEW_SERVICE(req);
     console.log('editor bridge',JSON.parse(raw).action,out.status,req.url);
     return out;
   }};
