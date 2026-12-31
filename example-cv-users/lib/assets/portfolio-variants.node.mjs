@@ -7,7 +7,22 @@ import {assetId} from './contract.ts';
 // object ID, hash, content, dimensions or format.
 export function portfolioVariants(read){
  if(typeof read!=='function')throw Error('VARIANT_SOURCE');
- const inFlight=new Map();
+ const inFlight=new Map(),queue=[];
+ let running=0;
+ // Six encoders as before. Bound outstanding work to one full page plus six.
+ function schedule(task){
+  if(running>=6&&queue.length>=128)throw Error('VARIANT_BUSY');
+  return new Promise((ok,fail)=>{
+   const launch=()=>{
+    running++;
+    Promise.resolve().then(task).then(ok,fail).finally(()=>{
+     running--;
+     queue.shift()?.();
+    });
+   };
+   if(running<6)launch();else queue.push(launch);
+  });
+ }
  async function build(site,asset,tier,kind,version){
   const pin=await read({site,asset,version});
   if(!pin||pin.site!==site||pin.asset!==asset||pin.kind!==kind||!assetId(pin.objectVersion)||
@@ -23,14 +38,16 @@ export function portfolioVariants(read){
   }
   throw Error('VARIANT_SIZE');
  }
- return async({site,asset,tier,slot,version})=>{
+ return async({site,asset,tier,slot,version,stillCurrent,grant})=>{
   if(!assetId(site)||!assetId(asset)||!['detail','thumb'].includes(tier)||!Number.isSafeInteger(version)||version<1)throw Error('VARIANT_INPUT');
   const kind=slot==='avatar'?'avatar':'image';
   if(kind==='avatar'&&tier==='detail')throw Error('PORTRAIT_ONLY');
-  const key=[site,asset,version,tier,kind].join('/');
+  const key=[site,asset,version,tier,kind,slot,grant].join('/');
   if(inFlight.has(key))return inFlight.get(key);
-  if(inFlight.size>=6)throw Error('VARIANT_BUSY');
-  const pending=build(site,asset,tier,kind,version).finally(()=>inFlight.delete(key));
+  const pending=schedule(async()=>{
+   if(stillCurrent&&!await stillCurrent())throw Error('VARIANT_REVOKED');
+   return build(site,asset,tier,kind,version);
+  }).finally(()=>inFlight.delete(key));
   inFlight.set(key,pending);return pending;
  };
 }
