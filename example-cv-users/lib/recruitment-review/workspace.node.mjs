@@ -1,3 +1,4 @@
+import {editChangedClaim,unsupportedAmounts} from './claims.mjs'
 // Private service-binding implementation. The trusted application gateway alone
 // resolves identity, the employer's job and the current authorised projection.
 // No public listener, provider, token, allowance or publication action by default.
@@ -51,7 +52,9 @@ function verifyLines(ctx,lines){
   requireValue(Array.isArray(lines)&&lines.length>0,'FORMAT');
   for(const line of lines){
     requireValue(line.sources?.length&&line.sources.every(id=>source.has(id)),'FORMAT');
-    const tokens=numeric(line.sources.map(id=>source.get(id)).join(' '));
+    const evidence=line.sources.map(id=>source.get(id));
+    requireValue(!unsupportedAmounts(evidence.join('\n'),line.text),'FORMAT');
+    const tokens=numeric(evidence.join(' '));
     for(const number of numeric(line.text)){
       const index=tokens.indexOf(number);
       requireValue(index>=0,'FORMAT');
@@ -111,7 +114,9 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
       const editIssues=compareText(original.suggestion,undo?current.text:text);
       // Manual edits remain private. Never adopt a changed numeric claim just
       // because a prior proposal had a valid citation.
+      if(editChangedClaim(original.suggestion,undo?current.text:text))editIssues.push('CLAIM_CHANGED');
       if(adopted){
+        requireValue(!editIssues.includes('CLAIM_CHANGED'),'CONFIRM');
         verifyLines({...ctx,source:original.source??ctx.source},original.lines);
         requireValue(!editIssues.includes('NUMBERS'),'CONFIRM');
       }
@@ -181,7 +186,9 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
         const linked=JSON.parse(original.document);
         return {version,proposal,text,brief:linked.brief,source:linked.source??ctx.source};
        });
-      return {...material,...row,action,request,history,source:material.source??ctx.source,
+      const issues=new Set(row.editIssues??[]);
+      if(material.suggestion&&row.text&&editChangedClaim(material.suggestion,row.text))issues.add('CLAIM_CHANGED');
+      return {...material,...row,action,request,history,editIssues:[...issues],source:material.source??ctx.source,
         usage:meter.report(batch).mine,mode:adapter.kind};
     }finally{meter.close();}
   }

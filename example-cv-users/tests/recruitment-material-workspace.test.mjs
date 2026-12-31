@@ -178,3 +178,32 @@ test('additional job facts belong to one proposed revision, never the profile or
  assert.equal((await saved.json()).adopted,false)
  assert.equal(calls.length,1)
 })
+
+for(const [before,after] of [
+ ['Monthly CNY 3000','Daily USD 3000'],
+ ['月薪人民币 3000 元','日薪人民币 3000 元'],
+ ['每月补助 3000 元','每月补助 3000 美元'],
+ ['Annual salary GBP 25000','Annual salary GBP 25000k'],
+ ['THB 250 per hour','THB 250 per shift'],
+ ['薪酬每周 700 元，差旅每日 100 元','薪酬每日 700 元，差旅每周 100 元'],
+ ['Excel is not required','Excel is required'],
+ ['Weekend shifts are optional','Weekend shifts are mandatory'],
+ ['无需出差','必须出差'],
+ ['候选人参与绘图','候选人主导绘图'],
+ ['Role: Analyst','Role: Manager']
+])test('a confirmed edit cannot promote a changed claim: '+after,async t=>{
+ const {act,restart}=fixture(t)
+ const res=await act({action:'generate',brief:before})
+ assert.equal(res.status,200)
+ const answer=await res.json()
+ const text=answer.suggestion.replace(before,after)
+ assert.notEqual(text,answer.suggestion)
+ const edit={text,proposal:answer.proposal}
+ const save=await act({...edit,action:'save'})
+ assert.equal(save.status,200)
+ restart()
+ assert.equal((await act({...edit,action:'adopt',confirmed:true,expected:1})).status,422)
+ const view=await(await act()).json()
+ assert.equal(view.version,1);assert.equal(view.adopted,false)
+ assert.ok(view.editIssues.includes('CLAIM_CHANGED'))
+})
