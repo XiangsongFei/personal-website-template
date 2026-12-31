@@ -31,7 +31,7 @@ export async function privateTextHistoryAPI(request:Request,env:UsersEnv){
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     headers.set(workspaceScopeHeader,auth.scope);
     const args=historyCommand(await readDraftCommand(request,2048));
-    if(imageService(env)&&args.operation==='restore'){
+    if(args.operation==='restore'&&imageService(env,args.target)){
       if((await readCurrentOwnerCatalog(env,auth)).siteId!==args.target)return deny('BUSINESS_DENIED',403);
       await mediaEvent(env,'restore',{site:args.target});
     }

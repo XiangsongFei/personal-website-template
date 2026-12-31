@@ -27,6 +27,7 @@ export function imagePolicy(filename){
       (current===null||id(current))&&(decision===null||typeof decision==='boolean'));
     s.revision=revision;
     if(s.grants[slot]?.asset!==current)delete s.grants[slot];
+    // Observing an uncommitted private replacement must not revoke an existing publication.
     if(decision===true){
      requireValue(id(current));
      s.grants[slot]??={asset:current,consent:randomUUID()};
@@ -34,10 +35,11 @@ export function imagePolicy(filename){
     if(decision===false){delete s.grants[slot];delete s.live[slot];}
     return {granted:s.grants[slot]?.asset,visible:s.live[slot]?.asset};
    }
-   if(op==='restore'){s.grants={};s.pending={};return {};}
+   if(op==='restore'){s.grants={};s.live={};s.pending={};return {};}
    if(op==='reference'){
     requireValue(allowed(p.slot)&&Number.isSafeInteger(p.revision));
     if(p.revision>=s.revision&&s.grants[p.slot]?.asset!==p.current)delete s.grants[p.slot];
+    if(p.revision>=s.revision&&s.live[p.slot]?.asset!==p.current)delete s.live[p.slot];
     s.revision=Math.max(s.revision,p.revision);return {};
    }
    if(op==='prepare'){

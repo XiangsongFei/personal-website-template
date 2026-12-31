@@ -1,9 +1,10 @@
 // This public Worker accepts only a visibility selector and a read-only
 // service binding. Never proxy an incoming Request to that service.
-import {textVisitorResponse} from '../../lib/publication/j6-public-release';
+import {displayFiles,imageRequest,mediaHost,serveImage} from './media';
+import {publicImageScope,textVisitorResponse} from '../../lib/publication/j6-public-release';
 import {normalizeSlug} from '../../lib/publication/workspace-site';
 
-type Visitor={SITE_READER?:Fetcher; SITE_VISIBILITY?:string};
+type Visitor={SITE_MEDIA?:Fetcher;SITE_MEDIA_ORIGIN?:string;SITE_READER?:Fetcher; SITE_VISIBILITY?:string};
 type Route={label:string;origin:string;language:'zh'|'en'};
 const sharedHost='sites.example-cv.com';
 const maxBytes=2_000_000;
@@ -95,9 +96,13 @@ async function current(reader:Fetcher,route:Route,legacy:boolean,signal:AbortSig
 export default {
   async fetch(request:Request,env:Visitor){
     const legacy=env.SITE_VISIBILITY==='confirmed-snapshots-v1';
-    if(Object.keys(env).some(name=>name!=='SITE_READER'&&name!=='SITE_VISIBILITY')||
+    if(Object.keys(env).some(name=>name!=='SITE_READER'&&name!=='SITE_VISIBILITY'&&(legacy||!['SITE_MEDIA','SITE_MEDIA_ORIGIN'].includes(name)))||
        !legacy&&env.SITE_VISIBILITY!=='self-publish-v1'||typeof env.SITE_READER?.fetch!=='function')return closed();
-    const route=routeFor(request,legacy);
+    const image=legacy?undefined:imageRequest(request,env);
+    const route=image?routeFor(new Request(image.origin+(new URL(image.origin).pathname==='/'?'/':''),{
+      headers:request.headers.has('host')?{host:request.headers.get('host')!}:{}
+    }),false):routeFor(request,legacy);
+    if(image&&image.origin!==route?.origin)return closed();
     if(!route)return closed();
     try{
       if(!legacy&&!await admit(request))return closed(429);
@@ -106,7 +111,22 @@ export default {
       const body=await Promise.race([current(env.SITE_READER,route,legacy,signal),
         new Promise<never>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))]);
       if(!body&&!legacy)return closed();
-      const response=textVisitorResponse(request,route.origin,route.language,body,legacy);
+      const media=!legacy&&mediaHost(env,route.origin);
+      if(image){
+        if(!media||!body)return closed();
+        const scope=publicImageScope(body,route.origin);
+        return await serveImage(request,media,scope,image.path,async()=>{
+          const next=await current(env.SITE_READER!,route,false,signal);
+          return next?publicImageScope(next,route.origin):null;
+        },signal);
+      }
+      let files:Awaited<ReturnType<typeof displayFiles>>=[];
+      if(media&&body&&request.method==='GET'){
+        try{
+          files=await displayFiles(media,publicImageScope(body,route.origin),AbortSignal.timeout(1500));
+        }catch(error){console.warn('Image index unavailable',error instanceof Error?error.name:'error');}
+      }
+      const response=textVisitorResponse(request,route.origin,route.language,body,legacy,files);
       response.headers.set('x-robots-tag',robots);
       return response;
     }catch{return closed(503);}

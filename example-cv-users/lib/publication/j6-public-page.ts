@@ -24,7 +24,7 @@ type PublicSections=Partial<{
   links:Profile;
   'site-text':Translated&{navigation:Translations};
 }>;
-export type J6PublicPageFile={slot:'avatar';url:string}|{slot:'project';projectIndex:number;url:string};
+export type J6PublicPageFile={slot:'avatar';url:string}|{slot:'project';projectIndex:number;url:string;detail?:string};
 
 const entities={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'} as const;
 const escape=(value:string|undefined)=>value?.replace(/[&<>"']/g,char=>entities[char as keyof typeof entities])??'';
@@ -66,6 +66,13 @@ page.addEventListener("error",event=>{
     const initials=img.dataset.initials;
     if(initials)img.replaceWith(initials);
     else{img.parentElement.remove();page.removeAttribute("data-portrait");}
+  }else if(img.parentElement?.matches('a[target="_blank"]')&&img.classList.contains('public-project-image')){
+    const link=img.parentElement;
+    const retry=document.createElement("button");
+    retry.type="button";
+    retry.textContent=document.documentElement.lang==="en"?"Image unavailable · Retry":"图片暂不可用，重试";
+    retry.onclick=()=>{retry.replaceWith(link);img.src=img.src;};
+    link.replaceWith(retry);
   }else img.remove();
 },true);
 document.addEventListener("DOMContentLoaded",()=>{
@@ -200,7 +207,7 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
   const linkedIn=safeHttpUrl(local(sections.links?.translations).linkedInHref);
   const github=safeHttpUrl(sections.links?.shared.github);
   const avatar=files.find(file=>file.slot==='avatar');
-  const projectImages=new Map(files.flatMap(file=>file.slot==='project'?[[file.projectIndex,file.url] as const]:[]));
+  const projectImages=new Map(files.flatMap(file=>file.slot==='project'?[[file.projectIndex,file] as const]:[]));
   const sectionLabel=(id:PreviewSection)=>previewSections[id][zh?0:1];
   const heading=(id:keyof typeof sectionTitleFields)=>siteText[sectionTitleFields[id]]?.trim()||sectionLabel(id);
   const contactHeading=contact.contactLabel?.trim()||sectionLabel('contact');
@@ -227,7 +234,7 @@ export function j6PublicPage(sections:PublicSections,files:J6PublicPageFile[],sa
     const {title,subtitle,period,description,href}=local(translations);
     const image=projectImages.get(index);
     return workEntry(title,period,line('p',subtitle,'public-subtitle')+
-      (image?'<img class="public-project-image" src="'+escape(image)+'" alt="'+escape(title?.trim()||text('项目图片','Project image'))+'" loading="lazy">':'')+
+      (image?(image.detail?'<a target="_blank" rel="noopener noreferrer" href="'+escape(image.detail)+'" aria-label="'+text('查看高清图片','View full image')+'">':'')+'<img class="public-project-image" src="'+escape(image.url)+'" alt="'+escape(title?.trim()||text('项目图片','Project image'))+'" loading="lazy">'+(image.detail?'</a>':''):'')+
       line('p',methods[locale]?.filter(value=>value.trim()).join(' · '),'public-methods')+line('p',description)+
       link(safeHttpUrl(href),siteText.kaggleLabel?.trim()||text('项目链接','Project URL'),'public-project-link',
         title?.trim()||subtitle?.trim()||text('项目 ','Project ')+(index+1)));
