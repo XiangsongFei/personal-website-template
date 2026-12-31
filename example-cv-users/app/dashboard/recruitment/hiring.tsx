@@ -11,6 +11,7 @@ import { Narrative } from './disclosure';
 import type { Details, PublicLink } from '../../../lib/recruitment/disclosure';
 import { Evidence } from '../matching/evidence';
 import { useText, feedback } from '../talent/shared';
+import { MaterialPanel } from './material-panel';
 import { useUnsaved } from '../talent/unsaved';
 
 // V76 has no creation or preparation controls. This presentation policy
@@ -18,6 +19,7 @@ import { useUnsaved } from '../talent/unsaved';
 const newMeteringPaused = true;
 
 type Job = {
+  assistant?: boolean;
   id: string;
   revision: number;
   spec: Criteria;
@@ -25,6 +27,7 @@ type Job = {
   updated: string;
 };
 type Card = {
+  assistant?: boolean;
   disclosure: Details;
   website: PublicLink | null;
   updated: string;
@@ -89,6 +92,10 @@ export function JobEditor({
           ? t('岗位条件', 'Job requirements')
           : t('对照本人授权版本', 'Compare with my current profile')}
       </h2>
+      {org && item?.assistant && !stale && <>
+        {(dirty||pending)&&<p>{t('请先保存岗位条件，再生成建议。','Save the job criteria before generating suggestions.')}</p>}
+        <fieldset disabled={dirty||pending}><MaterialPanel org={org} scope={api.scope} job={item}/></fieldset>
+      </>}
       {org && materials && !stale && materials(materialDraft,stageMaterial)}
       {!org && (
         <p>
@@ -549,6 +556,8 @@ function Search({
                       · {card.id.slice(0, 8)}
                     </h3>
                     <Facts data={card.facts} />
+                    {inspect && writable && card.assistant &&
+                      <MaterialPanel org={org} scope={api.scope} job={job} card={card}/>}
                     <Narrative
                       data={card.disclosure}
                       website={card.website}
