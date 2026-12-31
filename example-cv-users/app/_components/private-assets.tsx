@@ -426,7 +426,12 @@ function DraftPngPicker({workspace,kind,label,primary,direct=false}:{direct?:boo
           canvas.getContext('2d')?.drawImage(image,(48-width)/2,(48-height)/2,width,height);
         }}/></span>}
       {image&&<small>{image.naturalWidth} × {image.naturalHeight} · PNG · {Math.ceil(choice.size/1024)} KiB{Math.min(image.naturalWidth,image.naturalHeight)<128?t(' · 分辨率较低',' · Low resolution'):''}</small>}
-      <button type="button" className="media-button" disabled={!image||disabled} onClick={()=>{reset();void workspace.upload(kind,choice);}}>
+      <button type="button" className="media-button" disabled={!image||disabled} onClick={event=>{
+        // Keep the project picker open for the separate attachment step.
+        if(kind==='image')event.stopPropagation();
+        reset();
+        void workspace.upload(kind,choice);
+      }}>
         {t('确认上传到私人素材库','Confirm private upload')}</button>
       <button type="button" className="media-button media-button-subtle" onClick={reset}>{t('取消','Cancel')}</button>
     </>}
