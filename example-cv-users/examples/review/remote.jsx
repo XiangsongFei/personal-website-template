@@ -86,14 +86,15 @@ function OwnJob({actor}){
   }).catch(error=>{if(active)tell('读取失败：'+error.message);});
   return ()=>{active=false;};
  },[actor]);
- const reset=()=>{show(null);stage(false);mark(true);tell('请重新核对原文。');};
+ const reset=()=>{show(null);stage(false);mark(true);tell('原文已修改，未保存。请重新核对。');};
  async function submit(save){
   if(busy||!ready)return;
   if(save&&(!staged||!confirm('仅保存私人草稿，不会修改正式岗位或发送邀请。')))return;
-  lock(true);
+  lock(true);tell(save?'正在保存私人草稿…':'正在核对原文…');
   try{
    const r=await api({actor,action:save?'store':'inspect',source:text,language,edited:copy,revision:result?.revision,
     adopted:staged,confirmed:save,request:crypto.randomUUID(),expected:version});
+   if(save&&(r.version!==version+1||r.privateDraft!==copy||r.source!==text||r.language!==language))throw Error('RECEIPT');
    show(r);stage(false);change(save?r.privateDraft:r.suggestion);
    if(save){setVersion(r.version);mark(false);tell('已保存私人岗位草稿，未发布。');channel.postMessage('source');}
    else tell('请逐项核对原句。正文只允许调整段间空行，改动事实请修改原文后再整理。');
@@ -108,8 +109,8 @@ function OwnJob({actor}){
    <button type="button" disabled={!text.trim()} onClick={()=>submit(false)}>按原文整理</button>
    {result&&<>
     {result.sources.map(s=><p key={s.id}>{s.id} · {s.kind} {s.logic.join(' / ')}&#12288;{s.text}</p>)}
-    <textarea aria-label="岗位核对稿" rows={5} style={{width:'100%'}} value={copy} onChange={e=>{change(e.target.value);stage(false);mark(true);}}/>
-    <button type="button" onClick={()=>{stage(!staged);mark(true);}}>{staged?'撤销岗位采用':'已核对，采用到私稿'}</button>
+    <textarea aria-label="岗位核对稿" rows={5} style={{width:'100%'}} value={copy} onChange={e=>{change(e.target.value);stage(false);mark(true);tell('核对稿已修改，未保存。请重新核对并采用。');}}/>
+    <button type="button" onClick={()=>{stage(!staged);mark(true);tell(staged?'已撤销采用，未保存。':'已采用，尚未保存。');}}>{staged?'撤销岗位采用':'已核对，采用到私稿'}</button>
     <button type="button" disabled={!staged} onClick={()=>submit(true)}>保存私人岗位草稿</button>
    </>}
   </fieldset><p role="status">{note}</p></details>;
