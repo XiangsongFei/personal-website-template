@@ -24,7 +24,7 @@ function button(box,action,text,item){
   try{
    const r=await fetch('/change',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:action,title,key:item.key,stamp:current.stamp})});
    if(!r.ok)throw Error((await r.json()).reason);
-   await refresh(action==='restore'?'已恢复私人草稿。旧公开版仍保留，需另行撤销或主动更新。':'操作已记录');
+   await refresh(action==='restore'?'已恢复私人草稿。发布版本号保留，原公开图片已撤下。重新授权并主动发布后才会显示。':'操作已记录');
   }catch(err){el('notice').textContent=(err.message==='CAPACITY'?'已达到容量限制':'操作未确认，请刷新后重试')+' · '+err.message}
   finally{busy=false}
  };
