@@ -1,5 +1,5 @@
 // Read capability for the private renderer only. A browser handle is never an object key.
-import {getPinnedR2} from './r2-fixed-transport.ts';
+import {getPinnedR2} from '#assets/r2-fixed-transport';
 type Pin={siteId:string;assetId:string;nativeVersion:string;objectVersion:string;
   kind:'image'|'avatar';size:number;sha256:string};
 type Query={site:string;asset:string;version:number};
