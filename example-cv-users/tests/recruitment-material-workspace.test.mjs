@@ -26,7 +26,7 @@ function fixture(t,options={}){
     },
     receipt:async key=>options.offline?null:{...key,state:'completed',final:true,amount:1,id:'sim-'+key.request}
   };
-  const open=()=>privateEditor({file:join(dir,'synthetic.sqlite'),adapter,
+  const open=()=>privateEditor({file:join(dir,'synthetic.sqlite'),adapter,promptEdition:options.promptEdition,
     allocations:[org,org2].map(org=>({org,owner,cap:1000,requests:options.requests??100,hold:10})),batch:'local'});
   const env={ECV_REVIEW_SERVICE:open(),ECV_REVIEW_MODE:'private-v1',ECV_REVIEW_ORGS:org+','+org2};
   const restart=()=>{env.ECV_REVIEW_SERVICE.close();env.ECV_REVIEW_SERVICE=open();};
@@ -207,3 +207,20 @@ for(const [before,after] of [
  assert.equal(view.version,1);assert.equal(view.adopted,false)
  assert.ok(view.editIssues.includes('CLAIM_CHANGED'))
 })
+
+test('prompt trial is selected only by the host, with no change to source scope',async t=>{
+ const rows=[];
+ for(const promptEdition of [undefined,'trial-v3']){
+  const {act,calls}=fixture(t,{promptEdition});
+  const attack=await act({action:'generate',promptEdition:'trial-v3'});
+  assert.equal(attack.status,400);
+  assert.equal(calls.length,0);
+  const response=await act({action:'generate'});
+  assert.equal(response.status,200);
+  assert.equal(calls.length,1);
+  rows.push(calls[0]);
+ }
+ assert.equal(rows[0].prompt,'p1856/1');
+ assert.equal(rows[1].prompt,'trial/3.0.1');
+ assert.deepEqual(rows[0].source,rows[1].source);
+});
