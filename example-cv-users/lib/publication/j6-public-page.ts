@@ -99,8 +99,12 @@ page.addEventListener("error",event=>{
     retry.onclick=()=>{
       retryQueue.delete(retry);
       scheduleRetry();
+      // A failed lazy image can retain its failed state on WebKit.
+      // Recreate just this node on manual or scheduled retry.
+      const copy=img.cloneNode(false);
+      copy.loading="eager";
+      link.replaceChild(copy,img);
       retry.replaceWith(link);
-      img.src=img.src;
     };
     link.replaceWith(retry);
   }else img.remove();
