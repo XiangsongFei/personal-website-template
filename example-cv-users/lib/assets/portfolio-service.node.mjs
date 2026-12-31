@@ -7,13 +7,13 @@ import {assetId} from './contract.ts';
 import {resolve} from 'node:path';
 
 const closed=()=>new Response(null,{status:404,headers:{'cache-control':'no-store'}});
-export function portfolioService({site,origin,policyPath,authority,generation,control,read,clock=Date.now,expiresAt}){
+export function portfolioService({site,origin,policyPath,authority,generation,control,read,clock=Date.now,expiresAt,prepared}){
  if(!assetId(site)||!Number.isSafeInteger(generation)||generation<1||
     !Number.isSafeInteger(expiresAt)||expiresAt<=clock()||resolve(policyPath)===resolve(authority)||
     !/^https:\/\/(?:sites\.example-cv\.com\/[a-z0-9-]+|[a-z0-9-]+\.sites\.example-cv\.com)$/u.test(origin))throw Error('MEDIA_TARGET');
- const variants=portfolioVariants(read);
+ const variants=prepared?.render??portfolioVariants(read);
  const guard=boundControl(authority,policyPath,site,origin,control);
- const policy=imagePolicy(policyPath);
+ const policy=imagePolicy(policyPath,prepared?.guard);
  async function active(){
   const gate=await guard.control();
   return gate?.generation===generation&&clock()<expiresAt;
@@ -27,6 +27,10 @@ export function portfolioService({site,origin,policyPath,authority,generation,co
   // Revocation must remain possible during a stop. No new grants in that state.
   const op=url.pathname.slice(1);
   if((op==='owner-choice'&&body.decision===true||op==='prepare'||op==='commit'&&body.action==='publish')&&!await active())return closed();
+  if(prepared&&op==='owner-choice'&&body.decision===true){
+   await prepared.stage(body);
+   if(!await active())return closed();
+  }
   try{return Response.json(policy.apply(op,body));}
   catch(error){if(error.message==='POLICY_CONFLICT')return new Response(null,{status:409});throw error;}
  }
@@ -37,7 +41,7 @@ export function portfolioService({site,origin,policyPath,authority,generation,co
      !assetId(q.snapshot)||!Array.isArray(q.projects)||q.projects.length>127||
      new Set(q.projects).size!==q.projects.length||!q.projects.every(assetId)||!await active())return closed();
   const slots=['avatar',...q.projects.map(id=>'project:'+id)];
-  const live=policy.projected(site,q.revision);
+  const live=policy.projected(site,q.revision,prepared?q.snapshot:undefined);
   if(q.path===null){
    const images=slots.flatMap(slot=>live[slot]?[{slot,handle:live[slot]}]:[]);
    return Response.json({revision:q.revision,snapshot:q.snapshot,images},{headers:{'cache-control':'no-store'}});

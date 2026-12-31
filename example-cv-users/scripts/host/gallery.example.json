@@ -1,0 +1,11 @@
+{
+ "site":"REPLACE_APPROVED_SITE_UUID",
+ "origin":"https://sites.example-cv.com/portfolio-demo",
+ "generation":1,
+ "policyPath":"/var/lib/ecv/site-1.sqlite",
+ "authority":"/mnt/ecv-independent/watermark.sqlite",
+ "expiresAt":0,
+ "host":"127.0.0.1",
+ "port":9443,
+ "tls":{"key":"server.key","cert":"server.crt","ca":"ca.crt","clients":{"owner":"OWNER_SHA256_FINGERPRINT","visitor":"VISITOR_SHA256_FINGERPRINT"}}
+}

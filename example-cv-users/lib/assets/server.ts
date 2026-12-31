@@ -158,9 +158,23 @@ export async function imageConsentAPI(request:Request,env:UsersEnv){
     if(slot!=='avatar'&&!catalog.projectIds.includes(slot.slice(8)))return deny('NOT_FOUND',404);
     const current=catalog.references[slot]??null;
     if(write&&(current!==asset||(grant&&!current)))return deny('WORKSPACE_CHANGED',409);
+    // Only the approved owner service receives these bytes, on explicit
+    // per-slot consent. Never send the browser session or a private URL.
+    let projection;
+    if(write&&grant===true&&current&&(env as UsersEnv&{ECV_MEDIA_TRANSFER?:string}).ECV_MEDIA_TRANSFER==='derive-v1'){
+      const file=catalog.files.find(f=>f.id===current&&f.state==='ready'&&f.kind===(slot==='avatar'?'avatar':'image'));
+      if(!file)return deny('ASSET_UNAVAILABLE',503);
+      const src=await nativeRead(env,auth,file.id,file.sha256,null,null,AbortSignal.timeout(6000));
+      if(src.status!==200||src.headers.get('content-type')!=='image/png')return deny('ASSET_UNAVAILABLE',503);
+      const bytes=new Uint8Array(await src.arrayBuffer());
+      if(bytes.length!==file.size||await sha256(bytes)!==file.sha256)return deny('ASSET_UNAVAILABLE',503);
+      let encoded='';
+      for(let at=0;at<bytes.length;at+=12288)encoded+=btoa(String.fromCharCode(...bytes.subarray(at,at+12288)));
+      projection={sha256:file.sha256,size:file.size,encoded};
+    }
     const result=await service.fetch('https://media.internal/owner-choice',{method:'POST',redirect:'manual',
       signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({site:catalog.siteId,revision:catalog.revision,slot,current,decision:write?grant:null})});
+      body:JSON.stringify({site:catalog.siteId,revision:catalog.revision,slot,current,decision:write?grant:null,projection})});
     if(result.status!==200)return deny('ASSET_UNAVAILABLE',503);
     const value=await result.json<{granted?:string;visible?:string}>();
     if(!value||typeof value!=='object'||Array.isArray(value)||
