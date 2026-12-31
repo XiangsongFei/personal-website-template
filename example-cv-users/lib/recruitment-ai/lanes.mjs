@@ -35,6 +35,39 @@ function classify(original){
  const review=complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
  return {kind:complex?'AMBIGUOUS':kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }
+// Additional source-level review only. Preserve extraction boundaries, priority and exclusions.
+const hintAbsence=/不必(?:要)?(?!须)|无须|毋须|\b(?:do|does)\s+not\s+need\s+to\b|\b(?:don|doesn)['’]t\s+need\s+to\b/iu;
+const hintSignals=[
+ ['UNSPECIFIED',/未(?:提供|说明|注明|明确)|\b(?:not (?:provided|specified|stated)|unspecified|not been supplied)\b/iu],
+ ['PROHIBITED',/\bdo not (?!need\b|require\b)|禁止|不得|严禁|\b(?:prohibited|forbidden|must\s+not)\b/iu],
+ ['PREFERRED',/优先|加分|更好|\b(?:preferred|a plus|nice to have|desirable|preferable|an advantage)\b/iu],
+ ['NOT_REQUIRED',/\bneed\s+not\b|不需要|无需|不要求|非必需|非必备|不强制|不是必需|\b(?:not (?:required|needed|mandatory|essential|necessary)|no .+ required)\b/iu],
+ ['OPTIONAL',/自愿|可自行选择|可选|\boptional\b/iu],
+ ['REQUIRED',/(?:需|须)(?=\s*(?:[A-Z]{2,}\b|能|会|懂|听懂|读懂|看懂|理解|独立完成|熟练|掌握|使用|精通|了解|在.{1,35}至少))|(?:需|须)(?:具备|掌握|熟悉|使用|能够|会|有)|必须|必需|必备|需要|(?:^|[。！？])(?:要能|应当|应具备)|要求(?:掌握|具备|熟悉|使用|能够|会|有)|至少(?:具备|掌握|会|拥有|满足)|\b(?:mandatory|must|required|essential)\b/iu]
+];
+function advisory(original){
+ // Expand negation only for matching. Keep the exact source and offsets for citations.
+ const text=original.replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
+ // Only consume the modal inside a negative phrase, not a later positive clause.
+ const negated=hintAbsence.test(text)||/\bneed\s+not\b|非必需|非必备|不是必需|未(?:明确)?要求|不(?:需要|要求|强制)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
+ const positive=text.replace(new RegExp(hintAbsence.source,'giu'),' ').replace(/非必需|非必备|不是必需|\bneed\s+not\b|\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory|essential)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不强制|不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
+ const strengths=hintSignals.filter(([key,re])=>re.test(key==='REQUIRED'?positive:text)).map(([key])=>key);
+ if(hintAbsence.test(text)&&!strengths.includes('NOT_REQUIRED'))strengths.push('NOT_REQUIRED');
+ const logic=[];
+ if(/如果|若|\bif\b/iu.test(text))logic.push('CONDITIONAL');
+ if(/之一|任一|至少|\bat least\b/iu.test(text))logic.push('AT_LEAST_N');
+ if(/\bor\b|或者|或/iu.test(text))logic.push('OR');
+ if(/\band\b|并且|并(?=能|会|应|须|具备|掌握)|和|与|以及|(?<![涉触达普])及(?!时|格)|[，,]\s*且/iu.test(text))logic.push('AND');
+ if(/\bno\b|\bnot\b|禁止|严禁|不得|不强制|不要求|无需|无须/iu.test(text))logic.push('NOT');
+ const kind=strengths[0]??'UNSPECIFIED';
+ const amount=text.match(/(?:至少|at least)\s*(?:掌握|具备|会|熟悉|精通|满足|选择|选取|拥有)?\s*([1-9]\d*|one|two|three|four|five|六|五|四|三|两|二|一)|(?:中|其中)\s*(?:的)?([1-9]\d*|一|两|二|三|四|五|六|七|八|九|十)\s*(?:项|种|个|门)/iu);
+ const raw=amount?.[1]??amount?.[2];
+ const numeric=raw?Number(raw)||({'一':1,'两':2,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,one:1,two:2,three:3,four:4,five:5})[raw.toLowerCase()]:undefined;
+ const minimum=numeric??(logic.includes('OR')||/任一|之一|一种|一项/u.test(text)?1:undefined);
+ const complex=strengths.length>1;
+ const review=complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
+ return {kind:complex?'AMBIGUOUS':kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
+}
 export function groupJob(authority,source,language,revision){
  const job=checkedJob({jd:source});
  const access=readContext(authority,{purpose:'job_requirements_extract',language,job});
@@ -89,5 +122,12 @@ export function groupJob(authority,source,language,revision){
   cols[language?'languages':p.category==='tools'?'tools':'skills'].push(linked({...p,...annotation,review:true}));
  }
  // A suggestion is bound to this job revision. It is never an automatic filter.
- return {version:'lanes-1.0',sources,columns:cols,revision,organization:access.org,reviewOnly:true,applied:false};
+ const reviewed=sources.map(row=>{
+  const hint=advisory(row.text);
+  const changed=hint.kind!==row.kind||hint.minimum!==row.minimum||
+    hint.negated!==row.negated||hint.logic.join('|')!==row.logic.join('|');
+  if(!changed)return row;
+  return {...row,...hint,review:true,base:{kind:row.kind,logic:row.logic,minimum:row.minimum,negated:row.negated}};
+ });
+ return {version:'lanes-1.0',sources:reviewed,columns:cols,revision,organization:access.org,reviewOnly:true,applied:false};
 }
