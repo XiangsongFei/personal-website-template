@@ -224,6 +224,7 @@ export function useMutation(
     failure:
       result && result !== 'saved' && result !== 'recorded' ? result : '',
     contactRef,
+    replySaved: result === 'saved' && operation === 'reply' && !pending && !busy,
     reconciledTask,
     acknowledgeTask: () => taskChecked(''),
     pending,

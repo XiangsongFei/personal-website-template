@@ -5,7 +5,7 @@ import { QueueFilters, useQueueFilter } from './staff-queue';
 import { uuid } from '../../../lib/business/protocol.mjs';
 import { useState } from 'react';
 import { useText, feedback } from '../talent/shared';
-import { type API, useRead } from './use-api';
+import { type API, isTransientReadError, useRead } from './use-api';
 
 const dictionary: Record<string, [string, string]> = {
   holdOrg: ['暂停企业招聘', 'Suspend organization recruiting'],
@@ -114,6 +114,16 @@ export function Mail({
     showProfile ? { op: 'self' } : null,
   );
   const { data, error } = useRead<Inbox>(api, { op: 'inbox', page });
+  if (error && api.replySaved && isTransientReadError(error)) {
+    return (
+      <p role="alert">
+        {t('回应已保存，意向列表暂未刷新。', 'Reply saved. The inbox could not refresh.')}{' '}
+        <button type="button" onClick={api.resume}>
+          {t('重新读取列表', 'Reload inbox')}
+        </button>
+      </p>
+    );
+  }
   if (error) return <p role="alert">{feedback(error, t)}</p>;
   if (!data) return <p>{t('读取中…', 'Loading…')}</p>;
   const { accepting, badge, revision } = pending ?? data.preferences;
