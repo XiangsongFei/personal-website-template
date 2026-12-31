@@ -46,13 +46,41 @@ test('real enterprise pages, signed recruitment reads and isolated material bind
     await open();
     await click('编辑条件');
     await click('岗位助手');
+    const brief='Control room training is optional.'
+    const source=page.getByLabel('补充岗位原文（可选）');
+    await source.fill(brief);
+    await source.fill('');
+    assert.equal(await page.getByText('与已保存版本一致。',{exact:true}).count(),0);
+    assert.equal(await page.getByText('原文已修改，请重新生成并核对。',{exact:true}).count(),0);
+    await page.getByLabel('补充岗位原文（可选）').fill(brief)
     await click('生成建议');
     const box=page.getByRole('textbox',{name:'私人草稿',exact:true});
     const text=await box.inputValue();
     assert.ok(text.includes('Analyst'));
+    assert.ok(text.includes(brief));
+    await source.fill(brief+' revised.');
+    await source.fill(brief);
+    await page.getByText('已修改，尚未保存。',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'保存私人草稿',exact:true}).isEnabled(),true);
     await box.fill(text+'\n');
     await click('保存私人草稿');
     await page.getByText('服务端已保存私稿。',{exact:true}).waitFor();
+    const extra=page.getByLabel('补充岗位原文（可选）');
+    const warning=page.getByText('原文已修改，请重新生成并核对。',{exact:true});
+    const same=page.getByText('与已保存版本一致。',{exact:true});
+    await extra.fill(brief+' A second condition.');
+    await warning.waitFor();
+    await extra.fill(brief);
+    assert.equal(await warning.count(),0,'restoring the stored source clears regeneration');
+    await same.waitFor();
+    assert.equal(await page.getByRole('button',{name:'保存私人草稿',exact:true}).isDisabled(),true);
+    await extra.fill('');
+    await box.fill(text+'\n\n');
+    await warning.waitFor();
+    assert.equal(await same.count(),0);
+    await extra.fill(brief);
+    await page.getByText('已修改，尚未保存。',{exact:true}).waitFor();
+    assert.equal(await warning.count(),0);
     await box.fill(text+'\n\n');
     assert.equal(await page.getByText('服务端已保存私稿。',{exact:true}).count(),0);
     await shot('job-pending');
@@ -70,6 +98,12 @@ test('real enterprise pages, signed recruitment reads and isolated material bind
     await open();
     await click('编辑条件');await click('岗位助手');
     assert.equal(await box.inputValue(),text+'\n\n');
+    assert.equal(await page.getByLabel('补充岗位原文（可选）').inputValue(),brief)
+    await page.getByText('最近的私人版本',{exact:true}).click()
+    await page.getByRole('button',{name:'恢复到编辑区'}).last().click()
+    assert.equal(await box.inputValue(),text+'\n')
+    await click('保存私人草稿')
+    await page.getByText('服务端已保存私稿。',{exact:true}).waitFor()
     await open();
     await click('单独复核');await click('资料助手');
     await click('生成建议');

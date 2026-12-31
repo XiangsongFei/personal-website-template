@@ -153,3 +153,28 @@ test('role change during save suppresses the response and subsequent reads',asyn
  assert.equal(body.text,undefined);
  assert.equal((await act()).status,403);
 });
+
+test('additional job facts belong to one proposed revision, never the profile or formal job',async t=>{
+ const {act,calls,restart}=fixture(t)
+ const request=id(),brief='Keep two shifts optional. 额外轮班自愿参加。'
+ const generated=await act({action:'generate',brief,request})
+ assert.equal(generated.status,200)
+ const value=await generated.json()
+ assert.equal(value.brief,brief)
+ assert.ok(value.source.some(x=>x.text.includes('自愿参加')))
+ assert.equal((await act({action:'generate',request,brief:'Different source'})).status,409)
+ const first=await act({action:'save',proposal:value.proposal,text:value.suggestion})
+ assert.equal(first.status,200)
+ restart()
+ const retrieved=await (await act()).json()
+ assert.equal(retrieved.brief,brief);assert.deepEqual(retrieved.source,value.source)
+ assert.equal((await act({task:'AUTHORIZED_PROFILE_SUMMARY',job:undefined,version:undefined,card,consent:3,brief,action:'generate'})).status,400)
+ assert.equal((await act({action:'adopt',expected:1,proposal:retrieved.proposal,text:retrieved.text,confirmed:true})).status,200)
+ const latest=await(await act()).json()
+ assert.deepEqual(latest.history.map(h=>h.version),[1])
+ const old=latest.history[0]
+ const saved=await act({action:'save',expected:latest.version,text:old.text,proposal:old.proposal})
+ assert.equal(saved.status,200)
+ assert.equal((await saved.json()).adopted,false)
+ assert.equal(calls.length,1)
+})

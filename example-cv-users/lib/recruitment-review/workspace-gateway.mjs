@@ -17,9 +17,10 @@ export async function editorGateway(env,actor,cmd,stages,lookup){
   if(!uuid(actor)||!tasks.includes(task)||!['zh','en'].includes(language)||
     !['load','generate','save','adopt','undo'].includes(action)||
     !uuid(request)||!Number.isSafeInteger(expected)||expected<0||
-    Object.keys(cmd).some(k=>!['op','org','job','version','card','consent','task','language','action','request','expected','text','confirmed','proposal'].includes(k)))
+    Object.keys(cmd).some(k=>!['op','org','job','version','card','consent','task','language','action','request','expected','brief','text','confirmed','proposal'].includes(k)))
     return fail(400);
   const profile=tasks.indexOf(task)>=3, summary=task==='AUTHORIZED_PROFILE_SUMMARY';
+  if(cmd.brief!==undefined&&(profile||action!=='generate'||typeof cmd.brief!=='string'||!cmd.brief.trim()||cmd.brief.length>1800))return fail(400);
   if(profile?(!uuid(card)||!revision(consent)):(card!==undefined||consent!==undefined))return fail(400);
   if(summary?(job!==undefined||version!==undefined):(!uuid(job)||!revision(version)))return fail(400);
   if(['save','adopt'].includes(action)&&(!uuid(proposal)||typeof text!=='string'||!text.trim()||text.length>4000))return fail(400);
@@ -58,7 +59,7 @@ export async function editorGateway(env,actor,cmd,stages,lookup){
   }
   const basis=await resolve();
   if(basis instanceof Response)return basis;
-  const body=JSON.stringify({basis,task,language,action,request,expected,
+  const body=JSON.stringify({basis,task,language,action,request,expected,brief:cmd.brief,
     ...(['save','adopt'].includes(action)?{text,proposal}:{}),confirmed:confirmed===true});
   const response=await env.ECV_REVIEW_SERVICE.fetch('https://editor.invalid/internal/materials',{
     method:'POST',headers:{'Content-Type':'application/json'},body,redirect:'manual',signal:AbortSignal.timeout(15000)
