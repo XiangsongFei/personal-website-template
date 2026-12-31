@@ -179,6 +179,50 @@ test('additional job facts belong to one proposed revision, never the profile or
  assert.equal(calls.length,1)
 })
 
+for(const [language,brief,benefit,neutral] of [
+ ['zh','数据记录员。负责整理周报。','提供免费食宿。','整理归档。'],
+ ['en','Data recorder. Compile reports.','Free accommodation provided.','Organise weekly reports.']
+]){
+ test('unsupported '+language+' perk stays private after restart; remove, save and retry',async t=>{
+  const {act,restart,calls}=fixture(t)
+  const generate=await act({language,action:'generate',brief})
+  assert.equal(generate.status,200)
+  const {proposal,suggestion}=await generate.json()
+  const edit={language,proposal,text:suggestion+'\n'+benefit}
+  assert.equal((await act({...edit,action:'save'})).status,200)
+  restart()
+  const loaded=await(await act({language})).json()
+  assert.equal(loaded.text,edit.text)
+  assert.equal((await act({...edit,action:'adopt',expected:1,confirmed:true})).status,422)
+  assert.ok(loaded.editIssues.includes('CLAIM_CHANGED'))
+  const after=await(await act({language})).json()
+  assert.equal(after.version,1)
+  assert.equal(after.adopted,false)
+  edit.text=suggestion+'\n'+neutral
+  const saved=await act({...edit,action:'save',expected:1})
+  assert.equal(saved.status,200)
+  assert.ok(!(await saved.json()).editIssues.includes('CLAIM_CHANGED'))
+  const retried=await act({...edit,action:'adopt',expected:2,confirmed:true})
+  assert.equal(retried.status,200)
+  assert.equal((await retried.json()).adopted,true)
+  assert.equal(calls.length,1)
+ })
+ test('explicit original '+language+' benefit survives neutral editing and adoption',async t=>{
+  const {act}=fixture(t)
+  const generate=await act({language,action:'generate',brief:brief+' '+benefit})
+  assert.equal(generate.status,200)
+  const {proposal,suggestion}=await generate.json()
+  assert.ok(suggestion.includes(benefit))
+  const edit={language,proposal,text:suggestion+'\n'+neutral}
+  assert.equal((await act({...edit,action:'save'})).status,200)
+  assert.equal((await act({...edit,action:'adopt',expected:1,confirmed:true})).status,200)
+ })
+ test('a valid source ID cannot support an invented '+language+' benefit',async t=>{
+  const {act}=fixture(t,{suffix:'\n'+benefit})
+  assert.equal((await act({language,action:'generate',brief})).status,422)
+ })
+}
+
 for(const [before,after] of [
  ['Monthly CNY 3000','Daily USD 3000'],
  ['月薪人民币 3000 元','日薪人民币 3000 元'],

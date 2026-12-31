@@ -79,6 +79,24 @@ test('real enterprise pages, signed recruitment reads and isolated material bind
     assert.equal(await box.inputValue(),text+'\n')
     await click('保存私人草稿')
     await page.getByText('服务端已保存私稿。',{exact:true}).waitFor()
+    const restored=await box.inputValue();
+    await box.fill(restored+'\n提供免费食宿。');
+    await click('保存私人草稿');
+    await page.getByText('服务端已保存私稿。',{exact:true}).waitFor();
+    const adopt=page.getByRole('button',{name:'确认采用到私稿',exact:true});
+    const verified=page.getByLabel('已逐项核对原文、条件、数字和不确定项');
+    await verified.check();
+    assert.equal(await adopt.isDisabled(),true);
+    await shot('benefit-held');
+    await box.fill(restored);
+    await click('保存私人草稿');
+    await page.getByText('服务端已保存私稿。',{exact:true}).waitFor();
+    assert.equal(await verified.isChecked(),false);
+    await verified.check();
+    await adopt.click();
+    await page.getByText('已确认采用，仅限私稿。',{exact:true}).waitFor();
+    await click('撤销采用');
+    await page.getByText('已撤销采用，保留草稿。',{exact:true}).waitFor();
     await open();
     await click('单独复核');await click('资料助手');
     await click('生成建议');

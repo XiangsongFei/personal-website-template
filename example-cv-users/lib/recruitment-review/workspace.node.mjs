@@ -44,16 +44,24 @@ function context({basis,task,language,brief},pin) {
   return professionalRequest(task,language,pin,rows);
 }
 
-// A valid citation ID alone doesn't support amounts invented in the draft.
-// Allow shorter summaries, but never numbers absent from their cited lines.
+function changedClaim(material,text,ctx){
+  // Recheck the stored evidence, not just the previous draft or model wording.
+  const source=(material.source??ctx.source)
+    .filter(row=>ctx.task==='AUTHORIZED_PROFILE_SUMMARY'||row.scope==='job')
+    .map(row=>row.text).join('\n');
+  return editChangedClaim(material.suggestion,text,source);
+}
+// A citation must back the claim itself. A profile is not an offer from the employer.
 function verifyLines(ctx,lines){
-  const source=new Map(ctx.source.map(row=>[row.id,row.text]));
+  const source=new Map(ctx.source.map(row=>[row.id,row]));
   const numeric=value=>value.normalize('NFKC').match(/\d+(?:[.,]\d+)?%?/gu)??[];
   requireValue(Array.isArray(lines)&&lines.length>0,'FORMAT');
   for(const line of lines){
     requireValue(line.sources?.length&&line.sources.every(id=>source.has(id)),'FORMAT');
-    const evidence=line.sources.map(id=>source.get(id));
-    requireValue(!unsupportedAmounts(evidence.join('\n'),line.text),'FORMAT');
+    const rows=line.sources.map(id=>source.get(id));
+    const evidence=rows.map(row=>row.text);
+    const benefits=rows.filter(row=>ctx.task==='AUTHORIZED_PROFILE_SUMMARY'||row.scope==='job');
+    requireValue(!unsupportedAmounts(evidence.join('\n'),line.text,benefits.map(row=>row.text).join('\n')),'FORMAT');
     const tokens=numeric(evidence.join(' '));
     for(const number of numeric(line.text)){
       const index=tokens.indexOf(number);
@@ -114,7 +122,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
       const editIssues=compareText(original.suggestion,undo?current.text:text);
       // Manual edits remain private. Never adopt a changed numeric claim just
       // because a prior proposal had a valid citation.
-      if(editChangedClaim(original.suggestion,undo?current.text:text))editIssues.push('CLAIM_CHANGED');
+      if(changedClaim(original,undo?current.text:text,ctx))editIssues.push('CLAIM_CHANGED');
       if(adopted){
         requireValue(!editIssues.includes('CLAIM_CHANGED'),'CONFIRM');
         verifyLines({...ctx,source:original.source??ctx.source},original.lines);
@@ -187,7 +195,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
         return {version,proposal,text,brief:linked.brief,source:linked.source??ctx.source};
        });
       const issues=new Set(row.editIssues??[]);
-      if(material.suggestion&&row.text&&editChangedClaim(material.suggestion,row.text))issues.add('CLAIM_CHANGED');
+      if(material.suggestion&&row.text&&changedClaim(material,row.text,ctx))issues.add('CLAIM_CHANGED');
       return {...material,...row,action,request,history,editIssues:[...issues],source:material.source??ctx.source,
         usage:meter.report(batch).mine,mode:adapter.kind};
     }finally{meter.close();}
