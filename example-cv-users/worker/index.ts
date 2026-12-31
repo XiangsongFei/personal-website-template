@@ -255,8 +255,9 @@ export default {
             if (!user) failure ??= session?.transient();
             if (!user && !failure && !checking) {
                 // Carry only a validated explicit language. The fragment is display-only.
-                const language = managedEnterprise && creationQuery(url.search).get('lang');
-                const login = language ? '/login?lang=' + language + '#enterprise' : '/login';
+                const scopedOps = management && env.ECV_WORKSPACE_PREVIEW === 'ops';
+                const language = (managedEnterprise || scopedOps) && creationQuery(url.search).get('lang');
+                const login = language ? '/login?lang=' + language + (managedEnterprise ? '#enterprise' : '') : '/login';
                 const response = new Response(null, { status: 303, headers: { Location: landing ? continueAt('/login',url.search) : login, 'Cache-Control': 'private, no-store' } });
                 return session ? session.apply(response) : response;
             }
