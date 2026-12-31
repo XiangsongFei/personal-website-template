@@ -59,6 +59,23 @@ const narrow=matchMedia("(max-width: 640px)");
 const layout=()=>{page.dataset.siteLayout=narrow.matches?"mobile":"desktop";};
 layout();
 narrow.addEventListener("change",layout);
+// The visitor Worker uses a 60 s window. Leave a gap after it for manual
+// retries, then drain only observed 429s once, without a burst on tab resume.
+const retryQueue=new Map();
+let wake;
+function scheduleRetry(){
+  clearTimeout(wake);
+  if(document.hidden||!retryQueue.size)return;
+  const [button,at]=retryQueue.entries().next().value;
+  wake=setTimeout(()=>{
+    if(document.hidden||!page.isConnected)return;
+    retryQueue.delete(button);
+    if(button.isConnected)button.click();
+    scheduleRetry();
+  },Math.max(180,at-Date.now()));
+}
+document.addEventListener("visibilitychange",scheduleRetry);
+addEventListener("pagehide",()=>{clearTimeout(wake);retryQueue.clear();});
 page.addEventListener("error",event=>{
   const img=event.target;
   if(!(img instanceof HTMLImageElement))return;
@@ -71,7 +88,20 @@ page.addEventListener("error",event=>{
     const retry=document.createElement("button");
     retry.type="button";
     retry.textContent=document.documentElement.lang==="en"?"Image unavailable · Retry":"图片暂不可用，重试";
-    retry.onclick=()=>{retry.replaceWith(link);img.src=img.src;};
+    const last=performance.getEntriesByName(img.currentSrc||img.src).at(-1);
+    if(last?.responseStatus===429&&!img.dataset.rateRetry){
+      img.dataset.rateRetry="1";
+      retry.textContent=document.documentElement.lang==="en"?
+        "Busy · Auto-retry in a minute or Retry now":"访问较多，约一分钟后自动重试，或手动重试";
+      retryQueue.set(retry,Date.now()+65000);
+      scheduleRetry();
+    }
+    retry.onclick=()=>{
+      retryQueue.delete(retry);
+      scheduleRetry();
+      retry.replaceWith(link);
+      img.src=img.src;
+    };
     link.replaceWith(retry);
   }else img.remove();
 },true);
