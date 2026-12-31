@@ -39,13 +39,24 @@ export function simulatedPlan(file,{operator,company,clock}){
   requireThat(c?.id===org&&c.simulation===true,'SYNTHETIC_ONLY');
   return {actor:m.actor,c,now};
  }
- function report(org){
-  const {now,c}=access(org,false);
-  const {seq,current,trial}=view(org,now);
-  const available=current?.state==='active'&&c.approved&&c.expires>now?current.remaining:0;
-  return {simulation:true,seq,current,available,trialUsed:trial};
+ // Reuse the length-delimited request namespace of earlier HR simulations.
+ // Only active, unreturned uses in this grant count towards the member cap.
+ function memberBalance(spent,member){
+  if(member===undefined)return Infinity;
+  requireThat(typeof member.actor==='string'&&valid(member.actor)&&
+   Number.isSafeInteger(member.limit)&&member.limit>=0,'MEMBER_LIMIT');
+  const prefix=member.actor.length+'-'+member.actor+'-';
+  let remaining=member.limit;
+  for(const [key,units] of spent)if(key.startsWith(prefix))remaining-=units;
+  return Math.max(0,remaining);
  }
- function change({org,expected,request,action,ref,units=0}){
+ function report(org,member){
+  const {now,c}=access(org,false);
+  const {seq,current,trial,spent}=view(org,now);
+  const available=current?.state==='active'&&c.approved&&c.expires>now?current.remaining:0;
+  return {simulation:true,seq,current,available:Math.min(available,memberBalance(spent,member)),trialUsed:trial};
+ }
+ function change({org,expected,request,action,ref,units=0},member){
   db.exec('BEGIN IMMEDIATE');
   try{
    const {actor,now,c}=access(org,true);
@@ -68,6 +79,8 @@ export function simulatedPlan(file,{operator,company,clock}){
      delta=plans[ref].units;break;
     case 'use':
      requireThat(active&&ref===current.id&&units>0&&units<=current.remaining,'LIMIT');
+     // The check and debit share the same BEGIN IMMEDIATE transaction.
+     requireThat(units<=memberBalance(spent,member),'MEMBER_LIMIT');
      delta=units;break;
     case 'return':
      requireThat(active&&spent.has(ref)&&!units,'NO_USE');
