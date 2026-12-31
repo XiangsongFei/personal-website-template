@@ -44,6 +44,7 @@ import { requestContext } from '../lib/context';
 import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../lib/pdf-share/contract';
 import {ownerShareAPI,recipientPageHeaders,recipientPdfAPI,shareOwnerEnabled,shareRecipientOrigin,shareUnavailable} from '../lib/pdf-share/server';
 import {aiAPI,aiMode} from '../lib/ai/server';
+export { PortfolioGrants, PortfolioRead } from './portfolio-native.mjs';
 export { RecoveryState } from './recovery-state';
 
 const reservedFilePaths = ['/api/assets', '/api/files', '/public/assets', '/private/s35', '/storage/v1'];
