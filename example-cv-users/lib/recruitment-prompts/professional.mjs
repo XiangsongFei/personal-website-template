@@ -30,3 +30,20 @@ export function referenceRequest(task,language,revision,rows){
  if(!extra)return ctx;
  return Object.freeze({...ctx,instructions:ctx.instructions+'\n'+extra,prompt:'p1856/2',taskVersion:'2.1.0'});
 }
+
+// A distinct contract tag prevents replay of an earlier generation as a new one.
+const trialGoals=Object.freeze({
+ JD_GENERATE:['3.0.1','Give the role exactly. Separate actual work from applicant criteria. Do not infer perks.'],
+ JD_OPTIMIZE:['3.1.1','Improve readability only. Preserve role, currency, pay basis, frequency and exceptions.'],
+ REQUIREMENTS_EXTRACT:['3.2.1','Bind each condition to one subject. Keep a minimum on its own alternatives, not on neighbouring sentences.'],
+ AUTHORIZED_PROFILE_SUMMARY:['3.3.1','Only report supplied work and study. Never upgrade participation to leadership. Attribute each clause.'],
+ INTERVIEW_QUESTIONS:['3.4.1','Ask separate questions anchored to job or disclosed project sources. Never assume achievements.'],
+ INVITATION_DRAFT:['3.5.1','Return a short editable invitation. No offer, invented benefits, contact details or sending action.']
+})
+export function trialRequest(task,language,revision,rows){
+ const base=referenceRequest(task,language,revision,rows)
+ const [taskVersion,extra]=trialGoals[task]
+ return Object.freeze({...base,taskVersion,prompt:'trial/'+taskVersion,
+  instructions:[base.instructions,extra,
+   'Prefer exact clauses for sensitive claims. Do not paraphrase amounts, time periods or currencies. Absence of a statement is not a waiver. Distinguish an optional fact from a preference. Flag conflicts for manual confirmation.'].join('\n')})
+}

@@ -5,7 +5,7 @@ import {editChangedClaim,unsupportedAmounts} from './claims.mjs'
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { usageBook } from './usage.node.mjs';
-import { professionalRequest } from '../recruitment-prompts/professional.mjs';
+import { professionalRequest, trialRequest } from '../recruitment-prompts/professional.mjs';
 import { check, compareText } from '../recruitment-prompts/review.mjs';
 import { allowedText } from '../recruitment-ai/contract.ts';
 import { dimensions, labels, terms } from '../matching/model.ts';
@@ -15,7 +15,7 @@ const requireValue = (v, code) => { if (!v) throw Error(code); };
 const status = { DENIED:403, STALE:409, REQUEST_CONFLICT:409, LIMIT:429, PENDING:503,
   OFFLINE:503, UNKNOWN:504, SOURCE:422, FORMAT:422, CONFIRM:422, NO_BATCH:403 };
 
-function context({basis,task,language,brief},pin) {
+function context({basis,task,language,brief},pin,current=false) {
   const {job,profile,company}=basis, en=language==='en', col=en?1:0;
   const rows=[];
   if(job){
@@ -41,7 +41,7 @@ function context({basis,task,language,brief},pin) {
     for(const text of details)rows.push({scope:'profile',authorized:true,text});
   }
   requireValue(rows.every(r=>allowedText(r.text)),'SOURCE');
-  return professionalRequest(task,language,pin,rows);
+  return (current?trialRequest:professionalRequest)(task,language,pin,rows);
 }
 
 function changedClaim(material,text,ctx){
@@ -71,7 +71,7 @@ function verifyLines(ctx,lines){
   }
 }
 
-export function privateEditor({file,adapter,allocations,batch,providerOpening,timeout=10000}){
+export function privateEditor({file,adapter,allocations,batch,providerOpening,promptEdition,timeout=10000}){
   requireValue(file&&file!==':memory:'&&typeof adapter?.generate==='function'&&
     typeof adapter?.receipt==='function'&&['simulated','provider'].includes(adapter.kind)&&
     Array.isArray(allocations)&&allocations.length&&batch,'OFFLINE');
@@ -177,7 +177,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
     const {basis:m,task,language,request,action}=cmd;
     requireValue(m?.org&&m.actor&&books.has(m.org)&&['owner','admin','hr'].includes(m.role),'DENIED');
     const pin=digest([m,task,language]);
-    const ctx=context(cmd,pin);
+    const ctx=context(cmd,pin,promptEdition==='trial-v3');
     const meter=usageBook(file,{shared,membership:()=>({...m,active:true,verified:true,canDraft:true}),receipt:k=>adapter.receipt(k)});
     try{
       let row;

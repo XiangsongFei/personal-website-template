@@ -31,7 +31,7 @@ if(op==='plan'){
   },
   async receipt(key){return {...key,state:'completed',amount:0,id:randomUUID(),final:true}}
  }
- const service=materialBinding({file:db,batch,allocations,providerOpening,adapter})
+ const service=materialBinding({file:db,batch,allocations,providerOpening,adapter,promptEdition:cfg.promptEdition})
  const server=await listen(cfg,{editor:service.ECV_REVIEW_SERVICE})
  const close=()=>server.close(()=>{service.close();adapter.close?.()})
  process.once('SIGTERM',close);process.once('SIGINT',close)
