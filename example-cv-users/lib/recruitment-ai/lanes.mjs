@@ -47,7 +47,27 @@ const hintSignals=[
 ];
 function advisory(original){
  // Expand negation only for matching. Keep the exact source and offsets for citations.
- const text=original.replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
+ // Infer a job condition only where the governing subject is explicit.
+ // An arbitrary noun followed by "requires" is not evidence about an applicant.
+ const jobSubject=prefix=>/(?:^|\s)(?:we|you|they|applicants?|candidates?|trainees?|interns?|roles?|positions?|jobs?|openings?|employees?|staff|operators?|technicians?|analysts?|engineers?|developers?|designers?|managers?|assistants?|editors?|coordinators?|specialists?|recruiters?|planners?)\s*$/iu.test(prefix);
+ // A work activity can also impose a skill. This only changes a review hint.
+ const workSkill=(prefix,object)=>(
+  /\b(?:assignments?|engagements?|duties|tasks?|contracts?|responsibilities)\s*$/iu.test(prefix)&&
+  /^(?:[a-z-]+\s+){0,2}(?:familiarity with|proficiency in|experience (?:in|with)|skills in|knowledge of|ability to|fluency in)\b/iu.test(object)
+ )||/\b[\p{L}]{3,}ing\s*$/iu.test(prefix)&&
+  !/\b(?:during|morning|evening|meeting|building|opening|thing)\s*$/iu.test(prefix)&&
+  /\b(?:experience|knowledge|ability|fluency|proficiency|expertise|skills?|certification|mastery|training|competence|literacy)\b|\b[A-Z][A-Z0-9+#]{1,10}\b/u.test(object);
+ const explicitOptional=/\boptional\b|可选/iu.test(original);
+ const normalized=original
+  .replace(/不(?:作|做)?硬性要求|并非必需|非必需|非必备/gu,'不要求')
+  .replace(/(?:须|需)(?=核对|提交|提供|编制|独立完成|满足|遵守|记录)/gu,(m,pos,str)=>
+   /(?:无|不|毋|必|无需|不必|非必|没有必|按|所|供)$/u.test(str.slice(0,pos))?m:'必须')
+  .replace(/\bnot (?:an? )?(?:prerequisite|requirement|necessity)\b/giu,m=>explicitOptional?m:'not required')
+  .replace(/\b(?:is|are|would be) (?:helpful|beneficial)\b/giu,m=>explicitOptional?m:'is preferred')
+  .replace(/\b(?:may be (?:included|submitted) voluntarily|is voluntary|are voluntary)\b/giu,'optional')
+  .replace(/\b(?:requires|require)\s+(?=[\p{L}])/giu,(m,pos,str)=>
+   (!jobSubject(str.slice(0,pos))&&!workSkill(str.slice(0,pos),str.slice(pos+m.length)))||/\b(?:not|never|may|might|could|rarely|occasionally|no)\s+$/iu.test(str.slice(0,pos))?m:'required ');
+ const text=normalized.replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
  // Only consume the modal inside a negative phrase, not a later positive clause.
  const negated=hintAbsence.test(text)||/\bneed\s+not\b|非必需|非必备|不是必需|未(?:明确)?要求|不(?:需要|要求|强制)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
  const positive=text.replace(new RegExp(hintAbsence.source,'giu'),' ').replace(/非必需|非必备|不是必需|\bneed\s+not\b|\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory|essential)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不强制|不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
@@ -58,7 +78,24 @@ function advisory(original){
  if(/之一|任一|至少|\bat least\b/iu.test(text))logic.push('AT_LEAST_N');
  if(/\bor\b|或者|或/iu.test(text))logic.push('OR');
  if(/\band\b|并且|并(?=能|会|应|须|具备|掌握)|和|与|以及|(?<![涉触达普])及(?!时|格)|[，,]\s*且/iu.test(text))logic.push('AND');
- if(/\bno\b|\bnot\b|禁止|严禁|不得|不强制|不要求|无需|无须/iu.test(text))logic.push('NOT');
+ if(negated||/\bno\b|\bnot\b|禁止|严禁|不得|不强制|不要求|无需|无须/iu.test(text))logic.push('NOT');
+ // One-of language expresses a group, not individual required skills.
+ // Keep source offsets and the extractor unchanged. Do not infer a minimum
+ // from a number of years, a daily quota, a preference or a negative clause.
+ const choice=/\b(?:need(?:s)?|require(?:s)?|required|must (?:choose|select|use))\s+(?:only\s+)?(?:one|1)\s+(?:of|from)\b/iu.test(text)||
+  /(?:任选|选取|选|选择|提交|提供|掌握|具备)\s*(?:一|1)\s*(?:项|种|份|个|门|款)(?:\s*(?:即|便)可|\s*就行)/u.test(text);
+ const modal=/\b(?:needs?|requires?|required|must)\b/iu.exec(text);
+ const groupSubject=!modal||jobSubject(text.slice(0,modal.index))||/\b(?:required|must)\b/iu.test(modal[0]);
+ const definite=choice&&groupSubject&&!negated&&strengths.every(k=>k==='REQUIRED')&&
+  !/(?:自愿|可自行|可选|仅供参考|日常|每天|每周|每日|每月|举例|非强制|不必|无需|无须|不需|不得|不作要求|禁止)|\b(?:optional|never|not|may|daily|each|every|example)\b/iu.test(text);
+ if(definite){
+  if(!strengths.length)strengths.push('REQUIRED');
+  if(!logic.includes('OR'))logic.push('OR');
+  if(!logic.includes('AT_LEAST_N'))logic.push('AT_LEAST_N');
+  // Chinese "X 与 Y 中选一项" names alternatives within one selection.
+  const outside=text.replace(/[^，,。；;]+(?:与|和)[^，,。；;]+中(?:任)?选(?:择|取)?\s*(?:一|1)/gu,'');
+  if(outside!==text&&logic.includes('AND')&&!/与|和|并且|以及|且|\band\b/iu.test(outside))logic.splice(logic.indexOf('AND'),1);
+ }
  const kind=strengths[0]??'UNSPECIFIED';
  const amount=text.match(/(?:至少|at least)\s*(?:掌握|具备|会|熟悉|精通|满足|选择|选取|拥有)?\s*([1-9]\d*|one|two|three|four|five|六|五|四|三|两|二|一)|(?:中|其中)\s*(?:的)?([1-9]\d*|一|两|二|三|四|五|六|七|八|九|十)\s*(?:项|种|个|门)/iu);
  const raw=amount?.[1]??amount?.[2];

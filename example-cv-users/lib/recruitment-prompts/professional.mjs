@@ -18,3 +18,15 @@ export function professionalRequest(task,language,revision,rows){
  ].join('\n');
  return Object.freeze({...ctx,instructions:ctx.instructions+'\n'+spec,prompt:'p1856/1',taskVersion:'2.0.0'});
 }
+
+// Separate opt-in template. Do not alter prior request fingerprints.
+export function referenceRequest(task,language,revision,rows){
+ const ctx=professionalRequest(task,language,revision,rows);
+ const advice={
+  AUTHORIZED_PROFILE_SUMMARY:'Use EXPERIENCE/BACKGROUND for a completed activity in a profile. Do not recast it as a job duty. Keep named tools as tools.',
+  INVITATION_DRAFT:'If a relevant authorised project fact is available, cite that specific fact in one clause. If none, stay general. Never infer qualifications or make an offer.'
+ };
+ const extra=advice[task];
+ if(!extra)return ctx;
+ return Object.freeze({...ctx,instructions:ctx.instructions+'\n'+extra,prompt:'p1856/2',taskVersion:'2.1.0'});
+}
