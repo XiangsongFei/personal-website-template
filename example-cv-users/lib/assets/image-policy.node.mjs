@@ -27,7 +27,7 @@ export function imagePolicy(filename){
       (current===null||id(current))&&(decision===null||typeof decision==='boolean'));
     s.revision=revision;
     if(s.grants[slot]?.asset!==current)delete s.grants[slot];
-    if(s.live[slot]?.asset!==current)delete s.live[slot];
+    // Observing an uncommitted private replacement must not revoke an existing publication.
     if(decision===true){
      requireValue(id(current));
      s.grants[slot]??={asset:current,consent:randomUUID()};
