@@ -22,9 +22,12 @@ export function previewRoute(env:Profile,request:Request){
   const target=mode==='hr'?'/dashboard/enterprise':'/dashboard/management';
   const path=url.pathname;
   const read=request.method==='GET'||request.method==='HEAD';
-  if(read&&(path==='/'||path==='/dashboard'||path==='/dashboard/')){
+  // Only canonicalize bookmarks in this host's own workspace. The destination
+  // performs the regular account, membership and permission checks.
+  const landing=path==='/dashboard'||path==='/dashboard/';
+  if(read&&(path==='/'||landing||path===target+'/')){
     const params=url.searchParams;
-    const personal=path==='/dashboard'&&params.getAll('personal').length===1&&params.get('personal')==='1'&&
+    const personal=landing&&params.getAll('personal').length===1&&params.get('personal')==='1'&&
       params.getAll('lang').length<=1&&Array.from(params.keys()).every(k=>k==='personal'||k==='lang');
     const lang=url.searchParams.get('lang');
     const location=personal?origins.personal+'/dashboard?personal=1'+(lang==='zh'||lang==='en'?'&lang='+lang:''):
