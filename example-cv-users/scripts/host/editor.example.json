@@ -1,0 +1,14 @@
+{
+ "batch":"trial-3",
+ "host":"127.0.0.1",
+ "port":9444,
+ "file":"/var/lib/ecv/editor.sqlite",
+ "simulationFile":"/var/lib/ecv/simulation.sqlite",
+ "allocations":[{"org":"replace-approved-uuid","owner":"replace-verified-owner-uuid","requests":1,"cap":1,"hold":1}],
+ "providerOpening":null,
+ "rate":null,
+ "verifiedPrices":false,
+ "exclusiveLedger":false,
+ "approval":null,
+ "tls":{"key":"server.key","cert":"server.crt","ca":"ca.crt","clients":{"editor":"EDITOR_SHA256_FINGERPRINT"}}
+}

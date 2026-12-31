@@ -121,6 +121,10 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
   async function generate(cmd,pin,ctx,meter){
     const {basis:m,request,expected,task}=cmd;
     requireValue(latest(pin).version===expected,'STALE');
+    if(adapter.kind==='provider'){
+      requireValue(Number.isSafeInteger(adapter.bound)&&adapter.bound>0&&books.get(m.org)>=adapter.bound,'LIMIT');
+      adapter.precheck(ctx);
+    }
     const ticket=meter.reserve({batch,request,task,version:pin,content:JSON.stringify([ctx,expected]),hold:books.get(m.org)});
     if(!ticket.dispatch){
       const prior=answer(m,request);
@@ -131,7 +135,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
     let output;
     const expiry=AbortSignal.timeout(timeout);
     try{
-      output=await Promise.race([adapter.generate(ctx,{request,signal:expiry}),
+      output=await Promise.race([adapter.generate(ctx,{request,signal:expiry,actor:m.actor,org:m.org,batch,fingerprint:ticket.fingerprint}),
         new Promise((_,reject)=>expiry.addEventListener('abort',()=>reject(Error('UNKNOWN')),{once:true}))]);
     }catch(error){
       meter.unknown(batch,request);
@@ -139,7 +143,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
       throw Error('UNKNOWN',{cause:error});
     }
     const settled=await meter.reconcile(batch,request);
-    requireValue(settled.state==='completed','PENDING');
+    requireValue(settled.state==='completed'||(adapter.kind==='provider'&&settled.state==='observed'),'PENDING');
     const report=check(ctx,output,null);
     // No independent gold is supplied by a model. Require explicit human review.
     requireValue(!report.issues.some(k=>['FORMAT','SOURCE','CONTEXT','COVERAGE','LOGIC','ATOM','ROOT','INCOMPLETE_TREE','CONFLICT_SOURCE'].includes(k)),'FORMAT');

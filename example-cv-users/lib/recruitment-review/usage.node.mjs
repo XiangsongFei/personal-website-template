@@ -69,7 +69,7 @@ export function usageBook(file,{membership,receipt,shared}){
    if(!b||s.calls>=b.requests||hold>b.cap-s.occupied)throw Error('LIMIT');
    db.prepare('INSERT INTO enterprise_usage(org,batch,request,actor,task,fingerprint,hold,created) VALUES(?,?,?,?,?,?,?,?)')
      .run(org,batch,request,actor,task,hash,hold,Date.now());
-   return {dispatch:true,state:'pending'};
+   return {dispatch:true,state:'pending',fingerprint:hash};
   });
  }
  function unknown(batch,request){
@@ -88,6 +88,11 @@ export function usageBook(file,{membership,receipt,shared}){
   try{record=await receipt({org,batch,request,actor,fingerprint:row.fingerprint});}
   catch(error){holdOriginal();throw error;}
   const current=scope();if(current.org!==org||current.actor!==actor)throw Error('DENIED');
+  if(shared&&record?.observed===true&&record.final===false&&record.org===org&&record.batch===batch&&
+     record.actor===actor&&record.request===request&&record.fingerprint===row.fingerprint){
+   db.prepare("UPDATE enterprise_usage SET state='observed' WHERE org=? AND batch=? AND request=? AND billed IS NULL").run(org,batch,request);
+   return {state:'observed'};
+  }
   if(!record||!record.final){holdOriginal();return {state:'unknown'};}
   if(record.final!==true||!valid(record.id)||record.org!==org||record.actor!==actor||record.batch!==batch||record.request!==request||
    record.fingerprint!==row.fingerprint||!int(record.amount)||record.amount>row.hold||!['completed','failed'].includes(record.state)){
