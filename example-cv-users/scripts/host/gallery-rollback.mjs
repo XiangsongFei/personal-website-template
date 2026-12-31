@@ -53,6 +53,12 @@ export function prepare(target,legacy,current,output){
  const after=readFileSync(join(current,'server/index.js'),'utf8')
  check(before.includes('RecoveryState')&&!before.includes('PortfolioGrants')&&
   after.includes('PortfolioGrants')&&after.includes('PortfolioRead')&&after.includes('RecoveryState'),'BUILD_PAIR')
+ return writeKit({legacy,current,out,bridge,delta,before,after})
+}
+
+// Shared offline packaging only. Each caller validates its own deployment
+// history, exact build pair and inactive compatibility exports before use.
+export function writeKit({legacy,current,out,bridge,delta,before,after}){
  const files=new Map()
  function add(key,b){
   const last=files.get(key)

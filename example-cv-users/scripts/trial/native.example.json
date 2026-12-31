@@ -1,0 +1,17 @@
+{
+  "name":"example-cv-users",
+  "tag":"enterprise-material-trial-v1",
+  "migrations":[{"tag":"users-v1","new_sqlite_classes":["RecoveryState"]}],
+  "durable_objects":{"bindings":[{"name":"USERS_RECOVERY_STATE","class_name":"RecoveryState"}]},
+  "operatorConfirmed":false,
+  "plan":{
+    "org":"7988ee6a-057a-456e-a557-7445f05368da",
+    "owner":"replace-dedicated-account-id",
+    "reviewer":"replace-independent-reviewer-id",
+    "until":0,
+    "mode":"simulated",
+    "requests":12,
+    "cap":120,
+    "hold":10
+  }
+}

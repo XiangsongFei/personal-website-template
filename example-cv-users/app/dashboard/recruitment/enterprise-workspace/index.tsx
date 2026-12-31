@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useEffectEvent, useState } from 'react';
+import { MaterialPanel } from '../material-panel';
 import { AssistantRequirements } from './guidance';
 import { watchAccountSession } from '../../../../lib/account/session-change';
 import type { Cmd } from '../../../../lib/recruitment/contract';
@@ -11,6 +12,8 @@ import { Entry } from './organization';
 import { Workspace } from './workspace';
 import './enterprise.css';
 
+type TestRoom = {org:string;name:string;state:string;version:number;synthetic:true;certified:false;
+  jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
 export type EnterpriseProps = { scope: string; enabled: number[] };
 export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
   const t = useText(),
@@ -78,7 +81,7 @@ function Session({
   const [editorVersion, closeRecordedEditor] = useState(0);
   const api = useMutation(scope, undefined, true),
     t = useText();
-  const { data, error } = useRead<{ duty: string | null; stages: number[]; taskAccess?: boolean }>(
+  const { data, error } = useRead<{ duty: string | null; stages: number[]; taskAccess?: boolean;testRoom?: TestRoom }>(
     api,
     { op: 'modules' },
   );
@@ -144,6 +147,20 @@ function Session({
     !data.stages.includes(9)
   )
     return <Problem error={new Error('403')} retry={retry} />;
+  if(data.testRoom){
+    const room=data.testRoom;
+    if(error||!room.synthetic||room.certified!==false)return <Problem error={error??new Error('403')} retry={retry}/>;
+    return <section className="career-panel" key={room.org+':'+room.version}>
+      <h2>{room.name}</h2>
+      <p>{t('仅限虚构资料测试，不代表企业认证。请勿输入真实个人信息。','Fictional test only. No employer certification. Do not enter real personal data.')}</p>
+      {room.state!=='test_only'?<p role="status">{t('测试资格尚未生效或已停止。','Test access is pending or stopped.')}</p>:
+        room.jobs?.map(job=><section key={job.id}>
+          <h3>{job.title}</h3>
+          <MaterialPanel org={room.org} scope={scope} job={job}/>
+          {room.card&&<MaterialPanel org={room.org} scope={scope} job={job} card={room.card}/>}
+        </section>)}
+    </section>;
+  }
   const stages = data.stages.filter((s) => enabled.includes(s));
   return (
     <>
