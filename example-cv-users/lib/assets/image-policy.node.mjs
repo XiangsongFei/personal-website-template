@@ -4,18 +4,21 @@ import {randomUUID} from 'node:crypto';
 const id=x=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(x);
 const allowed=x=>x==='avatar'||(typeof x==='string'&&x.startsWith('project:')&&id(x.slice(8)));
 function requireValue(ok){if(!ok)throw Error('POLICY_CONFLICT');}
-export function imagePolicy(filename){
+export function imagePolicy(filename,guard){
  const db=new DatabaseSync(filename);
  db.exec(`PRAGMA busy_timeout=4000;
  CREATE TABLE IF NOT EXISTS sites(site TEXT PRIMARY KEY,state TEXT NOT NULL);`);
+ const fence=guard?.(db);
  function withSite(site,work){
   requireValue(id(site));
   db.exec('BEGIN IMMEDIATE');
   try{
    const previous=db.prepare('select state from sites where site=?').get(site);
+   fence?.verify(site,previous?.state);
    const s=previous?JSON.parse(previous.state):{version:0,revision:0,grants:{},live:{},pending:{}};
    const result=work(s);
    db.prepare('INSERT INTO sites VALUES(?,?) ON CONFLICT(site) DO UPDATE SET state=excluded.state').run(site,JSON.stringify(s));
+   fence?.advance(site,JSON.stringify(s));
    db.exec('COMMIT');return result;
   }catch(e){db.exec('ROLLBACK');throw e;}
  }
@@ -61,7 +64,7 @@ export function imagePolicy(filename){
      ['publish','withdraw'].includes(action)&&typeof receipt.changed==='boolean');
     const pending=s.pending[receipt.requestId];delete s.pending[receipt.requestId];
     if(!receipt.changed||rev<=s.version)return {};
-    s.version=rev;s.live={};
+    s.version=rev;s.snapshot=receipt.pointer.snapshotId??null;s.live={};
     if(action==='withdraw'){s.grants={};s.pending={};return {};}
     if(!pending||pending.version+1!==rev||pending.expires<Date.now())return {};
     for(const [slot,g]of Object.entries(pending.entries)){
@@ -74,12 +77,12 @@ export function imagePolicy(filename){
  }
  // Visitor reads require the live published pointer, a fresh permission and a
  // derivative-only store. The private original identifier never goes in a URL.
- function projected(site,version){
+ function projected(site,version,snapshot){
   requireValue(id(site));
   const row=db.prepare('SELECT state FROM sites WHERE site=?').get(site);
-  if(!row)return {};
+  if(!row||fence&&!fence.current(site,row.state))return {};
   const s=JSON.parse(row.state);
-  if(s.version!==version)return {};
+  if(s.version!==version||snapshot!==undefined&&s.snapshot!==snapshot)return {};
   return Object.fromEntries(Object.entries(s.live).map(([k,v])=>[k,v.handle]));
  }
  async function serve(site,slot,handle,{published,derivative,tier}){
