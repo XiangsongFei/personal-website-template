@@ -1,3 +1,4 @@
+import {trialMember,trialCommand,trialGateway} from '../recruitment-review/trial-gateway.mjs';
 import { editorEnabled, editorGateway } from '../recruitment-review/workspace-gateway.mjs';
 import { decodeJwt } from 'jose';
 import { managedRecruitmentStages as enabledStages } from '../site/private-owner';
@@ -164,6 +165,7 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand, in
     // Absence is the V75 contract. Never forward a capability supplied by
     // the client or an unexpected field in an older RPC response.
     delete data.taskAccess;
+    delete data.testRoom;
     if (includeBadge && data.duty === null && memberRead(env) && permits(data.stages, 'taskAccess'))
       data.taskAccess = true;
     // Only the internal navigation check needs to distinguish a masked duty.
@@ -318,6 +320,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     } finally {
       await reader.cancel();
     }
+    if(exchange&&trialMember(env,uid))return deny(403);
     if(exchange){
       try{
         const text=new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,size));
@@ -333,6 +336,17 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     let cmd: Cmd | null;
     try {
       const input=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,size)));
+      if(trialCommand(env,uid,input)){
+        if(!input||typeof input!=='object'||Array.isArray(input))return deny(400);
+        return await withCredential(handle,async(token:string)=>{
+          const result=await trialGateway(env,uid,input,async(query:Cmd)=>{
+            const response=await send(env,token,query,false);
+            if(!response.ok)throw new BusinessError('TRIAL_DENIED',response.status);
+            return response.json();
+          });
+          return Response.json(result.body,{status:result.status,headers});
+        });
+      }
       if(input?.op==='reviewMaterial'){
         return await withCredential(handle, async (token:string)=>{
           try{

@@ -1,0 +1,52 @@
+import {available,roleOf,configuredTrial,trialOrg,roomName,planStamp} from './trial.mjs'
+
+// Called only after the existing session, origin, workspace scope and signed
+// account checks. Never route the virtual org to an employment database.
+export function trialMember(env,actor){
+ const plan=configuredTrial(env)
+ const role=plan&&roleOf(plan,actor)
+ return role==='owner'||role==='hr'
+}
+export function trialCommand(env,actor,input){
+ return input?.op==='trialReview'||input?.org===trialOrg||trialMember(env,actor)
+}
+const deny=status=>({status,body:{unavailable:true}})
+export async function trialGateway(env,actor,input,read){
+ const p=configuredTrial(env)
+ if(!available(env,p))return deny(404)
+ const role=roleOf(p,actor)
+ if(!role)return deny(403)
+ const modules=input.op==='modules'
+ if(modules&&Object.keys(input).length!==1)return deny(400)
+ if(role==='review'&&input.op!=='trialReview')return deny(403)
+ if(!modules&&(!['reviewMaterial','trialReview'].includes(input.op)||input.org!==trialOrg))return deny(403)
+ const check=async()=>{
+  const m=await read({op:'modules'})
+  if(!Array.isArray(m.stages)||!m.stages.includes(9)||!m.stages.includes(11))return null
+  if(role==='review')return m.duty==='review'?m:null
+  if(m.duty!==null)return null
+  // Dedicated accounts only, and no memberships of real organizations.
+  const orgs=await read({op:'organizations',page:0})
+  return Array.isArray(orgs)&&!orgs.length?m:null
+ }
+ const m=await check()
+ if(!m)return deny(403)
+ const stub=()=>env.ECV_REVIEW_STATE.getByName(roomName)
+ const cmd=modules?{op:'trialReview',org:trialOrg,action:'status'}:input
+ const result=await stub().run(actor,planStamp(p),cmd,m.stages)
+ if(result.status!==200)return deny(result.status)
+ if(modules){
+  const testRoom=result.body
+  if(testRoom.card&&!m.stages.includes(10))testRoom.card={...testRoom.card,contact:false}
+  return {status:200,body:{stages:m.stages,duty:null,testRoom}}
+ }
+ if(cmd.op==='reviewMaterial'){
+  if(result.body?.request!==cmd.request||result.body?.action!==cmd.action||
+     !Number.isSafeInteger(result.body?.version))return deny(503)
+  const again=await check()
+  if(!again||JSON.stringify(again.stages)!==JSON.stringify(m.stages))return deny(403)
+  const current=await stub().run(actor,planStamp(p),{op:'trialReview',org:trialOrg,action:'status'},again.stages)
+  if(current.status!==200||current.body.state!=='test_only'||current.body.version!==result.approval)return deny(403)
+ }
+ return {status:200,body:result.body}
+}

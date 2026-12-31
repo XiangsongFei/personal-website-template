@@ -8,6 +8,8 @@ const tasks = ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT',
 // Exactly one transport: the old service binding or one approved outbound
 // mTLS certificate on Users. The inbound command cannot choose a URL.
 function editorTarget(env){
+  // Deliberately exclusive even if the trial manifest is malformed.
+  if(env.ECV_REVIEW_TRIAL!==undefined)return null;
   const {ECV_REVIEW_TRANSPORT:transport,ECV_REVIEW_ORIGIN:origin,ECV_REVIEW_SERVICE:service}=env;
   if(transport===undefined&&origin===undefined){
     return typeof service?.fetch==='function'?{binding:service,url:'https://editor.invalid/internal/materials'}:null;
@@ -29,20 +31,27 @@ export function editorEnabled(env,org) {
 }
 const fail=status=>Response.json({unavailable:true},{status});
 const revision=n=>Number.isSafeInteger(n)&&n>0;
-export async function editorGateway(env,actor,cmd,stages,lookup){
-  if(!editorEnabled(env,cmd.org)||!stages.includes(9)||!stages.includes(11))return fail(404);
-  const {org,job,version,card,consent,task,language,action,request,expected,text,confirmed,proposal}=cmd;
+export function validateMaterial(actor,cmd){
+  const {job,version,card,consent,task,language,action,request,expected,text,confirmed,proposal}=cmd;
   if(!uuid(actor)||!tasks.includes(task)||!['zh','en'].includes(language)||
     !['load','generate','save','adopt','undo'].includes(action)||
     !uuid(request)||!Number.isSafeInteger(expected)||expected<0||
     Object.keys(cmd).some(k=>!['op','org','job','version','card','consent','task','language','action','request','expected','brief','text','confirmed','proposal'].includes(k)))
-    return fail(400);
+    return 400;
   const profile=tasks.indexOf(task)>=3, summary=task==='AUTHORIZED_PROFILE_SUMMARY';
-  if(cmd.brief!==undefined&&(profile||action!=='generate'||typeof cmd.brief!=='string'||!cmd.brief.trim()||cmd.brief.length>1800))return fail(400);
-  if(profile?(!uuid(card)||!revision(consent)):(card!==undefined||consent!==undefined))return fail(400);
-  if(summary?(job!==undefined||version!==undefined):(!uuid(job)||!revision(version)))return fail(400);
-  if(['save','adopt'].includes(action)&&(!uuid(proposal)||typeof text!=='string'||!text.trim()||text.length>4000))return fail(400);
-  if(['adopt','undo'].includes(action)&&confirmed!==true)return fail(422);
+  if(cmd.brief!==undefined&&(profile||action!=='generate'||typeof cmd.brief!=='string'||!cmd.brief.trim()||cmd.brief.length>1800))return 400;
+  if(profile?(!uuid(card)||!revision(consent)):(card!==undefined||consent!==undefined))return 400;
+  if(summary?(job!==undefined||version!==undefined):(!uuid(job)||!revision(version)))return 400;
+  if(['save','adopt'].includes(action)&&(!uuid(proposal)||typeof text!=='string'||!text.trim()||text.length>4000))return 400;
+  if(['adopt','undo'].includes(action)&&confirmed!==true)return 422;
+  return 0;
+}
+export async function editorGateway(env,actor,cmd,stages,lookup){
+  if(!editorEnabled(env,cmd.org)||!stages.includes(9)||!stages.includes(11))return fail(404);
+  const issue=validateMaterial(actor,cmd);
+  if(issue)return fail(issue);
+  const {org,job,version,card,consent,task,language,action,request,expected,text,confirmed,proposal}=cmd;
+  const profile=tasks.indexOf(task)>=3, summary=task==='AUTHORIZED_PROFILE_SUMMARY';
   async function resolve(){
   // Limit the catalogue walk. If membership cannot be confirmed, stay closed.
   let team;

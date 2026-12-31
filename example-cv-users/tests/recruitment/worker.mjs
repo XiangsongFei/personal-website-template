@@ -5,17 +5,24 @@ import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
 import { fixture } from './fixture.mjs';
 import assert from 'node:assert/strict';
 export const origin = env.USERS_APP_ORIGIN;
-export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor) {
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor, nativeTrial) {
   const origin=hr?'https://hr.example-cv.com':env.USERS_APP_ORIGIN;
-  const f = editor?.fixture ?? siteFixture ?? (await fixture(t)),
+  const f = nativeTrial?.fixture ?? editor?.fixture ?? siteFixture ?? (await fixture(t)),
     unknown = [];
   const ordinary=process.env.ECV_FILE_TEST==='ordinary';
   const paired=(ordinary||process.env.ECV_P325==='paired')&&!!siteFixture&&memberRead===undefined&&stages==='8,9,10,11,12,13';
   const mf = runtime({
+    ...(nativeTrial?{
+      resourcePersistencePath:nativeTrial.dir,
+      durableObjects:{USERS_RECOVERY_STATE:{className:'RecoveryState',useSQLite:true},
+        ECV_REVIEW_STATE:{className:'EnterpriseMaterialTrial',useSQLite:true}}
+    }:{}),
     ...(editor ? {serviceBindings:{ECV_REVIEW_SERVICE:editor.fetch}}:{}),
     ...(paired?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-pause-test'}}:{}),
     bindings: {
       ...env,
+      ...(nativeTrial?.plan?{ECV_REVIEW_TRIAL:JSON.stringify(nativeTrial.plan),
+        ECV_REVIEW_ORGS:nativeTrial.plan.org,ECV_REVIEW_MODE:'private-v1'}:{}),
       ...(editor ? {ECV_REVIEW_ORGS:editor.orgs.join(','),ECV_REVIEW_MODE:'private-v1'}:{}),
       ...(hr?{USERS_APP_ORIGIN:origin,ECV_WORKSPACE_PREVIEW:'hr'}:{}),
       ...(process.env.ECV_CONTACT_TEST==='pg'?{ECV_CONTACT_EXCHANGE:'confirmed-email-v1'}:{}),
