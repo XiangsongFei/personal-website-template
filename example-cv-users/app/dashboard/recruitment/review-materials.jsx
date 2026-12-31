@@ -18,7 +18,8 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  }
  const display=draft||checkpoint?.text||'';
  const dirty=!!draft&&draft!==checkpoint?.text;
- useUnsaved(dirty);
+ const edited=!!result&&edit!==(draft||checkpoint?.text||result.text);
+ useUnsaved(dirty||edited);
  const clear=()=>{setResult(undefined);setEdit('');setProof(undefined);setChecked(undefined);setVerified(false);ask(false);tell('');};
  const [saving,busy]=useState(false);
  const attempt=async fn=>{try{await fn();}catch(e){setChecked(undefined);setVerified(false);ask(false);tell('已停止，请核对当前资料、授权或版本。'+e.message);}};
@@ -28,7 +29,7 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
   setProof(b);setResult(s);setEdit(s.text);setVerified(false);setChecked(undefined);
   tell('已按本次原文与确认字段建立基准。模型结构只作参考。');
  }
- function change(text){setEdit(text);setChecked(undefined);setVerified(false);ask(false);tell('修改后请重新核实。');}
+ function change(text){setEdit(text);setChecked(undefined);setVerified(false);ask(false);tell('已修改，未保存。请重新核实。');}
  function verify(){
   const r=examine(authority,proof,edit);setChecked(r);setVerified(false);
   tell(r.issues.length?'暂不能采用，请检查 '+describe(r.issues):'请核对原文和每条限定，只有正文会进入未保存草稿。');
@@ -38,7 +39,7 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
   remember(draft);stage(next.text);ask(false);tell('已采用到本次未保存草稿；尚未保存。');
  }
  const allowed=!saving&&checked&&verified&&!checked.issues.length&&checked.text===edit;
- return <section inert={saving} className="review-materials" data-unsaved={dirty||!!(result&&edit!==result.text) }>
+ return <section inert={saving} className="review-materials" data-unsaved={dirty||edited }>
  <h3>1&#12288;企业原文与确认字段</h3>
  <p>下方建议来自固定样例，编辑岗位条件不会重新生成回答。仅核对以下来源。</p>
  {record.rows.map((r,i)=><p key={i}><b>{r.scope==='profile'?'授权合成资料':'历史回答的岗位原文'}</b>&#12288;{r.text}</p>)}
@@ -65,15 +66,16 @@ export function ReviewMaterials({authority,record,adapter,model,draft,stage,pers
  {checked&&!checked.issues.length&&<label><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>已亲自核对正文、数字、否定、组合和未确认内容，不采用模型的结构化判定</label>}
  <button type="button" disabled={!allowed} onClick={()=>attempt(apply)}>采用到未保存草稿</button>
  </>}
- <p role="status">{note}</p><h3>3&#12288;{dirty?'有未保存修改':checkpoint?.text?(serverMode?'服务端私人草稿':'已保存本机草稿'):'暂无修改'}</h3>
+ <p role="status">{note}</p><h3>3&#12288;{dirty||edited?'有未保存修改':checkpoint?.text?(serverMode?'服务端私人草稿':'已保存本机草稿'):'暂无修改'}</h3>
  <pre data-material-draft>{display||'暂无草稿'}</pre>
  <button type="button" disabled={undo===null} onClick={()=>{stage(undo);remember(null);ask(false);tell('已撤销采用。');}}>撤销采用</button>
  <button type="button" disabled={!dirty||!allowed||draft!==edit} onClick={()=>ask(true)}>{serverMode?'保存服务端草稿':'保存本机草稿'}</button>
  {confirm&&<div><p>只保存这份隔离工作台文案，不修改岗位条件、公开站点或发送邀请。</p>
  <button type="button" disabled={saving} onClick={()=>attempt(async()=>{
   assertCurrent(authority,proof);if(!allowed||draft!==edit)throw Error('RECHECK');
-  busy(true);try{
+  busy(true);tell('正在保存私人草稿…');try{
   const copy=await persist(adopt(authority,checked,edit,verified),checkpoint?.version??0,checks);
+  if(copy?.version!==(checkpoint?.version??0)+1||copy.text!==edit)throw Error('RECEIPT');
   save(copy);stage('');remember(null);ask(false);tell(serverMode?'已保存至隔离服务，尚未发布。':'已保存至本机隔离草稿。');
   }finally{busy(false);}
  })}>确认保存</button><button type="button" onClick={()=>ask(false)}>暂不保存</button></div>}
