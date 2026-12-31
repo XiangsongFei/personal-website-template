@@ -5,9 +5,27 @@ import { valid } from '../matching/model.ts';
 
 const tasks = ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT',
   'AUTHORIZED_PROFILE_SUMMARY','INTERVIEW_QUESTIONS','INVITATION_DRAFT'];
+// Exactly one transport: the old service binding or one approved outbound
+// mTLS certificate on Users. The inbound command cannot choose a URL.
+function editorTarget(env){
+  const {ECV_REVIEW_TRANSPORT:transport,ECV_REVIEW_ORIGIN:origin,ECV_REVIEW_SERVICE:service}=env;
+  if(transport===undefined&&origin===undefined){
+    return typeof service?.fetch==='function'?{binding:service,url:'https://editor.invalid/internal/materials'}:null;
+  }
+  if(service!==undefined||typeof transport?.fetch!=='function'||typeof origin!=='string'||
+     !/^https:\/\/[a-z0-9.-]+(?::[1-9][0-9]{0,4})?$/u.test(origin))return null;
+  try{
+    if(new URL(origin).origin!==origin)return null;
+  }catch(error){
+    if(error instanceof TypeError)return null;
+    throw error;
+  }
+  return {binding:transport,url:origin+'/editor/internal/materials'};
+}
 export function editorEnabled(env,org) {
-  return env.ECV_REVIEW_MODE==='private-v1' && typeof env.ECV_REVIEW_SERVICE?.fetch==='function' &&
-    uuid(org) && typeof env.ECV_REVIEW_ORGS==='string' && env.ECV_REVIEW_ORGS.split(',').includes(org);
+  const ids=typeof env.ECV_REVIEW_ORGS==='string'?env.ECV_REVIEW_ORGS.split(','):[];
+  return env.ECV_REVIEW_MODE==='private-v1'&&!!editorTarget(env)&&uuid(org)&&
+    ids.every(x=>uuid(x))&&new Set(ids).size===ids.length&&ids.includes(org);
 }
 const fail=status=>Response.json({unavailable:true},{status});
 const revision=n=>Number.isSafeInteger(n)&&n>0;
@@ -61,7 +79,9 @@ export async function editorGateway(env,actor,cmd,stages,lookup){
   if(basis instanceof Response)return basis;
   const body=JSON.stringify({basis,task,language,action,request,expected,brief:cmd.brief,
     ...(['save','adopt'].includes(action)?{text,proposal}:{}),confirmed:confirmed===true});
-  const response=await env.ECV_REVIEW_SERVICE.fetch('https://editor.invalid/internal/materials',{
+  const target=editorTarget(env);
+  if(!target)return fail(404);
+  const response=await target.binding.fetch(target.url,{
     method:'POST',headers:{'Content-Type':'application/json'},body,redirect:'manual',signal:AbortSignal.timeout(15000)
   });
   if(!response.ok)return fail([400,403,409,422,429,503,504].includes(response.status)?response.status:503);
