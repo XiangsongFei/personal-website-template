@@ -26,3 +26,5 @@ node --test --test-concurrency=1 tests/recruitment/material-workspace.mjs tests/
 以私有服务适配器提供 generate(context, {request,signal}) 与 receipt(key)。前者接收专业提示、仅限当前作用域的编号原文和输出 schema，返回符合合同的结构化对象。模型不得自建事实基准，所有结果送人工复核。后者依据 org、actor、batch、request、fingerprint 读取独立最终回执，返回同一组标识和全局唯一 id、final、state、amount。金额为整数纳美元，单次上界 hold、批次 cap 及 requests 由受信端设置。不确定时返回 null。仅内部 reconcile 可向原回执端核账，不能由客户端传入金额。不得把本机模拟的企业额度替代跨企业真实总账或在新批次重置既有预算。
 
 首轮实测前仍须由 Mac 在现有预算与授权内接入真实适配器、限制总量并确保错误不会自动重发。不要从本机示例推断已具有真实模型接入权、真账单或正式业务开放。
+
+第三批真实适配器默认拒绝缺少 providerOpening 的配置。由 Mac 从正式台账确认 calls（先前已消耗的请求总数）和 occupied（先前结算加未决保守预留，整数纳美元）。开账值只包含尚未纳入此单一账本的先前记录。不要重建账本、替换批次或改变开账值。所有企业共用同一持久数据库和唯一调用端，首笔预留固定开账值。无法核准外部余额、并行外部消费或单次最大费用时保持关闭。未决回执不自动释放，适配器必须保证单次不能超过 hold。云端仅运行合成测试。

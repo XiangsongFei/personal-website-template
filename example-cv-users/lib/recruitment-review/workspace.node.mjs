@@ -39,10 +39,13 @@ function context({basis,task,language},pin) {
   return professionalRequest(task,language,pin,rows);
 }
 
-export function privateEditor({file,adapter,allocations,batch,timeout=10000}){
+export function privateEditor({file,adapter,allocations,batch,providerOpening,timeout=10000}){
   requireValue(file&&file!==':memory:'&&typeof adapter?.generate==='function'&&
     typeof adapter?.receipt==='function'&&['simulated','provider'].includes(adapter.kind)&&
     Array.isArray(allocations)&&allocations.length&&batch,'OFFLINE');
+  const shared=adapter.kind==='provider'?providerOpening:undefined;
+  if(adapter.kind==='provider')requireValue(shared&&Number.isSafeInteger(shared.calls)&&shared.calls>=0&&shared.calls<=100&&
+    Number.isSafeInteger(shared.occupied)&&shared.occupied>=0&&shared.occupied<=3_000_000_000,'BUDGET');
   const db=new DatabaseSync(file);
   db.exec(`PRAGMA busy_timeout=4000;
     CREATE TABLE IF NOT EXISTS editor_drafts(
@@ -58,7 +61,7 @@ export function privateEditor({file,adapter,allocations,batch,timeout=10000}){
   const books=new Map();
   for(const grant of allocations){
     requireValue(grant.org&&grant.owner&&!books.has(grant.org)&&Number.isSafeInteger(grant.hold)&&grant.hold>0,'DENIED');
-    const init=usageBook(file,{membership:()=>({actor:grant.owner,active:true,canDraft:true,verified:true,org:grant.org,role:'owner'}),receipt:adapter.receipt});
+    const init=usageBook(file,{shared,membership:()=>({actor:grant.owner,active:true,canDraft:true,verified:true,org:grant.org,role:'owner'}),receipt:adapter.receipt});
     try{init.open(batch,grant.requests,grant.cap);}finally{init.close();}
     books.set(grant.org,grant.hold);
   }
@@ -133,7 +136,7 @@ export function privateEditor({file,adapter,allocations,batch,timeout=10000}){
     requireValue(m?.org&&m.actor&&books.has(m.org)&&['owner','admin','hr'].includes(m.role),'DENIED');
     const pin=digest([m,task,language]);
     const ctx=context(cmd,pin);
-    const meter=usageBook(file,{membership:()=>({...m,active:true,verified:true,canDraft:true}),receipt:k=>adapter.receipt(k)});
+    const meter=usageBook(file,{shared,membership:()=>({...m,active:true,verified:true,canDraft:true}),receipt:k=>adapter.receipt(k)});
     try{
       let row;
       if(action==='load')row=latest(pin);
@@ -153,7 +156,7 @@ export function privateEditor({file,adapter,allocations,batch,timeout=10000}){
     // Internal-only receipt repair. The caller supplies no price or budget adjustment.
     async reconcile({org,actor,request}){
       requireValue(books.has(org)&&actor,'DENIED');
-      const meter=usageBook(file,{membership:()=>({org,actor,role:'hr',active:true,canDraft:true,verified:true}),receipt:k=>adapter.receipt(k)});
+      const meter=usageBook(file,{shared,membership:()=>({org,actor,role:'hr',active:true,canDraft:true,verified:true}),receipt:k=>adapter.receipt(k)});
       try{return await meter.reconcile(batch,request);}finally{meter.close();}
     },
     close:()=>db.close()
