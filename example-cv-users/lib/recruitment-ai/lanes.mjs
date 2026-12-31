@@ -45,6 +45,14 @@ const hintSignals=[
  ['OPTIONAL',/自愿|可自行选择|可选|\boptional\b/iu],
  ['REQUIRED',/(?:需|须)(?=\s*(?:[A-Z]{2,}\b|能|会|懂|听懂|读懂|看懂|理解|独立完成|熟练|掌握|使用|精通|了解|在.{1,35}至少))|(?:需|须)(?:具备|掌握|熟悉|使用|能够|会|有)|必须|必需|必备|需要|(?:^|[。！？])(?:要能|应当|应具备)|要求(?:掌握|具备|熟悉|使用|能够|会|有)|至少(?:具备|掌握|会|拥有|满足)|\b(?:mandatory|must|required|essential)\b/iu]
 ];
+ // Only collapse adjacent strength phrases with no new subject. A new
+ // condition or exception following them must remain available for review.
+ const enSoft=String.raw`(?:preferred|preferable|desirable|optional|a plus|an advantage|nice to have)`;
+ const enFree=String.raw`not (?:essential|required|mandatory|necessary|needed)`;
+ const connector=String.raw`(?:\s*,\s*(?:(?:but|though)\s+)?|\s+(?:but|though)\s+)`;
+ const forward=new RegExp(String.raw`\b${enSoft}${connector}${enFree}(?: for (?:this|the) (?:role|position|job))?[.!]?$`,'iu');
+ const reverse=new RegExp(String.raw`\b${enFree}${connector}(?:(?:is|are|would be)\s+)?${enSoft}[.!]?$`,'iu');
+ const zh=/(?:(?:优先|加分|可选|更好)[，,]?(?:但|不过)?(?:不要求|不强制|不是必需)|(?:不要求|不强制|不是必需)[，,]?(?:但|不过)?(?:有则|具备者|有者)?(?:优先|加分|可选|更好))[。！]?$/u;
 function advisory(original){
  // Expand negation only for matching. Keep the exact source and offsets for citations.
  // Infer a job condition only where the governing subject is explicit.
@@ -59,6 +67,7 @@ function advisory(original){
   /\b(?:experience|knowledge|ability|fluency|proficiency|expertise|skills?|certification|mastery|training|competence|literacy)\b|\b[A-Z][A-Z0-9+#]{1,10}\b/u.test(object);
  const explicitOptional=/\boptional\b|可选/iu.test(original);
  const normalized=original
+  .replace(/\bnot compulsory\b/giu,'not required')
   .replace(/不(?:作|做)?硬性要求|并非必需|非必需|非必备/gu,'不要求')
   .replace(/(?:须|需)(?=核对|提交|提供|编制|独立完成|满足|遵守|记录)/gu,(m,pos,str)=>
    /(?:无|不|毋|必|无需|不必|非必|没有必|按|所|供)$/u.test(str.slice(0,pos))?m:'必须')
@@ -104,9 +113,9 @@ function advisory(original){
  const minimum=numeric??(logic.includes('OR')||/任一|之一|一种|一项/u.test(text)?1:undefined);
  // A trailing clarification can qualify the same preference. If another
  // subject intervenes, keep both readings for human review.
- const qualifier=/(?:preferred|desirable|optional)\s*,?\s*(?:but|though)\s+not\s+(?:essential|required|mandatory|necessary)\b|(?:优先|加分|可选)[，,]?但(?:不要求|不强制|非必需)/iu;
  const clarified=strengths.length===2&&strengths.includes('NOT_REQUIRED')&&
-   (strengths.includes('PREFERRED')||strengths.includes('OPTIONAL'))&&qualifier.test(text);
+   (strengths.includes('PREFERRED')||strengths.includes('OPTIONAL'))&&
+   (forward.test(text)||reverse.test(text)||zh.test(text));
  const doubleNegative=/\bnot\s+(?:optional|unnecessary|not\s+required)\b|(?:并非|不是|不能)(?:不需要|无需|不必|不要求)/iu.test(text);
  if(doubleNegative&&!logic.includes('NOT'))logic.push('NOT');
  const complex=doubleNegative||(strengths.length>1&&!clarified);
