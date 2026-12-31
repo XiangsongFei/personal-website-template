@@ -67,7 +67,18 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
   const active=useRef<AbortController|null>(null);
   const retry=useRef<{key:string;id:string}|null>(null);
   const [brief,setBrief]=useState('');
-  const sourceChanged=brief!==(row?.brief??'');
+  const originalBrief=row?.brief??'';
+  const sourceChanged=brief!==originalBrief;
+  function editNotice(nextBrief:string,nextText:string){
+    confirm(false);report(false);
+    if(nextBrief!==originalBrief){
+      notify(t('原文已修改，请重新生成并核对。','Source changed. Generate again and review.'));
+    }else if(row?.action==='generate'||nextText!==saved){
+      notify(t('已修改，尚未保存。','Edited, not saved.'));
+    }else{
+      notify(row&&row.version>0?t('与已保存版本一致。','Matches the saved version.'):'');
+    }
+  }
   const draftChanged=text!==saved||row?.action==='generate';
   const dirty=sourceChanged||draftChanged;
   const changedNumbers=row?.editIssues?.includes('NUMBERS');
@@ -157,8 +168,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
       {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
       {!card&&<label>{t('补充岗位原文（可选）','Additional job notes (optional)')}
         <textarea maxLength={1800} rows={3} value={brief} onChange={e=>{
-          setBrief(e.target.value);confirm(false);report(false);
-          notify(t('原文已修改，请重新生成并核对。','Source changed. Generate again and review.'));
+          setBrief(e.target.value);editNotice(e.target.value,text);
         }}/>
       </label>}
       {!dirty&&!!row.history?.length&&<details>
@@ -186,10 +196,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
           <p>{t('已改变措辞，请逐行对照来源。','Wording changed. Compare each line against its source.')}</p>}
         <label>{t('私人草稿','Private draft')}
           <textarea aria-label={t('私人草稿','Private draft')} rows={6} maxLength={4000} value={text} onChange={e=>{
-            edit(e.target.value);confirm(false);report(false);
-            notify(row.action!=='generate'&&row.version>0&&e.target.value===saved
-              ?t('与已保存版本一致。','Matches the saved version.')
-              :t('已修改，尚未保存。','Edited, not saved.'));
+            edit(e.target.value);editNotice(brief,e.target.value);
           }}/>
         </label>
         <button type="button" disabled={sourceChanged||!draftChanged||!text.trim()} onClick={()=>void perform('save')}>
