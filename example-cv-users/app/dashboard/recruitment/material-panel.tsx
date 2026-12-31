@@ -164,7 +164,9 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
         <label>{t('私人草稿','Private draft')}
           <textarea aria-label={t('私人草稿','Private draft')} rows={6} maxLength={4000} value={text} onChange={e=>{
             edit(e.target.value);confirm(false);report(false);
-            notify(t('已修改，尚未保存。','Edited, not saved.'));
+            notify(row.action!=='generate'&&row.version>0&&e.target.value===saved
+              ?t('与已保存版本一致。','Matches the saved version.')
+              :t('已修改，尚未保存。','Edited, not saved.'));
           }}/>
         </label>
         <button type="button" disabled={!dirty||!text.trim()} onClick={()=>void perform('save')}>

@@ -56,6 +56,11 @@ test('real enterprise pages, signed recruitment reads and isolated material bind
     await box.fill(text+'\n\n');
     assert.equal(await page.getByText('服务端已保存私稿。',{exact:true}).count(),0);
     await shot('job-pending');
+    await box.fill(text+'\n');
+    await page.getByText('与已保存版本一致。',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'保存私人草稿',exact:true}).isDisabled(),true);
+    await box.fill(text+'\n\n');
+    await page.getByText('已修改，尚未保存。',{exact:true}).waitFor();
     await click('保存私人草稿');
     await page.getByText('服务端已保存私稿。',{exact:true}).waitFor();
     await page.getByLabel('已逐项核对原文、条件、数字和不确定项').check();

@@ -22,7 +22,7 @@ function fixture(t,options={}){
       return {task,contract,revision,conflicts:[],review:[],
         facts:source.map(s=>({source:s.id,span:s.text,field:'OTHER',kind:'BACKGROUND'})),
         nodes:source.map((_,i)=>({op:'ATOM',args:[i],n:0})),roots:source.map((_,i)=>i),
-        draft:source.map(s=>({sources:[options.invalid?'S999':s.id],text:s.text}))};
+        draft:source.map(s=>({sources:[options.invalid?'S999':s.id],text:s.text+(options.suffix??'')}))};
     },
     receipt:async key=>options.offline?null:{...key,state:'completed',final:true,amount:1,id:'sim-'+key.request}
   };
@@ -119,4 +119,37 @@ test('changed numeric wording requires correction before adoption',async t=>{
   assert.ok(saved.editIssues.includes('NUMBERS'));
   assert.equal((await act({...edit,action:'adopt',expected:1,confirmed:true})).status,422);
   assert.equal((await (await act()).json()).version,1);
+});
+
+test('correct references cannot validate an invented amount on the first proposal',async t=>{
+  const options={suffix:' Plus a 8750 USD annual bonus.'};
+  const {act,calls,restart}=fixture(t,options);
+  const cmd={action:'generate',request:id()};
+  assert.equal((await act(cmd)).status,422);
+  restart();
+  const next=await (await act()).json();
+  assert.equal(next.version,0);assert.equal(next.proposal,undefined);
+  assert.equal(next.usage.calls,1);
+  assert.notEqual((await act(cmd)).status,200);
+  assert.equal(calls.length,1);
+  options.suffix='';
+  assert.equal((await act({action:'generate'})).status,200);
+});
+
+test('role change during save suppresses the response and subsequent reads',async t=>{
+ const options={role:'owner'};
+ const {act,env}=fixture(t,options);
+ const first=await (await act({action:'generate'})).json();
+ const write={action:'save',text:first.suggestion,proposal:first.proposal};
+ const service=env.ECV_REVIEW_SERVICE,prior=service.fetch;
+ service.fetch=async(...args)=>{
+  const r=await prior(...args);
+  options.role='viewer';
+  return r;
+ };
+ const res=await act(write);
+ assert.equal(res.status,403);
+ const body=await res.json();
+ assert.equal(body.text,undefined);
+ assert.equal((await act()).status,403);
 });
