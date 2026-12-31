@@ -39,6 +39,23 @@ function context({basis,task,language},pin) {
   return professionalRequest(task,language,pin,rows);
 }
 
+// A valid citation ID alone doesn't support amounts invented in the draft.
+// Allow shorter summaries, but never numbers absent from their cited lines.
+function verifyLines(ctx,lines){
+  const source=new Map(ctx.source.map(row=>[row.id,row.text]));
+  const numeric=value=>value.normalize('NFKC').match(/\d+(?:[.,]\d+)?%?/gu)??[];
+  requireValue(Array.isArray(lines)&&lines.length>0,'FORMAT');
+  for(const line of lines){
+    requireValue(line.sources?.length&&line.sources.every(id=>source.has(id)),'FORMAT');
+    const tokens=numeric(line.sources.map(id=>source.get(id)).join(' '));
+    for(const number of numeric(line.text)){
+      const index=tokens.indexOf(number);
+      requireValue(index>=0,'FORMAT');
+      tokens.splice(index,1);
+    }
+  }
+}
+
 export function privateEditor({file,adapter,allocations,batch,providerOpening,timeout=10000}){
   requireValue(file&&file!==':memory:'&&typeof adapter?.generate==='function'&&
     typeof adapter?.receipt==='function'&&['simulated','provider'].includes(adapter.kind)&&
@@ -65,7 +82,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
     try{init.open(batch,grant.requests,grant.cap);}finally{init.close();}
     books.set(grant.org,grant.hold);
   }
-  function persist(cmd,pin){
+  function persist(cmd,pin,ctx){
     const {action,request,expected,basis:m,proposal,confirmed,text}=cmd;
     db.exec('BEGIN IMMEDIATE');
     try{
@@ -90,7 +107,10 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
       const editIssues=compareText(original.suggestion,undo?current.text:text);
       // Manual edits remain private. Never adopt a changed numeric claim just
       // because a prior proposal had a valid citation.
-      if(adopted)requireValue(!editIssues.includes('NUMBERS'),'CONFIRM');
+      if(adopted){
+        verifyLines(ctx,original.lines);
+        requireValue(!editIssues.includes('NUMBERS'),'CONFIRM');
+      }
       const doc={version:current.version+1,proposal:undo?current.proposal:proposal,editIssues,
         text:undo?current.text:text,adopted,action,confirmed:confirmed===true,at:Date.now()};
       db.prepare('INSERT INTO editor_drafts VALUES(?,?,?,?,?,?,?)')
@@ -123,8 +143,9 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
     const report=check(ctx,output,null);
     // No independent gold is supplied by a model. Require explicit human review.
     requireValue(!report.issues.some(k=>['FORMAT','SOURCE','CONTEXT','COVERAGE','LOGIC','ATOM','ROOT','INCOMPLETE_TREE','CONFLICT_SOURCE'].includes(k)),'FORMAT');
+    verifyLines(ctx,output.draft);
     const text=output.draft.map(line=>line.text).join('\n');
-    requireValue(text.length<=4000&&output.draft.every(line=>line.sources.length&&line.sources.every(id=>ctx.source.some(row=>id===row.id))),'FORMAT');
+    requireValue(text.length<=4000,'FORMAT');
     const result={proposal:request,suggestion:text,lines:output.draft,issues:report.issues,
       review:output.review, facts:output.facts,nodes:output.nodes,roots:output.roots};
     requireValue(latest(pin).version===expected,'STALE');
@@ -141,7 +162,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,ti
       let row;
       if(action==='load')row=latest(pin);
       else if(action==='generate')row={version:cmd.expected,...await generate(cmd,pin,ctx,meter)};
-      else row=persist(cmd,pin);
+      else row=persist(cmd,pin,ctx);
       const review=row.proposal?answer(m,row.proposal):null;
       return {...(review?.pin===pin?JSON.parse(review.document):{}),...row,action,request,source:ctx.source,
         usage:meter.report(batch).mine,mode:adapter.kind};

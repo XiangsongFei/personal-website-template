@@ -65,8 +65,10 @@ export async function editorGateway(env,actor,cmd,stages,lookup){
   });
   if(!response.ok)return fail([400,403,409,422,429,503,504].includes(response.status)?response.status:503);
   const result=await response.json();
-  // A generation can outlast a role, job or authorisation. Do not return a stale projection.
-  if(action==='generate'){
+  // Every successful response can carry private material. A role or source
+  // can change while loading or persisting it, not just during generation.
+  // Re-read before returning the payload; do not repeat the write.
+  {
     const current=await resolve();
     if(current instanceof Response)return current;
     if(JSON.stringify(current)!==JSON.stringify(basis))return fail(403);
