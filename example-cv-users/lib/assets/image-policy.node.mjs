@@ -89,7 +89,8 @@ export function imagePolicy(filename){
   const asset=state.live[slot]?.asset;
   if(!asset||state.live[slot].handle!==handle)return closed();
   if(tier!==undefined&&tier!=='thumb'&&tier!=='detail')return closed();
-  const data=await derivative({site,asset,version:rev,slot,...(tier?{tier}:{})});
+  const stillCurrent=async()=>await published(site)===rev&&projected(site,rev)[slot]===handle;
+  const data=await derivative({site,asset,version:rev,slot,...(tier?{tier,grant:handle,stillCurrent}:{})});
   if(tier){
    if(!(data instanceof Uint8Array)||data.length<16||data.length>(tier==='thumb'?204800:1572864)||
      Buffer.from(data.subarray(0,4)).toString('ascii')!=='RIFF'||Buffer.from(data.subarray(8,12)).toString('ascii')!=='WEBP')return closed();
