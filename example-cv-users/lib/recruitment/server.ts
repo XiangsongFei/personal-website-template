@@ -17,6 +17,7 @@ import { taskCapacity } from './task-capacity';
 import { commands, parseCommand, permits, permitsReceipt, type Cmd } from './contract';
 type ExchangeCommand={op:'workspaceExchange';action:string;record:string;intent:string;revision:number;choice?:number;job?:string};
 export type RecruitEnv = UsersEnv & {
+  ECV_REVIEW_ORIGIN?:string; ECV_REVIEW_TRANSPORT?:Fetcher;
   ECV_REVIEW_MODE?:string; ECV_REVIEW_ORGS?:string; ECV_REVIEW_SERVICE?:Fetcher;
   ECV_CONTACT_EXCHANGE?:string;
   USERS_RECRUITMENT_STAGES?: string;
