@@ -1,0 +1,8 @@
+{
+  "name": "example-cv-users",
+  "reader": "synthetic-reader",
+  "origin": "https://sites.example-cv.com/synthetic-alpine",
+  "tag": "users-portfolio-grants-v1",
+  "durable_objects": {"bindings":[{"name":"USERS_RECOVERY_STATE","class_name":"RecoveryState"}]},
+  "migrations":[{"tag":"users-v1","new_sqlite_classes":["RecoveryState"]}]
+}
