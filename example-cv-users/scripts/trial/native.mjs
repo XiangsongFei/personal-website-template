@@ -35,11 +35,24 @@ export async function decide(api,p,action,confirmation){
  assert(current.org===trialOrg&&current.stamp===digest(p)&&current.synthetic===true&&current.certified===false,'WRONG_PLAN')
  if(action==='status')return current
  assert(confirmation===action+'@'+current.version+'@'+current.stamp,'CHECK_LATEST_VERSION')
- assert(current.role===(action==='submit'?'owner':'review')&&['submit','grant','decline','stop'].includes(action),'ROLE')
+ const ownerAction=action==='submit'||action==='revokeReviewer'
+ const role=ownerAction?'owner':p.simulatedReviewer?'simulation_review':'review'
+ assert(validateTrial(p)&&current.role===role&&current.mode===p.mode&&
+  (['submit','grant','decline','stop'].includes(action)||action==='revokeReviewer'&&p.simulatedReviewer),'ROLE')
  const next=await api({op:'trialReview',org:trialOrg,action,confirmed:true,expected:current.version,stamp:current.stamp})
- const intended={submit:'submitted',grant:'test_only',decline:'declined',stop:'stopped'}
+ const intended={submit:'submitted',grant:'test_only',decline:'declined',stop:'stopped',revokeReviewer:'revoked'}
  assert(next.state===intended[action]&&next.version===current.version+1&&next.stamp===current.stamp&&next.org===trialOrg&&
   next.certified===false&&next.synthetic===true,'CHECK_RECEIPT')
+ if(p.simulatedReviewer){
+  const receipt=next.receipt
+  assert(receipt?.id&&receipt.mode==='simulated'&&receipt.action===action&&
+   receipt.state===intended[action]&&receipt.org===trialOrg&&receipt.certified===false&&
+   receipt.stamp===current.stamp&&receipt.version===next.version&&receipt.id!==current.receipt?.id,'CHECK_SIMULATED_RECEIPT')
+  // Never resend a decision after an ambiguous result. Read the durable receipt.
+  const latest=await api({op:'trialReview',org:trialOrg,action:'status'})
+  assert(latest.stamp===next.stamp&&latest.version===next.version&&latest.state===next.state&&
+   latest.receipt?.id===receipt.id&&latest.certified===false,'CHECK_DECISION_READBACK')
+ }
  return next
 }
 async function main(){
@@ -53,18 +66,19 @@ async function main(){
  assert(validateTrial(p)&&p.until>Date.now(),'PLAN')
  const change=migration(cfg)
  if(action==='plan'){
-  console.log(JSON.stringify({change,stamp:digest(p),carry,mode:p.mode,hold:p.hold,cap:p.cap,requests:p.requests},null,2))
+  console.log(JSON.stringify({change,stamp:digest(p),carry,mode:p.mode,hold:p.hold,cap:p.cap,requests:p.requests,
+   ...(p.simulatedReviewer?{review:'simulation_review',reviewUntil:p.simulatedReviewer.expiresAt,scopeCheckRequired:true}:{})},null,2))
   return
  }
  const origin='https://admin.example-cv.com'
  assert(!change.appendMigrations.length&&cfg.operatorConfirmed===true&&cfg.origin===origin&&
-  ['status','submit','grant','decline','stop'].includes(action),'OPERATOR_ONLY')
+  ['status','submit','grant','decline','stop','revokeReviewer'].includes(action),'OPERATOR_ONLY')
  const {chromium}=await import(process.env.S5_PLAYWRIGHT_MODULE||'playwright')
  const browser=await chromium.launch({headless:false})
  try{
   const page=await browser.newPage()
   await page.goto(origin+'/login')
-  console.error('Sign in locally. Use the dedicated owner for submission or the independent reviewer for a decision.')
+  console.error('Sign in locally. The owner submits or revokes the appointment. A separate reviewer decides.')
   await page.waitForURL(u=>u.origin===origin&&u.pathname.startsWith('/dashboard'),{timeout:180000})
   const api=cmd=>page.evaluate(async({origin,cmd})=>{
    if(location.origin!==origin)throw Error('ORIGIN')
@@ -76,8 +90,8 @@ async function main(){
    if(!result.ok)throw Error('REVIEW_'+result.status)
    return result.json()
   },{origin,cmd})
-  const {role,state,stamp,version,until,usage,mode}=await decide(api,p,action,confirmation)
-  console.log(JSON.stringify({role,state,stamp,version,until,usage,mode,certified:false}))
+  const {role,state,stamp,version,until,usage,mode,reviewUntil,receipt}=await decide(api,p,action,confirmation)
+  console.log(JSON.stringify({role,state,stamp,version,until,usage,mode,reviewUntil,receipt,certified:false}))
  }finally{await browser.close()}
 }
 if(process.argv[1]===fileURLToPath(import.meta.url))await main()

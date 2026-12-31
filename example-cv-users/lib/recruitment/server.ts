@@ -1,3 +1,4 @@
+import {configuredTrial} from '../recruitment-review/trial.mjs';
 import {trialMember,trialCommand,trialGateway} from '../recruitment-review/trial-gateway.mjs';
 import { editorEnabled, editorGateway } from '../recruitment-review/workspace-gateway.mjs';
 import { decodeJwt } from 'jose';
@@ -16,6 +17,8 @@ import { BusinessError } from '../business/protocol.mjs';
 import { validTaskAccess } from './task-access';
 import { taskCapacity } from './task-capacity';
 import { commands, parseCommand, permits, permitsReceipt, type Cmd } from './contract';
+// Private signed projection only. Not a browser command.
+type TrialScope={op:'simReviewerScope';reviewer:string};
 type ExchangeCommand={op:'workspaceExchange';action:string;record:string;intent:string;revision:number;choice?:number;job?:string};
 export type RecruitEnv = UsersEnv & {
   ECV_REVIEW_ORIGIN?:string; ECV_REVIEW_TRANSPORT?:Fetcher;
@@ -52,7 +55,7 @@ function exchangeEnabled(env:RecruitEnv){
   const stages=enabledStages(env);
   return env.ECV_CONTACT_EXCHANGE==='confirmed-email-v1'&&[8,9,10,11].every(n=>stages.includes(n));
 }
-async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand, includeBadge = true): Promise<Response> {
+async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand|TrialScope, includeBadge = true): Promise<Response> {
   const claims = decodeJwt(token);
   if (
     claims.role !== 'authenticated' ||
@@ -194,6 +197,7 @@ export async function readWorkspaceAccess(
   try {
     const { handle, uid, scope } = await authorizeDraft(env, session);
     if (uid !== userId || scope !== workspace) return null;
+    if (configuredTrial(env)?.simulatedReviewer?.id===uid) return null;
     const response: Response = await withCredential(handle, (token: string) =>
       send(env, token, { op: 'modules' }, false),
     );
@@ -339,7 +343,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
       if(trialCommand(env,uid,input)){
         if(!input||typeof input!=='object'||Array.isArray(input))return deny(400);
         return await withCredential(handle,async(token:string)=>{
-          const result=await trialGateway(env,uid,input,async(query:Cmd)=>{
+          const result=await trialGateway(env,uid,input,async(query:Cmd|TrialScope)=>{
             const response=await send(env,token,query,false);
             if(!response.ok)throw new BusinessError('TRIAL_DENIED',response.status);
             return response.json();

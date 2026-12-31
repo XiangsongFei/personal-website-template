@@ -17,12 +17,23 @@ export const sample={id:'a4c2630e-aeac-4a36-829a-daaf54ceec93',revision:1,contac
  education:'虚构学园信息设计课程。',skills:['sql']}
 const exact=(x,allowed)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).every(k=>allowed.includes(k))
 const pos=n=>Number.isSafeInteger(n)&&n>0
-export const roleOf=(p,id)=>!uuid(id)?null:id===p.owner?'owner':id===p.hr?'hr':id===p.reviewer?'review':null
+export function roleOf(p,id){
+ if(!uuid(id))return null
+ if(id===p.owner)return 'owner'
+ if(id===p.hr)return 'hr'
+ if(p.simulatedReviewer)return p.mode==='simulated'&&id===p.simulatedReviewer.id?'simulation_review':null
+ return id===p.reviewer?'review':null
+}
 export function validateTrial(p){
- if(!exact(p,['org','owner','reviewer','hr','until','mode','requests','cap','hold','funding','rate'])||
+ if(!exact(p,['org','owner','reviewer','simulatedReviewer','hr','until','mode','requests','cap','hold','funding','rate'])||
     p.org!==trialOrg||!pos(p.until)||!pos(p.requests)||p.requests>100||!pos(p.cap)||
     p.cap>3000000000||!pos(p.hold)||p.hold>p.cap)return false
- const ids=[p.owner,p.reviewer,...(p.hr===undefined?[]:[p.hr]),p.org]
+ // A separate schema keeps old formal stamps valid. Test assignments cannot
+ // be reinterpreted as staff, including by an older Worker.
+ const test=Object.hasOwn(p,'simulatedReviewer'),r=p.simulatedReviewer
+ if(test&&(p.mode!=='simulated'||Object.hasOwn(p,'reviewer')||
+    !exact(r,['id','appointment','expiresAt'])||!pos(r.expiresAt)||r.expiresAt>p.until))return false
+ const ids=[p.owner,...(test?[r.id,r.appointment]:[p.reviewer]),...(p.hr===undefined?[]:[p.hr]),p.org]
  if(!ids.every(uuid)||new Set(ids).size!==ids.length)return false
  if(p.mode==='simulated')return !Object.hasOwn(p,'rate')&&!Object.hasOwn(p,'funding')
  const f=p.funding
@@ -57,4 +68,6 @@ export function available(env,p){
     env.ECV_TRIAL_PROVIDER===p.funding.ticket&&!!env.ECV_TRIAL_ENTERPRISE_KEY)
 }
 export const roomName='synthetic-enterprise/v1/'+trialOrg
-export const planStamp=p=>JSON.stringify([p.org,p.owner,p.hr??null,p.reviewer,p.until,p.mode,p.requests,p.cap,p.hold,p.funding??null,p.rate??null])
+export const planStamp=p=>JSON.stringify([p.org,p.owner,p.hr??null,p.reviewer,p.until,p.mode,p.requests,p.cap,p.hold,p.funding??null,p.rate??null,
+ ...(p.simulatedReviewer?['simulation-review-v1',p.simulatedReviewer.id,
+  p.simulatedReviewer.appointment,p.simulatedReviewer.expiresAt]:[])])

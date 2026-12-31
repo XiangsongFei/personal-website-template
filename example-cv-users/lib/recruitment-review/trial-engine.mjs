@@ -1,8 +1,8 @@
 // Synchronous SQLite transactions only. All awaits sit outside transactions.
 // The caller supplies authenticated identity, never a client-provided basis.
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {changedClaim,context,draftTransition,requireValue as need,reviewedOutput,status} from './workspace-core.mjs'
-import {carry,jobs,planStamp,roleOf,sample,trialName,trialOrg} from './trial.mjs'
+import {carry,jobs,planStamp,roleOf,sample,trialName,trialOrg,validateTrial} from './trial.mjs'
 import {validateMaterial} from './workspace-gateway.mjs'
 import {serialize,receive} from './responses-wire.mjs'
 
@@ -17,6 +17,9 @@ export function createTrialStore(storage){
  const atomic=fn=>storage.transactionSync(fn)
  atomic(()=>{
   sql('CREATE TABLE IF NOT EXISTS decisions(version INTEGER PRIMARY KEY, stamp TEXT, state TEXT, actor TEXT, at INTEGER)')
+  sql(`CREATE TABLE IF NOT EXISTS simulation_decisions(
+   version INTEGER PRIMARY KEY, stamp TEXT NOT NULL, state TEXT NOT NULL, actor TEXT NOT NULL,
+   at INTEGER NOT NULL, appointment TEXT NOT NULL, action TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE)`)
   sql('CREATE TABLE IF NOT EXISTS budgets(mode TEXT PRIMARY KEY, terms TEXT)')
   sql('CREATE TABLE IF NOT EXISTS calls(request TEXT PRIMARY KEY, mode TEXT, actor TEXT, task TEXT, signature TEXT, attempt TEXT UNIQUE, hold INTEGER, state TEXT, at INTEGER, observation TEXT, proposal TEXT)')
   sql('CREATE TABLE IF NOT EXISTS drafts(pin TEXT, version INTEGER, request TEXT UNIQUE, signature TEXT, doc TEXT, PRIMARY KEY(pin,version))')
@@ -24,49 +27,73 @@ export function createTrialStore(storage){
   sql('INSERT OR IGNORE INTO prior VALUES(?,?,?)',carry.batch,carry.calls,carry.heldNanoUSD)
  })
  const latest=pin=>JSON.parse(one('SELECT doc FROM drafts WHERE pin=? ORDER BY version DESC LIMIT 1',pin)?.doc??'{"version":0,"text":"","adopted":false}')
- const decision=()=>one('SELECT * FROM decisions ORDER BY version DESC LIMIT 1')??{version:0}
+ // Separate sequences prevent a simulation vote from authorizing a formal plan.
+ const decision=p=>(p.simulatedReviewer
+  ?one('SELECT * FROM simulation_decisions ORDER BY version DESC LIMIT 1')
+  :one('SELECT * FROM decisions ORDER BY version DESC LIMIT 1'))??{version:0}
+ const revoked=r=>one("SELECT 1 FROM simulation_decisions WHERE appointment=? AND action='revokeReviewer'",r.appointment)
+ const live=p=>Date.now()<p.until&&(!p.simulatedReviewer||
+   (Date.now()<p.simulatedReviewer.expiresAt&&!revoked(p.simulatedReviewer)))
  const usage=(mode,actor)=>one('SELECT count(*) calls,coalesce(sum(hold),0) outstanding FROM calls WHERE mode=? AND (? IS NULL OR actor=?)',mode,actor,actor)
  const pending=()=>({status:503,body:{unavailable:true}})
  function control(p,actor,cmd){
-  const who=roleOf(p,actor),stamp=digest(planStamp(p))
-  need(who&&Date.now()<p.until,'DENIED')
-  if(!['status','submit','grant','decline','stop'].includes(cmd.action)||
+  const who=roleOf(p,actor),stamp=digest(planStamp(p)),r=p.simulatedReviewer
+  const revoke=cmd.action==='revokeReviewer'
+  const ownerControl=r&&who==='owner'&&(revoke||cmd.action==='status')
+  need(who&&Date.now()<p.until&&(ownerControl||live(p)),'DENIED')
+  const allowedAction=revoke?ownerControl:['status','submit','grant','decline','stop'].includes(cmd.action)
+  if(!allowedAction||
    Object.keys(cmd).some(k=>!['op','org','action','expected','confirmed','stamp'].includes(k)))return stop(400)
   return atomic(()=>{
-   const last=decision()
+   let last=decision(p)
    let state=last.stamp===stamp?last.state:'unreviewed',version=last.version
    if(cmd.action!=='status'){
     need(cmd.confirmed===true&&cmd.stamp===stamp,'CONFIRM')
     need(cmd.expected===version,'STALE')
-    if(cmd.action==='submit'){
+    if(revoke){
+     need(ownerControl&&!revoked(r),'DENIED')
+     state='revoked'
+    }else if(cmd.action==='submit'){
      need(who==='owner'&&['unreviewed','declined','stopped'].includes(state),'DENIED')
      state='submitted'
     }else{
-     need(who==='review','DENIED')
+     need(who===(r?'simulation_review':'review'),'DENIED')
      if(cmd.action==='stop'){
       need(state==='test_only','STALE')
       state='stopped'
      }else{
-      need(state==='submitted'&&last.actor===p.owner,'DENIED')
+      need(state==='submitted'&&last.actor===p.owner,r?'STALE':'DENIED')
       state=cmd.action==='grant'?'test_only':'declined'
      }
     }
-    sql('INSERT INTO decisions VALUES(?,?,?,?,?)',++version,stamp,state,actor,Date.now())
+    if(r){
+     sql('INSERT INTO simulation_decisions VALUES(?,?,?,?,?,?,?,?)',
+       ++version,stamp,state,actor,Date.now(),r.appointment,cmd.action,randomUUID())
+     last=decision(p)
+    }else sql('INSERT INTO decisions VALUES(?,?,?,?,?)',++version,stamp,state,actor,Date.now())
    }
-   return {status:200,body:{org:trialOrg,name:trialName,certified:false,synthetic:true,state,version,stamp,
-    role:who,mode:p.mode,until:p.until,requests:p.requests,cap:p.cap,hold:p.hold,
+   const receipt=r&&last.stamp===stamp?{
+    id:last.receipt,org:trialOrg,version,stamp,action:last.action,at:last.at,
+    mode:'simulated',state:last.state,certified:false
+   }:undefined
+   if(r&&!live(p))state=revoked(r)?'revoked':'expired'
+   const info={org:trialOrg,name:trialName,certified:false,synthetic:true,state,version,stamp,
+    role:who,mode:p.mode,until:p.until,...(r?{reviewUntil:r.expiresAt,receipt}:{})}
+   if(who==='simulation_review')return {status:200,body:info}
+   return {status:200,body:{...info,requests:p.requests,cap:p.cap,hold:p.hold,
     ...(who==='review'?{usage:usage(p.mode,null),prior:carry}:{}),
     ...(state==='test_only'&&who!=='review'?{jobs:subjects,card}:{})}}
   })
  }
  function authority(p,actor,version){
-  const state=decision(),role=roleOf(p,actor)
+  const state=decision(p),role=roleOf(p,actor)
   need(state.state==='test_only'&&state.stamp===digest(planStamp(p))&&state.version===version&&
-   Date.now()<p.until&&['owner','hr'].includes(role),'DENIED')
-  return {org:trialOrg,actor,role,member:actor,organizationRevision:version}
+   live(p)&&['owner','hr'].includes(role),'DENIED')
+  return {org:trialOrg,actor,role,member:actor,organizationRevision:version,
+   ...(p.simulatedReviewer?{testAppointment:p.simulatedReviewer.appointment}:{})}
  }
  function materialBasis(p,actor,cmd,stages){
-  const basis=authority(p,actor,decision().version)
+  const basis=authority(p,actor,decision(p).version)
   if(cmd.job!==undefined){
    const j=jobs.find(x=>x.id===cmd.job)
    need(j&&j.revision===cmd.version,'STALE')
@@ -141,6 +168,7 @@ export function createTrialStore(storage){
    source:proposal.source??ctx.source,usage:usage(p.mode,cmd.basis.actor),mode:p.mode}}
  }
  async function handle(p,actor,input,stages,provider){
+  if(Object.hasOwn(p,'simulatedReviewer'))need(validateTrial(p),'DENIED')
   need(input.org===trialOrg&&stages.includes(9)&&stages.includes(11),'DENIED')
   if(input.op==='trialReview')return control(p,actor,input)
   need(input.op==='reviewMaterial','DENIED')
@@ -184,7 +212,7 @@ export function createTrialStore(storage){
    throw Error('FORMAT',{cause:error})
   }
   return atomic(()=>{
-   if(decision().version!==basis.organizationRevision||Date.now()>=p.until||latest(pin).version!==expected){
+   if(decision(p).version!==basis.organizationRevision||!live(p)||latest(pin).version!==expected){
     record('stale',observation)
     return stop(409)
    }
