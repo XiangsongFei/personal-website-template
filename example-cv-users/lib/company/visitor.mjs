@@ -1,3 +1,4 @@
+import {nativeDirectory,addressRoom}from'./address.mjs'
 import {Buffer} from 'node:buffer';
 import {configuration,room,publicOrigin} from './service.mjs';
 import {external,matchId} from './model.ts';
@@ -30,6 +31,11 @@ export async function companyVisitor(request,url,env){
  const {org,slug,epoch}=plan;
  const lang=url.search==='?lang=en'?'en':'zh';
  const directory=async()=>{
+   if(nativeDirectory(env)){
+     const row=await env.ECV_COMPANY_ADDRESSES.getByName(addressRoom(slug)).directory({org,slug,epoch})
+     return row?.active===true&&row.org===org&&row.slug===slug&&row.epoch===epoch&&row.confirmed===true&&
+      Number.isSafeInteger(row.validUntil)&&row.validUntil>Date.now()&&matchId(row.publicationId)?row:null
+   }
    const res=await env.ECV_COMPANY_REGISTRY.fetch('https://company.invalid/status',{
      method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},
      body:JSON.stringify({org,slug,epoch}),signal:AbortSignal.timeout(2500)
@@ -45,20 +51,22 @@ export async function companyVisitor(request,url,env){
    if(!state||m[3]&&m[3]!==state.publicationId)return closed();
    const service=env.ECV_COMPANY_STORE.getByName(room(org));
    const snapshot=await service.visit(org,epoch,state.publicationId,m[4]??null);
-   if(!snapshot)return closed();
+   if(!snapshot||nativeDirectory(env)&&!(snapshot.version>=state.floor))return closed();
    if(m[4]){
      const current=await directory();
      if(!current||current.publicationId!==state.publicationId)return closed();
      // Re-read the exact grant after asynchronous registry checks.
      const verified=await service.visit(org,epoch,state.publicationId,m[4]);
-     if(!verified?.image||verified.image!==snapshot.image||current.validUntil<=Date.now())return closed();
+     if(!verified?.image||nativeDirectory(env)&&!(verified.version>=current.floor)||verified.image!==snapshot.image||current.validUntil<=Date.now())return closed();
      return new Response(request.method==='HEAD'?null:Buffer.from(verified.image,'base64'),
        {headers:{...headers,'Content-Type':'image/png'}});
    }
    if(!snapshot.draft[lang]?.name?.trim())return closed();
+   const latest=await directory()
+   if(!latest||latest.publicationId!==state.publicationId||nativeDirectory(env)&&!(snapshot.version>=latest.floor))return closed()
    const path='/company/'+slug;
    const images=new Map(Object.entries(snapshot.links).map(([slot,token])=>[slot,path+'/media/'+state.publicationId+'/'+token+'.png']));
-   const html=companyHtml(snapshot.draft,{lang,images,path,careers:!!m[2],jobs:openJobs(state.jobs,org,lang,Date.now()),
+   const html=companyHtml(snapshot.draft,{lang,images,path,careers:!!m[2],jobs:openJobs(latest.jobs,org,lang,Date.now()),
      team:snapshot.receipt.team,contact:snapshot.receipt.contact});
    return new Response(request.method==='HEAD'?null:html,{headers:{...headers,'Content-Type':'text/html; charset=UTF-8'}});
  }catch(error){

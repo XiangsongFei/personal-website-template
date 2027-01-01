@@ -57,4 +57,5 @@ export type CompanyView={
   allowed:boolean;publishable:boolean;assets:Material[];grants:Record<string,string>;
   history:Version[];published:null|{id:string;at:number;version:number;contact:boolean;team:boolean};
   calls:number;ready:boolean;
+  address?:{owner:boolean;state:string;until:number|null;days:number|null};
 };
