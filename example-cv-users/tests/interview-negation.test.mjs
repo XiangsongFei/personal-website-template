@@ -107,3 +107,39 @@ test('waiver in one source cannot supply evidence for the next required fact',()
  assert.throws(()=>validate(wire),/FORMAT/)
  assert.throws(()=>validate({...withBoth,facts:[wire.facts[0],{...withBoth.facts[1],source:'S01'}]}),/FORMAT/)
 })
+
+for(const [text,span]of [
+ ['SQL is required for reporting or analysis.','SQL'],
+ ['SQL is required for reporting or analysis.','SQL is required for reporting or analysis.'],
+ ['SQL is essential for reconciling invoices or payments.','SQL'],
+ ['SQL is mandatory to build reports or audit records.','SQL'],
+ ['必须掌握 SQL，用于报表或分析。','SQL'],
+ ['须具备 SQL 技能以便核对或汇总库存。','SQL']
+])test('a required skill is not an alternative between its uses: '+text+' / '+span,()=>{
+ const {validate,wire,ctx}=sample(text,[[span,hard]])
+ const expanded={...wire,nodes:[{op:'ATOM',args:[0],n:0}]}
+ assert.deepEqual(validate(),reviewedOutput(ctx,expanded,{task,request:'local-only'}))
+ assert.throws(()=>validate({...wire,facts:[{...wire.facts[0],kind:waived}]}),/FORMAT/)
+})
+test('an OR between activities cannot replace the mandatory skill choice in the same source',()=>{
+ const {validate,wire}=sample('SQL or Excel is required for reporting or analysis.',
+  [['SQL',hard],['Excel',hard],['reporting','RESPONSIBILITY'],['analysis','RESPONSIBILITY']])
+ assert.throws(()=>validate(),/FORMAT/)
+ assert.throws(()=>validate({...wire,nodes:[{op:'OR',args:[2,3],n:0}],roots:[0,1,4]}),/FORMAT/)
+ const result=validate({...wire,nodes:[{op:'OR',args:[0,1],n:0}],roots:[2,3,4]})
+ assert.deepEqual(result.nodes.at(-1).args,[0,1])
+})
+test('later mandatory choices survive the purpose of an earlier skill',()=>{
+ const {validate,wire}=sample('SQL is required for reports, and Python or R is mandatory.',
+  [['SQL',hard],['Python',hard],['R',hard]])
+ assert.throws(()=>validate(),/FORMAT/)
+ const both=validate({...wire,nodes:[{op:'OR',args:[1,2],n:0}],roots:[0,3]})
+ assert.deepEqual(both.nodes.at(-1).args,[1,2])
+})
+test('a required-to predicate introducing alternative skills still needs its OR',()=>{
+ const full='Applicants are required to know SQL or Python.'
+ assert.throws(()=>sample(full,[[full,hard]]).validate(),/FORMAT/)
+ const {validate,wire}=sample(full,[['SQL',hard],['Python',hard]])
+ assert.throws(()=>validate(),/FORMAT/)
+ assert.deepEqual(validate({...wire,nodes:[{op:'OR',args:[0,1],n:0}],roots:[2]}).nodes.at(-1).args,[0,1])
+})

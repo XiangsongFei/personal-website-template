@@ -27,6 +27,24 @@ const waiver=/\b(?:not|isn['’]t|aren['’]t)\s+(?:(?:a|an|the)\s+)?(?:required
 const obligation=/必须|必备|必需|(?:需要?|须)(?:掌握|具备)|\b(?:required|mandatory|must|essential)\b/iu
 const withoutWaiver=s=>s.replace(waiver,' ')
 const marked=s=>withoutWaiver(s)!==s||obligation.test(s)
+// A purpose following an already cited qualification does not create a
+// choice of skills. Keep the whole predicate if it introduces the skills
+// ("required to know X or Y") or another explicit obligation follows.
+function choiceScope(clause,local){
+ const use=/\b(?:for|to)\s+|用于|以便/giu
+ for(const match of clause.matchAll(use)){
+  const prefix=clause.slice(0,match.index)
+  if(!obligation.test(withoutWaiver(prefix)))continue
+  if(obligation.test(clause.slice(match.index)))continue
+  // A whole-sentence citation alone does not put a skill before an
+  // infinitive (e.g. applicants are required to know X or Y).
+  const purposeOnly=!/^to\s/iu.test(match[0])
+  const cited=local.some(f=>f.kind==='REQUIRED'&&
+   (prefix.includes(f.span)||(purposeOnly&&f.span.startsWith(prefix.trim()))))
+  if(cited)return prefix
+ }
+ return clause
+}
 function validateStrength(text,facts,choices){
  const scoped=withoutWaiver(text)!==text
  const parts=scoped?text.split(/[,，;；]|\b(?:but|whereas|while|however)\b|但是?|而且|同时/iu):[text]
@@ -34,7 +52,7 @@ function validateStrength(text,facts,choices){
  for(const part of parts){
   // Keep skill lists intact. Split "and" only between independent predicates.
   const clauses=part.split(/\s+and\s+|并且|且/iu)
-  const split=scoped&&clauses.length>1&&clauses.every(marked)
+  const split=clauses.length>1&&clauses.every(marked)
   for(const clause of split?clauses:[part]){
    const rest=withoutWaiver(clause)
    const required=obligation.test(rest.replace(/\bmust\s+not\b/giu,' '))
@@ -60,8 +78,10 @@ function validateStrength(text,facts,choices){
    }
    if(!required)continue
    valid(local.some(f=>f.kind==='REQUIRED'))
-   if(/\bor\b|或者|或(?!许)/iu.test(rest)&&!/(?:at least|至少)/iu.test(rest))
-    valid(choices.some(group=>group.every(f=>local.includes(f))))
+   const criterion=choiceScope(clause,local)
+   const positive=withoutWaiver(criterion)
+   if(/\bor\b|或者|或(?!许)/iu.test(positive)&&!/(?:at least|至少)/iu.test(positive))
+    valid(choices.some(group=>group.every(f=>local.includes(f)&&criterion.includes(f.span))))
   }
  }
 }
