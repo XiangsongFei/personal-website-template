@@ -35,7 +35,7 @@ test('compiled enterprise navigation and company editor, two languages and two w
    return Response.json({...plan,publicationId,active:true,confirmed:true,jobs:[]});
  }
  const options={fixture:f,plans,dir,registry};
- const worker=await setup(t,undefined,undefined,undefined,false,undefined,undefined,undefined,options);
+ const worker=await setup(t,undefined,undefined,undefined,false,undefined,undefined,undefined,options,plan.slug);
   const browser=await chromium.launch({args:['--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server','--disable-background-networking']});
   const errors=[];
   t.after(async()=>{await browser.close();assert.deepEqual(errors,[]);});

@@ -4,6 +4,8 @@ import { validTaskAccess, type TaskAccess } from '../../../../lib/recruitment/ta
 import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
 import {CompanyEditor} from '../company';
+import {useContext} from 'react';
+import {EnterprisePreview} from './preview';
 import {Overview} from './overview';
 import { CapacityPanel } from './capacity-panel';
 import { CompanyProfile } from '../team';
@@ -25,7 +27,7 @@ import {
 } from './model';
 import type { Cmd } from '../../../../lib/recruitment/contract';
 
-const tabs = {
+const updated = {
   home: ['企业概览', 'Overview'],
   website: ['企业官网', 'Website'],
   jobs: ['岗位管理', 'Jobs'],
@@ -99,6 +101,10 @@ export function Workspace({
   stages: number[];
 }) {
   const t = useText();
+  const preview=useContext(EnterprisePreview);
+  const tabs=preview?updated:{
+    ...updated,home:['概览','Home'],jobs:['岗位','Jobs'],people:['找人才','Talent'],history:['联系记录','History'],
+  } as const;
   const [savedJob, saved] = useState('');
   const [selected, set] = useState<Panel>('home');
   const expired = useExpiry(team.expires);
@@ -212,7 +218,7 @@ export function Workspace({
   }
   const hasJob = canOpen('jobs', current, stages),
     hasSearch = canOpen('people', current, stages);
-  if(panel==='website')return <section className="enterprise-site-editor">
+  if(preview&&panel==='website')return <section className="enterprise-site-editor">
     <button type="button" onClick={()=>change('home')}>← {team.name} · {t('企业概览','Overview')}</button>
     <CompanyEditor scope={api.scope} page={page} org={org} writable={team.companyWritable===true}/>
   </section>;
@@ -220,7 +226,7 @@ export function Workspace({
     <div className="enterprise-summary">
       <h2>{current.name}</h2>
       <div className="enterprise-meta">
-        <span>{role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[role][0], roles[role][1])}</span>
+        <span>{preview&&role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[role][0], roles[role][1])}</span>
         <strong>{t(states[state][0], states[state][1])}</strong>
         <span data-organization-revision={revision}>v{revision}</span>
         {verified && current.expires && (
@@ -239,7 +245,7 @@ export function Workspace({
       )}
       {panel === 'home' && verified && (
         <>
-          {canOpen('website',current,stages)&&<button className="s8-primary" data-shortcut="website" onClick={()=>change('website')}>
+          {preview&&canOpen('website',current,stages)&&<button className="s8-primary" data-shortcut="website" onClick={()=>change('website')}>
             {team.companyWritable?t('编辑企业官网','Edit company website'):t('预览企业官网','Preview company website')}
           </button>}
           {hasJob && writable ? (
@@ -296,15 +302,33 @@ export function Workspace({
         )}
     </div>
   );
-  return (
-    <>
-      <div className="ecv-enterprise-layout">
-      <div className="ecv-enterprise-content">
+  const navigation=(
+      <nav className={preview?'ecv-org-nav':undefined} aria-label={t('企业功能', 'Organization tools')}>
+        {(Object.keys(tabs) as Array<keyof typeof tabs>)
+          .filter((id) => (preview||id!=='website')&&canOpen(id, current, stages))
+          .map((id) => (
+            <button
+              key={id}
+              data-section={id}
+              aria-pressed={
+                id === panel ||
+                (id === 'jobs' && panel === 'newJob') ||
+                ((panel === 'members' || panel === 'edit') && id === 'team')
+              }
+              onClick={() => change(id)}
+            >
+              {t(tabs[id][0], tabs[id][1])}
+            </button>
+          ))}
+      </nav>
+  );
+  const content=<>
       {header}
       {agent && (panel === 'home' || panel === 'jobs') && <p className="enterprise-notice" role="status" data-task-hold>{t(
         '新建招聘任务和申请联系确认暂未开放。您仍可查看、暂停或取消已有任务。',
         'Creating recruiting tasks and requesting approval to contact candidates are temporarily unavailable. You can still view, pause or cancel existing tasks.',
       )}</p>}
+      {!preview&&navigation}
       {verified && (agent || !writable) && ['home', 'jobs'].includes(panel) && (
         <CapacityPanel
           team={current}
@@ -317,7 +341,7 @@ export function Workspace({
       )}
       {panel === 'home' && (
         <>
-          {verified&&<Overview team={current} api={api} stages={stages} open={change}/>}
+          {preview&&verified&&<Overview team={current} api={api} stages={stages} open={change}/>}
           <CompanyProfile data={current.profile} />
           {current.memberRef && (
             <details>
@@ -446,26 +470,10 @@ export function Workspace({
           </fieldset>
         </>
       )}
-      </div>
-      <nav className="ecv-org-nav" aria-label={t('企业功能', 'Organization tools')}>
-        {(Object.keys(tabs) as Array<keyof typeof tabs>)
-          .filter((id) => canOpen(id, current, stages))
-          .map((id) => (
-            <button
-              key={id}
-              data-section={id}
-              aria-pressed={
-                id === panel ||
-                (id === 'jobs' && panel === 'newJob') ||
-                ((panel === 'members' || panel === 'edit') && id === 'team')
-              }
-              onClick={() => change(id)}
-            >
-              {t(tabs[id][0], tabs[id][1])}
-            </button>
-          ))}
-      </nav>
-      </div>
-    </>
-  );
+  </>;
+  if(!preview)return content;
+  return <div className="ecv-enterprise-layout">
+    <div className="ecv-enterprise-content">{content}</div>
+    {navigation}
+  </div>;
 }

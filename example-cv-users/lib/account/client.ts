@@ -7,6 +7,7 @@ type Action = 'login' | 'register' | 'verify-email' | 'resend-confirmation' | 's
   'logout' | 'change-password' | 'recovery-progress' | 'recovery-otp-send' | 'recovery-otp-verify' |
   'recovery-session' | 'recovery-logout' | 'reset-password';
 export type AccountResult = {
+  enterprisePreview?:boolean;
   ok: boolean; message: string; next?: string; step?: 'start' | 'verify' | 'reset'; retryAfter?: number;
   cleanup?: boolean; cleanupScope?: 'account' | 'recovery'; correctable?: boolean;
   user?: {id: string; email: string};

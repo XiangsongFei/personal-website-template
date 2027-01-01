@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useEffectEvent, useState } from 'react';
+import {EnterprisePreview} from './preview';
+import { useContext, useEffect, useEffectEvent, useState } from 'react';
 import {rememberTitleLanguage} from '../../../../lib/page-metadata';
 import {remember,selection} from './selection';
 import {sendAccountAction} from '../../../../lib/account/client';
@@ -18,8 +19,8 @@ import './enterprise.css';
 
 type TestRoom = {org:string;name:string;state:string;version:number;synthetic:true;certified:false;
   jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
-export type EnterpriseProps = { scope: string; enabled: number[] };
-export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
+export type EnterpriseProps = { scope: string; enabled: number[]; preview?: boolean };
+export function EnterpriseWorkspace({ scope, enabled, preview=false }: EnterpriseProps) {
   const t = useText(),
     { locale, setLocale } = useUiLocale();
   const [generation, reset] = useState(0);
@@ -41,11 +42,11 @@ export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
   const [switched, stop] = useState(false);
   useEffect(() => watchAccountSession(() => {remember(scope,null,0);stop(true);}, true), [scope]);
   return (
-    <main className="dashboard enterprise-shell">
+    <EnterprisePreview.Provider value={preview}><main className="dashboard enterprise-shell">
       <div className="s8 matching careers enterprise-frame">
         <header className="enterprise-top">
           <a href="/dashboard?personal=1" onClick={e=>{
-            if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)rememberTitleLanguage(locale);
+            if(preview&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)rememberTitleLanguage(locale);
           }}>
             <span aria-hidden="true">←</span>{' '}
             {t('个人工作台', 'Personal dashboard')}
@@ -66,10 +67,10 @@ export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
               English
             </button>
           </div>
-          <div className="ecv-enterprise-account">
+          {!preview?<a href="/account">{t('账户与退出', 'Account & sign out')}</a>:<div className="ecv-enterprise-account">
           <a href="/account">{t('安全设置', 'Account security')}</a>
           <button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>
-          </div>
+          </div>}
         </header>
         {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
         <h1>{t('企业工作台', 'Organization workspace')}</h1>
@@ -93,7 +94,7 @@ export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
           />
         )}
       </div>
-    </main>
+    </main></EnterprisePreview.Provider>
   );
 }
 
@@ -102,6 +103,7 @@ function Session({
   enabled,
   retry,
 }: EnterpriseProps & { retry: () => void }) {
+  const preview=useContext(EnterprisePreview);
   const [directoryVersion, reloadDirectory] = useState(0);
   const [editorVersion, closeRecordedEditor] = useState(0);
   const api = useMutation(scope, undefined, true),
@@ -153,7 +155,7 @@ function Session({
           'The original action could not be verified. Receipt access may be restricted. Check your account and team access. Do not resubmit.',
         )}</p>
         {api.failure === '401'
-          ? <a href="/login#enterprise">{t('重新登录', 'Sign in again')}</a>
+          ? <a href={preview?"/login#enterprise":"/login"}>{t('重新登录', 'Sign in again')}</a>
           : <button onClick={retry}>{t('重新检查', 'Recheck access')}</button>}
       </div>
     );
@@ -285,6 +287,7 @@ function Session({
 }
 function Problem({ error, retry }: { error: Error; retry: () => void }) {
   const t = useText();
+  const preview=useContext(EnterprisePreview);
   return (
     <div role="alert" className="enterprise-notice">
       <p>
@@ -298,7 +301,7 @@ function Problem({ error, retry }: { error: Error; retry: () => void }) {
             : feedback(error, t)}
       </p>
       {error.message === '401' ? (
-        <a href="/login#enterprise">{t('登录', 'Sign in')}</a>
+        <a href={preview?"/login#enterprise":"/login"}>{t('登录', 'Sign in')}</a>
       ) : (
         <button onClick={retry}>{t('重新检查', 'Retry')}</button>
       )}
@@ -320,7 +323,8 @@ function Directory({
   retry: () => void;
 }) {
   const t = useText();
-  const [initial]=useState(()=>selection(api.scope));
+  const preview=useContext(EnterprisePreview);
+  const [initial]=useState(()=>preview?selection(api.scope):{id:null,page:0});
   const [page, go] = useState(initial.page),
     [id, pick] = useState<string | null>(initial.id);
   const [entry, chooseEntry] = useState<'create' | 'join'>();
@@ -383,7 +387,7 @@ function Directory({
     notifyRole(undefined);
     const start = next === 'create' || next === 'join' ? next : undefined;
     chooseEntry(start);
-    remember(api.scope,start?null:next,page);
+    if(preview)remember(api.scope,start?null:next,page);
     pick(start ? '' : next);
   }
   function move(delta: number) {
@@ -391,7 +395,7 @@ function Directory({
     api.clear();
     expect(undefined);
     chooseEntry(undefined);
-    remember(api.scope,null,0);
+    if(preview)remember(api.scope,null,0);
     go(page + delta);
     pick(null);
   }
@@ -422,7 +426,7 @@ function Directory({
               >
                 {current && (
                   <option value="current" disabled>
-                    {team?team.name+' · '+(team.role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[team.role][0],roles[team.role][1])):t('切换企业或加入其他团队','Switch or join an organization')}
+                    {preview&&team?team.name+' · '+(team.role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[team.role][0],roles[team.role][1])):t('切换企业或加入其他团队','Switch or join an organization')}
                   </option>
                 )}
                 {!current && (
@@ -475,7 +479,7 @@ function Directory({
                 go(0);
                 chooseEntry(undefined);
                 expect(org);
-                remember(api.scope,org,0);
+                if(preview)remember(api.scope,org,0);
                 pick(org);
               }}
             />

@@ -16,7 +16,7 @@ export default function EnterprisePage() {
     return (
       <VerifiedWorkspace>
         <EnterpriseWorkspace key={ctx.workspaceDraftScope}
-          scope={ctx.workspaceDraftScope} enabled={ctx.recruitment} />
+          scope={ctx.workspaceDraftScope} enabled={ctx.recruitment} preview={ctx.enterprisePreview===true} />
       </VerifiedWorkspace>
     );
   }

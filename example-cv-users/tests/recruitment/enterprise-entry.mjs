@@ -7,7 +7,7 @@ import test from 'node:test';
 import { join } from 'node:path';
 const { chromium } = await import(process.env.S5_PLAYWRIGHT_MODULE);
 test('enterprise intent through sign in, scoped navigation, two teams and separate tabs',{timeout:170000},async t=>{
-  const f=await setup(t);
+  const f=await setup(t,undefined,undefined,undefined,false,undefined,undefined,undefined,undefined,'founder');
   await f.open()
   const judge=await f.account('judge')
   await f.sql(`INSERT INTO cv_recruit.staff VALUES('${judge.id}','review',now()+interval '1 hour')`)
