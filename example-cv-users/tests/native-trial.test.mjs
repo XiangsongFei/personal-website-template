@@ -258,3 +258,36 @@ test('1280: explicit interview truncation is not an unknown bill or an invitatio
  assert.ok(!rec.observation.includes('unfinished'))
  assert.equal(db.prepare('select count(*) n from drafts').get().n,0)
 })
+
+test('formal operator path separately reads submitted, declined, granted and stopped versions without generating',async t=>{
+ const p=make(),{storage,db}=sqlite(t);
+ const engine=createTrialStore(storage);
+ const commands=[];
+ const api=actor=>async cmd=>{
+   commands.push(cmd.action);
+   const r=await engine(p,actor,cmd,[9,11],()=>assert.fail('provider must stay unused'));
+   assert.equal(r.status,200);
+   return r.body;
+ };
+ const owner=api(p.owner),reviewer=api(p.reviewer);
+ const token=(action,state)=>[action,state.version,state.stamp].join('@');
+ assert.equal(validateTrial({...p,reviewer:p.owner}),false);
+ let state=await decide(owner,p,'status');
+ assert.equal(state.state,'unreviewed');
+ await assert.rejects(decide(owner,p,'grant',token('grant',state)),/ROLE/);
+ await assert.rejects(decide(reviewer,p,'submit',token('submit',state)),/ROLE/);
+ await assert.rejects(decide(owner,p,'submit'),/CHECK_LATEST_VERSION/);
+ for(const [action,expected] of [['submit','submitted'],['decline','declined'],['submit','submitted'],['grant','test_only'],['stop','stopped']]){
+   const act=action==='submit'?owner:reviewer;
+   const before=state;
+   const received=await decide(act,p,action,token(action,before));
+   state=await decide(reviewer,p,'status');
+   assert.equal(state.state,expected);
+   assert.equal(state.version,received.version);
+   assert.equal(state.version,before.version+1);
+   assert.equal(state.certified,false);
+   await assert.rejects(decide(act,p,action,token(action,before)),/CHECK_LATEST_VERSION/);
+ }
+ assert.deepEqual(commands.filter(k=>k!=='status'),['submit','decline','submit','grant','stop']);
+ assert.equal(db.prepare('SELECT count(*) n FROM calls').get().n,0);
+});

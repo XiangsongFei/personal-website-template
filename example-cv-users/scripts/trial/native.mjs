@@ -7,28 +7,57 @@ import {carry,trialOrg,trialName,validateTrial,planStamp}from'../../lib/recruitm
 
 const assert=(v,msg)=>{if(!v)throw Error(msg)}
 const digest=p=>createHash('sha256').update(JSON.stringify(planStamp(p))).digest('hex')
-export function migration({name,migrations,durable_objects,tag,exports:declarations}){
- assert(typeof name==='string'&&/^[a-z0-9-]{3,62}$/.test(name)&&typeof tag==='string'&&/^[a-z0-9-]{1,60}$/.test(tag),'TARGET')
- assert(!declarations||!Object.keys(declarations).length,'MIXED_LIFECYCLE')
+const slots=[
+ ['RecoveryState','USERS_RECOVERY_STATE'],
+ ['PortfolioGrants','ECV_GALLERY_STATE'],
+ ['EnterpriseMaterialTrial','ECV_REVIEW_STATE'],
+ ['CompanySite','ECV_COMPANY_STORE'],
+ ['CompanyAddress','ECV_COMPANY_ADDRESSES'],
+]
+const tagOK=x=>typeof x==='string'&&/^[a-z0-9-]{1,60}$/.test(x)
+const exact=(row,keys)=>row&&typeof row==='object'&&!Array.isArray(row)&&
+ Object.keys(row).length===keys.length&&keys.every(k=>Object.hasOwn(row,k))
+
+// A pin is a separate, previously approved record. Supplying one selects
+// preservation only, even if both lists of observed objects are truncated.
+export function migration({name,migrations,durable_objects,tag,exports:declarations},pin){
+ assert(typeof name==='string'&&/^[a-z0-9-]{3,62}$/.test(name)&&tagOK(tag),'TARGET')
+ assert(declarations===undefined||exact(declarations,[]),'MIXED_LIFECYCLE')
  const bindings=durable_objects?.bindings
- assert(Array.isArray(bindings)&&Array.isArray(migrations)&&bindings.length===migrations.length,'PROJECT_HISTORY')
- const known={RecoveryState:'USERS_RECOVERY_STATE',PortfolioGrants:'ECV_GALLERY_STATE',EnterpriseMaterialTrial:'ECV_REVIEW_STATE'}
- const seen=new Set(),tags=new Set()
- for(const [i,m]of migrations.entries()){
-  const cls=m.new_sqlite_classes?.[0]
-  assert(Object.keys(m).length===2&&Array.isArray(m.new_sqlite_classes)&&m.new_sqlite_classes.length===1&&
-   Object.hasOwn(known,cls)&&!seen.has(cls)&&typeof m.tag==='string'&&m.tag&&!tags.has(m.tag)&&
-   bindings.some(x=>Object.keys(x).length===2&&x.name===known[cls]&&x.class_name===cls)&&
-   (i>0||cls==='RecoveryState'&&m.tag==='users-v1'),'PROJECT_HISTORY')
-  assert((cls==='EnterpriseMaterialTrial')===(m.tag===tag),'TAG_CONFLICT')
-  seen.add(cls);tags.add(m.tag)
+ assert(exact(durable_objects,['bindings'])&&Array.isArray(bindings)&&Array.isArray(migrations),'PROJECT_HISTORY')
+ const full=pin!==undefined||bindings.length>3||migrations.length>3
+ let layout
+ if(full){
+  assert(exact(pin,['name','galleryTag','trialTag','companyTags'])&&pin.name===name&&
+   pin.trialTag===tag&&tagOK(pin.galleryTag)&&Array.isArray(pin.companyTags)&&
+   [1,2].includes(pin.companyTags.length)&&pin.companyTags.every(tagOK),'HISTORY_REQUIRED')
+  layout=[[0],[1],[2],...(pin.companyTags.length===1?[[3,4]]:[[3],[4]])]
+  const tags=['users-v1',pin.galleryTag,pin.trialTag,...pin.companyTags]
+  assert(tags.length===migrations.length&&tags.every((v,i)=>migrations[i]?.tag===v),'TAG_CONFLICT')
+ }else{
+  const hasGallery=migrations[1]?.new_sqlite_classes?.[0]==='PortfolioGrants'
+  layout=(hasGallery?[[0],[1],[2]]:[[0],[2]]).slice(0,migrations.length)
  }
- assert(seen.has('RecoveryState'),'MISSING_RECOVERY')
- const installed=seen.has('EnterpriseMaterialTrial')
+ const order=layout.flat(),tags=new Set()
+ assert(order.length>0&&bindings.length===order.length&&migrations.length===layout.length,'PROJECT_HISTORY')
+ for(const [i,list]of layout.entries()){
+  const m=migrations[i]
+  assert(exact(m,['tag','new_sqlite_classes'])&&tagOK(m.tag)&&!tags.has(m.tag)&&
+   (i!==0?m.tag!=='users-v1':m.tag==='users-v1')&&Array.isArray(m.new_sqlite_classes)&&
+   m.new_sqlite_classes.length===list.length&&
+   list.every((slot,j)=>m.new_sqlite_classes[j]===slots[slot][0]),'PROJECT_HISTORY')
+  assert(list.includes(2)===(m.tag===tag),'TAG_CONFLICT')
+  tags.add(m.tag)
+ }
+ for(const [i,slot]of order.entries()){
+  const b=bindings[i]
+  assert(exact(b,['name','class_name'])&&b.class_name===slots[slot][0]&&b.name===slots[slot][1],'PROJECT_HISTORY')
+ }
+ const installed=order.includes(2)
  return {name,fragmentOnly:true,remote:false,
   addBindings:installed?[]:[{name:'ECV_REVIEW_STATE',class_name:'EnterpriseMaterialTrial'}],
   appendMigrations:installed?[]:[{tag,new_sqlite_classes:['EnterpriseMaterialTrial']}],
-  preserve:[...seen],activation:false}
+  preserve:order.map(i=>slots[i][0]),activation:false}
 }
 export async function decide(api,p,action,confirmation){
  const current=await api({op:'trialReview',org:trialOrg,action:'status'})
@@ -62,9 +91,18 @@ async function main(){
   return
  }
  const cfg=JSON.parse(readFileSync(file,'utf8'))
+ const reference=process.env.ECV_TRIAL_HISTORY_PIN
+ const pin=reference===undefined?undefined:JSON.parse(readFileSync(reference,'utf8'))
+ if(action==='inspect-history'){
+  assert(pin!==undefined&&exact(cfg,['name','tag','durable_objects','migrations']),'PROJECTION_REQUIRED')
+  const change=migration(cfg,pin)
+  console.log(JSON.stringify({preserve:change.preserve,append:change.appendMigrations.length,
+   bind:change.addBindings.length,activation:false,remote:false},null,2))
+  return
+ }
  const p=cfg.plan
  assert(validateTrial(p)&&p.until>Date.now(),'PLAN')
- const change=migration(cfg)
+ const change=migration(cfg,pin)
  if(action==='plan'){
   console.log(JSON.stringify({change,stamp:digest(p),carry,mode:p.mode,hold:p.hold,cap:p.cap,requests:p.requests,
    ...(p.simulatedReviewer?{review:'simulation_review',reviewUntil:p.simulatedReviewer.expiresAt,scopeCheckRequired:true}:{})},null,2))
