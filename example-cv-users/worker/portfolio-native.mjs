@@ -1,3 +1,4 @@
+import {reissuePhoto}from'../lib/assets/reissue.mjs'
 import {personalGallery,personalKey,personalAction}from'../lib/assets/gallery-pilots.mjs'
 import {DurableObject,WorkerEntrypoint}from'cloudflare:workers'
 import {nativeService}from'../lib/assets/native-binding.mjs'
@@ -78,7 +79,8 @@ export class PortfolioGrants extends DurableObject{
      if(!assetId(q.current)||s.assets[q.current]&&s.assets[q.current].sha256!==pin.sha256)throw Error('REPLACED')
      s.assets[q.current]=pin
     }
-    const out=transition(s,op,q,()=>crypto.randomUUID())
+    const initial=transition(s,op,q,()=>crypto.randomUUID())
+    const out=op==='owner-choice'?reissuePhoto(e,s,q,initial,()=>crypto.randomUUID()):initial
     const keep=new Set([...Object.values(s.grants),...Object.values(s.live)].map(v=>v.asset))
     for(const k of Object.keys(s.assets))if(!keep.has(k))delete s.assets[k]
     this.sql.exec('INSERT OR REPLACE INTO consent VALUES(1,?)',JSON.stringify(s))

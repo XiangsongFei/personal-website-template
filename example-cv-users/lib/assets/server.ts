@@ -148,8 +148,10 @@ export async function imageConsentAPI(request:Request,env:UsersEnv){
     if(request.headers.get(workspaceScopeHeader)!==auth.scope)return deny('WORKSPACE_CHANGED',409);
     const command=write?await readDraftCommand(request,512):{slot:url.searchParams.get('slot')};
     if(command instanceof Response)return command;
+    const reissue=write&&command&&typeof command==='object'&&Object.hasOwn(command,'reissue')?(command as {reissue:unknown}).reissue:undefined;
     if(!command||typeof command!=='object'||Array.isArray(command)||
-      (write&&(Object.keys(command).sort().join(',')!=='asset,grant,slot'||typeof command.grant!=='boolean')))
+      (write&&(Object.keys(command).sort().join(',')!==(reissue===undefined?'asset,grant,slot':'asset,grant,reissue,slot')||typeof command.grant!=='boolean'))||
+      (reissue!==undefined&&(!assetId(reissue)||command.grant!==true)))
       return deny('INVALID_INPUT',400);
     const {slot,asset,grant}=command;
     if(typeof slot!=='string'||!(slot==='avatar'||(slot.startsWith('project:')&&assetId(slot.slice(8)))))
@@ -157,6 +159,11 @@ export async function imageConsentAPI(request:Request,env:UsersEnv){
     const catalog=await readCurrentOwnerCatalog(env,auth);
     const service=imageService(env,catalog.siteId);
     if(!service)return deny('NOT_FOUND',404);
+    if(reissue!==undefined){
+      const target=env as UsersEnv&{ECV_MEDIA_TRANSFER?:string;ECV_MEDIA_PILOT_SITE?:string;ECV_GALLERY_REISSUE?:string};
+      if(target.ECV_MEDIA_TRANSFER!=='synthetic-v1'||target.ECV_MEDIA_PILOT_SITE!==catalog.siteId||!target.ECV_GALLERY_REISSUE)
+        return deny('NOT_FOUND',404);
+    }
     if(slot!=='avatar'&&!catalog.projectIds.includes(slot.slice(8)))return deny('NOT_FOUND',404);
     const current=catalog.references[slot]??null;
     if(write&&(current!==asset||(grant&&!current)))return deny('WORKSPACE_CHANGED',409);
@@ -189,14 +196,16 @@ export async function imageConsentAPI(request:Request,env:UsersEnv){
     }
     const result=await service.fetch('https://media.internal/owner-choice',{method:'POST',redirect:'manual',
       signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({site:catalog.siteId,revision:catalog.revision,slot,current,decision:write?grant:null,projection})});
+      body:JSON.stringify({site:catalog.siteId,revision:catalog.revision,slot,current,decision:write?grant:null,projection,reissue})});
     if(result.status!==200)return deny('ASSET_UNAVAILABLE',503);
-    const value=await result.json<{granted?:string;visible?:string}>();
+    const value=await result.json<{granted?:string;visible?:string;reissue?:string}>();
     if(!value||typeof value!=='object'||Array.isArray(value)||
       (value.granted!==undefined&&value.granted!==current)||(value.visible!==undefined&&!assetId(value.visible)))
       return deny('ASSET_UNAVAILABLE',503);
     headers.set(workspaceScopeHeader,auth.scope);
-    return Response.json({granted:value.granted,visible:value.visible},{headers});
+    if(value.reissue!==undefined&&!assetId(value.reissue))return deny('ASSET_UNAVAILABLE',503);
+    if(reissue!==undefined&&value.visible!==current)return deny('ASSET_UNAVAILABLE',503);
+    return Response.json({granted:value.granted,visible:value.visible,reissue:value.reissue},{headers});
   }catch(error){
     return Response.json({code:error instanceof BusinessError?error.code:'ASSET_UNAVAILABLE'},
       {status:error instanceof BusinessError?error.status:503,headers});
