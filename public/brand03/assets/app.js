@@ -550,7 +550,8 @@ document.addEventListener('click', (e) => {
     }
     const { action: id, view: v, device, tone: color, focus, example, screen } = btn.dataset;
     if (id === 'create' || id === 'login' || id === 'register') {
-        const path = id === 'create' ? 'dashboard?create=classic&' : id + '?';
+        const path = id === 'create' ? 'dashboard?create=classic&' :
+            id === 'login' && overlay === 'hire' ? 'login/enterprise?' : id + '?';
         const hr = id === 'login' && overlay === 'hire' && document.body.dataset.hr === 'hr';
         const origin = hr ? 'https://hr.example-cv.com/' : 'https://admin.example-cv.com/';
         location.assign(origin + path + 'lang=' + language);
