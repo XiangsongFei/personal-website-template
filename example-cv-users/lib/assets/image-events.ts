@@ -1,11 +1,13 @@
+import {pilotSites} from './gallery-pilots.mjs';
 import {nativeService} from './native-binding.mjs';
 import type {UsersEnv} from '../config';
 import {ordinaryPair,pilotSelected} from '../site/private-owner';
 // A private file pilot never implies permission to publish. The separate
-// binding is restricted to one pre-approved site, even with several file users.
+// binding requires an explicit site permit for every enrolled owner.
 type MediaEnv=UsersEnv & {ECV_MEDIA_PILOT_SITE?:string};
 export function configuredMedia(env:MediaEnv){
   if(!ordinaryPair(env))return false;
+  if(pilotSites(env).length)return true;
   const attached=typeof (env as MediaEnv&{ECV_IMAGE_POLICY?:Fetcher}).ECV_IMAGE_POLICY?.fetch==='function';
   if(!attached&&!nativeService(env))return false;
   if(!pilotSelected(env))return !Object.hasOwn(env,'ECV_MEDIA_PILOT_SITE');
@@ -14,8 +16,9 @@ export function configuredMedia(env:MediaEnv){
 export function imageService(env:MediaEnv,site?:string):Fetcher|undefined{
   if(!configuredMedia(env))return;
   const service=(env as UsersEnv&{ECV_IMAGE_POLICY?:Fetcher}).ECV_IMAGE_POLICY;
+  if(!service)return site?nativeService(env,site):undefined;
   if(pilotSelected(env)&&site!==env.ECV_MEDIA_PILOT_SITE)return;
-  return service??nativeService(env);
+  return service;
 }
 export async function mediaEvent(env:UsersEnv,op:'reference'|'restore'|'prepare'|'commit',body:Record<string,unknown>){
   const service=imageService(env,typeof body.site==='string'?body.site:undefined);
