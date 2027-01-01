@@ -37,7 +37,14 @@ function subscribeLanguage(listener:()=>void){
   for(const event of events)window.addEventListener(event,listener);
   return ()=>{for(const event of events)window.removeEventListener(event,listener);};
 }
-export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = 'account' }: { children: ReactNode; initialLocale?: UiLocale; pageTitle?: 'account' | 'dashboard' | 'share' }) {
+export function UiLocaleProvider({ children, enterpriseLanding, initialLocale = 'zh', pageTitle = 'account' }: { children: ReactNode; enterpriseLanding?:boolean; initialLocale?: UiLocale; pageTitle?: 'account' | 'dashboard' | 'share' }) {
+  // The Worker already selected enterprise content before SSR. Canonicalize
+  // only that document so refreshing another tab cannot change this workspace.
+  useLayoutEffect(()=>{
+    if(!enterpriseLanding||!['/dashboard','/dashboard/'].includes(location.pathname))return;
+    const lang=creationQuery(location.search).get('lang');
+    history.replaceState(history.state,'','/dashboard/enterprise'+(lang?'?lang='+lang:''));
+  },[enterpriseLanding]);
   const [preference, setLocaleState] = useState<UiLocale>(initialLocale);
   const path=usePathname();
   const tab=useSyncExternalStore(subscribeLanguage,tabLanguage,noTabLanguage);
@@ -131,6 +138,9 @@ export function RegistrationIntro() {
 }
 export function LoginIntro() {
   const enterprise=useEnterpriseEntry();
+  const ready=useAccountReady();
+  const personal=ready&&new URLSearchParams(location.search).get('personal')==='1';
+  if(!enterprise&&!personal)return <PageIntro title="欢迎回来" description="选择个人或企业登录，或直接继续上次的工作台。"/>;
   return <PageIntro title={enterprise?'企业登录':'欢迎回来'} description={enterprise ? '登录以进入企业工作台。' : '登录以继续管理你的个人网站。'} />;
 }
 

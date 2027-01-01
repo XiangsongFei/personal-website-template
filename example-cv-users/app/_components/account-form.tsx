@@ -9,7 +9,7 @@ import { messages, hint } from '../../lib/account/messages';
 import { EMAIL_MAX_LENGTH, EXISTING_PASSWORD_MAX_LENGTH, NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_MAX_LENGTH,
   normalizeEmail, isRealEmail, isOtp, passwordIssue } from '../../lib/account/policy';
 import {expireDraftRecovery} from '../../lib/editor/draft-recovery-client';
-import {continueAt} from '../../lib/account/creation';
+import {useEnterpriseEntry} from './ui-locale';
 import {CreationLink} from './creation-link';
 import {safeReturn} from '../../lib/config';
 
@@ -24,6 +24,7 @@ export function AccountForm({mode}: {mode: FormMode}) {
   useEffect(()=>{try{expireDraftRecovery(window.sessionStorage);}catch{/* Storage may be blocked. */}},[]);
   const {t,locale} = useUiLocale();
   const ready = useAccountReady();
+  const business=useEnterpriseEntry();
   const form = useRef<HTMLFormElement>(null);
   const locked = useRef(false);
   const [busy,setBusy] = useState(false);
@@ -64,7 +65,7 @@ export function AccountForm({mode}: {mode: FormMode}) {
         response = await sendAccountAction('login', {email, password, ...(returnTo ? {returnTo} : {})});
         if (response.ok && response.next === '/account') {
           const recoverEditor = new URLSearchParams(location.search).get('recoverEditor') === '1';
-          window.location.assign(enterpriseEntry(location)?accountStep('/dashboard',location,locale):returnTo ?? (recoverEditor?'/dashboard/editor':continueAt('/dashboard',location.search)));
+          window.location.assign(enterpriseEntry(location)?accountStep('/dashboard',location,locale):returnTo ?? (recoverEditor?'/dashboard/editor':accountStep('/dashboard',location,locale)));
           return;
         }
       }
@@ -116,7 +117,7 @@ export function AccountForm({mode}: {mode: FormMode}) {
           placeholder={t('请再次输入密码')} required minLength={NEW_PASSWORD_MIN_LENGTH} maxLength={NEW_PASSWORD_MAX_LENGTH} autoComplete="new-password"/>}
       </>}
       {mode === 'verify' && <CodeField id="token" hint={hint.code} invalid={result?.message === messages.badCode}/>}
-      <button type="submit">{t(busy ? '正在提交…' : mode === 'signup' ? '注册账号' : mode === 'verify' ? '验证邮箱' : '登录')}</button>
+      <button type="submit">{mode==='login'&&business&&!busy?(locale==='zh'?'登录企业工作台':'Sign in to enterprise workspace'):t(busy ? '正在提交…' : mode === 'signup' ? '注册账号' : mode === 'verify' ? '验证邮箱' : '登录')}</button>
       {mode === 'verify' && <button className="secondary" type="button" onClick={resend} disabled={clock.remaining > 0}><ResendLabel remaining={clock.remaining}/></button>}
     </fieldset>
     <Feedback result={result}/>

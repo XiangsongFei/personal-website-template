@@ -20,7 +20,8 @@ import {ownerQualificationActivityPath} from '../lib/business/owner-qualificatio
 import {draftRecoveryKeyAPI, draftRecoveryEnabled} from '../lib/site/draft-recovery-server';
 import {draftRecoveryPath} from '../lib/editor/draft-recovery';
 import {ownerQualificationActivityAPI} from '../lib/site/owner-qualification-activity-server';
-import { configuration, restrictedPilot, usesOwnerText, type UsersEnv } from '../lib/config';
+import {preference,rememberWorkspace,companyLandingAllowed} from '../lib/account/landing';
+import { digest, configuration, restrictedPilot, usesOwnerText, type UsersEnv } from '../lib/config';
 import { createSession } from '../lib/auth/session';
 import {introductionAPI, introductionEnabled, introductionPath, readIntroductionSite, workspaceScope} from '../lib/site/introduction-server';
 import {ownerSetupPath} from '../lib/site/owner-setup-contract';
@@ -145,7 +146,7 @@ export default {
         if(namespace.startsWith('/dashboard/platform')&&(!platformEnabled(env)||url.pathname!=='/dashboard/platform'))return closedFileRoute();
         if(namespace.startsWith('/dashboard/matching')&&(!matchEnabled(env)||url.pathname!=='/dashboard/matching'))return closedFileRoute();
         if(namespace.startsWith('/dashboard/notifications')&&(!inboxEnabled(env)||url.pathname!=='/dashboard/notifications'))return closedFileRoute();
-        const managedEnterprise = url.pathname === '/dashboard/enterprise' && enabledStages(env).includes(9);
+        let managedEnterprise = url.pathname === '/dashboard/enterprise' && enabledStages(env).includes(9);
         if (namespace.startsWith('/dashboard/enterprise') && !managedEnterprise &&
             (!enterpriseEnabled(env) || url.pathname !== namespace)) return closedFileRoute();
         if(namespace==='/api/talent')return talentAPI(request,env);
@@ -301,8 +302,17 @@ export default {
             return session?session.apply(response):response;
         }
 
+        const personal = url.searchParams.getAll('personal').length === 1 &&
+            url.searchParams.get('personal') === '1' &&
+            url.searchParams.getAll('lang').length <= 1 &&
+            (!url.searchParams.has('lang') || creationQuery(url.search).has('lang')) &&
+            Array.from(url.searchParams.keys()).every(k => k === 'personal' || k === 'lang');
+        const creating=creationQuery(url.search).has('create');
+        const preferenceKey=(landing||managedEnterprise)&&user?.passwordPurpose&&enabledStages(env).includes(9)
+            ? await digest('workspace-choice-v1/'+user.id):undefined;
+        const previous=preferenceKey?preference(request.headers.get('cookie')??'',preferenceKey):undefined;
         const access = (management || managedEnterprise || landing) && user?.passwordPurpose && session && workspaceDraftScope
-            ? await readWorkspaceAccess(env, session, user.id, workspaceDraftScope)
+            ? await readWorkspaceAccess(env, session, user.id, workspaceDraftScope,landing&&!personal&&!creating&&!previous)
             : null;
         const workspace = access && access !== 'unavailable' ? access : undefined;
         const managementDuty = workspace?.duty ?? undefined;
@@ -311,6 +321,12 @@ export default {
                 management ? '/dashboard/management' : '/dashboard/enterprise',
                 closedFileRoute(failure || access === 'unavailable' ? 503 : 403));
             return session ? session.apply(denied) : denied;
+        }
+        const companyLanding=landing&&companyLandingAllowed({allowed:workspace?.enterprise===true&&!managementDuty,
+            explicitPersonal:personal,creating,member:workspace?.member===true||enterprisePreview(env,user),previous});
+        if(companyLanding){
+            managedEnterprise=true;
+            pagePath='/dashboard/enterprise';
         }
         const filesAllowed=await accountFiles(env,user?.passwordPurpose?user.id:undefined);
         if(!filesAllowed&&pagePath==='/dashboard/files')return closedFileRoute();
@@ -351,12 +367,6 @@ export default {
             }
             readSite = async () => site;
         }
-        // A language choice does not cancel an explicit personal landing.
-        const personal = url.searchParams.getAll('personal').length === 1 &&
-            url.searchParams.get('personal') === '1' &&
-            url.searchParams.getAll('lang').length <= 1 &&
-            (!url.searchParams.has('lang') || creationQuery(url.search).has('lang')) &&
-            Array.from(url.searchParams.keys()).every(k => k === 'personal' || k === 'lang');
         if (landing && managementDuty && !personal) {
             const redirect = new Response(null, { status: 303, headers: {
                 Location: '/dashboard/management', 'Cache-Control': 'private, no-store',
@@ -375,6 +385,11 @@ export default {
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
+        if(preferenceKey&&workspace?.enterprise&&request.method==='GET'&&response.ok&&
+            (managedEnterprise||personal||landing&&creating)&&!request.headers.has('rsc')&&
+            !request.headers.has('next-router-prefetch')&&request.headers.get('sec-fetch-site')!=='cross-site'){
+            response.headers.append('Set-Cookie',rememberWorkspace(preferenceKey,managedEnterprise?'enterprise':'personal'));
+        }
         if (management || managedEnterprise || landing || pagePath === '/dashboard/recruitment') {
             response.headers.set('CDN-Cache-Control', 'no-store');
             response.headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
