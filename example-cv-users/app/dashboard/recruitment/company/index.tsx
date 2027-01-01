@@ -130,7 +130,7 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
   const lang=language,d=draft[lang];
   const images=new Map<string,string>();
   for(const [slot,id]of selected)if(assets[id]&&(!preview||state.grants[slot]===id))images.set(slot,assets[id]);
-  const doc=companyHtml(draft,{lang,images,contact:!preview||contact,team:!preview||team});
+  const doc=companyHtml(draft,{lang,images,virtual,contact:!preview||contact,team:!preview||team});
   const update=(entry:Item)=>change({...draft,items:draft.items.map(x=>x.id===entry.id?entry:x)});
   function text(key:Field,placeholder:string,short=false){
     const common={value:d[key],placeholder,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>
