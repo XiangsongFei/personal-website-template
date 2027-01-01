@@ -30,3 +30,22 @@ test('ten pasted jobs with 30 independent conditions, refuse overflow before rea
  assert.throws(()=>parseJob(text+'SQL required.'),/LIMIT/);
  assert.equal(reads,1);
 });
+
+test('experience ranges and upper limits are never reinterpreted as minimum years',()=>{
+ for(const quote of ['3-5 years experience required','3–5 years experience','3 to 5 years experience','3 至 5 年经验','3~5 年相关经验','up to 5 years experience','不超过5年经验','1.5 years experience','至少 3-5 年经验']){
+   const result=parseJob(quote);
+   assert.deepEqual(result.lines,[],quote);
+   assert.deepEqual(result.unparsed,[quote]);
+ }
+ assert.deepEqual(parseJob('3+ years experience required').lines[0].values,[3]);
+});
+test('a parenthetical waiver never reverses the main clause',()=>{
+ for(const text of ['Python required (SQL not required)','Python 必须（不要求 SQL）','Python required (no degree required)']){
+   const {lines}=parseJob(text);
+   assert.equal(lines[0].strength,'required');
+   assert.deepEqual(lines[0].values,['python']);
+   if(text.includes('SQL'))assert.deepEqual(lines.map(s=>s.strength),['required','waived']);
+ }
+ assert.equal(parseJob('Python required (SQL or Excel optional)').lines[0].strength,'required');
+ assert.equal(parseJob('Python and (SQL or Excel) required').lines.length,0);
+});

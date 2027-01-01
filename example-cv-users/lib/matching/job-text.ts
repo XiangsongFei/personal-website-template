@@ -35,9 +35,27 @@ export function parseJob(text:string){
   for(const raw of text.split(/[\n。！？；;!?]|\.(?=\s|$)/u)){
     const quote=raw.trim();
     if(!quote)continue;
+    // Separate a self-contained qualification note before interpreting OR or
+    // negation. Parentheses in logic trees cannot safely be flattened.
+    if(/[()（）]/u.test(quote)){
+      const note=quote.match(/^([^()（）]+?)\s*[(（]([^()（）]+)[)）]$/u);
+      if(!note||!note[1].trim()||strength(note[2])==='unknown'||/(?:\band|\bor|且|或)\s*$/iu.test(note[1])){
+        unparsed.push(quote);continue;
+      }
+      for(const part of note.slice(1)){
+        const child=parseJob(part);
+        lines.push(...child.lines);unparsed.push(...child.unparsed);
+      }
+      if(lines.length>30)throw Error('LIMIT');
+      continue;
+    }
     const hits=find(quote);
     const skills=hits.filter(h=>h.field==='skills');
     const years=quote.match(/(?<!\d)(\d{1,2})\s*\+?\s*(?:年(?:以上)?(?:相关)?经验|years?(?: of)? experience)/iu);
+    // The comparison contract represents integer lower bounds only.
+    if(years&&/(?:\d\s*(?:[.\-‐‑–—~～至到]|to)\s*\d|\b(?:up to|at most|less than|under|maximum|between|exactly|no more than)\b|不超过|最多|至多|以下|以内|少于|[<≤])/iu.test(quote)){
+      unparsed.push(quote);continue;
+    }
     if(/(?:不是不|并非不|不得不|不能不|禁止|不得|must not|not optional|工作职责|日常|负责|responsibilit|duties)/iu.test(quote)||
        (any.test(quote)&&/(?:以及|并且|同时|\band\b|至少[二两2]|[()（）])/iu.test(quote))||
        /(?:至少[两二2]项|任选[两二2]|at least (?:two|2) of)/iu.test(quote)){
