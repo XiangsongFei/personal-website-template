@@ -11,7 +11,7 @@ export function explicitModals(value) {
   .replace(new RegExp(predicate.source,'giu'),(m,i,s)=>{
    // Only unqualified predicates or simple, positive job complements can
    // be normalized. Preserve all other scopes for explicit human review.
-   const tail=s.slice(i+m.length).split(/[.!?;,\n]/u)[0].trim();
+   const tail=s.slice(i+m.length).split(/[.!?;\n]/u)[0].trim();
    if(tail&&!/^for (?:this|the|that|both|all) (?:role|job|position|post|placement|roles|jobs|positions)$/iu.test(tail))return m;
    const subject=s.slice(0,i).split(/[.!?;,\n]|\b(?:but|whereas|however)\b|\b(?:prerequisites?|requirements?)\s+and\b/iu).at(-1).trim();
    if(/^no\s/iu.test(subject)){

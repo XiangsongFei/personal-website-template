@@ -159,7 +159,12 @@ export function groupJob(authority,source,language,revision){
  const {buckets,pred}=partition(source,items);
  const cols={qualifications:[],skills:[],tools:[],languages:[],duties:[],background:[],company:[],benefits:[],location:[],type:[],unconfirmed:[]};
  const seen=new Set();
+ const unresolvedSources=new Set();
  for(const s of sources){
+  // A comma can introduce an exception. Do not promote a fragment when
+  // its governing qualification is unresolved in the complete sentence.
+  const unresolved=unresolvedPredicate(s.text);
+
   const segments=s.text.split(/(?<=[。！？;；])|[，,](?!\d)/u);
   let cursor=0;
   for(const part of segments){
@@ -173,6 +178,11 @@ export function groupJob(authority,source,language,revision){
    else if(/^(?:工作地点|地点|location|work location)\s*[:：]/iu.test(text)||overlaps.some(x=>x.category==='location'))target='location';
    else if(overlaps.some(x=>x.category==='type'||x.category==='mode'))target='type';
    const meta=classify(text);
+   if(unresolved&&(unresolvedPredicate(text)||explicitModals(text)!==text)){
+    unresolvedSources.add(start);
+    meta.kind='AMBIGUOUS';
+    meta.review=true;
+   }
    if(target==='background'&&meta.kind!=='UNSPECIFIED')target='qualifications';
    if(target==='duties')meta.kind='RESPONSIBILITY';
    else if(['company','background'].includes(target)&&meta.kind==='UNSPECIFIED')meta.kind='BACKGROUND';
@@ -188,7 +198,9 @@ export function groupJob(authority,source,language,revision){
   const language=p.category==='languages'||/^(?:中文|英语|英文|普通话|粤语|汉语|法语|日语|德语|西班牙语|English|Mandarin|Cantonese|French|Spanish|German|Japanese)$/iu.test(p.text);
   const group=parent.r.logic.some(op=>['OR','AT_LEAST_N','CONDITIONAL'].includes(op))
     ?{kind:parent.r.kind,source:parent.r.ids[0],minimum:parent.r.minimum,logic:parent.r.logic,text:parent.r.text}:null;
-  const annotation=group?{group,kind:'UNSPECIFIED',strength:'confirm',alternative:true}:{kind:parent.r.kind};
+  // Keep cited tokens visible for correction. An unresolved predicate
+  // must not turn those tokens into positive, independent requirements.
+  const annotation=unresolvedSources.has(parent.r.start)?{kind:'AMBIGUOUS',strength:'confirm'}:group?{group,kind:'UNSPECIFIED',strength:'confirm',alternative:true}:{kind:parent.r.kind};
   cols[language?'languages':p.category==='tools'?'tools':'skills'].push(linked({...p,...annotation,review:true}));
  }
  // A suggestion is bound to this job revision. It is never an automatic filter.

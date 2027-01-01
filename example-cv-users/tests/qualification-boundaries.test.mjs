@@ -87,3 +87,19 @@ test('ambiguous absence demands and negated complements require a person to chec
    for(const c of g.columns.qualifications)assert.equal(c.review,true);
  }
 });
+
+test('an unresolved qualifier in a following clause keeps the governing requirement under review',()=>{
+ for(const source of ['Experience is a prerequisite, but not for this role.',
+   'A degree is a requirement, except for internal applicants.',
+   'Certification is a prerequisite for this role, unless waived by the team.',
+   'Documentation is a requirement, subject to local approval.']){
+  const g=groupJob(actor,source,'en','exception');
+  assert.equal(g.sources[0].kind,'AMBIGUOUS');
+  assert.equal(g.sources[0].review,true);
+  const parent=g.columns.qualifications.find(v=>v.text.includes(' is a '));
+  assert.ok(parent);
+  assert.equal(parent.kind,'AMBIGUOUS');
+  assert.equal(parent.review,true);
+  assert.equal(source.slice(parent.start,parent.end),parent.text);
+ }
+});
