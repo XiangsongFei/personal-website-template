@@ -1,14 +1,13 @@
 'use client';
 import {EnterprisePreview} from './preview';
-import { useContext, useEffect, useEffectEvent, useState } from 'react';
-import {rememberTitleLanguage} from '../../../../lib/page-metadata';
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
+import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
 import {remember,selection} from './selection';
 import {WorkspaceHeader} from '../../../_components/workspace-frame';
-import {RailTarget,OrganizationRail} from './rail';
+import {RailTarget} from './rail';
 import {sendAccountAction} from '../../../../lib/account/client';
 import {leaveWorkspace} from '../../../_components/workspace-draft';
-import { VirtualPublisher } from '../company/virtual';
-import { MaterialPanel } from '../material-panel';
+import {LocationLabel,MobileRail,TrialHome} from './trial-home';
 import { AssistantRequirements } from './guidance';
 import { watchAccountSession } from '../../../../lib/account/session-change';
 import type { Cmd } from '../../../../lib/recruitment/contract';
@@ -20,13 +19,40 @@ import { Entry } from './organization';
 import { Workspace } from './workspace';
 import './enterprise.css';
 
-type TestRoom = {mode?:string;role?:string;virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
+export type TestRoom = {mode?:string;role?:string;virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
   jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
 export type EnterpriseProps = { scope: string; enabled: number[]; preview?: boolean };
 export function EnterpriseWorkspace({ scope, enabled, preview=false }: EnterpriseProps) {
   const t = useText(),
     { locale, setLocale } = useUiLocale();
   const [rail,mount]=useState<HTMLDivElement|null>(null);
+  const [mobile,mountMobile]=useState<HTMLElement|null>(null);
+  const [crumb,mountCrumb]=useState<HTMLSpanElement|null>(null);
+  const [open,menu]=useState(false);
+  const actions=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    const outside=(event:PointerEvent)=>{
+      if(actions.current&&event.target instanceof Node&&!actions.current.contains(event.target))actions.current.open=false;
+    };
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'){
+        if(actions.current?.open){actions.current.open=false;actions.current.querySelector('summary')?.focus();}
+        menu(false);
+      }
+    };
+    const follow=(event:MouseEvent)=>{
+      if(event.target instanceof Element&&event.target.closest('a,button'))menu(false);
+    };
+    mobile?.addEventListener('click',follow);
+    window.addEventListener('pointerdown',outside);
+    window.addEventListener('keydown',escape);
+    return ()=>{
+      mobile?.removeEventListener('click',follow);
+      window.removeEventListener('pointerdown',outside);
+      window.removeEventListener('keydown',escape);
+    };
+  },[mobile]);
+  const account='/account?workspace=enterprise&lang='+locale;
   const [generation, reset] = useState(0);
   const [closing,close]=useState(false);
   const [logoutError,showError]=useState(false);
@@ -51,37 +77,41 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
       <RailTarget.Provider value={rail}>
       <div className="dashboard-body">
         <WorkspaceHeader kind="enterprise">
-          <span className="dashboard-breadcrumb">{t('企业工作台','Enterprise workspace')}</span>
-          <a href="/dashboard?personal=1" onClick={e=>{
-            if(preview&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)rememberTitleLanguage(locale);
-          }}>
-            <span aria-hidden="true">←</span>{' '}
-            {t('切换到个人工作台', 'Switch to personal workspace')}
-          </a>
-          <div role="group" aria-label={t('界面语言', 'Interface language')}>
-            <button
-              type="button"
-              aria-pressed={locale === 'zh'}
-              onClick={() => setLocale('zh')}
-            >
-              中文
+          <div className="dashboard-header-location">
+            <button type="button" className="dashboard-menu-toggle dashboard-action dashboard-action-icon"
+              aria-label={open?t('关闭导航','Close navigation'):t('打开导航','Open navigation')}
+              aria-controls="org-mobile-nav" aria-expanded={open} onClick={()=>menu(!open)}>
+              <Icon kind={open?'close':'menu'}/>
             </button>
-            <button
-              type="button"
-              aria-pressed={locale === 'en'}
-              onClick={() => setLocale('en')}
-            >
-              English
-            </button>
+            <a className="dashboard-mobile-brand" href={'/dashboard/enterprise?lang='+locale} onClick={ev=>{if(!discard(t))ev.preventDefault()}}>EXAMPLE_CV</a>
+            <span className="dashboard-breadcrumb">
+              <span className="dashboard-breadcrumb-prefix">{t('工作台','Workspace')}<span aria-hidden="true"> / </span></span>
+              <span className="org-location" ref={mountCrumb}/><span className="org-default">{t('企业概览','Overview')}</span>
+            </span>
           </div>
-          {!preview?<a href={'/account?workspace=enterprise&lang='+locale}>{t('账户与退出', 'Account & sign out')}</a>:<div className="ecv-enterprise-account">
-          <a href={'/account?workspace=enterprise&lang='+locale}>{t('安全设置', 'Account security')}</a>
-          <button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>
-          </div>}
+          <div className="dashboard-header-actions">
+            <div className="ui-locale-switch" role="group" aria-label={t('界面语言','Interface language')}>
+              <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='zh'} onClick={()=>setLocale('zh')}><span lang="zh">中文</span></button>
+              <span aria-hidden="true">/</span>
+              <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='en'} onClick={()=>setLocale('en')}><span lang="en">English</span></button>
+            </div>
+            <details className="org-account" ref={actions}>
+              <summary className="dashboard-action dashboard-action-icon dashboard-account-link" data-org-account>
+                <Icon kind="account"/><span>{t('账户','Account')}</span>
+              </summary>
+              <div>
+                <a href={account} onClick={ev=>{if(!discard(t))ev.preventDefault()}}>{preview?t('安全设置','Account security'):t('账户与退出','Account & sign out')}</a>
+                {preview&&<button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>}
+              </div>
+            </details>
+          </div>
         </WorkspaceHeader>
-        <div className="s8 matching careers enterprise-frame">
+        <nav aria-label={t('企业导航','Organization navigation')} className="dashboard-mobile-navigation" id="org-mobile-nav"
+          ref={mountMobile} hidden={!open}/>
+        <MobileRail.Provider value={mobile}><LocationLabel.Provider value={crumb}>
+        <div id="dashboard-main">
         {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
-        <h1>{t('企业工作台', 'Organization workspace')}</h1>
+
         {switched ? (
           <p role="alert">
             {t(
@@ -101,7 +131,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
             retry={() => reset((n) => n + 1)}
           />
         )}
-      </div>
+      </div></LocationLabel.Provider></MobileRail.Provider>
       </div></RailTarget.Provider>
     </main></EnterprisePreview.Provider>
   );
@@ -172,9 +202,9 @@ function Session({
     return <Problem error={error ?? new Error(api.failure)} retry={retry} />;
   if (data === undefined)
     return (
-      <p role="status">
+      <><h1>{t('企业工作台','Organization workspace')}</h1><p role="status">
         {t('正在核对企业权限…', 'Checking organization access…')}
-      </p>
+      </p></>
     );
   if (
     !data ||
@@ -186,39 +216,12 @@ function Session({
   if(data.testRoom){
     const room=data.testRoom;
     if(error||!room.synthetic||room.certified!==false)return <Problem error={error??new Error('403')} retry={retry}/>;
-    return <section className="career-panel" key={room.org+':'+room.version}>
-      <OrganizationRail name={room.name}>
-        <a className="dashboard-nav-item dashboard-nav-current" href="#enterprise-room">{t('企业概览','Overview')}</a>
-        {room.state==='test_only'&&<>
-          {room.virtualPublisher&&<a className="dashboard-nav-item" href="#enterprise-publishing">{t('企业官网','Company website')}</a>}
-          <a className="dashboard-nav-item" href="#enterprise-assistants">{t('招聘 AI 助手','Recruiting AI')}</a>
-          {room.jobs?.map(job=><a key={job.id} className="dashboard-nav-item" href={'#job-'+job.id}>{job.title}</a>)}
-        </>}
-      </OrganizationRail>
-      <h2 id="enterprise-room">{room.name}</h2>
-      <p>{t('仅限虚构资料测试，不代表企业认证。请勿输入真实个人信息。','Fictional test only. No employer certification. Do not enter real personal data.')}</p>
-      {room.state==='test_only'&&<>
-        <p>{room.mode==='provider'?t('受控模型试点','Controlled model pilot'):room.mode==='simulated'?t('模拟模式 · 不产生模型费用','Simulation · No model charges'):t('模式待核实','Mode unavailable')}
-          {' · '}{t('示例岗位','Sample jobs')} {room.jobs?.length??0}</p>
-        <div>
-          {room.virtualPublisher&&<div id="enterprise-publishing"><VirtualPublisher room={room} scope={scope}/></div>}
-        </div>
-        <div id="enterprise-assistants" className="enterprise-assistants-intro">
-          <h2>{t('招聘 AI 工作台','Recruiting AI workspace')}</h2>
-          <p>{t('选择岗位创建草稿，或整理已授权的虚构资料。采用建议不会发布岗位或发送邀请。','Choose a job to draft content or review authorized sample facts. Adoption never posts jobs or sends invitations.')}</p>
-        </div>
-      </>}
-      {room.state!=='test_only'?<p role="status">{t('测试资格尚未生效或已停止。','Test access is pending or stopped.')}</p>:
-        room.jobs?.map(job=><section id={'job-'+job.id} key={job.id}>
-          <h3>{job.title}</h3>
-          <MaterialPanel org={room.org} scope={scope} job={job}/>
-          {room.card&&<MaterialPanel org={room.org} scope={scope} job={job} card={room.card}/>}
-        </section>)}
-    </section>;
+    return <TrialHome key={room.org+':'+room.version} room={room} scope={scope}/>;
   }
   const stages = data.stages.filter((s) => enabled.includes(s));
   return (
-    <>
+    <div className="s8 matching careers enterprise-frame">
+      <h1>{t('企业工作台', 'Organization workspace')}</h1>
       {error && <Problem error={error} retry={api.resume} />}
       <div hidden={!!error}>
         <div
@@ -310,7 +313,7 @@ function Session({
           />
         </fieldset>
       </div>
-    </>
+    </div>
   );
 }
 function Problem({ error, retry }: { error: Error; retry: () => void }) {

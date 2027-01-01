@@ -9,7 +9,7 @@ import {companyHtml} from '../../../../lib/company/template';
 import {companyImage} from './media';
 import './site.css';
 
-type Props={initialPanel?:Panel;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
+type Props={initialPanel?:Panel;onPanel?:(value:Panel)=>void;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
 type Advice={field:Field;lang:Lang;suggestion:string;source:string};
 type State=CompanyView&{advice?:Advice};
 export const companyGroups={
@@ -42,10 +42,12 @@ export function CompanyEditor(props:Props){
   return <Workspace key={props.scope+'-'+props.org} {...props}/>;
 }
 
-function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identity'}:Props){
+function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identity',onPanel}:Props){
   const t=useText(),locale=useUiLocale().locale;
   const tr=(label:readonly[string,string])=>t(label[0],label[1]);
-  const [state,set]=useState<State>(),[draft,edit]=useState(emptyCompany),[panel,choose]=useState<Panel>(initialPanel);
+  const [state,set]=useState<State>(),[draft,edit]=useState(emptyCompany),[localPanel,setLocalPanel]=useState<Panel>(initialPanel);
+  const panel=onPanel?initialPanel:localPanel;
+  const choose=onPanel??setLocalPanel;
   const [language,select]=useState<Lang>(locale),[phone,mobile]=useState(false),[preview,show]=useState(false);
   const [note,tell]=useState(''),[error,report]=useState(''),[busy,lock]=useState('');
   const [contact,acceptContact]=useState(false),[team,acceptTeam]=useState(false),[approve,accept]=useState(false);
