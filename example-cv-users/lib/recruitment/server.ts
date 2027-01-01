@@ -5,6 +5,7 @@ import { managedRecruitmentStages as enabledStages } from '../site/private-owner
 import { TARGET, type UsersEnv } from '../config';
 import { createSession, type Session } from '../auth/session';
 import { authorizeDraft } from '../site/introduction-server';
+import {companyAccess,companyApi,configuration as companyConfiguration} from '../company/service.mjs';
 import {
   managedOrigin,
   managedSigner,
@@ -62,6 +63,10 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand, in
     claims.client_id
   )
     return deny(403);
+  // The opt-in content-editor grant must never expand a viewer's reach.
+  // Scope restrictions also apply to direct calls, not just the navigation.
+  if('org' in cmd && cmd.org && companyConfiguration(env).some(plan=>plan.org===cmd.org&&plan.editors?.includes(claims.sub)) &&
+     !['leave','organizations'].includes(cmd.op))return deny(403);
   const payload = JSON.stringify({
     v: 1,
     project: TARGET,
@@ -105,6 +110,7 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand, in
     );
   if (!data || typeof data !== 'object') return deny(503);
   const enabled = enabledStages(env);
+  if(cmd.op==='organizations'&&enabled.includes(9))companyAccess(env,claims.sub,data);
   if(cmd.op==='workspaceExchange'){
     if(!exchangeEnabled(env)||data.intent!==cmd.intent||!data.id||!Number.isInteger(data.revision)||
        (data.address&&(data.stale||data.state!=='shared'||!(data.remaining>0))))return deny(503);
@@ -162,6 +168,8 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand, in
     ) || new Set(data.stages).size !== data.stages.length) return deny(503);
     data.stages = data.stages.filter((n: number) => enabled.includes(n));
     if (!['operations', 'review', null].includes(data.duty)) return deny(503);
+    delete data.companySite;
+    if(data.duty===null&&data.stages.includes(9)&&companyConfiguration(env).length)data.companySite=true;
     // Absence is the V75 contract. Never forward a capability supplied by
     // the client or an unexpected field in an older RPC response.
     delete data.taskAccess;
@@ -295,7 +303,12 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     req.headers.get('sec-fetch-site') === 'cross-site'
   )
     return deny(403);
-  if (!req.body || Number(req.headers.get('content-length')) > 16384)
+  // Only an explicitly enabled, authenticated enterprise editor can use its
+  // larger body. Never pass that envelope to any existing recruitment command.
+  const companyRequest=!exchange&&req.headers.get('x-company-site')==='v1';
+  if(companyRequest&&(!enabled.includes(9)||!companyConfiguration(env).length))return deny(404);
+  const maxRequest=companyRequest?720000:16384;
+  if (!req.body || Number(req.headers.get('content-length')) > maxRequest)
     return deny(413);
   try {
     const session = createSession(
@@ -307,7 +320,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
     const { handle, scope, uid } = await authorizeDraft(env, session);
     if (scope !== req.headers.get(workspaceScopeHeader)) return deny(403);
     const reader = req.body.getReader(),
-      raw = new Uint8Array(16384);
+      raw = new Uint8Array(maxRequest);
     let size = 0;
     try {
       for (;;) {
@@ -319,6 +332,21 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
       }
     } finally {
       await reader.cancel();
+    }
+    if(companyRequest){
+      if(trialMember(env,uid))return deny(403);
+      let cmd;
+      try{cmd=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,size)));}
+      catch(error){if(error instanceof SyntaxError||error instanceof TypeError)return deny(400);throw error;}
+      if(cmd?.op!=='companySite')return deny(400);
+      return await withCredential(handle,async(token:string)=>{
+        const result=await companyApi(env,uid,cmd,async(query:Cmd)=>{
+          const response=await send(env,token,query,false);
+          if(!response.ok)throw new BusinessError('COMPANY_DENIED',response.status);
+          return response.json();
+        });
+        return Response.json(result.body??{unavailable:true},{status:result.status,headers});
+      });
     }
     if(exchange&&trialMember(env,uid))return deny(403);
     if(exchange){

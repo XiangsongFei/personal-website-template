@@ -44,6 +44,8 @@ import { requestContext } from '../lib/context';
 import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../lib/pdf-share/contract';
 import {ownerShareAPI,recipientPageHeaders,recipientPdfAPI,shareOwnerEnabled,shareRecipientOrigin,shareUnavailable} from '../lib/pdf-share/server';
 import {aiAPI,aiMode} from '../lib/ai/server';
+import {companyVisitor} from '../lib/company/visitor.mjs';
+export {CompanySite} from './company-site.mjs';
 export { PortfolioGrants, PortfolioRead } from './portfolio-native.mjs';
 export { EnterpriseMaterialTrial } from './enterprise-materials.mjs';
 export { RecoveryState } from './recovery-state';
@@ -79,6 +81,7 @@ export default {
             &&!managedPublishing(env))return closedFileRoute(503);
         // Direct share handlers run before authentication or page admission.
         // A conflicting binding cannot enable them under either private profile.
+        if(url.pathname.startsWith('/company/'))return companyVisitor(request,url,env);
         const workspaceRoute=previewRoute(env,request);
         if(workspaceRoute)return workspaceRoute;
         const hasRecruitment=env.USERS_MODE==='production'&&Object.hasOwn(env,'USERS_RECRUITMENT_STAGES');
