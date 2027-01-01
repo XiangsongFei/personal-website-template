@@ -1,3 +1,4 @@
+import {alteredTitle,changedChoices,contradictsJob,jobTitle} from './job-claims.mjs';
 import {fieldsToReplace} from './source-mode.mjs';
 import {editChangedClaim,unsupportedAmounts} from './claims.mjs'
 import { professionalRequest, trialRequest } from '../recruitment-prompts/professional.mjs';
@@ -54,7 +55,8 @@ function changedClaim(material,text,ctx){
   const source=(material.source??ctx.source)
     .filter(row=>ctx.task==='AUTHORIZED_PROFILE_SUMMARY'||row.scope==='job')
     .map(row=>row.text).join('\n');
-  return editChangedClaim(material.suggestion,text,source);
+  return alteredTitle(material.sourceTitle,text)||changedChoices(ctx.task,material.suggestion,text)||
+    editChangedClaim(material.suggestion,text,source);
 }
 // A citation must back the claim itself. A profile is not an offer from the employer.
 function verifyLines(ctx,lines){
@@ -92,7 +94,11 @@ function draftTransition(cmd,current,original,ctx){
   if(changedClaim(original,undo?current.text:text,ctx))editIssues.push('CLAIM_CHANGED');
   if(adopted){
     requireValue(!editIssues.includes('CLAIM_CHANGED'),'CONFIRM');
-    verifyLines({...ctx,source:original.source??ctx.source},original.lines);
+    const evidence={...ctx,source:original.source??ctx.source};
+    verifyLines(evidence,original.lines);
+    // Approval also checks earlier stored proposals. Do not mutate history or
+    // treat a saved historical document as a current independent baseline.
+    requireValue(!contradictsJob(evidence,{...original,draft:original.lines},original.sourceTitle),'CONFIRM');
     requireValue(!editIssues.includes('NUMBERS'),'CONFIRM');
   }
   return {version:current.version+1,proposal:undo?current.proposal:proposal,editIssues,
@@ -104,9 +110,11 @@ function reviewedOutput(ctx,output,cmd){
   // No independent gold is supplied by a model. Require explicit human review.
   requireValue(!report.issues.some(k=>['FORMAT','SOURCE','CONTEXT','COVERAGE','LOGIC','ATOM','ROOT','INCOMPLETE_TREE','CONFLICT_SOURCE'].includes(k)),'FORMAT');
   verifyLines(ctx,output.draft);
+  const sourceTitle=jobTitle(cmd);
+  requireValue(!contradictsJob(ctx,output,sourceTitle),'FORMAT');
   const text=output.draft.map(line=>line.text).join('\n');
   requireValue(text.length<=4000,'FORMAT');
-  return {proposal:request,...(cmd.replaceField?{replaceField:cmd.replaceField}:{}),...(cmd.brief===undefined?{}:{brief:cmd.brief}),source:ctx.source,suggestion:text,lines:output.draft,issues:report.issues,
+  return {proposal:request,...(sourceTitle?{sourceTitle}:{}),...(cmd.replaceField?{replaceField:cmd.replaceField}:{}),...(cmd.brief===undefined?{}:{brief:cmd.brief}),source:ctx.source,suggestion:text,lines:output.draft,issues:report.issues,
     review:output.review, facts:output.facts,nodes:output.nodes,roots:output.roots};
 }
 export {context,changedClaim,draftTransition,reviewedOutput,status,requireValue};

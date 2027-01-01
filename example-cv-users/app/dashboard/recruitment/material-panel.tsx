@@ -40,17 +40,21 @@ export function MaterialPanel(props:Props) {
   const dirty=useRef(false);
   const discard=()=>!dirty.current||window.confirm(t('放弃未保存的建议修改？','Discard unsaved edits?'));
   const [draftJob,start]=useState('');
+  const [transfer,setTransfer]=useState<{key:string;source:string}>();
   const [pointerLost,warn]=useState(false);
   // Session-only navigation handle. Store no source, company name, response or instruction.
   const pointer=['company-new-draft',scope,org,job?.id].join(':');
-  function switchSource(mode:'new'|'selected'|'resume'){
-    if(!discard())return;
+  function switchSource(mode:'new'|'selected'|'resume',source=''){
+    if(source){
+      if(mode!=='new'||card||!window.confirm(t('仅复制刚填写的原文，不带入已选岗位、建议或未保存的草稿。继续吗？','Use only these notes, discarding any unsaved draft and excluding the selected job?')))return;
+    }else if(!discard())return;
     let next=mode==='new'?crypto.randomUUID():'';
     if(mode==='resume'){
       try{next=sessionStorage.getItem(pointer)??'';}
       catch{warn(true);return;}
       if(!next){warn(true);return;}
     }
+    setTransfer(source?{key:[pointer,job?.revision,task,locale,next].join(':'),source}:undefined);
     dirty.current=false;warn(false);start(next);
   }
   function remember(){
@@ -78,12 +82,15 @@ export function MaterialPanel(props:Props) {
       </select>
       {card&&!job&&<p>{t('如需面试或邀请草稿，请从已保存岗位查看授权资料。','Open this profile from a saved job for interview or invitation drafts.')}</p>}
       <MaterialDraft key={[scope,org,job?.id,job?.revision,card?.id,card?.revision,task,locale,draftJob].join(':')}
-        {...props} draftJob={draftJob} onSaved={remember} task={task} language={locale} onDirty={value=>{dirty.current=value;}}/>
+        {...props} initial={transfer?.key===[pointer,job?.revision,task,locale,draftJob].join(':')?transfer.source:''}
+        clearTransfer={()=>setTransfer(undefined)} newFromNotes={source=>switchSource('new',source)}
+        draftJob={draftJob} onSaved={remember} task={task} language={locale} onDirty={value=>{dirty.current=value;}}/>
     </>}
   </section>;
 }
 
-function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSaved}:Props&{
+function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSaved,initial,clearTransfer,newFromNotes}:Props&{
+  initial:string;clearTransfer:()=>void;newFromNotes:(source:string)=>void;
   draftJob:string;onSaved:()=>void;
   language:string;task:Task;onDirty:(dirty:boolean)=>void
 }){
@@ -147,14 +154,17 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       if(next.action!==action||next.request!==request||!Number.isSafeInteger(next.version)||
          (writing&&(next.version!==expected+1||next.text!==text||next.adopted!==(action==='adopt'))))
         throw Error('RECEIPT');
-      put(next);setBrief(next.brief??'');replace(next.replaceField??'');confirm(false);retry.current=null;
+      const copied=action==='load'&&draftJob&&initial&&next.version===0;
+      put(next);setBrief(copied?initial:next.brief??'');
+      if(initial)clearTransfer();
+      replace(next.replaceField??'');confirm(false);retry.current=null;
       if(action==='save'&&draftJob)onSaved();
       if(action==='generate'){
         edit(next.suggestion??'');
         notify(t('建议尚未保存，请核对来源。','Unsaved suggestion. Review the sources.'));
       }else{
         edit(next.text??'');checkpoint(next.text??'');
-        notify(action==='load'?t('已读取当前版本。','Current version loaded.'):
+        notify(copied?t('已复制这段原文，请核对后生成。','Only the supplied notes were copied. Review before generation.'):action==='load'?t('已读取当前版本。','Current version loaded.'):
           action==='adopt'?t('已确认采用，仅限私稿。','Adopted in the private draft only.'):
           action==='undo'?t('已撤销采用，保留草稿。','Adoption undone. Draft retained.'):
           t('服务端已保存私稿。','Private draft saved on server.'));
@@ -220,6 +230,9 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
           setBrief(e.target.value);editNotice(e.target.value,text);
         }}/>
       </label>}
+      {!card&&!draftJob&&brief.trim()&&<button type="button" onClick={()=>newFromNotes(brief)}>
+        {t('只用这一段新建','Start with only these notes')}
+      </button>}
       {clarify&&<p role="alert">{t('这是一个新岗位，还是只修改当前岗位的一项条件？请先选择。','New job or a change to one criterion? Choose a source first.')}</p>}
       {noSource&&<p>{t('请先提供明确的岗位原文。','Enter the job text first.')}</p>}
       {!dirty&&!!row.history?.length&&<details>
