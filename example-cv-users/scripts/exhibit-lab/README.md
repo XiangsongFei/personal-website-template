@@ -1,37 +1,48 @@
-# 晴港 · 无业务数据的私有绑定探针
+# #381 · 仅本机回环的分段诊断
 
-这是独立的合成传输测试。它没有生产绑定、对象存储、域名、公开管理接口或正式控制权限。目标固定为 ecv-private-binding-lab。五个命名入口仅回显随机挑战、入口名、协议与运行版本。不能用来授权、唤醒或停展。即使远端探测通过，生产仍为 NOT RUN。
+**Commissioning 和 Recovery 都保持 UNKNOWN。禁止重发、换入口、重新部署或补写旧账。** 本版移除远程会话创建，旧远程命令及底层执行入口都拒绝。不要从旧分支执行远程命令。无需真实账号、版本 ID、远程环境变量或任何凭据。
 
-## 第一步 · 离线
+## Mac 最短复验
 
-在 example-cv-users 目录使用项目锁定的 Wrangler，开发复测使用 4.154.0。
-
-~~~sh
-node scripts/exhibit-lab/probe.mjs plan
-node --test scripts/exhibit-lab/probe.test.mjs
-node_modules/.bin/wrangler deploy --dry-run --config scripts/exhibit-lab/wrangler.jsonc
-~~~
-
-plan 不获取代理或登录。测试使用本地 workerd。错误版本、错误入口和缺失的切换前置都必须被拒绝。
-
-## 第二步 · 仅 Mac 可执行的远程测试
-
-必须先核对已获准的非生产账号、现有免费额度、角色权限和隔离宿主。不得复用生产名、生产绑定或付费资源。若目标不存在且无创建授权，保持 BLOCKED。只向确认归属的专用测试服务安装 target.mjs，核查无路由、无 workers.dev、无其他绑定。记下测试版本 ID，只留 Mac。首次执行前确认本地配置与 PR 完全一致。
+在本 PR 的 example-cv-users 目录，使用项目已有 Node 24、Wrangler 4.154.0、Miniflare 和 TypeScript。只运行一次以下命令，通常约一分钟。
 
 ~~~sh
-node_modules/.bin/wrangler deploy --config scripts/exhibit-lab/wrangler.jsonc
-ECV_BINDING_LAB=approved-isolated-only node scripts/exhibit-lab/probe.mjs --mac-remote-lab "$LAB_VERSION_ID"
+node scripts/exhibit-lab/probe.mjs verify
 ~~~
 
-第二条命令只用私有绑定，使用正式服务计划采用的 [Wrangler getPlatformProxy](https://developers.cloudflare.com/workers/wrangler/api/) 和 [指定 RPC 入口](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/)。禁止从云端运行。版本摘要仅供对照。只回传程序输出中含 remote 字段的单个 JSON 对象及退出码，不回传调试日志。remote_proxy 失败时核对本机项目版本、账号、权限和路由环境。named_rpc 失败时逐项比对命名导出和实验版本。VERSION_OR_ROLE 表示回读证据不一致。失败后不重试写入或转用公网。本程序不会自行部署、删除或停用任何 Worker。
+退出 0 且 matched 为 true 表示九个本机对照均符合各自预期，包含预期超时和断开。remote 和 production 始终为 NOT_RUN。只保留本次 JSON 及退出码。若退出 2，按首个 matched 为 false 的场景定位。不要用其他真实入口验证。仅需短组时用 diagnose 替代 verify，仅需长连接组时用 timing 替代 verify。三个模式不接收任何额外参数。
 
-## 第三步 · 独立门禁接线
+### 证据解释
 
-隔离绑定成功后再在合成数据上运行 #367 的 seed 和 recovery、#368 的 pictures 和上一批 operator/lab.mjs。探针只证明传输。真实控制必须继续按 E518 的首次初始化、锁定和独立停用步骤逐项核实。禁止把合成记录拷入生产。
+运行时从本地锁定的 Wrangler 安装包读取代理和服务端 Worker 模块，版本或封装不符即关闭。前端只发往 127.0.0.1 的随机端口，使用本机一次性调用端、内存代理、两个单连接观测点和断网合成 Echo。没有远程靶标、持久业务库或公网管理地址。所有入口历史都不参与合成调用。没有连接重试。看门狗独立于模拟服务进程。
 
-1. 先保持原 Users 文字入口和原路由可用。独立服务先不接管流量，核实原三个跨服务读取绑定。确认 DisplayLog、DisplayWitness 及独立最低水位与业务备份隔离。旧写端变更冻结，核对原文、审批和撤销留档。通过私有入口完成首次 held，绝不根据空记录自动初始化。
-2. 在唯一写入人受控的切换窗口，预先验证新读者双语、原网址、虚构声明、到期上限及独立停用回执。旧别名必须被隔离。保持文字读取连续需先确认原路由能整体、原子地转向已核准读者且旧路径不能旁路。无法满足时保持现状，不部署会先封闭原路径的 Users 版本。未获核准前不得唤醒。切换失败时不允许从旧授权复活。
-3. 已有独立停用记录后，回退须保留同一读者和见证，先锁定再替换业务后端。不可回到绕开门禁的旧版本。公开地址不得改变。图窗保持关闭，只有新批准才给单个合成图独立授权。不得延长短租编辑资格或扩展十年文字许可。
-4. 取独立双记录和两地的匿名回执后，离线运行 node scripts/exhibit-lab/cutover.mjs receipt.json。仅识别经过 Mac 核实的脱敏布尔对照，工具不会获取线上内容或自动切流。两地分别运行，任一 HOLD 均停止。
+- events.ms 为父进程单调时钟的相对观测毫秒。durations.call 从 DISPATCH 开始，不包含初始化。null 表示没有对应事件，不能当作 0 毫秒。跨进程传递与调度会计入这些差值。
+- LOOPBACK_RECEIVED 表示一次性调用端收到请求。PROXY_REQUEST 与 UPSTREAM_REQUEST 表示两段各自观察到请求。UPSTREAM_UPGRADED 与 PROXY_UPGRADED 分别要求实际的 101 响应边界。握手完成不等于 RPC 完成。
+- PROXY_REQUEST_BYTES 与 UPSTREAM_REQUEST_BYTES 是升级后的首批数据。TARGET_RECEIVED 和 TARGET_RETURN 来自合成端。UPSTREAM_REPLY_BYTES 与 PROXY_REPLY_BYTES 为两个方向回程首批数据。只有 REPLY_MATCHED 和 VERIFIED 都出现才证明合成应答与该次请求一致。
+- CLEANING 和各组件 DISPOSED 反映资源释放，EXIT 单列。清理超时不会抹掉已匹配的合成回执。进程间只传固定场景名和固定阶段名，不记录头、帧内容、正文、连接串、密钥或异常原文。
 
-回执示例见 receipt.example.json。所有未知项保持 null。仅经核验的双语原稿相同、无缓存、停用接线、当前代次和见证才进入人工复核。不可把此回执作为访问许可。
+|场景|预期|
+|---|---|
+|echo|匹配回执并关闭|
+|paused|回环已收到，代理未转发升级|
+|beforeUpgrade|向上游升级前切断，未收到 101|
+|afterUpgrade|升级后扣住请求，未观测到合成端接收|
+|afterReply|已收到上游回程数据，转交前断开|
+|lostReply|已收到上游回程数据，回程被扣住直至调用超时|
+|slowCleanup|已匹配，故意阻塞清理，4 秒后看门狗停止，清理 UNCONFIRMED|
+|deadline15|合成端独立等待 16 秒，15 秒时触发原调用期限|
+|forward16|独立本地对照仍等待 16 秒，观察窗口为 21 秒，验证长连接回程|
+
+两个时间对照使用各自新建的断网合成服务。没有修改正式时限。不能据此推断远端最大时限或两笔历史请求是否到达。没有分段数据的旧 CALL_TIMEOUT 只能证明客户端在期限内未收到匹配结果。
+
+## 开发复核
+
+~~~sh
+node --test --test-concurrency=1 scripts/exhibit-lab/*.test.mjs
+~~~
+
+保留了原有隔离验证和只读切换核对。老版本 Node 同进程直调的阻塞对照有意终止子进程。它和这次 Mac 观察到的超时有不同的证据边界。不得据此切换站点、修改真实控制记录或将模拟成功记作真实通过。
+
+### #381 增量检查
+
+只在本机执行 `node --test scripts/exhibit-lab/link.test.mjs`。测试把同一份合成握手与首帧分开、合并及跨终止符传送，另有受控写入失败。UPGRADED 表示本机观测点已完成响应头的下游写入，不能证明对端已处理。帧故障只作用于头部结束之后的数据。两个历史远程结果仍为 UNKNOWN，不运行任何远程测试。
