@@ -250,8 +250,8 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       <button type="button" disabled={clarify||noSource} onClick={()=>void perform('generate')}>
         {row.proposal?t('重新生成建议','Regenerate suggestion'):task==='JD_OPTIMIZE'?t('优化岗位说明','Improve job description'):t('生成建议','Generate suggestion')}
       </button>
-      {sourceChanged&&row.proposal&&<button type="button" onClick={()=>void perform('load')}>{t('取消修改','Discard edits')}</button>}
-      {!sourceChanged&&row.proposal&&<>
+      {row.proposal&&<>
+        {sourceChanged?<p>{t('以下为上次原文的私人草稿，可继续编辑。恢复原文或重新生成后才能保存。','This private draft uses the previous source. Restore that source or regenerate before saving.')}</p>:<>
         <details><summary>{t('原始建议与来源','Suggestion and sources')}</summary>
           {row.facts?.map((f,i)=><p key={'fact-'+i}>{f.source} · {f.kind} · {f.span}</p>)}
           {row.review?.map((hint,i)=><p key={'review-'+i}>{hint}</p>)}
@@ -261,6 +261,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
         {!dirty&&changedNumbers&&<p role="alert">{t('金额、单位、角色或要求与原建议不一致。请更正或修改原文后重新生成。','Amount, unit, role or condition changed. Correct the edit or revise the source and generate again.')}</p>}
         {!dirty&&row.editIssues?.includes('WORDING_OR_FACT')&&
           <p>{t('已改变措辞，请逐行对照来源。','Wording changed. Compare each line against its source.')}</p>}
+        </>}
         <label>{t('私人草稿','Private draft')}
           <textarea aria-label={t('私人草稿','Private draft')} rows={6} maxLength={4000} value={text} onChange={e=>{
             edit(e.target.value);editNotice(brief,e.target.value);
