@@ -34,6 +34,10 @@ function prepare(cmd,s){
   const {action,source,target,field,item,request,text}=cmd;
   const keys=['op','org','translationMode','epoch','action','request','expected','field','item','source','target','text','targetDigest','sourceDigest',
     ...(action==='checkTranslation'?['suggestionDigest']:[])];
+  if(cmd.regenerate!==undefined){
+    if(!matchId(cmd.regenerate)||cmd.regenerate===cmd.request)return;
+    keys.push('regenerate');
+  }
   if(cmd.page!==undefined)keys.push('page');
   if(!translationAction(action)||cmd.op!=='companySite'||Object.keys(cmd).length!==keys.length||
     !keys.every(k=>Object.hasOwn(cmd,k))||typeof field!=='string'||item!==null&&!matchId(item)||
@@ -58,11 +62,18 @@ export async function translateCompany(env,plan,actor,cmd,sql,state,canEdit){
   if(!input)return {status:400};
   const terms=p.glossary?.filter(term=>cmd.text.includes(term[cmd.source]));
   if(terms?.length)input.glossary=terms;
-  const fingerprint=digest(JSON.stringify([plan.org,plan.epoch,actor,p.mode,cmd.expected,cmd.field,cmd.item,
+  let fingerprint=digest(JSON.stringify([plan.org,plan.epoch,actor,p.mode,cmd.expected,cmd.field,cmd.item,
     cmd.sourceDigest,cmd.targetDigest,input,...(p.ticket?[p.ticket]:[])]));
   sql(`CREATE TABLE IF NOT EXISTS company_translations (
     request TEXT PRIMARY KEY, fingerprint TEXT UNIQUE, created INTEGER, mode TEXT, model TEXT,
     status TEXT, answer TEXT, input_tokens INTEGER, output_tokens INTEGER)`);
+  if(cmd.regenerate){
+    // One deliberate new suggestion per confirmed original response. Never
+    // retry an unknown, pending, invalid, cross-field or already retried call.
+    const parent=sql("SELECT fingerprint FROM company_translations WHERE request=? AND status='ready'",cmd.regenerate)[0];
+    if(parent?.fingerprint!==fingerprint)return {status:409};
+    fingerprint=digest(JSON.stringify(['second',fingerprint,cmd.regenerate]));
+  }
   const prior=sql('SELECT * FROM company_translations WHERE request=? OR fingerprint=?',cmd.request,fingerprint);
   if(cmd.action==='checkTranslation'){
     const row=prior[0];

@@ -89,7 +89,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
     return response.json();
   }
   const translation=useCompanyTranslation(canEdit?state?.translation:undefined,
-    JSON.stringify([panel,locale,language,previewLocale,view.preview,dialogView,busy]),locale,api,state?.draft,state?.version??0,draft,change);
+    JSON.stringify([panel,locale,language,previewLocale,view.preview,dialogView,busy]),locale,api,state?.draft,state?.version??0,draft,change,panel);
   function reset(){
     translation.clear();
     accept(false);acceptContact(false);acceptTeam(false);review(undefined);tell('');report('');
