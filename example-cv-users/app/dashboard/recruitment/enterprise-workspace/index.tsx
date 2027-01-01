@@ -1,5 +1,8 @@
 'use client';
 import { useEffect, useEffectEvent, useState } from 'react';
+import {remember,selection} from './selection';
+import {sendAccountAction} from '../../../../lib/account/client';
+import {leaveWorkspace} from '../../../_components/workspace-draft';
 import { MaterialPanel } from '../material-panel';
 import { AssistantRequirements } from './guidance';
 import { watchAccountSession } from '../../../../lib/account/session-change';
@@ -19,8 +22,23 @@ export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
   const t = useText(),
     { locale, setLocale } = useUiLocale();
   const [generation, reset] = useState(0);
+  const [closing,close]=useState(false);
+  const [logoutError,showError]=useState(false);
+  async function signOut(){
+    if(closing||!discard(t))return;
+    close(true);showError(false);
+    try{
+      const result=await sendAccountAction('logout',{});
+      if(result.ok){
+        remember(scope,null,0);
+        leaveWorkspace();
+        window.location.replace('/login?lang='+locale+'#enterprise');
+      }else showError(true);
+    }catch{showError(true);}
+    finally{close(false);}
+  }
   const [switched, stop] = useState(false);
-  useEffect(() => watchAccountSession(() => stop(true), true), []);
+  useEffect(() => watchAccountSession(() => {remember(scope,null,0);stop(true);}, true), [scope]);
   return (
     <main className="dashboard enterprise-shell">
       <div className="s8 matching careers enterprise-frame">
@@ -45,8 +63,12 @@ export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
               English
             </button>
           </div>
-          <a href="/account">{t('账户与退出', 'Account & sign out')}</a>
+          <div className="ecv-enterprise-account">
+          <a href="/account">{t('安全设置', 'Account security')}</a>
+          <button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>
+          </div>
         </header>
+        {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
         <h1>{t('企业工作台', 'Organization workspace')}</h1>
         {switched ? (
           <p role="alert">
@@ -128,7 +150,7 @@ function Session({
           'The original action could not be verified. Receipt access may be restricted. Check your account and team access. Do not resubmit.',
         )}</p>
         {api.failure === '401'
-          ? <a href="/login">{t('重新登录', 'Sign in again')}</a>
+          ? <a href="/login#enterprise">{t('重新登录', 'Sign in again')}</a>
           : <button onClick={retry}>{t('重新检查', 'Recheck access')}</button>}
       </div>
     );
@@ -273,7 +295,7 @@ function Problem({ error, retry }: { error: Error; retry: () => void }) {
             : feedback(error, t)}
       </p>
       {error.message === '401' ? (
-        <a href="/login">{t('登录', 'Sign in')}</a>
+        <a href="/login#enterprise">{t('登录', 'Sign in')}</a>
       ) : (
         <button onClick={retry}>{t('重新检查', 'Retry')}</button>
       )}
@@ -295,8 +317,9 @@ function Directory({
   retry: () => void;
 }) {
   const t = useText();
-  const [page, go] = useState(0),
-    [id, pick] = useState<string | null>(null);
+  const [initial]=useState(()=>selection(api.scope));
+  const [page, go] = useState(initial.page),
+    [id, pick] = useState<string | null>(initial.id);
   const [entry, chooseEntry] = useState<'create' | 'join'>();
   const [creating, expect] = useState<string>();
   const [lastRole, rememberRole] = useState<{ org: string; role: string }>();
@@ -357,6 +380,7 @@ function Directory({
     notifyRole(undefined);
     const start = next === 'create' || next === 'join' ? next : undefined;
     chooseEntry(start);
+    remember(api.scope,start?null:next,page);
     pick(start ? '' : next);
   }
   function move(delta: number) {
@@ -364,6 +388,7 @@ function Directory({
     api.clear();
     expect(undefined);
     chooseEntry(undefined);
+    remember(api.scope,null,0);
     go(page + delta);
     pick(null);
   }
@@ -394,10 +419,7 @@ function Directory({
               >
                 {current && (
                   <option value="current" disabled>
-                    {t(
-                      '切换企业或加入其他团队',
-                      'Switch or join an organization',
-                    )}
+                    {team?team.name+' · '+t(roles[team.role][0],roles[team.role][1]):t('切换企业或加入其他团队','Switch or join an organization')}
                   </option>
                 )}
                 {!current && (
@@ -450,6 +472,7 @@ function Directory({
                 go(0);
                 chooseEntry(undefined);
                 expect(org);
+                remember(api.scope,org,0);
                 pick(org);
               }}
             />

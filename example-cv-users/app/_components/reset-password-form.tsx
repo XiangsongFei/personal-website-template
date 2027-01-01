@@ -1,4 +1,5 @@
 'use client';
+import {CreationLink} from './creation-link';
 import {useEffect, useRef, useState, type FormEventHandler} from 'react';
 import {useUiLocale} from './ui-locale';
 import {PasswordField} from './form-fields';
@@ -24,8 +25,8 @@ export function ResetPasswordFields({ enabled, busy, message, success, onSubmit 
 
 export function ResetPasswordNextStep({login,message}:{login:boolean;message?:string}) {
   const {t}=useUiLocale();
-  if(login)return <a className="button-link" href="/login">{t('使用新密码重新登录')}</a>;
-  return message === copy.restart ? null :<a className="text-link" href="/forgot-password">{t('重新申请恢复验证码')}</a>;
+  if(login)return <CreationLink className="button-link" href="/login">{t('使用新密码重新登录')}</CreationLink>;
+  return message === copy.restart ? null :<CreationLink className="text-link" href="/forgot-password">{t('重新申请恢复验证码')}</CreationLink>;
 }
 
 export function ResetPasswordForm() {
@@ -33,6 +34,7 @@ export function ResetPasswordForm() {
   const [ready,setReady] = useState(false), [checking,setChecking] = useState(true), [busy,setBusy] = useState(false);
   const [result,setResult] = useState<AccountResult>();
   const used = useRef(false);
+  const [submitted,setSubmitted]=useState(false);
   useEffect(() => {
     let current = true;
     void sendAccountAction('recovery-session').then(response => {
@@ -50,7 +52,7 @@ export function ResetPasswordForm() {
     const confirmNewPassword = String(fields.get('confirmNewPassword') ?? '');
     const issue = passwordIssue(newPassword, confirmNewPassword);
     if (issue) {setResult({ok:false,message:issue});return;}
-    used.current = true; setBusy(true); form.reset();
+    used.current = true; setSubmitted(true); setBusy(true); form.reset();
     try {
       const response = await sendAccountAction('reset-password', {newPassword, confirmNewPassword});
       setResult(response); setReady(false);
@@ -59,8 +61,8 @@ export function ResetPasswordForm() {
   if (checking) return <p role="status">{t('正在检查本次操作…')}</p>;
   if (!ready && result?.message === copy.restart) return <section className="recovery-state" role="alert">
     <h2>{t('请重新开始恢复')}</h2><p>{t(copy.restart)}</p>
-    <a className="button-link" href="/forgot-password">{t('重新申请恢复验证码')}</a></section>;
-  if (!ready && !used.current) return <><Feedback result={result}/><a className="text-link" href="/reset-password">{t('重新载入')}</a></>;
+    <CreationLink className="button-link" href="/forgot-password">{t('重新申请恢复验证码')}</CreationLink></section>;
+  if (!ready && !submitted) return <><Feedback result={result}/><CreationLink className="text-link" href="/reset-password">{t('重新载入')}</CreationLink></>;
   return <>
     {ready && <p className="hint">{t(copy.passwordWindow)}</p>}
     <ResetPasswordFields enabled={ready} busy={busy} message={result?.message} success={!!result?.ok} onSubmit={submit}/>

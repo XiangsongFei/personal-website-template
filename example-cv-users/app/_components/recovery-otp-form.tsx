@@ -1,5 +1,6 @@
 'use client';
-import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {accountStep,enterpriseEntry} from '../../lib/account/workspace-entry';
+import {useEffectEvent,useEffect, useRef, useState, type FormEvent} from 'react';
 import {useUiLocale} from './ui-locale';
 import {CodeField} from './form-fields';
 import {CleanupAction, Feedback, ResendLabel, useResendClock} from './account-actions';
@@ -16,13 +17,14 @@ export function RecoveryRequestForm() {
   const [busy,setBusy] = useState(false);
   const [result,setResult] = useState<AccountResult>();
   const clock = useResendClock();
+  const resumeClock=useEffectEvent((seconds:number)=>clock.start(seconds));
   useEffect(() => {
     let current = true;
     void sendAccountAction('recovery-progress').then(response => {
       if (!current) return;
       if (response.ok && response.step) {
         setStep(response.step);
-        if (response.retryAfter) clock.start(response.retryAfter);
+        if (response.retryAfter) resumeClock(response.retryAfter);
       } else {setStep('restart'); setResult(response);}
     });
     return () => {current = false;};
@@ -45,7 +47,7 @@ export function RecoveryRequestForm() {
       setResult(response);
       if (send) clock.start(response.retryAfter);
       if (response.ok && send) setStep('verify');
-      else if (response.ok && response.next === '/reset-password') window.location.assign(response.next);
+      else if (response.ok && response.next === '/reset-password') window.location.assign(enterpriseEntry(location)?accountStep(response.next,location):response.next);
       else if ([copy.restart,copy.verifyUnknown].some(s => s === response.message)) setStep('restart');
     } finally {locked.current = false; setBusy(false);}
   }

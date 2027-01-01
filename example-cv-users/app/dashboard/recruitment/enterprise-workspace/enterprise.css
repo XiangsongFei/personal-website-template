@@ -488,3 +488,41 @@
     font-size: 14px;
   }
 }
+
+/* Enterprise only. Keep control sizes and shell tokens shared with the existing workspace. */
+.enterprise-shell .enterprise-frame .ecv-enterprise-layout {
+  display:grid; grid-template-columns: 11rem minmax(0,1fr); gap: 1.5rem;
+}
+.enterprise-shell .enterprise-frame .ecv-org-nav {
+  grid-column:1; grid-row:1; flex-direction:column; align-self:start;
+  margin:0; border:0; gap:4px;
+}
+.enterprise-shell .enterprise-frame .ecv-org-nav button {
+  text-align:start; padding:10px 14px; border-bottom:0; border-inline-start:3px solid transparent;
+}
+.enterprise-shell .enterprise-frame .ecv-org-nav button[aria-pressed='true'] {
+  border-inline-start-color:var(--dashboard-brand-dark);
+}
+.enterprise-shell .ecv-enterprise-content {grid-column:2; grid-row:1; min-width:0;overflow-wrap:anywhere}
+.enterprise-shell .ecv-enterprise-overview dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:16px;margin:24px 0}
+.enterprise-shell .ecv-enterprise-overview dt {font-size:14px}
+.enterprise-shell .ecv-enterprise-overview dd {margin:0;color:var(--dashboard-brand-dark);font-size:1.5rem;font-weight:600}
+.enterprise-shell .ecv-enterprise-job {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--dashboard-line);padding:12px 0}
+.enterprise-shell .ecv-enterprise-job time {font-size:14px}
+@media(max-width:760px){
+ .enterprise-shell .enterprise-frame .ecv-enterprise-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+ .enterprise-shell .ecv-enterprise-content{grid-column:1;grid-row:2}
+ .enterprise-shell .enterprise-frame .ecv-org-nav{flex-direction:row;flex-wrap:wrap}
+ .enterprise-shell .enterprise-frame .ecv-org-nav button{padding:6px 8px;font-size:14px}
+}
+.enterprise-shell .ecv-enterprise-account {display:flex;align-items:center;gap:16px}
+.enterprise-shell .enterprise-frame .ecv-enterprise-account button {width:auto;font:inherit}
+.enterprise-shell .enterprise-frame .ecv-enterprise-overview dl div {display:block;min-width:0}
+.enterprise-shell .enterprise-frame .ecv-enterprise-overview dd {font-size:20px;margin-top:4px}
+.enterprise-shell .enterprise-frame .ecv-org-nav {align-items:stretch}
+.enterprise-shell .enterprise-frame .ecv-org-nav button {justify-content:flex-start}
+.enterprise-shell .enterprise-frame .ecv-enterprise-layout {margin-top:12px}
+@media(max-width:540px){
+ .enterprise-shell .ecv-enterprise-account{width:100%;justify-content:space-between}
+ .enterprise-shell .enterprise-frame .ecv-enterprise-overview dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

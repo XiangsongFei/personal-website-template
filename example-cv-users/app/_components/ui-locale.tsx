@@ -1,4 +1,5 @@
 'use client';
+import {enterpriseEntry} from '../../lib/account/workspace-entry';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {creationQuery} from '../../lib/account/creation';
 import {leaveWorkspace} from './workspace-draft';
@@ -108,8 +109,12 @@ export function PageIntro({ title, description }: { title: string; description?:
   return <><h1>{t(title)}</h1>{description && <p className="account-description">{t(description)}</p>}</>;
 }
 
+export function RegistrationIntro() {
+  const enterprise=useAccountReady()&&enterpriseEntry(window.location);
+  return <PageIntro title="创建你的账号" description={enterprise?'注册后创建或加入企业。':'从一个账号开始，准备你的个人网站。'} />;
+}
 export function LoginIntro() {
-  const enterprise = useAccountReady() && window.location.hash === '#enterprise';
+  const enterprise = useAccountReady() && enterpriseEntry(window.location);
   return <PageIntro title="欢迎回来" description={enterprise ? '登录以进入企业工作台。' : '登录以继续管理你的个人网站。'} />;
 }
 
