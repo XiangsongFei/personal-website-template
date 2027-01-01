@@ -162,3 +162,35 @@ test('two derivative sizes, private pixels, legacy links and grants shared by tw
  plan.epoch++;env.ECV_COMPANY_SITES=JSON.stringify([plan]);
  assert.equal((await get(logo)).status,404);
 });
+
+test('team picture requires both slot consent and release consent; independent of office and history',async t=>{
+ const {call,ok,get,upload,publish,restart,plan}=setup(t);
+ const draft=sampleCompany();
+ assert.equal(Object.hasOwn(draft,'teamImage'),false);
+ const asset=upload(await poster(960,600));
+ draft.teamImage=asset;
+ const revision=ok('save',{draft}).version;
+ const approve={slot:'teamImage',asset,confirm:true};
+ assert.equal(call('grant',approve,plan.editors[0],'viewer').status,403);
+ const html=async()=>await (await get()).text();
+ publish({team:true});
+ assert.doesNotMatch(await html(),/<img /);
+ ok('grant',approve);publish();
+ assert.doesNotMatch(await html(),/<img /);
+ assert.equal(ok('load').grants.teamImage,undefined);
+ ok('grant',approve);publish({team:true});
+ const match=(await html()).match(/<a class="company-image" href="([^"]+)"[^>]*><img src="([^"]+)"/);
+ assert.ok(match);
+ restart();
+ for(const url of match.slice(1))assert.equal((await get(url)).status,200);
+ ok('revoke',approve);
+ for(const url of match.slice(1))assert.equal((await get(url)).status,404);
+ ok('restore',{target:revision,confirm:true});publish({team:true});
+ assert.doesNotMatch(await html(),/<img /);
+ ok('grant',approve);publish({team:true});
+ const changed=(await html()).match(/<img src="([^"]+)"/)[1];
+ draft.teamImage=upload(fixtureReplacementPng);
+ const result=ok('save',{draft});
+ assert.equal(result.grants.teamImage,undefined);
+ assert.equal((await get(changed)).status,404);
+});

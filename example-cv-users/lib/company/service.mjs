@@ -196,6 +196,7 @@ export function createCompanyEngine(storage){
         need(prev,'MISSING');draft=JSON.parse(prev.draft);
       }
       need(validCompany(draft));
+      need(!plan.virtual||!draft.teamImage,'DENIED');
       const refs=slots(draft);
       for(const asset of refs.values())need(media(asset),'MISSING');
       // Preserve active publication until explicit update. Removed links close immediately.
@@ -224,6 +225,12 @@ export function createCompanyEngine(storage){
       for(const lang of ['zh','en']){
         if(!receipt.contact)draft[lang].contact='';
         if(!receipt.team)draft[lang].team='';
+      }
+      // Granting an image does not approve a team release. Clear the public
+      // reference and retire the grant before an unchecked release commits.
+      if(!receipt.team||plan.virtual){
+        delete draft.teamImage;
+        delete s.grants.teamImage;
       }
       draft.items=draft.items.filter(x=>x.visible);
       s.live={draft,slug:plan.slug,expires,grants:structuredClone(s.grants),receipt};
@@ -261,6 +268,7 @@ export function createCompanyEngine(storage){
       if(!live||plan.validUntil<=Date.now()||epoch!==plan.epoch||live.slug!==plan.slug||live.expires<=Date.now()||live.receipt.id!==publicationId)return null;
       const links={},publishedSlots=slots(live.draft);
       for(const [slot,grant] of Object.entries(live.grants)){
+        if(slot==='teamImage'&&(plan.virtual||live.receipt.team!==true))continue;
         if(grants[slot]?.token!==grant.token||grants[slot].asset!==grant.asset||
            publishedSlots.get(slot)!==grant.asset)continue;
         if(token===grant.token){
