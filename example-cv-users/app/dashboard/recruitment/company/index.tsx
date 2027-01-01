@@ -9,16 +9,16 @@ import {companyHtml} from '../../../../lib/company/template';
 import {companyImage} from './media';
 import './site.css';
 
-type Props={initialPanel?:'identity'|'media'|'versions';virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
+type Props={initialPanel?:Panel;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
 type Advice={field:Field;lang:Lang;suggestion:string;source:string};
 type State=CompanyView&{advice?:Advice};
-const groups={
+export const companyGroups={
   identity:['企业名片','Identity'],intro:['企业简介','About'],business:['业务与优势','Business'],
   product:['产品与服务','Products'],case:['客户案例','Case studies'],team:['团队与文化','Culture'],
   contact:['联系与招聘','Contact & jobs'],media:['素材与授权','Media'],copy:['文案助手','Writing assistant'],
   versions:['版本与发布','Publishing']
 } as const;
-type Panel=keyof typeof groups;
+type Panel=keyof typeof companyGroups;
 const tasks={tagline:['标语','Tagline'],about:['简介','About'],strengths:['优势','Strengths'],product:['业务介绍','Business'],
   culture:['文化','Culture'],careers:['招聘介绍','Careers'],translate:['对照译稿','Bilingual copy']} as const;
 const nextLang=(lang:Lang)=>lang==='zh'?'en':'zh';
@@ -262,10 +262,10 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
       note||(canEdit?t('只保存到当前企业。中英文内容分别填写。','Saved to this company only. Edit both languages separately.'):t('当前成员只读。','Read-only for this member.')))}</p>
     <div className="ecv-columns">
       <div className="ecv-sections" aria-label={t('官网栏目','Website sections')} role="group">
-        {(Object.keys(groups) as Panel[]).map(key=><button key={key} type="button" aria-pressed={panel===key} onClick={()=>choose(key)}>{tr(groups[key])}</button>)}
+        {(Object.keys(companyGroups) as Panel[]).map(key=><button key={key} type="button" aria-pressed={panel===key} onClick={()=>choose(key)}>{tr(companyGroups[key])}</button>)}
       </div>
       <div className="ecv-fields">
-        <h3>{tr(groups[panel])}</h3>
+        <h3>{tr(companyGroups[panel])}</h3>
         <fieldset disabled={!canEdit||!!busy}>
           {panel==='identity'&&<>
             <label>{t('展示样式','Template')}

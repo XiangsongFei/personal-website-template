@@ -1,5 +1,5 @@
 .dashboard.enterprise-shell {
-  display: block;
+  display: flex;
   background: var(--dashboard-bg-secondary);
 }
 .enterprise-shell .enterprise-frame {
@@ -9,7 +9,7 @@
   font-size: 15px;
   line-height: 1.55;
 }
-.enterprise-frame .enterprise-top {
+.enterprise-shell .enterprise-top {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -26,22 +26,22 @@
   text-underline-offset: 4px;
   font-weight: 600;
 }
-.enterprise-frame .enterprise-top a {
+.enterprise-shell .enterprise-top a {
   min-height: 44px;
   display: inline-flex;
   align-items: center;
 }
-.enterprise-frame .enterprise-top button {
+.enterprise-shell .enterprise-top button {
   margin: 0;
   padding: 6px 10px;
   border-color: transparent;
   background: transparent;
 }
-.enterprise-frame .enterprise-top button[aria-pressed='true'] {
+.enterprise-shell .enterprise-top button[aria-pressed='true'] {
   color: var(--dashboard-brand-dark);
   background: var(--dashboard-brand-light);
 }
-.enterprise-frame .enterprise-top button:hover:not(:disabled) {
+.enterprise-shell .enterprise-top button:hover:not(:disabled) {
   background: var(--dashboard-brand-dark);
   color: white;
 }
@@ -219,11 +219,11 @@
   .enterprise-shell .enterprise-frame {
     padding-inline: 14px;
   }
-  .enterprise-frame .enterprise-top {
+  .enterprise-shell .enterprise-top {
     padding-block: 5px;
     margin-bottom: 10px;
   }
-  .enterprise-frame .enterprise-top button {
+  .enterprise-shell .enterprise-top button {
     padding-inline: 8px;
   }
   .enterprise-shell .enterprise-frame nav {
@@ -268,7 +268,7 @@
 .enterprise-frame .enterprise-entry {
   margin-block-start: 8px;
 }
-.enterprise-frame .enterprise-top a {
+.enterprise-shell .enterprise-top a {
   gap: 6px;
 }
 .enterprise-shell .enterprise-frame .enterprise-switch select {
@@ -466,18 +466,18 @@
   max-width: 100%;
 }
 @media (max-width: 600px) {
-  .enterprise-frame .enterprise-top {
+  .enterprise-shell .enterprise-top {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 8px;
   }
-  .enterprise-frame .enterprise-top [role='group'] {
+  .enterprise-shell .enterprise-top [role='group'] {
     grid-column: 2;
     grid-row: 1/3;
     align-self: start;
     white-space: nowrap;
   }
-  .enterprise-frame .enterprise-top a {
+  .enterprise-shell .enterprise-top a {
     font-size: 14px;
     line-height: 1.3;
   }
@@ -525,4 +525,24 @@
 @media(max-width:540px){
  .enterprise-shell .ecv-enterprise-account{width:100%;justify-content:space-between}
  .enterprise-shell .enterprise-frame .ecv-enterprise-overview dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+.enterprise-shell .org-rail-host {display:contents}
+.enterprise-shell .dashboard-brand b {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
+.enterprise-shell .dashboard-brand {padding-block:12px}
+.enterprise-shell .dashboard-sidebar {background:var(--dashboard-bg)}
+.enterprise-shell .dashboard-nav-item {width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start;color:inherit;border:0}
+.enterprise-shell button.dashboard-nav-item:not(.dashboard-nav-current) {background:transparent}
+.enterprise-shell button.dashboard-nav-item:hover {background:var(--dashboard-brand-light)}
+.enterprise-shell .org-group {margin:16px 12px 4px;font-size:var(--dashboard-font-field);color:var(--dashboard-muted)}
+.enterprise-shell .dashboard-header.enterprise-top {background:var(--dashboard-bg);padding:10px clamp(16px,4vw,48px);min-height:var(--dashboard-header-height);height:auto}
+.enterprise-shell .dashboard-header.enterprise-top button {border:0;border-radius:var(--dashboard-radius)}
+.enterprise-shell .enterprise-top a {text-decoration:none;font-size:var(--dashboard-font-field)}
+.enterprise-shell .dashboard-breadcrumb {margin-right:auto}
+.enterprise-shell .enterprise-frame {width:100%;box-sizing:border-box}
+.enterprise-shell :is(#org-usage,#enterprise-room,#enterprise-publishing,#enterprise-assistants,[id^="job-"]){scroll-margin-top:128px}
+.enterprise-shell .ecv-enterprise-overview dl>div{border:1px solid var(--dashboard-line);border-radius:var(--dashboard-radius);padding:12px;background:var(--dashboard-bg)}
+@media(max-width:800px){
+  .enterprise-shell .enterprise-top.dashboard-header {display:flex;position:static}
+  .enterprise-shell .enterprise-top .dashboard-breadcrumb {display:none}
 }
