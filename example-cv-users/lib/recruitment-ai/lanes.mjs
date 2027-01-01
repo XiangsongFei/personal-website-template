@@ -66,15 +66,19 @@ function advisory(original){
   !/\b(?:during|morning|evening|meeting|building|opening|thing)\s*$/iu.test(prefix)&&
   /\b(?:experience|knowledge|ability|fluency|proficiency|expertise|skills?|certification|mastery|training|competence|literacy)\b|\b[A-Z][A-Z0-9+#]{1,10}\b/u.test(object);
  const explicitOptional=/\boptional\b|可选/iu.test(original);
- const uncertainWaiver=/\bnot (?:always|necessarily|universally) compulsory\b/iu.test(original);
+ const uncertainWaiver=/\bnot (?:always|necessarily|universally|normally|usually|generally|typically) compulsory\b/iu.test(original);
  const normalized=original
   .replace(/\bno (?:less|fewer) than\b/giu,'at least')
   .replace(/\bno (?:more|greater) than\b/giu,'at most')
-  .replace(/\b(?:non[- ]?|not (?:strictly |normally |usually )?)compulsory\b/giu,'not required')
+  .replace(/\b(?:non[- ]?|not (?:strictly )?)compulsory\b/giu,'not required')
   // Only normalize review hints. Keep all cited slices and hard filters unchanged.
   .replace(/\boptional,?\s+not an? (?:advantage|bonus|asset)\b/giu,'optional')
-  .replace(/\b(?:is|are|would be) (?:an asset|a bonus|a benefit)\b/giu,m=>
-   explicitOptional||/\b(?:not|no|without|never)\b/iu.test(original)?m:'is preferred')
+  .replace(/\b(?:is|are|would be) (?:an asset|a bonus|a benefit)\b/giu,(m,pos,str)=>{
+   // Bare perks and employer promises are not evidence about an applicant.
+   const subject=str.slice(0,pos).split(/[,;:.!?]/u).at(-1);
+   const qualification=/\b(?:degrees?|certificat(?:es?|ions?)|licenses?|licences?|experience|expertise|proficiency|knowledge|skills?|training|fluency|qualifications?|portfolio|familiarity|ability)\b/iu.test(subject);
+   return qualification&&!explicitOptional&&!/\b(?:not|no|without|never)\b/iu.test(original)?'is preferred':m;
+  })
   .replace(/\bno ([^,.!?;]+?) (?:is |are )?(?:necessary|essential|needed|mandatory|compulsory)\b/giu,'no $1 required')
   .replace(/\bnot (?:mentioned|indicated|disclosed)\b/giu,'not specified')
   .replace(/\bnot compulsory\b/giu,'not required')

@@ -47,3 +47,16 @@ for(const [jd,want,negative] of [
  assert.equal(row.kind,want);assert.equal(row.negated,negative)
  assert.equal(row.text,jd)
 })
+for(const [jd,kind] of [
+ ['A degree is not normally compulsory.','AMBIGUOUS'],
+ ['A degree is not usually compulsory.','AMBIGUOUS'],
+ ['Housing is a benefit.','UNSPECIFIED'],
+ ['Paid leave is a benefit.','UNSPECIFIED'],
+ ['Accommodation would be a bonus.','UNSPECIFIED'],
+ ['Laboratory experience is a benefit.','PREFERRED'],
+ ['SQL proficiency would be an asset.','PREFERRED']
+])test('scope of waivers and employer benefits: '+jd,()=>{
+ const row=groupJob(authority,jd,'en','r').sources[0]
+ assert.equal(row.kind,kind)
+ assert.equal(row.text,jd)
+})
