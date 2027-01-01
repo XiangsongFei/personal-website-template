@@ -94,6 +94,7 @@ export function createTrialStore(storage){
  }
  function materialBasis(p,actor,cmd,stages){
   const basis=authority(p,actor,decision(p).version)
+  if(cmd.draftJob)basis.draftJob=cmd.draftJob
   if(cmd.job!==undefined){
    const j=jobs.find(x=>x.id===cmd.job)
    need(j&&j.revision===cmd.version,'STALE')
@@ -160,7 +161,7 @@ export function createTrialStore(storage){
    .map(({doc})=>{
     const {text,version,proposal}=JSON.parse(doc)
     const old=answer(pin,proposal)
-    return {text,version,proposal,brief:old.brief,source:old.source}
+    return {text,version,proposal,brief:old.brief,replaceField:old.replaceField,source:old.source}
    })
   const issues=new Set(row.editIssues??[])
   if(proposal.suggestion&&row.text&&changedClaim(proposal,row.text,ctx))issues.add('CLAIM_CHANGED')

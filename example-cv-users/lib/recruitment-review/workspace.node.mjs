@@ -103,7 +103,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,pr
         const original=answer(m,proposal);
         requireValue(original?.pin===pin,'STALE');
         const linked=JSON.parse(original.document);
-        return {version,proposal,text,brief:linked.brief,source:linked.source??ctx.source};
+        return {version,proposal,text,brief:linked.brief,replaceField:linked.replaceField,source:linked.source??ctx.source};
        });
       const issues=new Set(row.editIssues??[]);
       if(material.suggestion&&row.text&&changedClaim(material,row.text,ctx))issues.add('CLAIM_CHANGED');

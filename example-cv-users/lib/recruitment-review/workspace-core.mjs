@@ -1,3 +1,4 @@
+import {fieldsToReplace} from './source-mode.mjs';
 import {editChangedClaim,unsupportedAmounts} from './claims.mjs'
 import { professionalRequest, trialRequest } from '../recruitment-prompts/professional.mjs';
 import { check, compareText } from '../recruitment-prompts/review.mjs';
@@ -8,22 +9,33 @@ const requireValue = (v, code) => { if (!v) throw Error(code); };
 const status = { DENIED:403, STALE:409, REQUEST_CONFLICT:409, LIMIT:429, PENDING:503,
   OFFLINE:503, UNKNOWN:504, SOURCE:422, FORMAT:422, CONFIRM:422, NO_BATCH:403 };
 
-function context({basis,task,language,brief},pin,current=false) {
+function context({basis,task,language,brief,action,replaceField},pin,current=false) {
   const {job,profile,company}=basis, en=language==='en', col=en?1:0;
   const rows=[];
+  if(basis.draftJob){
+    requireValue(!job&&!company&&!profile&&replaceField===undefined&&
+      ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT'].includes(task),'SOURCE');
+    // History and adoption re-read the immutable source of the pinned proposal.
+    // There is no old job or dummy title to include in the empty editor.
+    if(action!=='generate')return {source:[],language,task,revision:pin};
+    requireValue(typeof brief==='string'&&brief.trim()&&brief.length<=1800,'SOURCE');
+    rows.push({scope:'job',text:brief});
+  }
   if(job){
+    if(replaceField!==undefined)requireValue(fieldsToReplace.includes(replaceField)&&brief&&!profile,'SOURCE');
     const {title,spec}=job;
-    rows.push({scope:'job',text:title});
+    rows.push({scope:'job',text:replaceField==='title'?brief:title});
     for(const field of dimensions){
+      if(replaceField===field)continue;
       const values=spec[field].map(code=>terms[field][code][col]);
       if(!values.length)continue;
       const any=field==='skills'&&spec.skillMode==='any';
       rows.push({scope:'job',text:labels[field][col]+': '+values.join(any?(en?' or ':' 或 '):(en?' and ':' 和 '))});
     }
-    if(spec.years!==null)rows.push({scope:'job',text:labels.years[col]+': '+spec.years});
+    if(spec.years!==null&&replaceField!=='years')rows.push({scope:'job',text:labels.years[col]+': '+spec.years});
     if(brief!==undefined){
       requireValue(!profile&&typeof brief==='string'&&brief.trim()&&brief.length<=1800,'SOURCE');
-      rows.push({scope:'job',text:brief});
+      if(replaceField!=='title')rows.push({scope:'job',text:brief});
     }
     if(company)rows.push({scope:'job',text:company});
   }
@@ -94,7 +106,7 @@ function reviewedOutput(ctx,output,cmd){
   verifyLines(ctx,output.draft);
   const text=output.draft.map(line=>line.text).join('\n');
   requireValue(text.length<=4000,'FORMAT');
-  return {proposal:request,...(cmd.brief===undefined?{}:{brief:cmd.brief}),source:ctx.source,suggestion:text,lines:output.draft,issues:report.issues,
+  return {proposal:request,...(cmd.replaceField?{replaceField:cmd.replaceField}:{}),...(cmd.brief===undefined?{}:{brief:cmd.brief}),source:ctx.source,suggestion:text,lines:output.draft,issues:report.issues,
     review:output.review, facts:output.facts,nodes:output.nodes,roots:output.roots};
 }
 export {context,changedClaim,draftTransition,reviewedOutput,status,requireValue};
