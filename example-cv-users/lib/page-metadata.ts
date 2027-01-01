@@ -1,6 +1,8 @@
 import {hasSettingsHash} from './editor/website-settings-location';
 const names:Record<string,readonly [string,string]>={
   '/login':['登录','Sign in'],
+  '/login/enterprise':['企业登录','Enterprise sign in'],
+  '/dashboard/enterprise':['企业工作台','Enterprise workspace'],
   '/register':['注册','Sign up'],
   '/verify-email':['验证邮箱','Verify email'],
   '/forgot-password':['找回密码','Forgot password'],
@@ -21,6 +23,11 @@ const names:Record<string,readonly [string,string]>={
 export function pageMetadata(path:string,lang:'zh'|'en',preview?:string,hash=''){
   const route=path.replace(/\/$/,'');
   if(!Object.hasOwn(names,route))return;
+  if(route==='/dashboard/enterprise'||route==='/login/enterprise'||route==='/login'&&hash==='#enterprise'){
+    const label=names[route==='/login'?'/login/enterprise':route];
+    return {title:'EXAMPLE_CV | '+label[lang==='en'?1:0],
+      description:lang==='en'?'Manage your company website, hiring and team on EXAMPLE_CV.':'在 EXAMPLE_CV 管理企业官网、招聘与团队。'};
+  }
   const labels=hasSettingsHash(hash)||route==='/dashboard/editor'&&preview==='appearance'?
     ['网站设置','Website settings']:names[route];
   return {title:'EXAMPLE_CV | '+labels[lang==='en'?1:0],
