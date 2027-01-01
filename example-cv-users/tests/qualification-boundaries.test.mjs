@@ -44,3 +44,19 @@ for(const [text,expected] of [
    assert.equal(r.text,text);
  });
 }
+
+test('negative subjects are not positive prerequisites and an exception is not a waiver',()=>{
+ for(const text of ['Neither a degree nor experience is a prerequisite.','Neither fluency nor a licence is a requirement.','No degree is a prerequisite.']){
+   const row=groupJob(actor,text,'en','negative-subject').sources[0];
+   assert.equal(row.kind,'NOT_REQUIRED');
+   assert.equal(row.negated,true);
+   assert.equal(row.text,text);
+ }
+ for(const text of ['除非硬性条件不满足，否则均可申请。','除非硬性要求变更，否则沿用原规则。']){
+   const row=groupJob(actor,text,'zh','conditional').sources[0];
+   assert.notEqual(row.kind,'NOT_REQUIRED');
+   assert.equal(row.review,true);
+   assert.ok(row.logic.includes('CONDITIONAL'));
+   assert.equal(row.text,text);
+ }
+});
