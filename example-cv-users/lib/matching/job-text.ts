@@ -21,7 +21,7 @@ function find(text:string){
 }
 function strength(text:string):Strength{
   if(/不是不|并非不|不得不|不能不|not\s+(?:unnecessary|optional)|must not|禁止|不得|排除/iu.test(text))return 'unknown';
-  if(/不(?:要求|需要|必|强制)|无须|无需|非必[须需]|\b(?:not (?:a )?(?:required|needed|mandatory)|no .{0,60}required|without)\b/iu.test(text))return 'waived';
+  if(/不(?:要求|需要|必|强制)|无须|无需|非必[须需]|\b(?:not (?:a )?(?:required|needed|mandatory)|no [^,;]{0,60}required)\b/iu.test(text))return 'waived';
   if(/优先|加分|\b(?:preferred|desirable|nice to have|a plus)\b/iu.test(text))return 'preferred';
   if(/可选|选修|\boptional\b/iu.test(text))return 'optional';
   if(/必须|必需|至少|要求|需掌握|\b(?:required|mandatory|must|at least)\b/iu.test(text))return 'required';
@@ -49,6 +49,20 @@ export function parseJob(text:string){
       if(lines.length>30)throw Error('LIMIT');
       continue;
     }
+    if(/\bwithout\b/iu.test(quote)&&!/\bwithout (?:direct |constant |close )?(?:supervision|assistance|help|guidance)\b/iu.test(quote)){
+      unparsed.push(quote);continue;
+    }
+    // Separate independently qualified fragments before resolving OR, even
+    // when they carry the same modality. Keep bare lists under their one cue.
+    const parts=quote.split(/[,，]|\b(?:but|and)\b|但是|但|并且/iu);
+    if(parts.length>1&&parts.every(v=>v.trim())&&parts.filter(v=>strength(v)!=='unknown').length>1){
+      for(const part of parts){
+        const child=parseJob(part);
+        lines.push(...child.lines);unparsed.push(...child.unparsed);
+      }
+      if(lines.length>30)throw Error('LIMIT');
+      continue;
+    }
     const hits=find(quote);
     const skills=hits.filter(h=>h.field==='skills');
     const years=quote.match(/(?<!\d)(\d{1,2})\s*\+?\s*(?:年(?:以上)?(?:相关)?经验|years?(?: of)? experience)/iu);
@@ -62,27 +76,18 @@ export function parseJob(text:string){
       unparsed.push(quote);continue;
     }
     const count=lines.length;
-    const parts=quote.split(/[,，]|\b(?:but|and)\b|但是|但|并且/iu);
-    const tagged=parts.map(strength);
-    if(parts.length>1&&parts.every(v=>v.trim())&&new Set(tagged.filter(x=>x!=='unknown')).size>1){
-      for(const part of parts){
-        const child=parseJob(part);
-        lines.push(...child.lines);unparsed.push(...child.unparsed);
-      }
-    }else{
-      const kind=strength(quote);
-      const keys=[...new Set(skills.map(h=>h.code))];
-      if(keys.length>10||/\b(?:not|no)\b|不要求|无需/iu.test(quote)&&kind!=='waived'){
-        unparsed.push(quote);continue;
-      }
-      for(const values of any.test(quote)&&keys.length?[keys]:keys.map(v=>[v])){
-        lines.push({field:'skills',values,strength:kind,quote});
-      }
-      if(years&&Number(years[1])<=30)lines.push({field:'years',values:[Number(years[1])],strength:kind,quote});
-      for(const field of ['roles','cities','type'] as const){
-        const values=[...new Set(hits.filter(h=>h.field===field).map(h=>h.code))];
-        if(values.length&&kind!=='waived')lines.push({field,values,strength:'offered',quote});
-      }
+    const kind=strength(quote);
+    const keys=[...new Set(skills.map(h=>h.code))];
+    if(keys.length>10||/\b(?:not|no)\b|不要求|无需/iu.test(quote)&&kind!=='waived'){
+      unparsed.push(quote);continue;
+    }
+    for(const values of any.test(quote)&&keys.length?[keys]:keys.map(v=>[v])){
+      lines.push({field:'skills',values,strength:kind,quote});
+    }
+    if(years&&Number(years[1])<=30)lines.push({field:'years',values:[Number(years[1])],strength:kind,quote});
+    for(const field of ['roles','cities','type'] as const){
+      const values=[...new Set(hits.filter(h=>h.field===field).map(h=>h.code))];
+      if(values.length&&kind!=='waived')lines.push({field,values,strength:'offered',quote});
     }
     if(count===lines.length)unparsed.push(quote);
     if(lines.length>30)throw Error('LIMIT');

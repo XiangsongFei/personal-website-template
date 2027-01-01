@@ -78,7 +78,7 @@ export async function compareJobs(input, readMine) {
     const facts = pref ? { ...mine, [field]: [pref] } : mine;
     const spec = { ...empty(), [field]: field === 'years' ? values[0] : values, skillMode: 'any' };
     const [evidence] = explain(spec, facts);
-    const explicit = pref !== undefined || field === 'years' && facts.years !== null;
+    const explicit = pref !== undefined || kind === 'required' && field === 'years' && facts.years !== null;
     const status = kind === 'waived' ? 'not-required' : evidence.state === 'listed'
       ? 'confirmed' : explicit ? 'conflict' : 'verify';
     const own = field === 'years' ? (facts.years === null ? [] : [facts.years]) :

@@ -49,3 +49,24 @@ test('a parenthetical waiver never reverses the main clause',()=>{
  assert.equal(parseJob('Python required (SQL or Excel optional)').lines[0].strength,'required');
  assert.equal(parseJob('Python and (SQL or Excel) required').lines.length,0);
 });
+
+test('each explicitly qualified clause owns its alternatives, even with equal modality',async()=>{
+ for(const job of ['Python or SQL required, React required','必须掌握 Python 或 SQL，React 必须','React required, Python or SQL required']){
+   const {lines}=parseJob(job);
+   assert.deepEqual(lines.map(v=>v.values.length).sort(),[1,2]);
+   const [rows]=await compareJobs({action:'compare-my-selected-jobs',preferences:[],authorizedFields:['skills'],jobs:[jobSpec(lines,'en')]},card);
+   assert.deepEqual(rows.map(r=>r.status).sort(),['confirmed','verify']);
+ }
+});
+test('without a supervisor is not a waiver of the skill',()=>{
+ const row=parseJob('Ability to write SQL without supervision is required').lines[0];
+ assert.equal(row.strength,'required');
+ assert.equal(parseJob('Without SQL the role is difficult.').lines.length,0);
+});
+test('only required minimum years can conflict',async()=>{
+ for(const kind of ['optional','preferred','required','']){
+   const a=parseJob('SQL required. 5 years experience '+kind+'.');
+   const [rows]=await compareJobs({action:'compare-my-selected-jobs',preferences:[],authorizedFields:['years'],jobs:[jobSpec(a.lines,'en')]},card);
+   assert.equal(rows[1].status,kind==='required'?'conflict':'verify');
+ }
+});
