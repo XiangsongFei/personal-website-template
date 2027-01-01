@@ -1,3 +1,4 @@
+import {protectedExhibit,recordStop} from './display-stop.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,publisherAllowed} from './virtual.mjs';
 import {nativeDirectory,addressRoom}from'./address.mjs'
@@ -84,6 +85,14 @@ export async function companyApi(env,actor,cmd,read,trialStatus=null){
   if(change&&address.applied!==cmd.request&&(
     cmd.action==='cancel'?address.state!=='recovering'||address.days===0:
       !['held','published','withdrawn'].includes(address.state)))return {status:409}
+  if(virtual&&protectedExhibit(env)&&(cmd.action==='withdraw'||cmd.action==='release')){
+    if(cmd.confirm!==true||!matchId(cmd.request)||!Number.isSafeInteger(cmd.expected))return {status:400};
+    const current=await env.ECV_COMPANY_STORE.getByName(virtualSiteRoom(plan)).run(
+      {org,role,expires,state,approval:plan.approval},actor,{org,action:'load'},plan.epoch)
+    if(current.status!==200)return {status:current.status}
+    if(current.body.version!==cmd.expected)return {status:409}
+    if(current.body.published&&!await recordStop(env,actor))return {status:503}
+  }
   const result=await env.ECV_COMPANY_STORE.getByName(virtual?virtualSiteRoom(plan):room(org)).run(
     {org,role,expires,state,...(virtual?{approval:plan.approval}:{})},actor,cmd,plan.epoch)
   if(virtual&&!await virtualLive(env,plan))return {status:403}

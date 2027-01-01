@@ -1,3 +1,4 @@
+import {edgeOnly} from '../lib/company/display-stop.mjs';
 import {enterprisePreview} from '../lib/account/enterprise-preview';
 import {titleLanguage} from '../lib/page-metadata';
 import {creationQuery,continueAt} from '../lib/account/creation';
@@ -82,6 +83,8 @@ export default {
             &&!managedPublishing(env))return closedFileRoute(503);
         // Direct share handlers run before authentication or page admission.
         // A conflicting binding cannot enable them under either private profile.
+        // Only the independent display worker may serve the official v9 path.
+        if(edgeOnly(url))return closedFileRoute();
         if(url.pathname.startsWith('/company/'))return companyVisitor(request,url,env);
         const workspaceRoute=previewRoute(env,request);
         if(workspaceRoute)return workspaceRoute;
