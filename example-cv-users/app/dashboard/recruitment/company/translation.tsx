@@ -6,6 +6,7 @@ import {createInlineRequests} from '../../../../lib/ai/inline-requests';
 import {needsTranslationReview,translationSuggestionLabel} from '../../../../lib/ai/review-gate';
 import {digestText,eligibleText,translationPair} from '../../../../lib/company/translation-fields';
 import type {CompanyDoc,Lang} from '../../../../lib/company/model';
+import {TranslationBatch} from './translation-batch';
 import {FileDialog} from '../../../_components/local-file-dialog';
 import {useText} from '../../talent/shared';
 
@@ -14,17 +15,19 @@ function response(value:unknown):Record<string,unknown>{
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('INVALID');
   return value as Record<string,unknown>;
 }
-type Request={translationMode:Mode;epoch:number;field:string;item:string|null;expected:number;source:Lang;target:Lang;text:string;
+type Request={regenerate?:string;translationMode:Mode;epoch:number;field:string;item:string|null;expected:number;source:Lang;target:Lang;text:string;
   request:string;targetDigest:string;sourceDigest:string};
 type Suggestion={cmd:Request;text:string;notes?:string[]};
 type Mode='provider'|'synthetic';
 type Input=HTMLInputElement|HTMLTextAreaElement;
 
 export function useCompanyTranslation(gate:{mode:Mode;epoch:number}|undefined,context:string,locale:Lang,api:Api,
-  saved:CompanyDoc|undefined,version:number,draft:CompanyDoc,change:(next:CompanyDoc)=>void){
+  saved:CompanyDoc|undefined,version:number,draft:CompanyDoc,change:(next:CompanyDoc)=>void,panel:string){
   const t=useText(),mode=gate?.mode,epoch=gate?.epoch;
   const [requests]=useState(createInlineRequests);
   const [enabled,toggle]=useState(false),[notice,report]=useState('');
+  const [batch,expand]=useState(false);
+  const [undo,rememberUndo]=useState<{before:CompanyDoc;after:CompanyDoc}>();
   const [offer,show]=useState<Suggestion>(),[review,open]=useState(false);
   const job=useRef<{timer?:ReturnType<typeof setTimeout>;check?:AbortController;sequence:number;ime?:EventTarget}>({sequence:0});
   const latest=useRef({draft,change});
@@ -34,7 +37,7 @@ export function useCompanyTranslation(gate:{mode:Mode;epoch:number}|undefined,co
     job.current.sequence++;
     job.current.check?.abort();
     requests.clear();
-    show(undefined);open(false);report('');
+    expand(false);show(undefined);open(false);report('');
   },[requests]);
   useLayoutEffect(()=>{
     const current=job.current;
@@ -49,8 +52,8 @@ export function useCompanyTranslation(gate:{mode:Mode;epoch:number}|undefined,co
   const [lease,remember]=useState({mode,epoch});
   if(lease.mode!==mode||lease.epoch!==epoch){remember({mode,epoch});toggle(false);}
   if(previous!==snapshot){
-    setPrevious(snapshot);
-    show(undefined);open(false);report('');
+    setPrevious(snapshot);rememberUndo(undefined);
+    expand(false);show(undefined);open(false);report('');
 
   }
 
@@ -61,7 +64,7 @@ export function useCompanyTranslation(gate:{mode:Mode;epoch:number}|undefined,co
       code==='CAP'?t('企业翻译额度已用完。','Company translation quota reached.'):
       t('翻译未确认，输入已保留，不会自动重试。','Translation unconfirmed. Input retained. No automatic retry.');
   };
-  function edited(field:string,item:string|null,source:Lang,text:string){
+  function edited(field:string,item:string|null,source:Lang,text:string,regenerate?:string){
     clear();
     if(!enabled||!mode||!epoch||!saved||job.current.ime||!text.trim())return;
     const target=source==='zh'?'en':'zh';
@@ -81,7 +84,7 @@ export function useCompanyTranslation(gate:{mode:Mode;epoch:number}|undefined,co
       report(t('正在翻译…','Translating…'));
       let cmd:Request|undefined,issue='';
       const answer=await requests.run(undefined,valid,async signal=>{
-        cmd={translationMode:mode,epoch,item,field,request:crypto.randomUUID(),source,target,text,expected:version,
+        cmd={...(regenerate?{regenerate}:{}),translationMode:mode,epoch,item,field,request:crypto.randomUUID(),source,target,text,expected:version,
           sourceDigest:await digestText(pair[source]),targetDigest:await digestText(pair[target])};
         if(signal.aborted||!valid())return {text:''};
         try{
@@ -112,9 +115,9 @@ export function useCompanyTranslation(gate:{mode:Mode;epoch:number}|undefined,co
       const {draft:doc,change:commit}=latest.current;
       const pair=translationPair(doc,item,field);
       if(result.verified!==cmd.request||pair?.[source]!==cmd.text||pair[target]!=='')throw Error('STALE');
-      if(item)commit({...doc,items:doc.items.map(row=>row.id!==item?row:
-        {...row,[target]:{...row[target],[field]:text}})});
-      else commit({...doc,[target]:{...doc[target],[field]:text}});
+      const next=item?{...doc,items:doc.items.map(row=>row.id!==item?row:
+        {...row,[target]:{...row[target],[field]:text}})}:{...doc,[target]:{...doc[target],[field]:text}};
+      commit(next);rememberUndo({before:doc,after:next});
     }catch(error){if(!check.signal.aborted)report(failure(error));}
     finally{if(job.current.check===check)job.current.check=undefined;}
   }
@@ -155,7 +158,27 @@ export function useCompanyTranslation(gate:{mode:Mode;epoch:number}|undefined,co
             t('当前编辑的双语字段会发送给 OpenAI，计入企业独立额度。请勿输入私人信息。采纳后仍需手动保存。','Edited fields will be sent to OpenAI and count toward company usage. Exclude private data. Save manually after accepting.')))return;
           clear();toggle(!enabled);
         }}><span aria-hidden="true"/></button></div>,
-    message:<>{notice&&<p role="status">{notice}</p>}
+    message:<>
+      {enabled&&mode&&saved&&epoch&&<div className="ecv-tools">
+        <button type="button" onClick={()=>{if(!job.current.ime){clear();expand(true);}}}>{t('批量翻译','Batch translation')}</button>
+        {offer&&<>
+          <button type="button" onClick={clear}>{t('忽略建议','Dismiss suggestion')}</button>
+          {!offer.cmd.regenerate&&<button type="button" onClick={()=>{
+            if(window.confirm(t('将占用一次新的企业翻译额度，继续吗？','Use one more company translation request?'))){
+              const {field,item,source,text,request}=offer.cmd;
+              edited(field,item,source,text,request);
+            }
+          }}>{t('重新翻译','Translate again')}</button>}
+        </>}
+        {undo&&draft===undo.after&&<button type="button" onClick={()=>{change(undo.before);rememberUndo(undefined);}}>
+          {t('撤销采纳','Undo translation')}</button>}
+        {batch&&<TranslationBatch panel={panel} mode={mode} saved={saved} draft={draft} version={version} epoch={epoch}
+          source={locale} api={api} cancel={()=>expand(false)} commit={next=>{
+            if(latest.current.draft!==draft)throw Error('STALE');
+            change(next);rememberUndo({before:draft,after:next});
+          }}/>}
+      </div>}
+      {notice&&<p role="status">{notice}</p>}
       {review&&offer&&<FileDialog title={t('翻译建议','Suggested translation')} close={()=>open(false)} className="s412-ai-dialog">
         <p lang={offer.cmd.target}>{offer.text}</p>
         {!!offer.notes?.length&&<p>{t('待核实','To verify')} · {offer.notes.join(' / ')}</p>}
