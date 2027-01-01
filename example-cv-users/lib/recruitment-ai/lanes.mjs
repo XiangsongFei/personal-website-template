@@ -13,6 +13,7 @@ const signals=[
  ['OPTIONAL',/可选|\boptional\b/iu],
  ['REQUIRED',/(?:需|须)(?:具备|掌握|熟悉|使用|能够|会|有)|必须|必需|必备|需要|要求(?:掌握|具备|熟悉|使用|能够|会|有)|至少(?:具备|掌握|会|拥有|满足)|\b(?:mandatory|must|required|essential)\b/iu]
 ];
+const uncertainNegation=/不得不|并非不要求|\bnot\s+(?:optional|unnecessary|not\s+required)\b|(?:并非|不是|不能)(?:不需要|无需|不必|不要求)/iu;
 function classify(original){
  // Expand negation only for matching. Keep the exact source and offsets for citations.
  const text=explicitModals(original).replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
@@ -32,7 +33,7 @@ function classify(original){
  const raw=amount?.[1]??amount?.[2];
  const numeric=raw?Number(raw)||({'一':1,'两':2,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,one:1,two:2,three:3,four:4,five:5})[raw.toLowerCase()]:undefined;
  const minimum=numeric??(logic.includes('OR')||/任一|之一|一种|一项/u.test(text)?1:undefined);
- const complex=unresolvedPredicate(original)||strengths.length>1;
+ const complex=uncertainNegation.test(text)||unresolvedPredicate(original)||strengths.length>1;
  const review=complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
  return {kind:complex?'AMBIGUOUS':kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }
@@ -132,7 +133,7 @@ function advisory(original){
  const clarified=strengths.length===2&&strengths.includes('NOT_REQUIRED')&&
    (strengths.includes('PREFERRED')||strengths.includes('OPTIONAL'))&&
    (forward.test(text)||reverse.test(text)||zh.test(text));
- const doubleNegative=/不得不|并非不要求|\bnot\s+(?:optional|unnecessary|not\s+required)\b|(?:并非|不是|不能)(?:不需要|无需|不必|不要求)/iu.test(text);
+ const doubleNegative=uncertainNegation.test(text);
  if(doubleNegative&&!logic.includes('NOT'))logic.push('NOT');
  const complex=unresolvedPredicate(original)||uncertainWaiver||doubleNegative||(strengths.length>1&&!clarified);
  const review=clarified||complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));

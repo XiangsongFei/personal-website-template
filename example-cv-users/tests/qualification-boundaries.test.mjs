@@ -117,3 +117,14 @@ test('governing prefixes, embedded denials and reported speech stay under human 
   assert.ok(g.columns.qualifications.every(r=>r.kind!=='REQUIRED'&&r.review));
  }
 });
+
+test('a nested negation stays unresolved on the exact cited column as well as the source',()=>{
+ for(const source of ['经验并非没有被视为硬性要求。','资质不是不被视为硬性条件。','资历不能不作为强制性要求。','Training is not optional.']){
+  const g=groupJob(actor,source,'zh','double');
+  assert.equal(g.sources[0].kind,'AMBIGUOUS');
+  const row=Object.values(g.columns).flat().find(v=>v.text===source);
+  assert.ok(row);
+  assert.equal(row.kind,'AMBIGUOUS');
+  assert.equal(row.review,true);
+ }
+});
