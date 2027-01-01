@@ -19,7 +19,7 @@ export const fieldLimit=(field:string)=>field==='tagline'?240:['name','industry'
 export function eligibleText(text:string,field:string){
   if(typeof text!=='string'||!text.trim()||text.length>fieldLimit(field)||bytes(text)>maxInputBytes||
     fieldLimit(field)<=240&&/[\n\r]/.test(text)||hasAssistantDirective(text))return false;
-  const s=text.normalize('NFKC');
+  const s=text.normalize('NFKC').replace(/(?<!\d)\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/gu,' date ');
   // No attachments, URLs, contact handles or phone-like sequences, even in prose.
   return !/[@<>]|(?:https?|mailto|tel|data|blob):|www\.|[\p{L}\d-]+\.[a-z]{2,}\b|(?:\d[ ().+-]*){7}|微信|手机号|身份证|\b(?:wechat|whatsapp|linkedin)\b/iu.test(s);
 }

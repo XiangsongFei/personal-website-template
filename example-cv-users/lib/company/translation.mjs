@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {parseAiCommand,selectedAiInput} from '../ai/contract.ts';
 import {responsesProvider} from '../ai/provider.ts';
 import {productionBuild} from '../production-build.ts';
+import {consistent,translationTransport,trialTranslationApproval,validGlossary} from './translation-policy.mjs';
 import {matchId} from './model.ts';
 import {translationPair,eligibleText,fieldLimit} from './translation-fields.ts';
 
@@ -13,16 +14,20 @@ export const translationAction=action=>action==='suggestTranslation'||action==='
 // Explicit, expiring permission in addition to the editor role. No personal or hiring fallback.
 export function translationPlan(env,plan,actor){
   const raw=env.ECV_COMPANY_TRANSLATION;
-  if(typeof raw!=='string'||raw.length>1024)return;
+  if(typeof raw!=='string'||raw.length>6144)return;
   let p;
   try{p=JSON.parse(raw);}
   catch(error){if(error instanceof SyntaxError)return;throw error;}
-  if(!p||p.org!==plan.org||p.actor!==actor||!matchId(actor)||p.epoch!==plan.epoch||
+  if(!p||!validGlossary(p.glossary)||p.org!==plan.org||p.actor!==actor||!matchId(actor)||p.epoch!==plan.epoch||
     !Number.isSafeInteger(p.until)||p.until<=Date.now()||plan.validUntil<=Date.now()||
     !Number.isSafeInteger(p.cap)||p.cap<1||p.cap>1000||p.model!=='gpt-6.2-sol')return;
   if(p.mode==='synthetic'&&fixtureBuild&&typeof env.ECV_COMPANY_TRANSLATION_FIXTURE?.fetch==='function')return p;
-  if(p.mode==='provider'&&!plan.virtual&&typeof env.ECV_COMPANY_TRANSLATION_KEY==='string'&&
-     env.ECV_COMPANY_TRANSLATION_KEY.trim())return p;
+  if(p.mode==='provider'&&typeof env.ECV_COMPANY_TRANSLATION_KEY==='string'&&
+     env.ECV_COMPANY_TRANSLATION_KEY.trim()){
+    if(!plan.virtual)return p;
+    const ticket=trialTranslationApproval(env.ECV_COMPANY_TRANSLATION_APPROVAL,plan,p);
+    if(ticket)return {...p,ticket};
+  }
 }
 
 function prepare(cmd,s){
@@ -51,8 +56,10 @@ export async function translateCompany(env,plan,actor,cmd,sql,state,canEdit){
   if(cmd.expected!==s.version||s.epoch!==plan.epoch)return {status:409};
   const input=prepare(cmd,s);
   if(!input)return {status:400};
+  const terms=p.glossary?.filter(term=>cmd.text.includes(term[cmd.source]));
+  if(terms?.length)input.glossary=terms;
   const fingerprint=digest(JSON.stringify([plan.org,plan.epoch,actor,p.mode,cmd.expected,cmd.field,cmd.item,
-    cmd.sourceDigest,cmd.targetDigest,input]));
+    cmd.sourceDigest,cmd.targetDigest,input,...(p.ticket?[p.ticket]:[])]));
   sql(`CREATE TABLE IF NOT EXISTS company_translations (
     request TEXT PRIMARY KEY, fingerprint TEXT UNIQUE, created INTEGER, mode TEXT, model TEXT,
     status TEXT, answer TEXT, input_tokens INTEGER, output_tokens INTEGER)`);
@@ -64,20 +71,22 @@ export async function translateCompany(env,plan,actor,cmd,sql,state,canEdit){
   }
   if(prior.length)return {status:409};
   if(sql('SELECT count(*) AS n FROM company_translations WHERE mode=?',p.mode)[0].n>=p.cap)return {status:429};
+  if(sql("SELECT count(*) AS n FROM company_translations WHERE mode=? AND status='pending' AND created>?",
+    p.mode,Date.now()-30000)[0].n)return {status:429};
   sql("INSERT INTO company_translations VALUES (?,?,?,?,?,'pending',NULL,NULL,NULL)",
     cmd.request,fingerprint,Date.now(),p.mode,p.model);
   const synthetic=p.mode==='synthetic';
   const provider=responsesProvider({model:p.model,apiKey:synthetic?'synthetic':env.ECV_COMPANY_TRANSLATION_KEY,
-    transport:synthetic?(_url,init)=>env.ECV_COMPANY_TRANSLATION_FIXTURE.fetch('https://fixture.invalid/translate',
-      {method:'POST',body:init.body,signal:init.signal}):fetch});
+    transport:translationTransport(synthetic?(_url,init)=>env.ECV_COMPANY_TRANSLATION_FIXTURE.fetch('https://fixture.invalid/translate',
+      {method:'POST',body:init.body,signal:init.signal}):fetch,cmd.request)});
   const result=await provider(input);
   const ready=result.state==='ready'&&eligibleText(result.data.suggestion,cmd.field)&&
-    result.usage.input>0&&result.usage.output>0;
+    consistent(input,result.data.suggestion)&&result.usage.input>0&&result.usage.output>0;
   sql('UPDATE company_translations SET status=?,answer=?,input_tokens=?,output_tokens=? WHERE request=?',
     ready?'ready':result.state==='ready'?'invalid':result.state,ready?digest(result.data.suggestion):null,
     result.usage?.input??null,result.usage?.output??null,cmd.request);
   if(!ready)return {status:503};
-  if(!canEdit()||!translationPlan(env,plan,actor))return {status:403};
+  if(!canEdit()||JSON.stringify(translationPlan(env,plan,actor))!==JSON.stringify(p))return {status:403};
   const current=state();
   if(current.epoch!==s.epoch||current.version!==s.version)return {status:409};
   return {status:200,body:{request:cmd.request,mode:p.mode,text:result.data.suggestion,notes:result.data.facts_to_confirm}};
