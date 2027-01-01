@@ -1,7 +1,7 @@
 'use client';
 import {EnterprisePreview} from './preview';
 import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
-import {DashboardIcon as Icon} from '../../../_components/dashboard';
+import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
 import {remember,selection} from './selection';
 import {WorkspaceHeader} from '../../../_components/workspace-frame';
 import {RailTarget} from './rail';

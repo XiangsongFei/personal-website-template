@@ -4,7 +4,7 @@ import { validTaskAccess, type TaskAccess } from '../../../../lib/recruitment/ta
 import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
 import {OrganizationRail} from './rail';
-import {DashboardIcon as Icon} from '../../../_components/dashboard';
+import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
 import {CompanyEditor,companyGroups} from '../company';
 import {useContext} from 'react';
 import {EnterprisePreview} from './preview';

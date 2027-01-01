@@ -1,7 +1,7 @@
 'use client';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
-import {DashboardIcon as Icon} from '../../../_components/dashboard';
+import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
 import {useUiLocale} from '../../../_components/ui-locale';
 import {useText} from '../../talent/shared';
 import {companyGroups} from '../company';
