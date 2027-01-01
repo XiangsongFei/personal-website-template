@@ -198,8 +198,13 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   const doc=displayHints?examplePreview(draft,options):companyHtml(draft,options);
   const firstItem=draft.items.find(x=>x.type===panel&&x.visible&&(displayHints||x[previewLocale].name.trim()));
   const currentItem=draft.items.find(x=>x.id===focusItem&&x.type===panel&&x.visible&&(displayHints||x[previewLocale].name.trim()))??firstItem;
-  const anchor=currentItem?'i-'+currentItem.id:panel==='intro'?'about':panel==='team'?'culture':
-    panel==='business'?'business':panel==='contact'?(contact?'contact':'join'):'top';
+  const sectionIds:Partial<Record<Panel,string[]>>={
+    intro:['about','history'],team:['culture','team','office'],business:['business','strengths','credentials'],
+    contact:['contact','join'],case:['case'],product:['product'],
+  };
+  // Resolve the actual editor document, never the publishing consent checkbox.
+  const anchor=currentItem?'i-'+currentItem.id:
+    sectionIds[panel]?.find(id=>doc.includes('<section id="'+id+'">'))??'top';
   function savedDocument(value:CompanyDoc){
     const media=new Map<string,string>();
     for(const [slot,id] of slots(value))if(assets[id])media.set(slot,assets[id]);
