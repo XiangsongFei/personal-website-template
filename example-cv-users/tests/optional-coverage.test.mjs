@@ -124,3 +124,42 @@ for(const [feature,flags]of [['provider',['ledgerReconciled']],['companyMedia',[
   assert.equal(compareRecovery(input).state,'HOLD');
  });
 }
+
+test('an unresolved translation receipt blocks even an otherwise complete company media backup',t=>{
+ const {file,storage,db}=local(t);
+ createCompanyEngine(storage);
+ db.exec(`CREATE TABLE company_translations(request TEXT PRIMARY KEY,fingerprint TEXT UNIQUE,created INTEGER,
+  mode TEXT,model TEXT,status TEXT,answer TEXT,input_tokens INTEGER,output_tokens INTEGER);
+  INSERT INTO company_translations VALUES('synthetic-row','local',1,'provider','demo','unknown',NULL,NULL,NULL)`);
+ assert.equal(sqliteReport('companyMedia',file).pending,1);
+ assert.equal(sqliteReport('companyTranslation',file).pending,1);
+ db.exec("UPDATE company_translations SET status='ready',input_tokens=10,output_tokens=4,answer='ok'");
+ const data=sqliteReport('companyTranslation',file);
+ assert.equal(data.pending,0);
+ assert.equal(data.frontier,sqliteReport('companyMedia',file).frontier);
+ assert.ok(!JSON.stringify(data).includes('synthetic-row'));
+});
+test('personal meter restore never clears an unknown reservation or shares the company ledger',t=>{
+ const {file,db}=local(t);
+ db.exec(`CREATE TABLE personal_guidance(request TEXT PRIMARY KEY,basis TEXT UNIQUE,ticket TEXT,at_ms INTEGER,state TEXT,hold INTEGER,observed TEXT);
+  INSERT INTO personal_guidance VALUES('one','digest','ticket',1,'pending',200,NULL)`);
+ for(const state of ['pending','unknown','overrun','complete','invalid']){
+  db.prepare('UPDATE personal_guidance SET state=?').run(state);
+  assert.equal(sqliteReport('personalGuide',file).pending,1);
+ }
+ db.exec("UPDATE personal_guidance SET state='complete',observed='{\"estimate\":100,\"input\":8,\"output\":12}'");
+ const report=sqliteReport('personalGuide',file);
+ assert.equal(report.pending,0);
+ const x=base(),item={id:digest(),kind:'personalGuide',size:12,digest:report.frontier,features:{personalGuide:report}};
+ x.source.inventory.push(item);x.copy.inventory.push(structuredClone(item));
+ assert.equal(compareRecovery(x).state,'HOLD');
+ x.features=[{feature:'personalGuide',id:item.id}];
+ const grant={independent:true,reconciled:true,current:report.frontier,receipt:digest()};
+ x.authority.frontiers={['personalGuide/'+item.id]:grant};
+ assert.equal(compareRecovery(x).state,'HOLD');
+ grant.ledgerReconciled=true;
+ assert.equal(compareRecovery(x).state,'READY_FOR_MANUAL_REVIEW');
+ assert.equal(compareRecovery(x).mayActivate,false);
+ db.exec("UPDATE personal_guidance SET observed='{\"estimate\":201,\"input\":8,\"output\":12}'");
+ assert.equal(sqliteReport('personalGuide',file).pending,1);
+});

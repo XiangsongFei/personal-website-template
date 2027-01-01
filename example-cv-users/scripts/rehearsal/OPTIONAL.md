@@ -62,3 +62,12 @@ Malformed or missing input, wrong generations, lost receipts or inconsistent
 rows prevent clearance. Exit 2 is HOLD. Exit 0 for compare only qualifies
 the *supplied* evidence for manual review. mayActivate is always false.
 No offline check can verify original custody or an item omitted everywhere.
+
+## Rev300 · Independent AI evidence
+
+Use the existing read-only inspection commands on stopped synthetic copies. Never send database files, personal records or secrets in the handoff.
+
+- If a company object has company_translations, inspect both companyMedia and companyTranslation against the same pinned object. The media report flags the translation table even when no item has been published. Attach both reports to the company inventory entry with the same de-identified id.
+- Inspect the independent PersonalGuideMeter namespace with personalGuide. Use the personalGuide inventory kind. Never treat a corporate approvals database as that meter.
+- Require independent ledgerReconciled evidence per feature and id, in addition to the independent current frontier, receipt, stopped readers/writers and existing checks. Missing observations, outstanding attempts or overruns block review. A translation without a ready receipt remains on hold for manual reconciliation even when its status indicates an error.
+- The output contains only counts and a digest. Neither inspection nor comparison releases funds, writes a ledger, restores a grant or enables a binding. Existing legacy snapshots without the new optional tables remain readable.

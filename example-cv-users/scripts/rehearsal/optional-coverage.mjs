@@ -14,6 +14,8 @@ const need=(value,code)=>{if(!value)throw Error(code);};
 export const profiles={
  fifth:{kind:'pg',tables:['cv_v41_files.runtime','cv_v41_files.assets','cv_v41_files.slot_versions']},
  personalPool:{kind:'pg',tables:['cv_product_private.s5_release_scope','cv_product_private.s5_release_log','cv_product_private.s5_domains','cv_product_private.s5_addresses','cv_product_private.s5_events']},
+ companyTranslation:{kind:'company',tables:['company_translations']},
+ personalGuide:{kind:'personalGuide',tables:['personal_guidance']},
  companyPool:{kind:'directory',tables:['website_address','website_address_log']},
  companyMedia:{kind:'company',tables:['company_site','company_versions','company_media','company_copy','company_receipts'],generated:['thumb','detail']},
  provider:{kind:'recruitment',tables:['provider_decisions','provider_allocation','provider_attempts','calls','budgets','prior','drafts']},
@@ -64,7 +66,22 @@ export function sqliteReport(feature,file){
    need(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name),'INCOMPLETE_FEATURE');
   const one=(q,...args)=>db.prepare(q).get(...args);
   let pending=0;
-  if(feature==='provider'){
+  const translation=profile.kind==='company'&&!!one("SELECT 1 AS n FROM sqlite_schema WHERE type='table' AND name='company_translations'");
+  if(translation){
+    pending=one(`SELECT count(*) AS n FROM company_translations WHERE
+      mode IS NULL OR mode NOT IN ('provider','synthetic') OR status IS NOT 'ready' OR answer IS NULL
+      OR typeof(input_tokens)<>'integer' OR input_tokens<1
+      OR typeof(output_tokens)<>'integer' OR output_tokens<1`).n;
+  }
+  if(feature==='personalGuide'){
+    pending=one(`SELECT count(*) AS n FROM personal_guidance WHERE
+      state IS NULL OR state NOT IN ('complete','invalid') OR typeof(hold)<>'integer' OR hold<=0 OR
+      CASE WHEN json_valid(observed) THEN
+        json_type(observed,'$.estimate') IS NOT 'integer' OR json_extract(observed,'$.estimate') NOT BETWEEN 0 AND hold OR
+        json_type(observed,'$.input') IS NOT 'integer' OR json_extract(observed,'$.input')<1 OR
+        json_type(observed,'$.output') IS NOT 'integer' OR json_extract(observed,'$.output')<1
+      ELSE 1 END`).n;
+  }else if(feature==='provider'){
    const mismatch=one(`SELECT count(*) AS n FROM calls c
     LEFT JOIN provider_attempts t ON t.attempt=c.attempt
     LEFT JOIN provider_allocation a ON a.slot=1
@@ -103,7 +120,7 @@ export function sqliteReport(feature,file){
   }
   const inventory=inspect(profile.kind,file);
   db.exec('ROLLBACK');
-  return {contract:true,frontier:inventory.digest,rows:inventory.rows,tables:inventory.tables,pending};
+  return {contract:true,...(translation?{translation:true}:{}),frontier:inventory.digest,rows:inventory.rows,tables:inventory.tables,pending};
  }finally{db.close();}
 }
 
@@ -113,6 +130,7 @@ export function compareRecovery(input){
  const base=comparePoint(input);
  const hold=reason=>({...base,state:'HOLD',reason,mayActivate:false});
  const entries=[...input.source.inventory,...input.copy.inventory];
+ if(entries.some(item=>item.kind==='personalGuide'&&!item.features?.personalGuide))return hold('MISSING_GUIDANCE');
  if(input.features===undefined)return entries.some(x=>x.features!==undefined)||input.authority?.frontiers!==undefined?
    hold('MISSING_FEATURE_SCOPE'):base;
  if(!Array.isArray(input.features)||!input.features.length)return hold('EMPTY_FEATURE_SCOPE');
@@ -137,7 +155,9 @@ export function compareRecovery(input){
       control.independent!==true||!hash(control.receipt)||control.receipt===report.frontier)return hold('STALE_AUTHORITY');
    if(feature==='companyMedia'&&(control.thumbChecked!==true||control.detailChecked!==true||
        control.revokedDenied!==true))return hold('DERIVATIVE_CHECKS');
-   if(feature==='provider'&&control.ledgerReconciled!==true)return hold('LEDGER_CHECK');
+   if(feature==='companyMedia'&&report.translation===true&&
+      !input.features.some(x=>x?.id===id&&x.feature==='companyTranslation'))return hold('TRANSLATION_CHECK');
+   if(['provider','companyTranslation','personalGuide'].includes(feature)&&control.ledgerReconciled!==true)return hold('LEDGER_CHECK');
   }
  }
  for(const item of entries){
