@@ -267,7 +267,9 @@ export default {
                 // must resume the enterprise workspace even without a locale.
                 const enterprisePage = managedEnterprise && (request.headers.get('sec-fetch-mode')==='navigate' ||
                     request.headers.get('accept')?.split(',').some(value=>value.trim().split(';')[0]==='text/html'));
-                const login = language ? '/login?lang=' + language + (managedEnterprise ? '#enterprise' : '') :
+                const login = accountWorkspace&&url.searchParams.get('workspace')==='enterprise'
+                    ? '/login/enterprise'+(creationQuery(url.search).get('lang')?'?lang='+creationQuery(url.search).get('lang'):'')
+                    : language ? '/login?lang=' + language + (managedEnterprise ? '#enterprise' : '') :
                     enterprisePage ? '/login#enterprise' : '/login';
                 const response = new Response(null, { status: 303, headers: { Location: landing ? continueAt('/login',url.search) : login, 'Cache-Control': 'private, no-store' } });
                 return session ? session.apply(response) : response;
@@ -362,7 +364,10 @@ export default {
             } });
             return session ? session.apply(redirect) : redirect;
         }
-        const rendered = await requestContext.run({ dashboard, managementDuty, enterpriseWorkspace:managedEnterprise, enterprisePreview:managedEnterprise&&enterprisePreview(env,user), personalStages:workspace?.stages, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
+        const rendered = await requestContext.run({ dashboard, managementDuty,
+            enterpriseSettings:accountWorkspace && (env.ECV_WORKSPACE_PREVIEW==='hr'||
+                (url.searchParams.getAll('workspace').length===1 && url.searchParams.get('workspace')==='enterprise')),
+            enterpriseWorkspace:managedEnterprise, enterprisePreview:managedEnterprise&&enterprisePreview(env,user), personalStages:workspace?.stages, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,
