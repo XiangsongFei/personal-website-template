@@ -64,7 +64,7 @@ export function AccountForm({mode}: {mode: FormMode}) {
         response = await sendAccountAction('login', {email, password, ...(returnTo ? {returnTo} : {})});
         if (response.ok && response.next === '/account') {
           const recoverEditor = new URLSearchParams(location.search).get('recoverEditor') === '1';
-          window.location.assign(enterpriseEntry(location)?accountStep('/dashboard',location,locale):returnTo ?? (recoverEditor?'/dashboard/editor':continueAt('/dashboard',location.search)));
+          window.location.assign(response.enterprisePreview===true&&enterpriseEntry(location)?accountStep('/dashboard',location,locale):returnTo ?? (recoverEditor?'/dashboard/editor':continueAt('/dashboard',location.search)));
           return;
         }
       }

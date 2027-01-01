@@ -1,3 +1,4 @@
+import {enterprisePreview} from './enterprise-preview.ts';
 import {prepareProductWorkspace,productText} from '../site/product-text';
 import { configuration, COOKIE, restrictedPilot, usesOwnerText, accountKey, digest, normalizeEmail, safeReturn, type UsersEnv } from '../config';
 import { createSession, readCookies, cookieLine } from '../auth/session';
@@ -190,6 +191,7 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             }
             session.retirePriorChunks(raw);
             return out(200, messages.signedIn, { next: '/account', user: { id: who.id, email: who.email },
+                ...(enterprisePreview(env,who)?{enterprisePreview:true}:{}),
                 ...(product ? {workspace:qualified?'ready':'unconfirmed'} : {}) });
         }
         if (action === 'register' || action === 'resend-confirmation') {
@@ -266,7 +268,8 @@ export async function accountAPI(request: Request, env: UsersEnv) {
             return out(503, RECOVERY_COPY.updateUnknown, {cleanup: !closed, cleanupScope: 'account', next: closed ? '/login' : undefined});
         }
         // Recovery is bound to the initiating browser's transaction and its own SDK jar.
-        let tx = getCookie(COOKIE.tx), key = tx.split('.')[0], id = tx.split('.')[1];
+        const tx = getCookie(COOKIE.tx);
+        let key = tx.split('.')[0], id = tx.split('.')[1];
         const grant = getCookie(COOKIE.grant), hash = grant ? await digest(grant) : '';
         const txValid = /^[a-f0-9]{64}\.[a-f0-9-]{36}$/.test(tx), grantValid = /^[a-f0-9-]{72}$/.test(grant);
         if (action === 'recovery-otp-send') {

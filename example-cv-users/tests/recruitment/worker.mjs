@@ -5,7 +5,7 @@ import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
 import { fixture } from './fixture.mjs';
 import assert from 'node:assert/strict';
 export const origin = env.USERS_APP_ORIGIN;
-export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor, nativeTrial, company) {
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor, nativeTrial, company, previewOwner) {
   const origin=hr?'https://hr.example-cv.com':env.USERS_APP_ORIGIN;
   const f = company?.fixture ?? nativeTrial?.fixture ?? editor?.fixture ?? siteFixture ?? (await fixture(t)),
     unknown = [];
@@ -28,6 +28,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     ...(paired?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-pause-test'}}:{}),
     bindings: {
       ...env,
+      ...(previewOwner?{ECV_ENTERPRISE_PREVIEW:JSON.stringify({mode:'synthetic-owner-v1',owner:(await f.account(previewOwner)).id,until:Date.now()+3600000})}:{}),
       ...(company?{ECV_COMPANY_MODE:'editor-v1',ECV_COMPANY_SITES:JSON.stringify(company.plans),
         ...(company.gates?{ECV_COMPANY_ADDRESS_MODE:'controlled-v1',ECV_COMPANY_APPROVALS:JSON.stringify(company.gates)}:{}),
         ECV_COMPANY_ORIGIN:'https://website.example.invalid',ECV_COMPANY_PUBLIC:'visitor-v1'}:{}),
@@ -122,11 +123,12 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     }
     const r = await visit('/api/account/login', f.credentials(tag));
     assert.equal(r.status, 200, 'account login');
-    assert.ok((await r.json()).workspace === 'ready', 'signed workspace');
+    const account=await r.json();
+    assert.ok(account.workspace === 'ready', 'signed workspace');
     const h = await visit(hr?'/dashboard/enterprise':'/dashboard/editor', undefined, 'HEAD');
     scope = h.headers.get(workspaceScopeHeader);
     assert.ok(scope?.length === 64, 'scope');
-    return { visit, scope };
+    return { visit, scope, preview:account.enterprisePreview };
   }
   return { ...f, session, mf };
 }

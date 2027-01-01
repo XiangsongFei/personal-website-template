@@ -13,6 +13,7 @@ export const requestContext = new AsyncLocalStorage<{
     notifications?: boolean;
     enterprise?: boolean;
     enterpriseWorkspace?: boolean;
+    enterprisePreview?:boolean;
     personalStages?: number[];
     talent?: boolean;
     productText?: boolean;

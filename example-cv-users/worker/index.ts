@@ -1,3 +1,4 @@
+import {enterprisePreview} from '../lib/account/enterprise-preview';
 import {titleLanguage} from '../lib/page-metadata';
 import {creationQuery,continueAt} from '../lib/account/creation';
 import {workspaceDenial} from '../lib/recruitment/workspace-denial';
@@ -361,7 +362,7 @@ export default {
             } });
             return session ? session.apply(redirect) : redirect;
         }
-        const rendered = await requestContext.run({ dashboard, managementDuty, enterpriseWorkspace:managedEnterprise, personalStages:workspace?.stages, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
+        const rendered = await requestContext.run({ dashboard, managementDuty, enterpriseWorkspace:managedEnterprise, enterprisePreview:managedEnterprise&&enterprisePreview(env,user), personalStages:workspace?.stages, recruitment:enabledStages(env), agent:agentEnabled(env), platform:platformEnabled(env), matching:matchEnabled(env), notifications:inboxEnabled(env), enterprise:enterpriseEnabled(env), talent:talentEnabled(env), accountWorkspace, failure, workspaceDraftScope,
             textRecovery:textAudience&&dashboard&&!!user?.passwordPurpose&&draftRecoveryEnabled(env),
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,
