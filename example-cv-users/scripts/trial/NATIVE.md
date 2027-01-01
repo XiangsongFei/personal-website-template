@@ -57,3 +57,17 @@ TRIAL_COMPAT="$KIT" node --test tests/recruitment/trial-fallback.mjs
 兼容入口 server/rollback.js 以不重新打包模式复用旧应用与原导出，保留静态资源、全部其他配置和既有类。新类仅返回 404。兼容包中的 JSON 只是片段。旧应用本身没有测试账号隔离，请先停用相关测试身份。已知历史或目标与输入不匹配时停止。恢复时先查明账本和撤销记录仍完整，再核同一身份、同一命名空间以及当前授权。不能确定时保持关闭。
 
 参考 [Durable Object SQLite](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)、[迁移历史](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/) 与 [回退限制](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)。
+
+## Rev300 · 已安装五类的只读核对
+
+请只在本机使用脱敏投影，不传输配置原件或任何密钥。只读入口在解析计划、登录和任何操作前返回。它不打开浏览器、不联网、不生成新绑定。运行前将两个文件分别从已审历史和本机当前观测生成，不能从待查清单推定批准标签。
+
+- approved.json 只含 name、galleryTag、trialTag 和 companyTags。companyTags 为按已批准安装顺序排列的标签数组，两类同一迁移时一个标签，分开时两个。原恢复标签固定 users-v1。不要猜测实际标签或用示例代替。
+- observed.json 只含 name、tag、durable_objects、migrations。tag 为原试点标签。保留两份列表的顺序，不能将缺少的对象手工补齐或排序。只有 RecoveryState、PortfolioGrants、EnterpriseMaterialTrial、CompanySite、CompanyAddress 五个本地 SQLite 类和原五个绑定完全匹配才返回。额外类如 PersonalGuideMeter 需另行核对，不能从投影去掉。
+- 同一独立参考也用于原有 plan 及经授权的本机审批工具。导出函数采用 migration(observed, approved)。五类场景缺少第二个参数时失败关闭。未配置参考的旧一至三类保留原追加路径，不得将五类实际部署当成旧路径处理。
+
+~~~sh
+ECV_TRIAL_HISTORY_PIN=approved.json node scripts/trial/native.mjs inspect-history observed.json
+~~~
+
+预期 preserve 顺序和上述五类一致，append 与 bind 为零，activation 与 remote 均为 false。非零退出即停止，需重新核对历史来源。此清单不证明实际命名空间 ID、运行版本、云端绑定、审批或服务可用性。不得使用旧三类 fallback 覆盖现有五类版本。回退核对工具即可，保留已安装的存储和历史，不新增迁移。
