@@ -20,8 +20,10 @@ function find(text:string){
   // Prefer the existing specific title over its generic head noun.
   return out.filter((hit,i)=>{
     const prev=out[i-1];
-    return !(hit.field==='roles'&&hit.code==='engineer'&&prev?.field==='roles'&&
-      ['frontend','backend'].includes(prev.code)&&/^\s*$/u.test(text.slice(prev.end,hit.start)));
+    const suffix=hit.field==='roles'&&hit.code==='engineer'&&prev?.field==='roles'&&
+      ['frontend','backend'].includes(prev.code)&&/^\s*$/u.test(text.slice(prev.end,hit.start));
+    if(suffix)prev.end=hit.end;
+    return !suffix;
   });
 }
 function strength(text:string):Strength{
@@ -31,6 +33,18 @@ function strength(text:string):Strength{
   if(/可选|选修|\boptional\b/iu.test(text))return 'optional';
   if(/必须|必需|至少|要求|需掌握|\b(?:required|mandatory|must|at least)\b/iu.test(text))return 'required';
   return 'unknown';
+}
+// Recognize only a small, explicit grammar. A dictionary hit is never
+// evidence that every requirement in the source sentence was recognized.
+function residual(text:string,hits:Found[]){
+ let value=text;
+ for(const hit of [...hits].reverse())value=value.slice(0,hit.start)+' '+value.slice(hit.end);
+ return value.replace(/\b(?:a|an|is|are|of|in|the|and|or|either|one|both|skills?|must|mandatory|required|optional|preferred|not|needed|essential|plus|proficiency|with|ability|to|use|write|without supervision)\b/giu,' ')
+   .replace(/不要求|无须|无需|不需要|非必需|工作地点|工作类型|岗位方向|必须|必需|需要|要求|技能|掌握|熟悉|熟练|使用|均为|优先|加分|可选|至少一项|任一|以及|或者|且|与|或|和|及/gu,' ')
+   .replace(/[\s、，,:：]/gu,'');
+}
+function plainYears(text:string){
+ return /^(?:(?:at least|minimum(?: of)?|required|optional|preferred|no|至少|要求|必须|不要求|无需|可选|优先|加分)\s*[:：]?\s*)?\d{1,2}\s*\+?\s*(?:年(?:以上)?(?:相关)?经验|years?(?: of)?(?: relevant| work| professional)? experience)(?:\s*(?:is )?(?:required|optional|preferred|mandatory|not required|以上|优先|必需|可选|加分|不要求))?$/iu.test(text);
 }
 const any=/或|任选|至少一项|\b(?:or|either|one of)\b/iu;
 export function parseJob(text:string){
@@ -59,8 +73,8 @@ export function parseJob(text:string){
     }
     // Separate independently qualified fragments before resolving OR, even
     // when they carry the same modality. Keep bare lists under their one cue.
-    const parts=quote.split(/[,，]|\b(?:but|and)\b|但是|但|并且/iu);
-    if(parts.length>1&&parts.every(v=>v.trim())&&parts.filter(v=>strength(v)!=='unknown').length>1){
+    const parts=quote.split(/[,，]|\b(?:but|and)\b|但是|但|并且/iu).map(v=>v.trim()).filter(Boolean);
+    if(parts.length>1&&parts.filter(v=>strength(v)!=='unknown').length>1){
       for(const part of parts){
         const child=parseJob(part);
         lines.push(...child.lines);unparsed.push(...child.unparsed);
@@ -91,8 +105,11 @@ export function parseJob(text:string){
         unparsed.push(quote);continue;
       }
     }
-    // The comparison contract represents integer lower bounds only.
-    if(years&&/(?:\d\s*(?:[.\-‐‑–—~～至到]|to)\s*\d|\b(?:up to|at most|less than|under|maximum|between|exactly|no more than)\b|不超过|最多|至多|以下|以内|少于|[<≤])/iu.test(quote)){
+    if(years&&!plainYears(quote)){
+      unparsed.push(quote);continue;
+    }
+    const rest=years?'':residual(quote,hits);
+    if(rest&&(any.test(quote)||offers.length)){
       unparsed.push(quote);continue;
     }
     if(/(?:不是不|并非不|不得不|不能不|禁止|不得|must not|not optional|工作职责|日常|负责|responsibilit|duties)/iu.test(quote)||
@@ -114,7 +131,7 @@ export function parseJob(text:string){
       const values=[...new Set(hits.filter(h=>h.field===field).map(h=>h.code))];
       if(values.length&&kind!=='waived')lines.push({field,values,strength:'offered',quote});
     }
-    if(count===lines.length)unparsed.push(quote);
+    if(rest||count===lines.length)unparsed.push(quote);
     if(lines.length>30)throw Error('LIMIT');
   }
   return {lines,unparsed};

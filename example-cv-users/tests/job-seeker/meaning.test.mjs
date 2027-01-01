@@ -103,3 +103,21 @@ test('negative roles, locations and employment types are never offered positivel
  assert.deepEqual(parseJob('上海或北京').lines[0].values,['shanghai','beijing']);
  assert.deepEqual(parseJob('Full-time').lines[0].values,['full']);
 });
+test('compound separators cannot transfer a waiver or preference across subjects',()=>{
+ for(const [text,second] of [['Python required, but SQL not required','waived'],['Python 必须，但是 SQL 不要求','waived'],['Python required, and SQL optional','optional']]){
+   const {lines}=parseJob(text);
+   assert.deepEqual(lines.map(r=>r.strength),['required',second]);
+ }
+});
+test('unsupported comparison operators and durations stay manual',()=>{
+ for(const text of ['Over 5 years experience','More than 5 years experience required','超过 5 年经验','>5 years experience','5 years experience or less','5 years experience preferred, more than 6 months in operations']){
+   assert.deepEqual(parseJob(text),{lines:[],unparsed:[text]});
+ }
+});
+test('unrecognized portions of a qualification remain visible alongside known skills',()=>{
+ for(const text of ['SQL and AWS required','SQL and a bachelor’s degree required','SQL、Oracle 必需','SQL 与云服务资质均为必需']){
+   const r=parseJob(text);
+   assert.deepEqual(r.unparsed,[text]);
+   assert.deepEqual(r.lines[0].values,['sql']);
+ }
+});
