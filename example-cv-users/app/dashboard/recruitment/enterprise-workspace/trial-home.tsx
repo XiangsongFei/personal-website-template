@@ -91,7 +91,7 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
  const tools=(k:Page,icon:string,title=label(k))=><li><a href={href(k)}><Icon kind={icon}/><span>{title}</span></a></li>;
  return <>
   <OrganizationRail name={name} compact={mobile&&createPortal(navigation,mobile)}>{navigation}</OrganizationRail>
-  {crumb&&createPortal(Object.hasOwn(companyGroups,page)?t('企业官网','Company website'):label(page),crumb)}
+  {crumb&&createPortal(label(page),crumb)}
   {page==='overview'?<div className="dashboard-main org-home" id="enterprise-room">
    <section className="org-recruitment" aria-labelledby="org-hiring">
     <header><h1 id="org-hiring">{t('招聘中心','Recruiting center')}</h1><span>{name}</span></header>

@@ -1,4 +1,5 @@
 'use client';
+import {PreviewTarget} from '../company';
 import {EnterprisePreview} from './preview';
 import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
 import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
@@ -27,6 +28,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
     { locale, setLocale } = useUiLocale();
   const [rail,mount]=useState<HTMLDivElement|null>(null);
   const [mobile,mountMobile]=useState<HTMLElement|null>(null);
+  const [tools,placeTools]=useState<HTMLDivElement|null>(null);
   const [crumb,mountCrumb]=useState<HTMLSpanElement|null>(null);
   const [open,menu]=useState(false);
   const actions=useRef<HTMLDetailsElement>(null);
@@ -90,6 +92,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
             </span>
           </div>
           <div className="dashboard-header-actions">
+            <div className="company-preview-target" ref={placeTools}/>
             <div className="ui-locale-switch" role="group" aria-label={t('界面语言','Interface language')}>
               <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='zh'} onClick={()=>setLocale('zh')}><span lang="zh">中文</span></button>
               <span aria-hidden="true">/</span>
@@ -108,7 +111,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
         </WorkspaceHeader>
         <nav aria-label={t('企业导航','Organization navigation')} className="dashboard-mobile-navigation" id="org-mobile-nav"
           ref={mountMobile} hidden={!open}/>
-        <MobileRail.Provider value={mobile}><LocationLabel.Provider value={crumb}>
+        <PreviewTarget.Provider value={tools}><MobileRail.Provider value={mobile}><LocationLabel.Provider value={crumb}>
         <div id="dashboard-main">
         {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
 
@@ -131,7 +134,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
             retry={() => reset((n) => n + 1)}
           />
         )}
-      </div></LocationLabel.Provider></MobileRail.Provider>
+      </div></LocationLabel.Provider></MobileRail.Provider></PreviewTarget.Provider>
       </div></RailTarget.Provider>
     </main></EnterprisePreview.Provider>
   );
