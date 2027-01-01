@@ -18,11 +18,16 @@ function chineseModal(value){
  if(!qualificationNoun.test(subject))return value;
  return match[1]+'必须';
 }
+function question(value){
+ return /[?？]/u.test(value)&&(/\b(?:prerequisites?|requirements?|required|mandatory|essential|optional|preferred|must)\b/iu.test(value)||zhPredicate.test(value));
+}
 export function unresolvedPredicate(text){
+ if(question(text))return true;
  const normalized=explicitModals(text);
  return predicate.test(normalized)||zhPredicate.test(normalized);
 }
 export function explicitModals(value) {
+ if(question(value))return value;
  // Consume only a modal with its own head noun. Preserve a second subject.
  return chineseModal(value)
   .replace(/\bnot (?:a|an) (?:required|mandatory|essential|compulsory) (?:skill|tool|language|qualification|criterion|condition|credential|certificate|prerequisite|requirement)\b/giu,'not required')
@@ -46,6 +51,7 @@ export function explicitModals(value) {
   });
 }
 export function qualificationMarkers(value) {
+ if(question(value))return value;
  return explicitModals(value)
   .replace(/\bnot (?:a must|obligatory|a hard requirement)\b/giu,'not required')
   .replace(/\b(?:is|are|would be) (?:advantageous|a welcome addition|a distinct advantage)\b/giu,'is preferred')

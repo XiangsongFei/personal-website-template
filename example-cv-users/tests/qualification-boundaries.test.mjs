@@ -140,3 +140,13 @@ test('a Chinese predicate can promote only a standalone qualification without an
    assert.equal(source.slice(clause.start,clause.end),clause.text);
  }
 });
+
+test('uncertain qualification questions never become asserted obligations',()=>{
+ for(const source of ['A degree is a requirement?', 'Experience is a prerequisite?', 'Experience is a prerequisite for this role?', 'SQL is a requirement？', 'A driving licence is not a requirement?', '操作证是硬性要求吗？']){
+   const g=groupJob(actor,source,'en','question-scope');
+   assert.equal(g.sources[0].kind,'AMBIGUOUS');
+   assert.equal(g.sources[0].review,true);
+   assert.ok(g.columns.qualifications.length>0);
+   assert.ok(g.columns.qualifications.every(r=>r.kind==='AMBIGUOUS'&&r.review));
+ }
+});
