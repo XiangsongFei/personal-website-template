@@ -104,3 +104,15 @@ test('prior historical drafts are rechecked on adoption without changing their s
  assert.throws(()=>draftTransition({action:'adopt',confirmed:true,proposal:prior.proposal,text:old.text},old,prior,ctx),/CONFIRM|FORMAT/);
  assert.deepEqual(old,copy);
 });
+
+test('only a complete editorial status may follow an unchanged job title',async()=>{
+ const {alteredTitle}=await import('../lib/recruitment-review/job-claims.mjs')
+ for(const flag of ['draft','Edited','revised','草稿','已编辑','修订稿']){
+  assert.equal(alteredTitle('Field designer','Job title: Field designer ('+flag+')'),false)
+ }
+ assert.equal(alteredTitle('景观设计师','景观设计师（草稿）'),false)
+ for(const candidate of ['Field designer (senior)','Field designer II','Field designer (remote)',
+  'Field designer (draft) + housing','Design lead (edited)','Field designer (edited now)']){
+  assert.equal(alteredTitle('Field designer',candidate),true)
+ }
+})

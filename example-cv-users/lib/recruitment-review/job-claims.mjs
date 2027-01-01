@@ -30,7 +30,12 @@ export function alteredTitle(title,text){
  if(!title)return false;
  const first=norm(text.split('\n')[0]).replace(/^(?:job title|title|job|position|role|岗位名称|岗位|职位名称|职位)\s*:\s*/u,'');
  const name=norm(title);
- return !(first===name||first.startsWith(name)&&/^[.,:;。!！?？]/u.test(first.slice(name.length)));
+ if(first===name)return false;
+ if(!first.startsWith(name))return true;
+ // Only a standalone editorial annotation can be ignored. Role levels,
+ // location or extra conditions inside parentheses still change the claim.
+ const tail=first.slice(name.length);
+ return !/^[.,:;。!！?？]/u.test(tail)&&!/^\s*\((?:draft|edited|revised|草稿|已编辑|修订稿)\)$/u.test(tail);
 }
 export function jobTitle(cmd){
  if(!jobTasks.has(cmd.task))return undefined;
