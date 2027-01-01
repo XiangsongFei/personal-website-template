@@ -80,3 +80,38 @@ node --test --test-concurrency=1 tests/recruitment/fifth-photo-routes.mjs tests/
 node --test tests/recruitment/extra-photo-owner.mjs
 npm run typecheck
 ~~~
+
+## Existing-site check before and after an approved change
+
+The optional observer is a single SELECT and creates no functions. Use it only
+on the existing controlled installation, from its authorized operator session.
+Supply the already verified immutable user and site UUIDs as private psql
+variables on that machine. Never pass a mailbox, alias or display name.
+Keep transcripts, values and the mapping off GitHub.
+
+~~~sql
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='5s';
+SET LOCAL ecv.photo_owner_slot=:'seat';
+SET LOCAL ecv.photo_owner_uid=:'owner_id';
+SET LOCAL ecv.photo_owner_site=:'site_id';
+\i supabase/candidates/verified-owner/observe.sql
+ROLLBACK;
+~~~
+
+Use a single seat of four or five. A missing row, SQL error or HOLD stops the
+procedure. NEED_FOUR_SCHEMA and NEED_FIVE_SCHEMA identify the next predecessor
+to verify. EMPTY_REVIEW_ONLY permits operator review only. No check here
+replaces the installers' exact source, privilege and lock checks. No observer
+result grants access. publicGrant=false means this check authorizes no display,
+not that an independent public service has revoked existing images.
+
+On ACTIVE_VERIFY_UPLOAD verify the independent private Worker binding, perform
+one controlled upload and a fresh login/readback under the same approved
+identity. Do not republish the site. For EXPIRED_STOP_FIRST, first drain
+outstanding claims and stop the exact slot before considering renewal. Re-run
+the check after stopping, admitting or rolling back. Verify the stopped user's
+legacy catalog and already uploaded bytes independently. Neither the inspector
+nor an empty SQL slot proves that the R2 objects were deleted. A private-only
+user needs no exhibition Worker, enterprise service or new public grant.
