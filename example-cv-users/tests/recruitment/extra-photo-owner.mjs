@@ -162,10 +162,23 @@ test('five signed identities: the two opt-ins stop independently and down preser
   "';SET LOCAL ecv.photo_owner_site='"+p.site+"';SET LOCAL ecv.photo_owner_until='"+until+
   "';"+read('verified-owner/'+file)+after+'COMMIT;')
  const action=(...args)=>command('fifth',...args)
+ const observe=async (seat,p,decision)=>{
+  const result=JSON.parse(await sql("BEGIN READ ONLY;SET LOCAL ecv.photo_owner_slot='"+seat+
+    "';SET LOCAL ecv.photo_owner_uid='"+p.id+"';SET LOCAL ecv.photo_owner_site='"+p.site+
+    "';"+read('verified-owner/observe')+"COMMIT;"))
+  assert.equal(result.decision,decision)
+  assert.equal(result.publicGrant,false)
+  assert.ok(!JSON.stringify(result).includes(p.id)&&!JSON.stringify(result).includes(p.site))
+ }
+ await observe('four',four,'NEED_FOUR_SCHEMA')
+ await observe('four',users[0],'HOLD')
+ await observe('four',{...four,site:six.site},'HOLD')
  const error={code:'P0001'}
  await assert.rejects(action('up','five'),error)
  await command('transition','up','four',four)
  await command('transition','admit','four',four)
+ await observe('four',four,'ACTIVE_VERIFY_UPLOAD')
+ await observe('five',five,'NEED_FIVE_SCHEMA')
  const afterFour=await inventory()
  const onlyFour=[true,true,true,true,false,false]
  const allFive=[true,true,true,true,true,false]
@@ -184,7 +197,10 @@ test('five signed identities: the two opt-ins stop independently and down preser
  const args=(size,kind='image')=>({kind,size,requestId:id(),digest:'7'.repeat(64),fingerprint:'a'.repeat(64),name:'fixture.png'})
  const prepare=(p,body,status)=>rpc(p,'owner_upload_admission',{action:'prepare',args:body},status)
  await prepare(five,args(65537),400)
+ await observe('five',five,'EMPTY_REVIEW_ONLY')
+ await observe('five',four,'HOLD')
  await action('admit','five')
+ await observe('five',five,'ACTIVE_VERIFY_UPLOAD')
  await assert.rejects(action('admit','five',six),error)
  await assert.rejects(action('stop','five',four),error)
  await assert.rejects(action('down','five'),error)
@@ -205,12 +221,15 @@ test('five signed identities: the two opt-ins stop independently and down preser
  for(const p of users.slice(0,4))await store(p,args(262144,'avatar'))
  const avatar=await store(five,args(262144,'avatar'))
  const picture=await store(five,args(819200),async()=>{
+  await observe('five',five,'HOLD')
   await assert.rejects(action('stop','five'),error)
   await sql("UPDATE cv_v41_files.runtime SET fifth_photo_until=clock_timestamp()-interval '1 second' WHERE singleton")
   assert.deepEqual(await capabilities(),onlyFour)
   await prepare(five,args(65537),400)
  })
+ await observe('five',five,'EXPIRED_STOP_FIRST')
  await action('stop','five')
+ await observe('five',five,'EMPTY_REVIEW_ONLY')
  await action('admit','five')
  await action('stop','four',four)
  assert.deepEqual(await capabilities(),[true,true,true,false,true,false])
