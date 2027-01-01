@@ -12,6 +12,7 @@ const keys={
  company:['company_site','company_media','company_versions','company_receipts','company_copy'],
  directory:['website_address','website_address_log'],
  recruitment:['calls','drafts','decisions','simulation_decisions','prior','budgets'],
+ personalGuide:['personal_guidance'],
  gallery:['consent']
 }
 export const pgCatalog=`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
