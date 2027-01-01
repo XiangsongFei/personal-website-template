@@ -34,3 +34,16 @@ test('enterprise job optimization retains monetary and negative scope guidance',
  assert.match(r.instructions,/conditional benefits/)
  assert.deepEqual(r.source.map(x=>x.text),['Laboratory assistant.','No travel required.'])
 })
+for(const [jd,want,negative] of [
+ ['No less than three years of laboratory experience is essential.','REQUIRED',false],
+ ['No fewer than two completed projects are mandatory.','REQUIRED',false],
+ ['No less than two certifications are required.','REQUIRED',false],
+ ['A portfolio is non-compulsory.','NOT_REQUIRED',true],
+ ['A degree is not strictly compulsory.','NOT_REQUIRED',true],
+ ['Travel is not always compulsory.','AMBIGUOUS',true],
+ ['No prior experience is compulsory.','NOT_REQUIRED',true]
+])test('comparative and qualification scope: '+jd,()=>{
+ const row=groupJob(authority,jd,'en','r').sources[0]
+ assert.equal(row.kind,want);assert.equal(row.negated,negative)
+ assert.equal(row.text,jd)
+})

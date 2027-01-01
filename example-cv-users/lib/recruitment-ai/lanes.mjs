@@ -66,12 +66,16 @@ function advisory(original){
   !/\b(?:during|morning|evening|meeting|building|opening|thing)\s*$/iu.test(prefix)&&
   /\b(?:experience|knowledge|ability|fluency|proficiency|expertise|skills?|certification|mastery|training|competence|literacy)\b|\b[A-Z][A-Z0-9+#]{1,10}\b/u.test(object);
  const explicitOptional=/\boptional\b|可选/iu.test(original);
+ const uncertainWaiver=/\bnot (?:always|necessarily|universally) compulsory\b/iu.test(original);
  const normalized=original
+  .replace(/\bno (?:less|fewer) than\b/giu,'at least')
+  .replace(/\bno (?:more|greater) than\b/giu,'at most')
+  .replace(/\b(?:non[- ]?|not (?:strictly |normally |usually )?)compulsory\b/giu,'not required')
   // Only normalize review hints. Keep all cited slices and hard filters unchanged.
   .replace(/\boptional,?\s+not an? (?:advantage|bonus|asset)\b/giu,'optional')
   .replace(/\b(?:is|are|would be) (?:an asset|a bonus|a benefit)\b/giu,m=>
    explicitOptional||/\b(?:not|no|without|never)\b/iu.test(original)?m:'is preferred')
-  .replace(/\bno ([^,.!?;]+?) (?:is |are )?(?:necessary|essential|needed|mandatory)\b/giu,'no $1 required')
+  .replace(/\bno ([^,.!?;]+?) (?:is |are )?(?:necessary|essential|needed|mandatory|compulsory)\b/giu,'no $1 required')
   .replace(/\bnot (?:mentioned|indicated|disclosed)\b/giu,'not specified')
   .replace(/\bnot compulsory\b/giu,'not required')
   .replace(/\bcompulsory\b/giu,'mandatory')
@@ -86,7 +90,7 @@ function advisory(original){
  const text=normalized.replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
  // Only consume the modal inside a negative phrase, not a later positive clause.
  const negativeVerb=/\b(?:do|does) not require\b/iu.test(text);
- const negated=negativeVerb||hintAbsence.test(text)||/\bneed\s+not\b|非必需|非必备|不是必需|未(?:明确)?要求|不(?:需要|要求|强制)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
+ const negated=uncertainWaiver||negativeVerb||hintAbsence.test(text)||/\bneed\s+not\b|非必需|非必备|不是必需|未(?:明确)?要求|不(?:需要|要求|强制)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
  const positive=text.replace(new RegExp(hintAbsence.source,'giu'),' ').replace(/非必需|非必备|不是必需|\bneed\s+not\b|\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory|essential)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不强制|不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
  const strengths=hintSignals.filter(([key,re])=>re.test(key==='REQUIRED'?positive:text)).map(([key])=>key);
  if((negativeVerb||hintAbsence.test(text))&&!strengths.includes('NOT_REQUIRED'))strengths.push('NOT_REQUIRED');
@@ -125,7 +129,7 @@ function advisory(original){
    (forward.test(text)||reverse.test(text)||zh.test(text));
  const doubleNegative=/不得不|并非不要求|\bnot\s+(?:optional|unnecessary|not\s+required)\b|(?:并非|不是|不能)(?:不需要|无需|不必|不要求)/iu.test(text);
  if(doubleNegative&&!logic.includes('NOT'))logic.push('NOT');
- const complex=doubleNegative||(strengths.length>1&&!clarified);
+ const complex=uncertainWaiver||doubleNegative||(strengths.length>1&&!clarified);
  const review=clarified||complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
  return {kind:complex?'AMBIGUOUS':clarified?strengths.find(x=>x!=='NOT_REQUIRED'):kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }
