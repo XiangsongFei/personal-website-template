@@ -1,6 +1,7 @@
 // A fixed virtual room, never a row in the employer or talent database.
 // Its identity must not change on config edits, version switches or restarts.
 import {uuid} from '../business/protocol.mjs'
+import {validBatch,independent as separateApproval} from './provider-batch.mjs'
 import {ceiling} from './responses-wire.mjs'
 
 export const trialOrg='7988ee6a-057a-456e-a557-7445f05368da'
@@ -25,9 +26,10 @@ export function roleOf(p,id){
  return id===p.reviewer?'review':null
 }
 export function validateTrial(p){
- if(!exact(p,['org','owner','reviewer','simulatedReviewer','hr','until','mode','requests','cap','hold','funding','rate'])||
-    p.org!==trialOrg||!pos(p.until)||!pos(p.requests)||p.requests>100||!pos(p.cap)||
-    p.cap>3000000000||!pos(p.hold)||p.hold>p.cap)return false
+ if(!exact(p,['org','owner','reviewer','simulatedReviewer','hr','until','mode','requests','cap','hold','funding','rate','providerBatch','providerReview'])||
+    p.org!==trialOrg||!pos(p.until)||!pos(p.requests)||!pos(p.cap)||
+    (!separateApproval(p.providerBatch)&&(p.requests>100||
+    p.cap>(Object.hasOwn(p,'providerBatch')?5000000000:3000000000)))||!pos(p.hold)||p.hold>p.cap)return false
  // A separate schema keeps old formal stamps valid. Test assignments cannot
  // be reinterpreted as staff, including by an older Worker.
  const test=Object.hasOwn(p,'simulatedReviewer'),r=p.simulatedReviewer
@@ -35,12 +37,14 @@ export function validateTrial(p){
     !exact(r,['id','appointment','expiresAt'])||!pos(r.expiresAt)||r.expiresAt>p.until))return false
  const ids=[p.owner,...(test?[r.id,r.appointment]:[p.reviewer]),...(p.hr===undefined?[]:[p.hr]),p.org]
  if(!ids.every(uuid)||new Set(ids).size!==ids.length)return false
+ const independent=Object.hasOwn(p,'providerBatch')||Object.hasOwn(p,'providerReview')
+ if(independent&&!validBatch(p))return false
  if(p.mode==='simulated')return !Object.hasOwn(p,'rate')&&!Object.hasOwn(p,'funding')
  const f=p.funding
- if(p.mode!=='provider'||!exact(f,['ticket','exclusive','verifiedPrices','openingCalls','openingHeld','approvedTotal'])||
+ if(p.mode!=='provider'||!independent&&(!exact(f,['ticket','exclusive','verifiedPrices','openingCalls','openingHeld','approvedTotal'])||
     !uuid(f.ticket)||f.exclusive!==true||f.verifiedPrices!==true||f.openingCalls!==carry.calls||
     f.openingHeld!==carry.heldNanoUSD||p.requests>100-carry.calls||
-    !pos(f.approvedTotal)||p.cap>f.approvedTotal-carry.heldNanoUSD||
+    !pos(f.approvedTotal)||p.cap>f.approvedTotal-carry.heldNanoUSD)||
     !exact(p.rate,['model','priceId','inputRate','outputRate','maxInput','maxOutput'])||
     typeof p.rate.priceId!=='string'||!/^[a-zA-Z0-9._-]{1,80}$/.test(p.rate.priceId))return false
  try{return p.hold>=ceiling(p.rate)}
@@ -65,9 +69,13 @@ export function available(env,p){
   env.ECV_REVIEW_SERVICE===undefined&&env.ECV_REVIEW_TRANSPORT===undefined&&env.ECV_REVIEW_ORIGIN===undefined&&
   !!env.ECV_REVIEW_STATE?.getByName&&
   (p.mode==='simulated'?env.ECV_TRIAL_PROVIDER===undefined:
-    env.ECV_TRIAL_PROVIDER===p.funding.ticket&&!!env.ECV_TRIAL_ENTERPRISE_KEY)
+    p.providerBatch?validBatch(p)&&env.ECV_TRIAL_PROVIDER===p.providerBatch.batchId&&
+      (separateApproval(p.providerBatch)?env.ECV_TRIAL_ALLOCATION_DIGEST===p.providerBatch.approvalDigest:
+       env.ECV_TRIAL_ACCOUNTED_DIGEST===p.providerBatch.accountedDigest)&&!!env.ECV_TRIAL_ENTERPRISE_KEY:
+    env.USERS_MODE!=='production'&&env.ECV_TRIAL_PROVIDER===p.funding.ticket&&!!env.ECV_TRIAL_ENTERPRISE_KEY)
 }
 export const roomName='synthetic-enterprise/v1/'+trialOrg
 export const planStamp=p=>JSON.stringify([p.org,p.owner,p.hr??null,p.reviewer,p.until,p.mode,p.requests,p.cap,p.hold,p.funding??null,p.rate??null,
+ ...(p.providerBatch?['independent-provider-v1',p.providerBatch,p.providerReview]:[]),
  ...(p.simulatedReviewer?['simulation-review-v1',p.simulatedReviewer.id,
   p.simulatedReviewer.appointment,p.simulatedReviewer.expiresAt]:[])])

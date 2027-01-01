@@ -18,6 +18,7 @@ type Subject = {id:string; revision:number};
 type Props = {org:string; scope:string; job?:Subject; card?:Subject & {contact:boolean}};
 type Action = 'load'|'generate'|'save'|'adopt'|'undo';
 type Row = {
+  interactive?:boolean;
   version:number; request:string; action:Action; adopted?:boolean; proposal?:string;
   replaceField?:string;brief?:string;history?:{version:number;proposal:string;text:string;replaceField?:string;brief?:string;source:{id:string;text:string}[]}[];
   text?:string; suggestion?:string; source:{id:string;text:string}[];
@@ -129,6 +130,10 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
     if(active.current)return;
     if(((action==='load'&&dirty)||(action==='generate'&&draftChanged))&&
        !window.confirm(t('放弃当前未保存的文字？','Discard the unsaved text?')))return;
+    const liveDraft=action==='generate'&&row?.mode==='provider'&&row.interactive===true&&!!draftJob;
+    if(liveDraft&&!window.confirm(t(
+      '确认这份新岗位原文仅含虚构业务要求，不含个人资料。发送至真实模型将占用企业试点额度。继续吗？',
+      'Confirm that this new job contains only fictional requirements and no personal data. Send it to the live model using company pilot quota?')))return;
     const expected=row?.version??0;
     const value={
       op:'reviewMaterial',org,task,language,action,expected,
@@ -137,7 +142,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       ...(draftJob?{draftJob}:task==='AUTHORIZED_PROFILE_SUMMARY'?{}:{job:job?.id,version:job?.revision}),
       ...(card?{card:card.id,consent:card.revision}:{}),
       ...(['save','adopt'].includes(action)?{text,proposal:row?.proposal}:{}),
-      confirmed:action==='undo'||confirmed
+      confirmed:action==='generate'?!!liveDraft:action==='undo'||confirmed
     };
     const key=JSON.stringify(value);
     const request=retry.current?.key===key?retry.current.id:crypto.randomUUID();
@@ -220,7 +225,10 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       notify(t('已取消等待。请先核对用量。','Stopped waiting. Check usage before retrying.'));
     }}>{t('取消','Cancel')}</button>}
     {row&&<fieldset disabled={!!pending}>
-      <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):t('待人审','Human review')} · v{row.version}</legend>
+      <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):row.mode==='provider'?t('真实模型 · 待人审','Live model · Human review'):t('待人审','Human review')} · v{row.version}</legend>
+      {draftJob&&row.mode==='provider'&&<small>{row.interactive?
+        t('仅限虚构岗位，请勿输入个人资料。','Fictional jobs only. Do not enter personal data.'):
+        t('仅可使用预先核准的测试原文。','Only pre-approved sample briefs are enabled.')}</small>}
       {usagePending?<small>{t('最新用量待核对，请保留编辑内容后重新读取。','Latest usage unconfirmed. Keep your edits before reloading.')}</small>:
       <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>}
       {!sourceChanged&&row.source.length>0&&<>

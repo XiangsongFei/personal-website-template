@@ -20,9 +20,9 @@ export class EnterpriseMaterialTrial extends DurableObject{
   if(!available(this.env,p)||stamp!==planStamp(p)||this.ctx.id.name!==roomName)
    return {status:403,body:{unavailable:true}}
   return this.#handle(p,actor,cmd,stages,(body,attempt)=>{
-   if(p.mode!=='provider'||!available(this.env,p))throw Error('OFFLINE')
+   if(p.mode!=='provider'||!p.providerBatch||!available(this.env,p))throw Error('OFFLINE')
    return fetch('https://api.openai.com/v1/responses',{
-    method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),body,
+    method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),body,
     headers:{'Content-Type':'application/json','X-Client-Request-Id':attempt,
      Authorization:'Bearer '+this.env.ECV_TRIAL_ENTERPRISE_KEY}
    })
