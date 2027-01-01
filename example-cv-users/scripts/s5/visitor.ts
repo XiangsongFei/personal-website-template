@@ -4,7 +4,7 @@ import {displayFiles,imageRequest,mediaHost,serveImage} from './media';
 import {publicImageScope,textVisitorResponse} from '../../lib/publication/j6-public-release';
 import {normalizeSlug} from '../../lib/publication/workspace-site';
 
-type Visitor={SITE_MEDIA?:Fetcher;SITE_MEDIA_ORIGIN?:string;SITE_READER?:Fetcher; SITE_VISIBILITY?:string};
+type Visitor={SITE_MEDIA?:Fetcher;SITE_MEDIA_ORIGIN?:string;SITE_MEDIA_ORIGINS?:string;SITE_READER?:Fetcher; SITE_VISIBILITY?:string};
 type Route={label:string;origin:string;language:'zh'|'en'};
 const sharedHost='sites.example-cv.com';
 const maxBytes=2_000_000;
@@ -96,7 +96,7 @@ async function current(reader:Fetcher,route:Route,legacy:boolean,signal:AbortSig
 export default {
   async fetch(request:Request,env:Visitor){
     const legacy=env.SITE_VISIBILITY==='confirmed-snapshots-v1';
-    if(Object.keys(env).some(name=>name!=='SITE_READER'&&name!=='SITE_VISIBILITY'&&(legacy||!['SITE_MEDIA','SITE_MEDIA_ORIGIN'].includes(name)))||
+    if(Object.keys(env).some(name=>name!=='SITE_READER'&&name!=='SITE_VISIBILITY'&&(legacy||!['SITE_MEDIA','SITE_MEDIA_ORIGIN','SITE_MEDIA_ORIGINS'].includes(name)))||
        !legacy&&env.SITE_VISIBILITY!=='self-publish-v1'||typeof env.SITE_READER?.fetch!=='function')return closed();
     const image=legacy?undefined:imageRequest(request,env);
     const route=image?routeFor(new Request(image.origin+(new URL(image.origin).pathname==='/'?'/':''),{
