@@ -9,8 +9,8 @@ import {sendAccountAction, type AccountResult} from '../../lib/account/client';
 import {EXISTING_PASSWORD_MAX_LENGTH, NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_MAX_LENGTH, passwordIssue} from '../../lib/account/policy';
 import {hint, messages} from '../../lib/account/messages';
 
-export function ChangePasswordFields({ enabled, busy, message, success, onSubmit }: {
-  enabled: boolean; busy: boolean; message?: string; success?: boolean; onSubmit: FormEventHandler<HTMLFormElement>;
+export function ChangePasswordFields({ enabled, busy, message, success, onSubmit, enterprise }: {
+  enterprise?:boolean; enabled: boolean; busy: boolean; message?: string; success?: boolean; onSubmit: FormEventHandler<HTMLFormElement>;
 }) {
   const { t, locale } = useUiLocale();
   return <form className="account-form" onSubmit={onSubmit} aria-busy={busy} method="post" action="/change-password">
@@ -20,15 +20,15 @@ export function ChangePasswordFields({ enabled, busy, message, success, onSubmit
       <PasswordField toggleClassName="dashboard-action dashboard-action-icon" id="confirm-new-password" label="确认新密码" name="confirmNewPassword" placeholder={t('请再次输入新密码')} autoComplete="new-password" required minLength={NEW_PASSWORD_MIN_LENGTH} maxLength={NEW_PASSWORD_MAX_LENGTH} />
       <div className="account-password-actions">
         <button type="submit" className="dashboard-action dashboard-action-primary">{t(busy ? '正在修改密码…' : '修改密码')}</button>
-        <WorkspaceLink href="/account" className="dashboard-action dashboard-action-text">{locale === 'zh' ? '取消' : 'Cancel'}</WorkspaceLink>
+        <WorkspaceLink href={enterprise?'/account?workspace=enterprise&lang='+locale:'/account'} className="dashboard-action dashboard-action-text">{locale === 'zh' ? '取消' : 'Cancel'}</WorkspaceLink>
       </div>
     </fieldset>
     {message && <p role={success ? 'status' : 'alert'} aria-live="polite" className={success ? 'success' : 'feedback'}>{t(message)}</p>}
   </form>;
 }
 
-export function ChangePasswordForm() {
-  const {t} = useUiLocale();
+export function ChangePasswordForm({enterprise}:{enterprise?:boolean}={}) {
+  const {t,locale} = useUiLocale();
   const lock = useRef(false);
   const operation = useRef<string | undefined>(undefined);
   const [busy,setBusy] = useState(false), [ended,setEnded] = useState(false);
@@ -54,8 +54,8 @@ export function ChangePasswordForm() {
     } finally {lock.current = false;setBusy(false);}
   };
   return <>
-    <ChangePasswordFields enabled={!ended} busy={busy} success={result?.ok} message={result?.message} onSubmit={submit}/>
-    {result?.cleanup ? <CleanupAction scope="account"/> :
-      result?.next === '/login' || result?.message === messages.expiredSession ? <a className="text-link" href="/login">{t('返回登录')}</a> : null}
+    <ChangePasswordFields enterprise={enterprise} enabled={!ended} busy={busy} success={result?.ok} message={result?.message} onSubmit={submit}/>
+    {result?.cleanup ? <CleanupAction scope="account" enterprise={enterprise}/> :
+      result?.next === '/login' || result?.message === messages.expiredSession ? <a className="text-link" href={enterprise?'/login/enterprise?lang='+locale:'/login'}>{t('返回登录')}</a> : null}
   </>;
 }

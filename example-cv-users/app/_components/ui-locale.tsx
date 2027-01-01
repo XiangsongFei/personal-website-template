@@ -14,10 +14,11 @@ const LocaleContext = createContext<{locale:UiLocale;setLocale:(next:UiLocale)=>
 // Each tab keeps its explicit choice. Local storage is only the default
 // for tabs without an explicit language, never a second source for titles.
 const noTabLanguage=()=>undefined;
-// Enterprise and staff pages use generic titles. Keep their choices separate
+// Keep workspace language choices separate
 // from the personal landing hint when moving back and forward in one tab.
 function workspaceKey(){
   const path=location.pathname;
+  if(enterpriseEntry(location))return UI_LOCALE_KEY+'/dashboard/enterprise';
   if(path==='/dashboard/enterprise'||path==='/dashboard/management')return UI_LOCALE_KEY+path;
 }
 function tabLanguage(){
@@ -36,7 +37,14 @@ function subscribeLanguage(listener:()=>void){
   for(const event of events)window.addEventListener(event,listener);
   return ()=>{for(const event of events)window.removeEventListener(event,listener);};
 }
-export function UiLocaleProvider({ children, initialLocale = 'zh', pageTitle = 'account' }: { children: ReactNode; initialLocale?: UiLocale; pageTitle?: 'account' | 'dashboard' | 'share' }) {
+export function UiLocaleProvider({ children, enterpriseLanding, initialLocale = 'zh', pageTitle = 'account' }: { children: ReactNode; enterpriseLanding?:boolean; initialLocale?: UiLocale; pageTitle?: 'account' | 'dashboard' | 'share' }) {
+  // The Worker already selected enterprise content before SSR. Canonicalize
+  // only that document so refreshing another tab cannot change this workspace.
+  useLayoutEffect(()=>{
+    if(!enterpriseLanding||!['/dashboard','/dashboard/'].includes(location.pathname))return;
+    const lang=creationQuery(location.search).get('lang');
+    history.replaceState(history.state,'','/dashboard/enterprise'+(lang?'?lang='+lang:''));
+  },[enterpriseLanding]);
   const [preference, setLocaleState] = useState<UiLocale>(initialLocale);
   const path=usePathname();
   const tab=useSyncExternalStore(subscribeLanguage,tabLanguage,noTabLanguage);
@@ -109,13 +117,48 @@ export function PageIntro({ title, description }: { title: string; description?:
   return <><h1>{t(title)}</h1>{description && <p className="account-description">{t(description)}</p>}</>;
 }
 
-export function RegistrationIntro() {
-  const enterprise=useAccountReady()&&enterpriseEntry(window.location);
-  return <PageIntro title="创建你的账号" description={enterprise?'注册后创建或加入企业。':'从一个账号开始，准备你的个人网站。'} />;
+function subscribeEntry(notify:()=>void){
+  window.addEventListener('hashchange',notify);
+  window.addEventListener('pageshow',notify);
+  window.addEventListener('popstate',notify);
+  return ()=>{
+    window.removeEventListener('hashchange',notify);
+    window.removeEventListener('pageshow',notify);
+    window.removeEventListener('popstate',notify);
+  };
 }
-export function LoginIntro() {
-  const enterprise = useAccountReady() && enterpriseEntry(window.location);
-  return <PageIntro title="欢迎回来" description={enterprise ? '登录以进入企业工作台。' : '登录以继续管理你的个人网站。'} />;
+export function useEnterpriseEntry(){
+  const path=usePathname();
+  const inBrowser=useSyncExternalStore(subscribeEntry,()=>enterpriseEntry(location),()=>false);
+  return path==='/login/enterprise'||inBrowser;
+}
+export function RegistrationIntro() {
+  const enterprise=useEnterpriseEntry();
+  return <PageIntro title={enterprise?'企业账号注册':'创建你的账号'} description={enterprise?'注册后创建或加入企业。':'从一个账号开始，准备你的个人网站。'} />;
+}
+export function LoginIntro({ children }: { children: ReactNode }) {
+  const enterprise=useEnterpriseEntry();
+  const description=enterprise?'登录以进入企业工作台。':'登录以继续管理你的个人网站。';
+  return <>
+    <div className="login-heading">
+      <div className="login-identity">
+        <span className="login-symbol" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            {enterprise ? <>
+              <rect x="3" y="7" width="18" height="13" rx="2"/>
+              <path d="M8.5 7V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v2M3 12.5a27 27 0 0 0 18 0M12 12.5v3"/>
+            </> : <>
+              <circle cx="12" cy="8" r="3.6"/>
+              <path d="M4.8 20v-1.1c0-3 3.3-4.9 7.2-4.9s7.2 1.9 7.2 4.9V20"/>
+            </>}
+          </svg>
+        </span>
+        <h1><UiText text={enterprise?'企业登录':'个人登录'}/></h1>
+      </div>
+      {children}
+    </div>
+    <p className="account-description"><UiText text={description}/></p>
+  </>;
 }
 
 const subscribeReady = () => () => undefined;
@@ -126,11 +169,13 @@ export function useAccountReady() {
 export function AccountShell({children, clearDraftOnEntry = true}: {children: ReactNode; clearDraftOnEntry?: boolean}) {
   const { locale, setLocale, t } = useUiLocale();
   const ready = useAccountReady();
+  const enterprise=useEnterpriseEntry();
+  const path=usePathname();
+  const personalSignIn=path==='/login'||path==='/login/';
   useLayoutEffect(() => { if (clearDraftOnEntry) leaveWorkspace(); }, [clearDraftOnEntry]);
   return <main className="auth-screen"><section className="auth-content">
     <header className="auth-header">
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- The account brand performs a full document navigation. */}
-      <a className="auth-brand" href="/"><span>EXAMPLE_CV</span><span>{t('账户中心')}</span></a>
+      <a className="auth-brand" href={enterprise?'/login/enterprise?lang='+locale:'/'}><span>EXAMPLE_CV</span><span>{t(enterprise?'企业工作台':personalSignIn?'个人工作台':'账户中心')}</span></a>
       <div className="ui-locale-switch" role="group" aria-busy={!ready} aria-label={t('界面语言')}>
         <button type="button" disabled={!ready} aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button>
         <span aria-hidden="true">|</span>

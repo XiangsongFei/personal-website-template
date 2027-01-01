@@ -1,3 +1,4 @@
+import {qualificationMarkers} from '../recruitment-ai/qualification.mjs';
 // Only protect explicit claims in job material. No scoring or candidate analysis.
 // This is a contradiction guard, not a proof that the free text is true.
 const jobTasks=new Set(['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT']);
@@ -12,7 +13,7 @@ const strength=[
  ['REQUIRED',/必须|需具备|须具备|需掌握|必备|必需|\b(?:mandatory|required|essential|compulsory|must)\b/iu]
 ];
 function force(text){
- const value=norm(text).replace(/\bno (?:less|fewer) than\b/gu,'at least');
+ const value=qualificationMarkers(norm(text)).replace(/\bno (?:less|fewer) than\b/gu,'at least');
  const tags=strength.filter(([,pattern])=>pattern.test(value)).map(([tag])=>tag);
  // A negated modal is not a second positive condition. Do not silently
  // simplify mixed clauses or double negation into a single condition.

@@ -14,14 +14,14 @@ export const itemFields={name:['名称','Name'],intro:['简介','Overview'],deta
 export type ItemCopy=Record<keyof typeof itemFields,string>;
 export type Item={id:string;type:'product'|'case';visible:boolean;image:string;link:string;related:string;zh:ItemCopy;en:ItemCopy};
 export type Template='business'|'studio'|'careers';
-export type CompanyDoc={template:Template;zh:Copy;en:Copy;logo:string;cover:string;office:string;items:Item[]};
+export type CompanyDoc={template:Template;zh:Copy;en:Copy;logo:string;cover:string;office:string;teamImage?:string;items:Item[]};
 export const itemKinds={product:['产品与服务','Products and services'],case:['客户案例','Case studies']} as const;
 const empty=<T extends string>(keys:Record<T,unknown>)=>Object.fromEntries(Object.keys(keys).map(k=>[k,''])) as Record<T,string>;
 export const emptyCompany=():CompanyDoc=>({template:'business',zh:empty(sections),en:empty(sections),logo:'',cover:'',office:'',items:[]});
 export const newItem=(type:Item['type']):Item=>({id:crypto.randomUUID(),type,visible:true,image:'',link:'',related:'',zh:empty(itemFields),en:empty(itemFields)});
 export type ImageKey='logo'|'cover'|'office'|string;
 export function slots(doc:CompanyDoc){
-  return new Map<string,string>([['logo',doc.logo],['cover',doc.cover],['office',doc.office],
+  return new Map<string,string>([['logo',doc.logo],['cover',doc.cover],['office',doc.office],['teamImage',doc.teamImage??''],
     ...doc.items.filter(x=>x.visible).map(x=>[x.id,x.image] as [string,string])].filter((x):x is [string,string]=>!!x[1]));
 }
 export const matchId=(v:unknown):v is string=>typeof v==='string'&&/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(v);
@@ -38,8 +38,10 @@ export function validCompany(doc:CompanyDoc):boolean{
   const text=(v:string,max:number)=>typeof v==='string'&&v.length<=max&&!/[\p{Cs}\p{Cf}\p{Cc}]/u.test(v.replace(/[\n\r\t]/g,''));
   const copy=(v:Copy|ItemCopy,schema:object)=>keys(v,Object.keys(schema))&&
     Object.entries(v).every(([k,s])=>text(s,['name','founded','location','industry'].includes(k)?120:k==='tagline'?240:1800));
-  const image=(x:string)=>x===''||matchId(x);
-  if(!keys(doc,['template','zh','en','logo','cover','office','items'])||
+  const image=(x:unknown)=>x===''||matchId(x);
+  const team=doc&&Object.hasOwn(doc,'teamImage');
+  if(!keys(doc,['template','zh','en','logo','cover','office','items',...(team?['teamImage']:[])])||
+     (team&&!image(doc.teamImage))||
      !['business','studio','careers'].includes(doc.template)||!copy(doc.zh,sections)||!copy(doc.en,sections)||
      !image(doc.logo)||!image(doc.cover)||!image(doc.office)||!Array.isArray(doc.items)||doc.items.length>48)return false;
   return doc.items.every(i=>keys(i,['id','type','visible','image','link','related','zh','en'])&&
@@ -55,6 +57,7 @@ export type Version={version:number;at:number;action:string};
 export type CompanyView={
   draft:CompanyDoc;version:number;review:number|null;slug:string;publicOrigin:string;
   allowed:boolean;publishable:boolean;assets:Material[];grants:Record<string,string>;
+  textExhibit?:boolean;
   history:Version[];published:null|{id:string;at:number;version:number;contact:boolean;team:boolean};
   calls:number;ready:boolean;
   address?:{owner:boolean;state:string;until:number|null;days:number|null};

@@ -1,4 +1,5 @@
 'use client';
+import {initialWorkspaceRead} from './leave';
 import { useEffect, useState, useRef } from 'react';
 import { verifiedStaffReply, notifyStaffTabs } from './staff-sync';
 import { feedback, useText } from '../talent/shared';
@@ -354,7 +355,7 @@ export function useRead<T>(
         }
       }
     }
-    void reload();
+    const cancelStart=initialWorkspaceRead(()=>void reload());
     function poll() {
       if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
         void reload();
@@ -397,6 +398,7 @@ export function useRead<T>(
     }
     return () => {
       live = false;
+      cancelStart();
       controller?.abort();
       clearInterval(timer);
       clearTimeout(profileTimer);

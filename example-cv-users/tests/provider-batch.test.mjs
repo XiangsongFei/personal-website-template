@@ -202,3 +202,31 @@ test('an independently approved pilot has finite explicit caps, no legacy reconc
  for(const changed of [{approvalDigest:hash('other')},{batchId:id()}])
   assert.equal((await control({...p,providerBatch:{...p.providerBatch,...changed}},p.owner,'status')).status,403);
 });
+
+test('separate review for interactive fictional briefs, owner consent, isolation and recovery',async t=>{
+ const p=standalone(3,180000),{call,grant,control,restart,db}=fixture(t);
+ await grant(p);
+ const next={...p,providerReview:{...p.providerReview,interactive:'owner-fictional-v1'}};
+ assert.equal(validateTrial(next),true);
+ assert.equal((await control(next,next.owner,'status')).body.state,'unreviewed');
+ const cmd={...command(),draftJob:id(),job:undefined,version:undefined,brief:'Landscape documentation assistant.'};
+ const deny=()=>assert.fail('no provider allowed');
+ assert.equal((await call(next,p.owner,{...cmd,confirmed:true},deny)).status,403);
+ await grant(next);
+ for(const [actor,fields] of [[p.hr,{}],[p.owner,{confirmed:false}],[p.owner,{brief:'Contact lab@example.invalid'}],
+  [p.owner,{brief:'Telephone +1 213 555 0101'}],[p.owner,{brief:'https://example.invalid'}]]){
+  assert.equal((await call(next,actor,{...cmd,confirmed:true,...fields},deny)).status,403);
+ }
+ assert.equal(db.prepare('SELECT count(*) n FROM calls').get().n,0);
+ const generate={...cmd,confirmed:true};
+ const r=await call(next,p.owner,generate,(raw,attempt)=>{
+   const {source}=JSON.parse(JSON.parse(raw).input);
+   assert.deepEqual(source.map(s=>s.text),[cmd.brief]);
+   return result(raw,attempt);
+ });
+ assert.equal(r.status,200);
+ restart();
+ assert.equal((await call(next,p.owner,generate,deny)).status,200);
+ assert.equal(db.prepare('SELECT count(*) n FROM calls').get().n,1);
+ assert.equal(validateTrial({...make(),providerReview:next.providerReview}),false);
+});

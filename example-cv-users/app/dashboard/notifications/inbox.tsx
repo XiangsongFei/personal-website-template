@@ -137,8 +137,8 @@ export function Inbox({ scope, org }: { scope: string; org?: string }) {
             : t('企业联系记录', 'Company contact history')}
         </h1>
         <div className="s8-row">
-          <a href="/dashboard/talent">{t('求职与人才库', 'Talent pool')}</a>
-          <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise')}</a>
+          {personal?<a href="/dashboard/talent">{t('求职与人才库', 'Talent pool')}</a>:
+            <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise')}</a>}
         </div>
       </header>
       <p>

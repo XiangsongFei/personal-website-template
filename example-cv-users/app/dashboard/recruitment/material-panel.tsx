@@ -18,6 +18,7 @@ type Subject = {id:string; revision:number};
 type Props = {org:string; scope:string; job?:Subject; card?:Subject & {contact:boolean}};
 type Action = 'load'|'generate'|'save'|'adopt'|'undo';
 type Row = {
+  interactive?:boolean;
   version:number; request:string; action:Action; adopted?:boolean; proposal?:string;
   replaceField?:string;brief?:string;history?:{version:number;proposal:string;text:string;replaceField?:string;brief?:string;source:{id:string;text:string}[]}[];
   text?:string; suggestion?:string; source:{id:string;text:string}[];
@@ -96,6 +97,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
 }){
   const t=useText();
   const [row,put]=useState<Row>(),[text,edit]=useState(''),[saved,checkpoint]=useState('');
+  const [usagePending,markUsagePending]=useState(false);
   const [note,notify]=useState(''),[problem,report]=useState(false);
   const [confirmed,confirm]=useState(false),[pending,pause]=useState<Action>();
   const active=useRef<AbortController|null>(null);
@@ -119,12 +121,19 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
   const draftChanged=text!==saved||row?.action==='generate';
   const dirty=sourceChanged||draftChanged;
   const changedNumbers=row?.editIssues?.some(issue=>issue==='NUMBERS'||issue==='CLAIM_CHANGED');
-  useUnsaved(dirty||!!pending);
-  useEffect(()=>{onDirty(dirty||!!pending);},[dirty,pending,onDirty]);
+  // Opening the assistant starts a read. Switching the source cancels that
+  // read on unmount. Only unsaved edits and in-flight mutations need confirmation.
+  const protectChanges=dirty||!!pending&&pending!=='load';
+  useUnsaved(protectChanges);
+  useEffect(()=>{onDirty(protectChanges);},[protectChanges,onDirty]);
   async function perform(action:Action){
     if(active.current)return;
     if(((action==='load'&&dirty)||(action==='generate'&&draftChanged))&&
        !window.confirm(t('放弃当前未保存的文字？','Discard the unsaved text?')))return;
+    const liveDraft=action==='generate'&&row?.mode==='provider'&&row.interactive===true&&!!draftJob;
+    if(liveDraft&&!window.confirm(t(
+      '确认这份新岗位原文仅含虚构业务要求，不含个人资料。发送至真实模型将占用企业试点额度。继续吗？',
+      'Confirm that this new job contains only fictional requirements and no personal data. Send it to the live model using company pilot quota?')))return;
     const expected=row?.version??0;
     const value={
       op:'reviewMaterial',org,task,language,action,expected,
@@ -133,7 +142,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       ...(draftJob?{draftJob}:task==='AUTHORIZED_PROFILE_SUMMARY'?{}:{job:job?.id,version:job?.revision}),
       ...(card?{card:card.id,consent:card.revision}:{}),
       ...(['save','adopt'].includes(action)?{text,proposal:row?.proposal}:{}),
-      confirmed:action==='undo'||confirmed
+      confirmed:action==='generate'?!!liveDraft:action==='undo'||confirmed
     };
     const key=JSON.stringify(value);
     const request=retry.current?.key===key?retry.current.id:crypto.randomUUID();
@@ -147,7 +156,14 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
         signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(24000)]),
         body:JSON.stringify({...value,request})
       });
-      if(!response.ok)throw Error(String(response.status));
+      if(!response.ok){
+        if(response.status===422&&action==='generate'&&response.headers.get('content-type')?.includes('application/json')){
+          const failure=await response.json();
+          if(failure&&typeof failure==='object'&&'code' in failure&&
+              (failure.code==='OUTPUT_TRUNCATED'||failure.code==='NO_USABLE_OUTPUT'))throw Error(failure.code);
+        }
+        throw Error(String(response.status));
+      }
       const next:Row=await response.json();
       if(active.current!==ctrl)return;
       const writing=action!=='load'&&action!=='generate';
@@ -155,6 +171,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
          (writing&&(next.version!==expected+1||next.text!==text||next.adopted!==(action==='adopt'))))
         throw Error('RECEIPT');
       const copied=action==='load'&&draftJob&&initial&&next.version===0;
+      markUsagePending(false);
       put(next);setBrief(copied?initial:next.brief??'');
       if(initial)clearTransfer();
       replace(next.replaceField??'');confirm(false);retry.current=null;
@@ -175,10 +192,13 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       if(code==='403'||code==='404'){
         put(undefined);setBrief('');edit('');checkpoint('');confirm(false);
       }
+      if(action==='generate')markUsagePending(true);
       report(true);
       notify(code==='409'?t('版本冲突，请复制修改后重新读取。','Version conflict. Copy your edits and reload.'):
         code==='403'||code==='404'?t('权限已变更或助手已关闭。','Access changed or assistant disabled.'):
         code==='429'?t('当前企业试验额度不足。','Enterprise test limit reached.'):
+        code==='OUTPUT_TRUNCATED'?t('输出达到上限，回答不完整。原草稿已保留，未自动重试。请先核对用量。','The output limit was reached. Your draft is unchanged. No automatic retry. Check usage first.'):
+        code==='NO_USABLE_OUTPUT'?t('有用量记录，但未收到可用正文。原草稿已保留，未自动重试。','Usage was recorded without usable text. Your draft is unchanged. No automatic retry.'):
         code==='422'?t('请先核实来源和正文。','Review the source and draft.'):
         action==='load'?t('读取失败，请重试。','Read failed. Retry.'):
         action==='generate'?t('未确认生成结果，请核对用量。','Generation unconfirmed. Check usage.'):
@@ -193,7 +213,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
     queueMicrotask(()=>{if(mounted)void initialRead();});
     return ()=>{mounted=false;active.current?.abort();active.current=null;};
   },[]);
-  return <div data-editing={dirty||!!pending}>
+  return <div data-editing={protectChanges}>
     <p>{draftJob?t('新岗位只使用下方完整原文，不读取已选岗位。保存仅写入独立私稿。','New job: only your complete text below is used. The selected job is excluded.'):
       t('沿用已保存的岗位和授权资料，不会发布、发送或更新岗位。','Uses saved job and authorised facts only. Never publishes, sends or updates the job.')}</p>
     <p role={problem?'alert':'status'}>{pending==='load'?t('读取中…','Loading…'):
@@ -201,12 +221,16 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       pending?t('保存中…','Saving…'):note}</p>
     <button type="button" disabled={!!pending} onClick={()=>void perform('load')}>{t('重新读取','Reload')}</button>
     {pending==='generate'&&<button type="button" onClick={()=>{
-      active.current?.abort();active.current=null;pause(undefined);
+      active.current?.abort();active.current=null;pause(undefined);markUsagePending(true);
       notify(t('已取消等待。请先核对用量。','Stopped waiting. Check usage before retrying.'));
     }}>{t('取消','Cancel')}</button>}
     {row&&<fieldset disabled={!!pending}>
-      <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):t('待人审','Human review')} · v{row.version}</legend>
-      <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>
+      <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):row.mode==='provider'?t('真实模型 · 待人审','Live model · Human review'):t('待人审','Human review')} · v{row.version}</legend>
+      {draftJob&&row.mode==='provider'&&<small>{row.interactive?
+        t('仅限虚构岗位，请勿输入个人资料。','Fictional jobs only. Do not enter personal data.'):
+        t('仅可使用预先核准的测试原文。','Only pre-approved sample briefs are enabled.')}</small>}
+      {usagePending?<small>{t('最新用量待核对，请保留编辑内容后重新读取。','Latest usage unconfirmed. Keep your edits before reloading.')}</small>:
+      <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>}
       {!sourceChanged&&row.source.length>0&&<>
         <p>{t('原文依据','Sources')}</p>
         {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
@@ -250,8 +274,8 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       <button type="button" disabled={clarify||noSource} onClick={()=>void perform('generate')}>
         {row.proposal?t('重新生成建议','Regenerate suggestion'):task==='JD_OPTIMIZE'?t('优化岗位说明','Improve job description'):t('生成建议','Generate suggestion')}
       </button>
-      {sourceChanged&&row.proposal&&<button type="button" onClick={()=>void perform('load')}>{t('取消修改','Discard edits')}</button>}
-      {!sourceChanged&&row.proposal&&<>
+      {row.proposal&&<>
+        {sourceChanged?<p>{t('以下为上次原文的私人草稿，可继续编辑。恢复原文或重新生成后才能保存。','This private draft uses the previous source. Restore that source or regenerate before saving.')}</p>:<>
         <details><summary>{t('原始建议与来源','Suggestion and sources')}</summary>
           {row.facts?.map((f,i)=><p key={'fact-'+i}>{f.source} · {f.kind} · {f.span}</p>)}
           {row.review?.map((hint,i)=><p key={'review-'+i}>{hint}</p>)}
@@ -261,6 +285,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
         {!dirty&&changedNumbers&&<p role="alert">{t('金额、单位、角色或要求与原建议不一致。请更正或修改原文后重新生成。','Amount, unit, role or condition changed. Correct the edit or revise the source and generate again.')}</p>}
         {!dirty&&row.editIssues?.includes('WORDING_OR_FACT')&&
           <p>{t('已改变措辞，请逐行对照来源。','Wording changed. Compare each line against its source.')}</p>}
+        </>}
         <label>{t('私人草稿','Private draft')}
           <textarea aria-label={t('私人草稿','Private draft')} rows={6} maxLength={4000} value={text} onChange={e=>{
             edit(e.target.value);editNotice(brief,e.target.value);

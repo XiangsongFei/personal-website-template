@@ -1,5 +1,5 @@
 import { attachStaffTransport } from './staff-transport.mjs';
-import { chromium } from '../../.runtime/s8-tools/node_modules/playwright/index.mjs';
+const { chromium } = await import(process.env.S5_PLAYWRIGHT_MODULE ?? '../../.runtime/s8-tools/node_modules/playwright/index.mjs');
 import { setup, origin } from './worker.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -10,7 +10,8 @@ mkdirSync(output, { recursive: true });
 const press = (p, name) => p.getByRole('button', { name, exact: true }).click();
 
 async function enterEnterprise(p) {
-  await p.locator('.workspace-switch a[href="/dashboard/enterprise"]').click();
+  assert.equal(await p.locator('a[href^="/dashboard/enterprise"]').count(),0);
+  await p.goto(origin+'/dashboard/enterprise');
   await p.waitForURL(origin + '/dashboard/enterprise');
   await p.locator('.enterprise-shell h1').waitFor();
   assert.equal(await p.locator('.job-home,[data-staff-panel],.staff-work').count(), 0);
@@ -1830,7 +1831,8 @@ test('P51 home presents actual consent, protects edits and separates the three d
   await next.press('Enter');
   assert.equal(await p.evaluate(()=>document.activeElement.id),'career-roles');
   await p.check('[data-choice=skills-react]');
-  const switcher = p.locator('.workspace-switch a[href="/dashboard/enterprise"]');
+  assert.equal(await p.locator('a[href^="/dashboard/enterprise"]').count(),0);
+  const switcher = p.locator('.workspace-switch a[href="/dashboard"]');
   let prompts=0;
   p.once('dialog',d=>{prompts++;return d.dismiss();});
   await switcher.click();
@@ -1870,10 +1872,13 @@ test('P51 home presents actual consent, protects edits and separates the three d
   await p.getByRole('heading',{name:'已暂停',exact:true}).waitFor();
   assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.cards'),'0');
   await switcher.press('Enter');
+  await home.locator('[data-visible=false]').waitFor();
+  await enterEnterprise(p);
   await p.waitForURL(origin+'/dashboard/enterprise');
   await p.locator('.enterprise-shell .enterprise-entry').waitFor();
   assert.equal(await p.locator('.job-home, [data-choice], .staff-work').count(),0);
-  await p.locator('a[href="/dashboard?personal=1"]').click();
+  assert.equal(await p.locator('a[href*="personal=1"]').count(),0);
+  await p.goto(origin+'/dashboard?personal=1');
   await home.locator('[data-visible=false]').waitFor();
   await p.goBack();
   await p.locator('.enterprise-shell .enterprise-entry').waitFor();
@@ -1902,7 +1907,10 @@ test('P86 signed member summary drives the real enterprise page without account 
       spec:{roles:[],skills:['react'],cities:[],type:[],years:null},
     });
     const p=await account('p86-hr',390,true,false,null,true);
-    await p.locator('.job-home a[href="/dashboard/enterprise"]').press('Enter');
+    // The admitted HR member lands directly in the organization, including on mobile.
+    await p.locator('.enterprise-shell').waitFor();
+    assert.equal(await p.locator('.job-home, a[href*="personal=1"]').count(),0);
+    await p.goto(origin+'/dashboard/enterprise');
     await p.waitForURL(origin+'/dashboard/enterprise');
     await p.locator('[data-capacity=unallocated]').waitFor();
     assert.equal(await p.locator('.capacity-facts').count(),0);

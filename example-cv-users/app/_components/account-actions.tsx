@@ -10,7 +10,7 @@ export function Feedback({result}: {result?: AccountResult}) {
   return <p role={result.ok ? 'status' : 'alert'} aria-live="polite" className={result.ok ? 'success' : 'feedback'}>{t(result.message)}</p>;
 }
 
-export function CleanupAction({scope = 'recovery'}: {scope?: 'account' | 'recovery'}) {
+export function CleanupAction({scope = 'recovery', enterprise=false}: {scope?: 'account' | 'recovery';enterprise?:boolean}) {
   const {t} = useUiLocale();
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -21,7 +21,7 @@ export function CleanupAction({scope = 'recovery'}: {scope?: 'account' | 'recove
     setBusy(true);
     try {
       const response = await sendAccountAction(scope === 'account' ? 'logout' : 'recovery-logout', {});
-      if (response.ok) window.location.replace('/login');
+      if (response.ok) window.location.replace(enterprise?'/login/enterprise':'/login');
       else setResult(response);
     } finally { lock.current = false; setBusy(false); }
   }
