@@ -39,14 +39,15 @@ function strength(text:string):Strength{
 function residual(text:string,hits:Found[]){
  let value=text;
  for(const hit of [...hits].reverse())value=value.slice(0,hit.start)+' '+value.slice(hit.end);
- return value.replace(/\b(?:a|an|is|are|of|in|the|and|or|either|one|both|skills?|must|mandatory|required|optional|preferred|not|needed|essential|plus|proficiency|with|ability|to|use|write|without supervision)\b/giu,' ')
-   .replace(/不要求|无须|无需|不需要|非必需|工作地点|工作类型|岗位方向|必须|必需|需要|要求|技能|掌握|熟悉|熟练|使用|均为|优先|加分|可选|至少一项|任一|以及|或者|且|与|或|和|及/gu,' ')
+ return value.replace(new RegExp(any.source,'giu'),' ').replace(/\b(?:a|an|is|are|of|in|the|and|or|either|one|both|skills?|must|mandatory|required|optional|preferred|not|needed|essential|plus|proficiency|with|ability|to|use|write|without supervision)\b/giu,' ')
+   .replace(/不要求|无须|无需|不需要|非必需|工作地点|工作类型|岗位方向|必须|必需|需要|要求|技能|掌握|熟悉|熟练|使用|均为|优先|加分|可选|以及|且|与|和|及/gu,' ')
    .replace(/[\s、，,:：]/gu,'');
 }
 function plainYears(text:string){
  return /^(?:(?:at least|minimum(?: of)?|required|optional|preferred|no|至少|要求|必须|不要求|无需|可选|优先|加分)\s*[:：]?\s*)?\d{1,2}\s*\+?\s*(?:年(?:以上)?(?:相关)?经验|years?(?: of)?(?: relevant| work| professional)? experience)(?:\s*(?:is )?(?:required|optional|preferred|mandatory|not required|以上|优先|必需|可选|加分|不要求))?$/iu.test(text);
 }
-const any=/或|任选|至少一项|\b(?:or|either|one of)\b/iu;
+// One shared vocabulary for parsing and consuming alternatives.
+const any=/或者|或|任选(?:其一|一项|一种)?|任一(?:项|种)?|至少一(?:项|种)|二选一|之一|\b(?:or|either|one of)\b/iu;
 export function parseJob(text:string){
   if(!text.trim()||text.length>6000)throw Error('SIZE');
   const lines:Line[]=[],unparsed:string[]=[];
@@ -69,6 +70,9 @@ export function parseJob(text:string){
       continue;
     }
     if(/\bwithout\b/iu.test(quote)&&!/\bwithout (?:direct |constant |close )?(?:supervision|assistance|help|guidance)\b/iu.test(quote)){
+      unparsed.push(quote);continue;
+    }
+    if(/(?:至少|任选|要求|必须|不少于|选择)\s*(?:[二两三四五六七八九十]|[2-9]|\d{2,})\s*(?:项|种|个)|\b(?:at least |any )?(?:two|three|four|five|[2-9]|\d{2,}) of\b/iu.test(quote)){
       unparsed.push(quote);continue;
     }
     // Separate independently qualified fragments before resolving OR, even
@@ -101,7 +105,7 @@ export function parseJob(text:string){
     if(any.test(quote)){
       const arms=quote.split(/\bor\b|或者|或/iu);
       if(durations.length||new Set(hits.map(h=>h.field)).size!==1||hits.length<2||
-        arms.some(arm=>!find(arm).length)||/\b(?:either|one of)\b|任选|至少一项/iu.test(quote)&&arms.length===1){
+        arms.some(arm=>!find(arm).length)||arms.length===1&&!/[、,，]/u.test(quote)){
         unparsed.push(quote);continue;
       }
     }

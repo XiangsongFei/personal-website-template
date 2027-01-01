@@ -121,3 +121,14 @@ test('unrecognized portions of a qualification remain visible alongside known sk
    assert.deepEqual(r.lines[0].values,['sql']);
  }
 });
+test('enumerated one-of conditions always keep the single shared group',async()=>{
+ for(const text of ['SQL、Python 任一必需','SQL、Python 任选其一','SQL、Python 任选一项','SQL、Python 二选一','至少一项 SQL、Python','One of SQL, Python required']){
+   const parsed=parseJob(text);
+   assert.deepEqual(parsed.lines.map(v=>v.values),[['sql','python']],text);
+   const [rows]=await compareJobs({action:'compare-my-selected-jobs',preferences:[],authorizedFields:['skills'],jobs:[jobSpec(parsed.lines,'zh')]},card);
+   assert.deepEqual(rows.map(v=>v.status),['confirmed']);
+ }
+ for(const text of ['SQL、Python、Go 任选两项','SQL、Python、Go 至少一项但要求两项','SQL、未知工具 任一必需']){
+   assert.deepEqual(parseJob(text),{lines:[],unparsed:[text]});
+ }
+});
