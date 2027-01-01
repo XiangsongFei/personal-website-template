@@ -128,3 +128,15 @@ test('a nested negation stays unresolved on the exact cited column as well as th
   assert.equal(row.review,true);
  }
 });
+
+test('a Chinese predicate can promote only a standalone qualification without an exception or condition',()=>{
+ for(const source of ['经验为硬性要求，但可由培训替代。','证书属于硬性条件，内部岗位除外。','在缺少证书时，经验为硬性要求。','有人认为经验是硬性要求。','经验为硬性要求吗？','经验不是硬性要求，但项目经理除外。']){
+   const g=groupJob(actor,source,'zh','cn-scope');
+   assert.equal(g.sources[0].kind,'AMBIGUOUS',source);
+   assert.equal(g.sources[0].review,true);
+   const clause=g.columns.qualifications.find(r=>/硬性/.test(r.text));
+   assert.ok(clause?.review,source);
+   assert.equal(clause.kind,'AMBIGUOUS');
+   assert.equal(source.slice(clause.start,clause.end),clause.text);
+ }
+});
