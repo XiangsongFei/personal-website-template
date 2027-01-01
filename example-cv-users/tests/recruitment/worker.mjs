@@ -15,8 +15,9 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     ...(company?{
       resourcePersistencePath:company.dir,
       durableObjects:{USERS_RECOVERY_STATE:{className:'RecoveryState',useSQLite:true},
-         ECV_COMPANY_STORE:{className:'CompanySite',useSQLite:true}},
-      serviceBindings:{ECV_COMPANY_REGISTRY:company.registry}
+         ECV_COMPANY_STORE:{className:'CompanySite',useSQLite:true},
+         ...(company.gates?{ECV_COMPANY_ADDRESSES:{className:'CompanyAddress',useSQLite:true}}:{})},
+      serviceBindings:company.gates?{}:{ECV_COMPANY_REGISTRY:company.registry}
     }:{}),
     ...(nativeTrial?{
       resourcePersistencePath:nativeTrial.dir,
@@ -28,6 +29,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     bindings: {
       ...env,
       ...(company?{ECV_COMPANY_MODE:'editor-v1',ECV_COMPANY_SITES:JSON.stringify(company.plans),
+        ...(company.gates?{ECV_COMPANY_ADDRESS_MODE:'controlled-v1',ECV_COMPANY_APPROVALS:JSON.stringify(company.gates)}:{}),
         ECV_COMPANY_ORIGIN:'https://website.example.invalid',ECV_COMPANY_PUBLIC:'visitor-v1'}:{}),
       ...(nativeTrial?.plan?{ECV_REVIEW_TRIAL:JSON.stringify(nativeTrial.plan),
         ECV_REVIEW_ORGS:nativeTrial.plan.org,ECV_REVIEW_MODE:'private-v1'}:{}),

@@ -22,3 +22,17 @@ export class CompanySite extends DurableObject {
     return this.engine.visit(p,publicationId,token);
   }
 }
+
+// Separate class and namespace. No public handler or remote administrative action.
+import {addressRoom,addressStore,currentGate}from'../lib/company/address.mjs'
+export class CompanyAddress extends DurableObject{
+ constructor(ctx,env){
+  super(ctx,env)
+  this.record=addressStore(ctx.storage)
+ }
+ async directory({org,slug,epoch},cmd){
+  const gate=currentGate(this.env,org,slug,epoch,Date.now())
+  if(!gate||this.ctx.id.name!==addressRoom(slug))return null
+  return this.record(gate,cmd)
+ }
+}

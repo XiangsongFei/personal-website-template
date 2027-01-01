@@ -1,3 +1,4 @@
+import {nativeDirectory,addressRoom}from'./address.mjs'
 // One SQL namespace per verified organisation, never per employee.
 // No external network, model authority, publication or personal file binding here.
 import {createHash} from 'node:crypto';
@@ -26,7 +27,7 @@ export function configuration(env){
 }
 export function publicOrigin(env){
   const url=env.ECV_COMPANY_ORIGIN;
-  return env.ECV_COMPANY_PUBLIC==='visitor-v1'&&typeof env.ECV_COMPANY_REGISTRY?.fetch==='function'&&
+  return env.ECV_COMPANY_PUBLIC==='visitor-v1'&&(nativeDirectory(env)||env.ECV_COMPANY_ADDRESS_MODE===undefined&&typeof env.ECV_COMPANY_REGISTRY?.fetch==='function')&&
     typeof url==='string'&&/^https:\/\/(?:sites\.example-cv\.com|example-cv\.com|[a-z0-9-]+\.example\.invalid)$/.test(url)?url:'';
 }
 export function rights(plan,actor,team){
@@ -56,8 +57,36 @@ export async function companyApi(env,actor,cmd,read){
   const team=Array.isArray(orgs)&&orgs.find(o=>o.org===plan.org);
   if(!rights(plan,actor,team))return {status:403};
   const {org,role,expires,state}=team;
-  return env.ECV_COMPANY_STORE.getByName(room(org)).run(
-    {org,role,expires,state},actor,cmd,plan.epoch);
+  const internal=nativeDirectory(env)
+  const change=['release','cancel'].includes(cmd.action)
+  if(change&&(!internal||role!=='owner'||cmd.confirm!==true||cmd.label!==plan.slug))return {status:403}
+  const authority=internal?env.ECV_COMPANY_ADDRESSES.getByName(addressRoom(plan.slug)):null
+  const ref={org,slug:plan.slug,epoch:plan.epoch}
+  const address=authority?await authority.directory(ref):null
+  if((change||cmd.action==='publish')&&internal&&!address)return {status:409}
+  if(internal&&cmd.action==='publish'&&!['held','published','withdrawn'].includes(address.state))return {status:409}
+  if(change&&address.applied!==cmd.request&&(
+    cmd.action==='cancel'?address.state!=='recovering'||address.days===0:
+      !['held','published','withdrawn'].includes(address.state)))return {status:409}
+  const result=await env.ECV_COMPANY_STORE.getByName(room(org)).run(
+    {org,role,expires,state},actor,cmd,plan.epoch)
+  if(!authority||result.status!==200||!result.body?.draft)return result
+  if(!address){result.body.ready=false;return result}
+  let record=address
+  const restrict=!!result.body.published&&['save','restore','revoke'].includes(cmd.action)
+  if(change||cmd.action==='publish'||cmd.action==='withdraw'||restrict){
+    try{
+      record=await authority.directory(ref,{version:result.body.version,action:restrict?'restrict':cmd.action,request:cmd.request,
+       publicationId:result.body.published?.id??null})
+    }catch(error){
+      console.warn('Company address update not confirmed',error.name)
+      return {status:409}
+    }
+    if(!record)return {status:409}
+  }
+  result.body.address={state:record.state,days:record.days,until:record.until,owner:role==='owner'}
+  result.body.ready=result.body.ready&&['held','published','withdrawn'].includes(record.state)
+  return result
 }
 
 const blank=()=>({version:0,epoch:0,review:null,draft:emptyCompany(),grants:{},live:null});
@@ -85,7 +114,7 @@ export function createCompanyEngine(storage){
   const state=()=>JSON.parse(sql('SELECT body FROM company_site WHERE k=1')[0]?.body??'null')??blank();
   const assets=()=>sql('SELECT id,name,size FROM company_media ORDER BY rowid DESC');
   const media=id=>sql('SELECT image FROM company_media WHERE id=?',id)[0]?.image;
-  function handle(plan,actor,access,cmd,origin,expires){
+  function handle(plan,actor,access,cmd,origin,expires,teamOwner){
     const s=state(),{action}=cmd;
     need(s.epoch<=plan.epoch,'STALE');
     if(s.epoch!==plan.epoch){
@@ -159,6 +188,10 @@ export function createCompanyEngine(storage){
       }
       draft.items=draft.items.filter(x=>x.visible);
       s.live={draft,slug:plan.slug,expires,grants:structuredClone(s.grants),receipt};
+    }else if(action==='release'||action==='cancel'){
+      need(teamOwner&&cmd.confirm===true&&cmd.label===plan.slug,'DENIED')
+      s.live=null
+      s.grants={}
     }else if(action==='withdraw'){
       need(access.companyPublish,'DENIED');
       need(cmd.confirm===true&&s.live,'REVIEW');
@@ -176,7 +209,7 @@ export function createCompanyEngine(storage){
     run(plan,actor,team,cmd,origin){
       const access=rights(plan,actor,team);
       if(!access||cmd.org!==plan.org)return {status:403};
-      try{return {status:200,body:storage.transactionSync(()=>handle(plan,actor,access,cmd,origin,Date.parse(team.expires)))};}
+      try{return {status:200,body:storage.transactionSync(()=>handle(plan,actor,access,cmd,origin,Date.parse(team.expires),team.role==='owner'))};}
       catch(error){
         const code=error.message;
         const status={DENIED:403,STALE:409,MISSING:404,CAP:429,BAD_IMAGE:422,REVIEW:422,NAME:422,INVALID:400,NO_SOURCE:422,NO_TRANSLATION:422};
@@ -185,16 +218,16 @@ export function createCompanyEngine(storage){
       }
     },
     visit(plan,publicationId,token){
-      const {epoch,live,grants}=state();
+      const {epoch,live,grants,version}=state();
       if(!live||epoch!==plan.epoch||live.slug!==plan.slug||live.expires<=Date.now()||live.receipt.id!==publicationId)return null;
       const links={};
       for(const [slot,grant] of Object.entries(live.grants)){
         if(grants[slot]?.token!==grant.token)continue;
-        if(token===grant.token)return {image:media(grant.asset)};
+        if(token===grant.token)return {image:media(grant.asset),version};
         links[slot]=grant.token;
       }
       if(token)return null;
-      return {draft:live.draft,links,receipt:live.receipt};
+      return {draft:live.draft,links,receipt:live.receipt,version};
     }
   };
 }

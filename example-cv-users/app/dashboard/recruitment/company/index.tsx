@@ -93,6 +93,8 @@ function Workspace({scope,org,writable,page=0}:Props){
         restore:t('已恢复为新草稿，未重新发布。','Restored as a draft. Not republished.'),
         review:t('已提交当前版本，等待发布人确认。','Current version submitted for approval.'),
         publish:t('已生成发布回执，外部访问还需站点开通。','Publication recorded. Visitor access requires activation.'),
+        release:t('网址已进入恢复期，官网不再公开。','Address held for recovery. Website no longer public.'),
+        cancel:t('已恢复持有，需重新授权后主动发布。','Address retained. Grant permissions and republish when ready.'),
         withdraw:t('已撤回，保留网址、草稿与历史。','Withdrawn. Address, draft and history retained.')
       };
       tell(messages[action]??'');
@@ -202,7 +204,7 @@ function Workspace({scope,org,writable,page=0}:Props){
     <button type="button" aria-pressed={phone} onClick={()=>mobile(true)}>{t('手机','Mobile')}</button>
     <button type="button" aria-pressed={preview} onClick={()=>show(!preview)}>{preview?t('编辑预览','Editing view'):t('发布预览','Publication preview')}</button>
   </div>;
-  const labels:Record<string,readonly[string,string]>={save:['保存','Save'],upload:['上传','Upload'],review:['提交审核','Submit'],publish:['发布','Publish'],withdraw:['撤回','Withdraw'],restore:['恢复','Restore'],grant:['授权','Approve'],revoke:['撤权','Revoke']};
+  const labels:Record<string,readonly[string,string]>={save:['保存','Save'],upload:['上传','Upload'],review:['提交审核','Submit'],publish:['发布','Publish'],withdraw:['撤回','Withdraw'],restore:['恢复','Restore'],release:['释放网址','Release address'],cancel:['取消释放','Cancel release'],grant:['授权','Approve'],revoke:['撤权','Revoke']};
   return <div className="ecv-company" data-editing={dirty||!!busy}>
     <div className="ecv-site-bar">
       <div><h2>{t('企业官网','Company website')}</h2>
@@ -311,6 +313,21 @@ function Workspace({scope,org,writable,page=0}:Props){
                 }}>{t('撤回发布','Withdraw website')}</button>}
               </div>
             </>}
+            {state.address?.owner&&<section className="ecv-company-address">
+              <h4>{t('企业网址','Company address')}</h4>
+              <code>/company/{state.slug}</code>
+              {state.address.state==='recovering'?<>
+                <p>{state.address.days?t('恢复期剩余天数','Days remaining')+' '+state.address.days:t('待人工核查，不能自动重新分配。','Awaiting review. No automatic reassignment.')}</p>
+                <button type="button" disabled={dirty||!state.address.days} onClick={()=>{
+                  if(window.confirm(t('恢复网址持有资格？官网不会自动重新发布。','Keep this address without republishing?')))
+                    void send('cancel',{label:state.slug,confirm:true});
+                }}>{t('取消释放','Cancel release')}</button>
+              </>:<button type="button" disabled={dirty} onClick={()=>{
+                if(window.confirm(t('释放后立即停止访问。30 天内可恢复。届满后合格网址可能被其他企业取得，外部旧链接仍可能被访问。私人稿与历史保留。','Access stops immediately. Recover within 30 days. Eligible names may then be reassigned and old external links may reach a new holder. Private drafts and history remain.'))&&
+                 window.prompt(t('再次确认，请输入短名','Type the address label to confirm')+' '+state.slug)===state.slug)
+                  void send('release',{label:state.slug,confirm:true});
+              }}>{t('释放网址','Release address')}</button>}
+            </section>}
             <h4>{t('版本历史','History')}</h4>
             {!state.history.length&&<p>{t('保存后会记录版本。','Save to create a revision.')}</p>}
             {state.history.map(v=><div key={v.version} className="ecv-consent"><span>v{v.version} · {tr(labels[v.action])} · {new Date(v.at).toLocaleString()}</span>

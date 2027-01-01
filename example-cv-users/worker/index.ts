@@ -45,7 +45,7 @@ import {ownerSharePath,recipientPdfPath,recipientSharePath} from '../lib/pdf-sha
 import {ownerShareAPI,recipientPageHeaders,recipientPdfAPI,shareOwnerEnabled,shareRecipientOrigin,shareUnavailable} from '../lib/pdf-share/server';
 import {aiAPI,aiMode} from '../lib/ai/server';
 import {companyVisitor} from '../lib/company/visitor.mjs';
-export {CompanySite} from './company-site.mjs';
+export {CompanySite,CompanyAddress} from './company-site.mjs';
 export { PortfolioGrants, PortfolioRead } from './portfolio-native.mjs';
 export { EnterpriseMaterialTrial } from './enterprise-materials.mjs';
 export { RecoveryState } from './recovery-state';
