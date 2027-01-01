@@ -34,6 +34,7 @@ export function previewRoute(env:Profile,request:Request){
       target+(lang==='zh'||lang==='en'?'?lang='+lang:'');
     return new Response(null,{status:303,headers:{Location:location,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
   }
+  if(read&&mode==='hr'&&path==='/login/enterprise')return;
   if(read&&(path===target||path.startsWith('/_next/static/')||accountPages.has(path)))return;
   // Only admit the exact enabled route. The business handler still resolves
   // origin, role, signed workspace scope and the current intent.
