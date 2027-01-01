@@ -17,7 +17,12 @@ function find(text:string){
       i+=hit.label.length-1;
     }
   }
-  return out;
+  // Prefer the existing specific title over its generic head noun.
+  return out.filter((hit,i)=>{
+    const prev=out[i-1];
+    return !(hit.field==='roles'&&hit.code==='engineer'&&prev?.field==='roles'&&
+      ['frontend','backend'].includes(prev.code)&&/^\s*$/u.test(text.slice(prev.end,hit.start)));
+  });
 }
 function strength(text:string):Strength{
   if(/不是不|并非不|不得不|不能不|not\s+(?:unnecessary|optional)|must not|禁止|不得|排除/iu.test(text))return 'unknown';
@@ -64,6 +69,13 @@ export function parseJob(text:string){
       continue;
     }
     const hits=find(quote);
+    // The offered-value contract has no exclusion operator. Preserve
+    // negative statements and unconnected labels for review instead.
+    const offers=hits.filter(h=>h.field!=='skills');
+    if(offers.length&&(/不|非|禁止|无|拒绝|排除|免|除外|仅限于其他|\b(?:no|not|non|never|except|excluding|excluded|without)\b/iu.test(quote)||
+       !any.test(quote)&&new Set(offers.map(o=>o.field)).size!==offers.length)){
+      unparsed.push(quote);continue;
+    }
     const skills=hits.filter(h=>h.field==='skills');
     const years=quote.match(/(?<!\d)(\d{1,2})\s*\+?\s*(?:年(?:以上)?(?:相关)?经验|years?(?: of)?(?: relevant| work| professional)? experience)/iu);
     const durations=quote.match(/(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[一二两三四五六七八九十]+)\s*\+?\s*(?:年|个月|years?\b|yrs?\b|months?\b)/giu)??[];

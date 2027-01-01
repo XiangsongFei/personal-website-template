@@ -82,3 +82,24 @@ test('only comparable overall years become thresholds, subject-specific years al
  }
  assert.deepEqual(parseJob('At least 4 years of relevant experience required').lines[0].values,[4]);
 });
+test('a compound title does not turn a generic role into an alternative',async()=>{
+ for(const title of ['Frontend Engineer required','Back-end engineer','前端工程师','后端工程师']){
+   const parsed=parseJob(title);
+   assert.equal(parsed.lines.length,1);
+   assert.equal(parsed.lines[0].values.length,1);
+   assert.notEqual(parsed.lines[0].values[0],'engineer');
+   const [rows]=await compareJobs({action:'compare-my-selected-jobs',preferences:[],authorizedFields:['roles'],jobs:[jobSpec(parsed.lines,'en')]},
+    ()=>({current:{...card().current,roles:['engineer']}}));
+   assert.equal(rows[0].status,'verify');
+ }
+ assert.deepEqual(parseJob('Frontend or Backend Engineer').lines[0].values,['frontend','backend']);
+});
+test('negative roles, locations and employment types are never offered positively',()=>{
+ for(const text of ['非全职','不接受兼职','不提供实习','不要在北京工作','仅限上海，不考虑北京','No part-time jobs','Not in London','non-contract','No remote work in Singapore']){
+   const result=parseJob(text);
+   assert.deepEqual(result.lines,[],text);
+   assert.deepEqual(result.unparsed,[text]);
+ }
+ assert.deepEqual(parseJob('上海或北京').lines[0].values,['shanghai','beijing']);
+ assert.deepEqual(parseJob('Full-time').lines[0].values,['full']);
+});
