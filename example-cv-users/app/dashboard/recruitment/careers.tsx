@@ -4,6 +4,7 @@ import { feedback, useText } from '../talent/shared';
 import { Profile, type Own } from './editor';
 import { useRead, useMutation } from './use-api';
 import { Mail, Support } from './communication';
+import {CompareTargets} from './compare-targets';
 import { JobEditor } from './hiring';
 const panels = [
   [8, '求职资料', 'My profile'],
@@ -197,7 +198,10 @@ export function Careers({
               />
             )}
             {current === 11 && stages.includes(8) && (
-              <JobEditor api={api} showProfile={showProfile} />
+              <>
+                <CompareTargets key={api.scope} api={api}/>
+                <JobEditor api={api} showProfile={showProfile} />
+              </>
             )}
             {current === 13 && (
               <Support api={api} />

@@ -1,0 +1,5 @@
+.self-targets textarea{width:100%;resize:vertical;min-height:6em}
+.self-targets .self-results{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min(100%,18rem),1fr);overflow-x:auto;gap:1rem}
+.self-targets article{min-width:0;overflow-wrap:anywhere}
+.self-targets [data-comparison]{padding-block:.8rem;border-top:1px solid var(--dashboard-line,#ddd)}
+.self-targets blockquote{margin:.4em 0;color:var(--dashboard-muted,#52635c)}
