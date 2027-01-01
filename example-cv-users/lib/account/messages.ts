@@ -49,6 +49,8 @@ export type MessageCode = keyof typeof messages;
 const english: Readonly<Record<string, string>> = {
   "账户中心": "Account",
   "界面语言": "Interface language",
+  "个人登录": "Personal sign in",
+  "个人工作台": "Personal workspace",
   "企业登录": "Enterprise sign in",
   "企业账号注册": "Register for an organization",
   "企业工作台": "Enterprise workspace",
