@@ -1,3 +1,5 @@
+import {publisherAllowed,virtualPlan} from '../company/virtual.mjs';
+import {trialOrg} from '../recruitment-review/trial.mjs';
 import {configuredTrial} from '../recruitment-review/trial.mjs';
 import {trialMember,trialCommand,trialGateway} from '../recruitment-review/trial-gateway.mjs';
 import { editorEnabled, editorGateway } from '../recruitment-review/workspace-gateway.mjs';
@@ -310,7 +312,7 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
   // Only an explicitly enabled, authenticated enterprise editor can use its
   // larger body. Never pass that envelope to any existing recruitment command.
   const companyRequest=!exchange&&req.headers.get('x-company-site')==='v1';
-  if(companyRequest&&(!enabled.includes(9)||!companyConfiguration(env).length))return deny(404);
+  if(companyRequest&&(!enabled.includes(9)||!companyConfiguration(env).length&&!virtualPlan(env)))return deny(404);
   const maxRequest=companyRequest?720000:16384;
   if (!req.body || Number(req.headers.get('content-length')) > maxRequest)
     return deny(413);
@@ -338,11 +340,31 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
       await reader.cancel();
     }
     if(companyRequest){
-      if(trialMember(env,uid))return deny(403);
+
       let cmd;
       try{cmd=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,size)));}
       catch(error){if(error instanceof SyntaxError||error instanceof TypeError)return deny(400);throw error;}
       if(cmd?.op!=='companySite')return deny(400);
+      if(cmd.org===trialOrg||trialMember(env,uid)){
+        const plan=virtualPlan(env);
+        if(!plan||cmd.org!==trialOrg||uid!==plan.owner)return deny(403);
+        return await withCredential(handle,async(token:string)=>{
+          // Authoritative #335 projection; no synthetic approval in the employer table.
+          const check=async()=>{
+            const result=await trialGateway(env,uid,{op:'modules'},async(query:Cmd|TrialScope)=>{
+              const response=await send(env,token,query,false);
+              if(!response.ok)throw new BusinessError('TRIAL_DENIED',response.status);
+              return response.json();
+            });
+            return result.status===200?result.body?.testRoom:null;
+          };
+          const status=await check();
+          if(!publisherAllowed(plan,uid,status))return deny(403);
+          const result=await companyApi(env,uid,cmd,()=>{throw Error('NO_EMPLOYER_READ');},status);
+          if(!publisherAllowed(plan,uid,await check()))return deny(403);
+          return Response.json(result.body??{unavailable:true},{status:result.status,headers});
+        });
+      }
       return await withCredential(handle,async(token:string)=>{
         const result=await companyApi(env,uid,cmd,async(query:Cmd)=>{
           const response=await send(env,token,query,false);
@@ -376,6 +398,9 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
             if(!response.ok)throw new BusinessError('TRIAL_DENIED',response.status);
             return response.json();
           });
+          if(input.op==='modules'&&result.status===200&&publisherAllowed(virtualPlan(env),uid,result.body?.testRoom)){
+            result.body.testRoom.virtualPublisher=true;
+          }
           return Response.json(result.body,{status:result.status,headers});
         });
       }

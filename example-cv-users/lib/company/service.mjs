@@ -1,3 +1,5 @@
+import {trialOrg} from '../recruitment-review/trial.mjs';
+import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,publisherAllowed} from './virtual.mjs';
 import {nativeDirectory,addressRoom}from'./address.mjs'
 // One SQL namespace per verified organisation, never per employee.
 // No external network, model authority, publication or personal file binding here.
@@ -16,7 +18,7 @@ export function configuration(env){
      typeof env.ECV_COMPANY_SITES!=='string'||env.ECV_COMPANY_SITES.length>32000)return [];
   try{
     const plan=JSON.parse(env.ECV_COMPANY_SITES);
-    if(!Array.isArray(plan)||plan.length>64||!plan.every(x=>matchId(x?.org)&&typeof x.slug==='string'&&
+    if(!Array.isArray(plan)||plan.length>64||!plan.every(x=>matchId(x?.org)&&x.org!==trialOrg&&x.virtual===undefined&&typeof x.slug==='string'&&
       /^[a-z][a-z0-9-]{1,46}[a-z0-9]$/.test(x.slug)&&
       !/^(?:admin|hr|ops|cms-admin|www|mail|example-cv|api|company|demo|templates|login|register|support|assets)$/.test(x.slug)&&
       Number.isSafeInteger(x.epoch)&&x.epoch>0&&Number.isSafeInteger(x.validUntil)&&
@@ -25,12 +27,17 @@ export function configuration(env){
     return plan.filter(x=>x.validUntil>Date.now());
   }catch(error){if(error instanceof SyntaxError)return [];throw error;}
 }
-export function publicOrigin(env){
+export function publicOrigin(env,virtual=false){
   const url=env.ECV_COMPANY_ORIGIN;
-  return env.ECV_COMPANY_PUBLIC==='visitor-v1'&&(nativeDirectory(env)||env.ECV_COMPANY_ADDRESS_MODE===undefined&&typeof env.ECV_COMPANY_REGISTRY?.fetch==='function')&&
+  return (virtual?!!virtualPlan(env):env.ECV_COMPANY_PUBLIC==='visitor-v1'&&(nativeDirectory(env)||env.ECV_COMPANY_ADDRESS_MODE===undefined&&typeof env.ECV_COMPANY_REGISTRY?.fetch==='function'))&&
     typeof url==='string'&&/^https:\/\/(?:sites\.example-cv\.com|example-cv\.com|[a-z0-9-]+\.example\.invalid)$/.test(url)?url:'';
 }
 export function rights(plan,actor,team){
+  if(plan?.org===trialOrg){
+    return plan.virtual===true&&actor===plan.owner&&team?.org===trialOrg&&team.role==='owner'&&
+      team.state==='test_only'&&team.approval===plan.approval&&plan.validUntil>Date.now()
+      ?{companySite:true,companyPublish:true,companyWritable:true}:null;
+  }
   if(!plan||!matchId(actor)||team?.org!==plan.org||team.state!=='approved'||
     !(Date.parse(team.expires)>Date.now())||!['owner','admin','hr','viewer'].includes(team.role))return null;
   const publish=['owner','admin'].includes(team.role);
@@ -48,19 +55,24 @@ export function companyAccess(env,actor,rows){
   }
 }
 export function room(org){return 'company-site-v1:'+org;}
-export async function companyApi(env,actor,cmd,read){
-  const plan=configuration(env).find(s=>s.org===cmd.org);
+export async function companyApi(env,actor,cmd,read,trialStatus=null){
+  const virtual=cmd.org===trialOrg;
+  const plan=virtual?virtualPlan(env):configuration(env).find(s=>s.org===cmd.org);
+  if(virtual&&(!publisherAllowed(plan,actor,trialStatus)||cmd.contact===true||cmd.team===true||
+      !await virtualLive(env,plan)))return {status:403};
   if(!plan)return {status:404};
   const page=cmd.page??0;
   if(!Number.isInteger(page)||page<0||page>1000)return {status:400};
-  const orgs=await read({op:'organizations',page});
+  const orgs=virtual?[{org:trialOrg,role:'owner',state:'test_only',expires:new Date(plan.validUntil).toISOString()}]:
+    await read({op:'organizations',page});
   const team=Array.isArray(orgs)&&orgs.find(o=>o.org===plan.org);
+  if(virtual)team.approval=plan.approval;
   if(!rights(plan,actor,team))return {status:403};
   const {org,role,expires,state}=team;
-  const internal=nativeDirectory(env)
+  const internal=virtual||nativeDirectory(env)
   const change=['release','cancel'].includes(cmd.action)
   if(change&&(!internal||role!=='owner'||cmd.confirm!==true||cmd.label!==plan.slug))return {status:403}
-  const authority=internal?env.ECV_COMPANY_ADDRESSES.getByName(addressRoom(plan.slug)):null
+  const authority=internal?env.ECV_COMPANY_ADDRESSES.getByName(virtual?virtualAddressRoom(plan):addressRoom(plan.slug)):null
   const ref={org,slug:plan.slug,epoch:plan.epoch}
   const address=authority?await authority.directory(ref):null
   if((change||cmd.action==='publish')&&internal&&!address)return {status:409}
@@ -68,8 +80,9 @@ export async function companyApi(env,actor,cmd,read){
   if(change&&address.applied!==cmd.request&&(
     cmd.action==='cancel'?address.state!=='recovering'||address.days===0:
       !['held','published','withdrawn'].includes(address.state)))return {status:409}
-  const result=await env.ECV_COMPANY_STORE.getByName(room(org)).run(
-    {org,role,expires,state},actor,cmd,plan.epoch)
+  const result=await env.ECV_COMPANY_STORE.getByName(virtual?virtualSiteRoom(plan):room(org)).run(
+    {org,role,expires,state,...(virtual?{approval:plan.approval}:{})},actor,cmd,plan.epoch)
+  if(virtual&&!await virtualLive(env,plan))return {status:403}
   if(!authority||result.status!==200||!result.body?.draft)return result
   if(!address){result.body.ready=false;return result}
   let record=address
@@ -129,6 +142,7 @@ export function createCompanyEngine(storage){
       assets:assets(),calls:sql('SELECT count(*) AS n FROM company_copy')[0].n,
       published:s.live?.receipt??null,
     });
+    if(plan.virtual&&(cmd.contact===true||cmd.team===true))throw Error('DENIED');
     if(action==='load')return view();
     if(action==='asset'){need(matchId(cmd.id));const image=media(cmd.id);need(image,'MISSING');return {image};}
     if(action==='history'){

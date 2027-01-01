@@ -1,7 +1,7 @@
 import {external,itemFields,itemKinds,sections,type CompanyDoc,type Lang,type JobListing} from './model.ts';
 const escape=(v:string)=>v.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
-type View={lang:Lang;images:Map<string,string>;team:boolean;contact:boolean;path?:string;jobs?:JobListing[];careers?:boolean};
-export function companyHtml(doc:CompanyDoc,{lang,images,team,contact,path='',jobs=[],careers=false}:View){
+type View={virtual?:boolean;lang:Lang;images:Map<string,string>;team:boolean;contact:boolean;path?:string;jobs?:JobListing[];careers?:boolean};
+export function companyHtml(doc:CompanyDoc,{lang,images,team,contact,path='',jobs=[],careers=false,virtual=false}:View){
  const en=lang==='en',idx=en?1:0,t=(zh:string,english:string)=>en?english:zh;
  const d=doc[lang],title=escape(d.name.trim()||t('企业官网预览','Company website preview'));
  const img=(slot:string,label:string)=>images.has(slot)?'<img src="'+escape(images.get(slot)!)+'" alt="'+escape(label)+'" loading="lazy">':'';
@@ -25,7 +25,7 @@ export function companyHtml(doc:CompanyDoc,{lang,images,team,contact,path='',job
  }
  const route=(toJobs:boolean,l:Lang=lang)=>path+(toJobs?'/careers':'')+'?lang='+l;
  const vacancies=jobs.length?'<div class="vacancies">'+jobs.map(j=>'<p>'+link(j.url,j.title+' ↗')+'</p>').join('')+'</div>':'';
- const work=section('join',sections.join[idx],paragraph(d.join)+(careers?vacancies:jobs.length?
+ const work=virtual?'':section('join',sections.join[idx],paragraph(d.join)+(careers?vacancies:jobs.length?
   link(route(true),t('查看招聘岗位','View open roles')):''));
  const facts=(['founded','location','industry'] as const).filter(k=>d[k].trim()).map(k=>'<div><dt>'+sections[k][idx]+'</dt><dd>'+escape(d[k])+'</dd></div>').join('');
  const body=careers?work:[
@@ -45,6 +45,7 @@ export function companyHtml(doc:CompanyDoc,{lang,images,team,contact,path='',job
  const hero=careers?sections.join[idx]:slogan?escape(slogan):title;
  return '<!doctype html><html lang="'+(en?'en':'zh-CN')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+
    (careers?sections.join[idx]+' · ':'')+title+'</title><style>'+styles+'</style></head><body class="'+doc.template+'">'+
+   (virtual?'<p role="note">'+t('虚构站点 · 非认证企业 · 不接受招聘申请','Fictional demonstration · Not a certified employer · No applications')+'</p>':'')+
    '<header><strong>'+img('logo',d.name)+title+'</strong><nav>'+nav+(path&&doc[en?'zh':'en'].name.trim()?link(route(careers,en?'zh':'en'),en?'中文':'English'):'')+
    '</nav></header><main><div class="hero"><h1>'+hero+'</h1>'+(careers?'':img('cover',d.name))+
    '</div>'+body+'</main><footer>'+title+'</footer></body></html>';
