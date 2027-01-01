@@ -34,11 +34,11 @@ export function referenceRequest(task,language,revision,rows){
 // A distinct contract tag prevents replay of an earlier generation as a new one.
 const trialGoals=Object.freeze({
  JD_GENERATE:['3.0.1','Give the role exactly. Separate actual work from applicant criteria. Do not infer perks.'],
- JD_OPTIMIZE:['3.1.1','Improve readability only. Preserve role, currency, pay basis, frequency and exceptions.'],
- REQUIREMENTS_EXTRACT:['3.2.1','Bind each condition to one subject. Keep a minimum on its own alternatives, not on neighbouring sentences.'],
+ JD_OPTIMIZE:['3.1.2','Keep conditional benefits with their restrictions and qualifiers. Do not add a benefit, amend the amount, convert currencies or infer free lodging. Improve readability only. Preserve role, currency, pay basis, frequency and exceptions.'],
+ REQUIREMENTS_EXTRACT:['3.2.2','A mandatory choice is not a list of mandatory skills. Preserve exceptions, double negatives and a separate root for each independent clause. Keep duties out of skills. Bind each condition to one subject. Keep a minimum on its own alternatives, not on neighbouring sentences.'],
  AUTHORIZED_PROFILE_SUMMARY:['3.3.1','Only report supplied work and study. Never upgrade participation to leadership. Attribute each clause.'],
  INTERVIEW_QUESTIONS:['3.4.1','Ask separate questions anchored to job or disclosed project sources. Never assume achievements.'],
- INVITATION_DRAFT:['3.5.1','Return a short editable invitation. No offer, invented benefits, contact details or sending action.']
+ INVITATION_DRAFT:['3.5.2','Preserve a supplied title exactly. Do not treat unspecified benefits as offered or denied. Return a short editable invitation. No offer, invented benefits, contact details or sending action.']
 })
 export function trialRequest(task,language,revision,rows){
  const base=referenceRequest(task,language,revision,rows)
