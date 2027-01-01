@@ -1,6 +1,7 @@
 import {imageService,mediaEvent} from '../assets/image-events';
 import {readCurrentOwnerCatalog} from '../assets/server';
 import {publicationHistoryPath,isCommittedHistoryAction,readHistoryCommand,readHistoryPage,readHistoryDetail,type HistoryListCommand,type HistoryDetailCommand} from './committed-history';
+import {checkedChoice,checkedReleaseReceipt,checkedReleaseStatus,isLifecycle} from './address-release';
 import {isRenameAction,readRenameCommand,readRenameReply} from './address-rename';
 import {confirmedVersion,normalizeSlug,reservation,siteHost,publicConsent} from './workspace-site';
 import {accountFiles,privateOwner,ownerHost} from '../site/private-owner';
@@ -67,6 +68,12 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     const intro=introductionService(env,auth);
     const target=await intro.mine(auth.handle);
     if(target===null)return deny('BUSINESS_DENIED',403);
+    const releaseEnv=env as UsersEnv&{ECV_ADDRESS_RELEASE_SITE?:string;ECV_ADDRESS_RELEASE_MODE?:string};
+    const media=imageService(env,target);
+    const opted=pilot?.selfPublish&&releaseEnv.ECV_ADDRESS_RELEASE_SITE===target&&(
+      (releaseEnv.ECV_ADDRESS_RELEASE_MODE==='text-only-v1'&&!media&&
+       !['ECV_MEDIA_PILOT_SITE','ECV_IMAGE_POLICY','ECV_GALLERY_STATE'].some(key=>Object.hasOwn(env,key)))||
+      (releaseEnv.ECV_ADDRESS_RELEASE_MODE==='media-v1'&&!!media));
     const production=env.USERS_MODE==='production';
     const endpoint=managed?.endpoint??(production?ownerReleaseRpcOrigin:testEndpoint);
     const routine=managed?'s5_release':production?ownerReleaseRoutine:testRoutine;
@@ -76,6 +83,13 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     const rpc=createS36RpcTransport({scope:businessBinding(binding),project:auth.project,endpoint,identity:auth.identity,
       mtls:managed?.mtls??(production?env.USERS_OWNER_RELEASE_RPC:env.USERS_J6_OWNER_RPC),enabled:true,knownRateLimited:!!pilot?.selfPublish,checkRpc(name:string,payload:unknown){
         if(name!==routine)return deny('INVALID_INPUT',400);
+        if(opted&&(address||view==='details')){
+          const row=exact(payload,['target','view_key','command']);
+          if(row.target===target&&isLifecycle(row.view_key)){
+            if(!address&&row.view_key!=='release-info')return deny('INVALID_INPUT',400);
+            checkedChoice(row.view_key,row.command);return;
+          }
+        }
         if(history){
           const row=exact(payload,['target','view_key','command']);
           if(row.target!==target||!isCommittedHistoryAction(row.view_key))return deny('INVALID_INPUT',400);
@@ -121,6 +135,29 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
     }
     if(address){
       const raw=await readDraftCommand(request,1024);
+      if(isLifecycle((raw as {action?:unknown})?.action)){
+        if(!opted)return deny('NOT_FOUND',404);
+        const body=exact(raw,['siteId','action','command']);
+        if(body.siteId!==target)return deny('BUSINESS_DENIED',403);
+        const action=body.action;
+        if(!isLifecycle(action)||action==='release-info')return deny('INVALID_INPUT',400);
+        const command=checkedChoice(action,body.command);
+        if(!command)return deny('INVALID_INPUT',400);
+        if(media){
+          const info=await rpc(auth.handle,routine,{target,view_key:'release-info',command:null});
+          // A replay can only reconcile the existing receipt. Never revoke a
+          // newer publication after a stale request or a completed transition.
+          if(info.version===command.version&&info.slug===command.slug&&
+            (action==='release'?['held','published','withdrawn'].includes(info.state):info.state==='recovering')){
+            if(!await accountFiles(env,auth.uid))return deny('BUSINESS_DENIED',403);
+            const catalog=await readCurrentOwnerCatalog(env,auth);
+            if(catalog.siteId!==target)return deny('BUSINESS_DENIED',403);
+            await mediaEvent(env,'restore',{site:target});
+          }
+        }
+        const result=await rpc(auth.handle,routine,{target,view_key:action,command});
+        return Response.json(checkedReleaseReceipt(result,target,action,command),{headers});
+      }
       if(isRenameAction((raw as {action?:unknown})?.action)){
         if(!pilot?.selfPublish)return deny('NOT_FOUND',404);
         const body=exact(raw,['siteId','action','command']);
@@ -156,7 +193,14 @@ export async function j6OwnerRelease(request:Request,env:UsersEnv){
       try{
         if(pilot?.general){
           if(input)return Response.json(readTextReview(reply,target,input,siteHost(input.slug)),{headers});
-          if(pilot.selfPublish)return Response.json(readSelfDetails(reply,target),{headers});
+          if(pilot.selfPublish){
+            const result=readSelfDetails(reply,target);
+            if(opted&&result.reservation?.state==='reserved'&&result.reservation.slug){
+              const info=await rpc(auth.handle,routine,{target,view_key:'release-info',command:null});
+              result.releaseInfo=checkedReleaseStatus(info,result.reservation.slug,result.revision);
+            }
+            return Response.json(result,{headers});
+          }
           const {reservation:raw,publishing,...details}=reply;
           const owned=reservation(raw);
           if(typeof publishing!=='boolean'||(details.slug!==null&&details.slug!==owned.slug))return deny('INVALID_RESPONSE',503);

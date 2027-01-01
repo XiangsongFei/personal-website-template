@@ -19,7 +19,7 @@ export function reviewOrigin(slug:string, verifiedHost?:string){
 export type Visibility={contact:boolean;links:boolean;email?:boolean};
 export type TextStatus=FullPublicationStatus&Visibility&{
   reservation?:Reservation;publishing?:boolean;slug:string|null;publishedAt:string|null;changedAt?:string|null;pendingChanges:boolean;
-  selfPublish?:boolean;address?:string|null;
+  selfPublish?:boolean;address?:string|null;releaseInfo?:import('./address-release').ReleaseStatus;
 };
 export type TextReview=Pick<ReturnType<typeof parseVersionMaterial>,'text'|'appearance'>&{
   versionId:string;revision:number;origin:string;
