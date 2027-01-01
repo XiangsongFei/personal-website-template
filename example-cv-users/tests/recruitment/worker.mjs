@@ -5,13 +5,15 @@ import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
 import { fixture } from './fixture.mjs';
 import assert from 'node:assert/strict';
 export const origin = env.USERS_APP_ORIGIN;
-export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor, nativeTrial, company, previewOwner) {
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor, nativeTrial, company, previewOwner, personalGuide) {
   const origin=hr?'https://hr.example-cv.com':env.USERS_APP_ORIGIN;
-  const f = company?.fixture ?? nativeTrial?.fixture ?? editor?.fixture ?? siteFixture ?? (await fixture(t)),
+  const f = personalGuide?.fixture ?? company?.fixture ?? nativeTrial?.fixture ?? editor?.fixture ?? siteFixture ?? (await fixture(t)),
     unknown = [];
   const ordinary=process.env.ECV_FILE_TEST==='ordinary';
   const paired=(ordinary||process.env.ECV_P325==='paired')&&!!siteFixture&&memberRead===undefined&&stages==='8,9,10,11,12,13';
   const mf = runtime({
+    ...(personalGuide?{durableObjects:{USERS_RECOVERY_STATE:{className:'RecoveryState',useSQLite:true},
+      ECV_SEEKER_METER:{className:'PersonalGuideMeter',useSQLite:true}}}:{}),
     ...(company?{
       resourcePersistencePath:company.dir,
       durableObjects:{USERS_RECOVERY_STATE:{className:'RecoveryState',useSQLite:true},
@@ -32,6 +34,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     ...(paired?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-pause-test'}}:{}),
     bindings: {
       ...env,
+      ...(personalGuide?{ECV_SEEKER_GUIDE:JSON.stringify(personalGuide.plan),ECV_SEEKER_KEY:'local-only'}:{}),
       ...(previewOwner?{ECV_ENTERPRISE_PREVIEW:JSON.stringify({mode:'synthetic-owner-v1',owner:(await f.account(previewOwner)).id,until:Date.now()+3600000})}:{}),
       ...(company?{ECV_COMPANY_MODE:'editor-v1',ECV_COMPANY_SITES:JSON.stringify(company.plans),
         ...(company.gates?{ECV_COMPANY_ADDRESS_MODE:'controlled-v1',ECV_COMPANY_APPROVALS:JSON.stringify(company.gates)}:{}),
@@ -62,6 +65,11 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     },
     async outboundService(req) {
       const u = new URL(req.url);
+      if(personalGuide&&req.url==='https://api.openai.com/v1/responses'){
+        assert.equal(req.method,'POST');
+        assert.equal(req.headers.get('authorization'),'Bearer local-only');
+        return personalGuide.simulate(await req.json());
+      }
       const allowed = [
         '/auth/v1/user',
         '/auth/v1/token',
