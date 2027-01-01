@@ -101,12 +101,15 @@ test('S5 explicit release, cancellation, manual reallocation and preserved histo
  const race=await Promise.allSettled([recycle(),rpc(f,a,'cancel',live)]);
  assert.equal(race[0].value,'reclaim');assert.equal(race[1].reason.code,'PT409');
  assert.equal(await recycle(),'reclaim');
+ // Deterministically test the other interleaving, with operator commit first.
+ await deny(rpc(f,a,'cancel',live),'PT409');
  await deny(recycle(check,randomUUID()),'PT409');
  const intents=await Promise.allSettled([rpc(f,b,'reserve',{slug}),rpc(f,c,'reserve',{slug})]);
  assert.equal(intents.filter(x=>x.status==='fulfilled').length,1);
  const winner=intents[0].status==='fulfilled'?b:c;
  assert.equal((await rpc(f,winner,'details')).status.revision,0);
  await deny(visit(),'PT404');
+ await deny(rpc(f,a,'cancel',live),'PT409');
  const history=who=>rpc(f,who,'history-list',{tab:'activity',before:null});
  assert.equal((await history(winner)).items.length,0);
  assert.equal((await history(a)).items.length,4);
@@ -117,4 +120,43 @@ test('S5 explicit release, cancellation, manual reallocation and preserved histo
  assert.equal((await rpc(f,a,'details')).status.revision,4);
  await publish(a,'testing-delta',4);
  assert.equal((await history(a)).items.length,5);
+});
+
+import {personalPoolReview,trialLabel} from '../scripts/s5/single-pool.mjs';
+test('single synthetic PG pool review requires one receipt, preflight and operator decision',async t=>{
+ const f=await setup(t),owner=await user(f),other=await user(f);
+ const slug=trialLabel;
+ await rpc(f,owner,'reserve',{slug});
+ await f.sql(f.migration);
+ const {read}=await localSignedReader(t,f);
+ for(const key of ['visitor-on','publish-on','path-on','first-on'])await f.control(key);
+ await f.sql(p75Install(f.actorHash));await f.sql(p75Control('on'));
+ await f.sql(p76Install(f.actorHash));await f.sql(p76Control(true));
+ await f.sql(addressReleaseInstall(f.actorHash));
+ const epoch=randomUUID();
+ await f.sql(`INSERT INTO cv_product_private.s5_release_scope(site_id,epoch,enabled) VALUES('${owner.target}','${epoch}',true)`);
+ const release=randomUUID(),state=await rpc(f,owner,'release-info');
+ await rpc(f,owner,'release',{slug,version:state.version,accept:true,requestId:release});
+ const plan={mode:'single-synthetic-v1',approved:true,namespace:'personal',
+  site:owner.target,owner:owner.claims.sub,epoch,request:randomUUID(),release,slug,
+  issuedAt:Date.now()-1000,validUntil:Date.now()+300000,
+  evidence:{ordinary:true,verifiedCompany:false,disputed:false,specialRights:false,routeClosed:true,cacheCleared:true,imagesRevoked:true,recoveryChecked:true}};
+ await deny(read(slug,'https://sites.example-cv.com/'+slug),'PT404');
+ const sql=personalPoolReview(plan);
+ const prefix="BEGIN;SET LOCAL ecv.synthetic_pool='single-synthetic-v1';";
+ const early=prefix+sql;
+ await deny(f.sql('BEGIN;'+sql+'COMMIT;'));
+ await deny(f.sql(early+'COMMIT;'),'PT409');
+ await deny(rpc(f,other,'reserve',{slug}),'PT409');
+ // Move only the fixture's release deadline, never the database clock.
+ await f.sql(`UPDATE cv_product_private.s5_release_log SET expires_at=clock_timestamp() WHERE request_id='${release}'`);
+ await deny(f.sql(early+'COMMIT;'),'PT409');
+ const transaction=prefix+personalPoolReview({...plan,issuedAt:Date.now(),request:randomUUID()});
+ await deny(f.sql(transaction+'SELECT 1/0;COMMIT;'),'22012');
+ await deny(rpc(f,other,'reserve',{slug}),'PT409');
+ assert.equal(await f.sql(transaction+'COMMIT;'),'reclaim');
+ assert.equal(await f.sql(transaction+'COMMIT;'),'reclaim');
+ await rpc(f,other,'reserve',{slug});
+ assert.equal((await rpc(f,other,'details')).status.revision,0);
+ assert.deepEqual((await rpc(f,other,'history-list',{tab:'activity',before:null})).items,[]);
 });

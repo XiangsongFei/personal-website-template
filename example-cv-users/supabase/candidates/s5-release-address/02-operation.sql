@@ -54,6 +54,12 @@ BEGIN
   THEN RAISE SQLSTATE 'PT409'; END IF;
   RETURN jsonb_build_object('state','confirmed','requestId',op_key,'siteId',target,'action',action);
  END IF;
+ -- If operator review won the lock, the original reservation has already
+ -- gone. A cancel from the same owner and release epoch is a stale operation,
+ -- just as it is immediately before that commit. Never mutate a successor.
+ IF action='cancel' AND personal.site_id IS NULL AND cfg.enabled AND NOT cfg.protected AND NOT cfg.disputed
+    AND last_op.op='reclaim' AND last_op.slug=command->>'slug' AND last_op.epoch=cfg.epoch
+ THEN RAISE SQLSTATE 'PT409'; END IF;
  IF status IN ('disabled','frozen') THEN RAISE insufficient_privilege; END IF;
  IF command->>'version' IS DISTINCT FROM version OR command->>'slug' IS DISTINCT FROM personal.slug
     OR (action='release' AND status NOT IN ('held','withdrawn','published'))
