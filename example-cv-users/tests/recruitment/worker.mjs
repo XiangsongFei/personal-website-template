@@ -35,6 +35,7 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
       ...(company?{ECV_COMPANY_MODE:'editor-v1',ECV_COMPANY_SITES:JSON.stringify(company.plans),
         ...(company.gates?{ECV_COMPANY_ADDRESS_MODE:'controlled-v1',ECV_COMPANY_APPROVALS:JSON.stringify(company.gates)}:{}),
         ECV_COMPANY_ORIGIN:'https://website.example.invalid',ECV_COMPANY_PUBLIC:'visitor-v1'}:{}),
+      ...(nativeTrial?.exhibit?{ECV_VIRTUAL_EXHIBIT:JSON.stringify(nativeTrial.exhibit)}:{}),
       ...(nativeTrial?.virtual?{ECV_VIRTUAL_PUBLISHER:JSON.stringify(nativeTrial.virtual),
         ECV_COMPANY_ORIGIN:'https://website.example.invalid',
         ECV_ENTERPRISE_PREVIEW:JSON.stringify({mode:'synthetic-owner-v1',owner:nativeTrial.plan.owner,until:nativeTrial.plan.until})}:{}),
