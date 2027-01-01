@@ -1,4 +1,4 @@
-import {qualificationMarkers} from './qualification.mjs';
+import {explicitModals,qualificationMarkers,unresolvedPredicate} from './qualification.mjs';
 import {request}from '../recruitment-prompts/instructions.mjs';
 import {checkedJob,readContext}from './contract.ts';
 import {extract}from './extract.ts';
@@ -13,9 +13,10 @@ const signals=[
  ['OPTIONAL',/可选|\boptional\b/iu],
  ['REQUIRED',/(?:需|须)(?:具备|掌握|熟悉|使用|能够|会|有)|必须|必需|必备|需要|要求(?:掌握|具备|熟悉|使用|能够|会|有)|至少(?:具备|掌握|会|拥有|满足)|\b(?:mandatory|must|required|essential)\b/iu]
 ];
+const uncertainNegation=/不得不|并非不要求|\bnot\s+(?:optional|unnecessary|not\s+required)\b|(?:并非|不是|不能)(?:不需要|无需|不必|不要求)/iu;
 function classify(original){
  // Expand negation only for matching. Keep the exact source and offsets for citations.
- const text=original.replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
+ const text=explicitModals(original).replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
  // Only consume the modal inside a negative phrase, not a later positive clause.
  const negated=absence.test(text)||/\bneed\s+not\b|非必需|非必备|不是必需|未(?:明确)?要求|不(?:需要|要求)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
  const positive=text.replace(new RegExp(absence.source,'giu'),' ').replace(/非必需|非必备|不是必需|\bneed\s+not\b|\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory|essential)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
@@ -32,7 +33,7 @@ function classify(original){
  const raw=amount?.[1]??amount?.[2];
  const numeric=raw?Number(raw)||({'一':1,'两':2,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,one:1,two:2,three:3,four:4,five:5})[raw.toLowerCase()]:undefined;
  const minimum=numeric??(logic.includes('OR')||/任一|之一|一种|一项/u.test(text)?1:undefined);
- const complex=strengths.length>1;
+ const complex=uncertainNegation.test(text)||unresolvedPredicate(original)||strengths.length>1;
  const review=complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
  return {kind:complex?'AMBIGUOUS':kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }
@@ -132,9 +133,9 @@ function advisory(original){
  const clarified=strengths.length===2&&strengths.includes('NOT_REQUIRED')&&
    (strengths.includes('PREFERRED')||strengths.includes('OPTIONAL'))&&
    (forward.test(text)||reverse.test(text)||zh.test(text));
- const doubleNegative=/不得不|并非不要求|\bnot\s+(?:optional|unnecessary|not\s+required)\b|(?:并非|不是|不能)(?:不需要|无需|不必|不要求)/iu.test(text);
+ const doubleNegative=uncertainNegation.test(text);
  if(doubleNegative&&!logic.includes('NOT'))logic.push('NOT');
- const complex=uncertainWaiver||doubleNegative||(strengths.length>1&&!clarified);
+ const complex=unresolvedPredicate(original)||uncertainWaiver||doubleNegative||(strengths.length>1&&!clarified);
  const review=clarified||complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
  return {kind:complex?'AMBIGUOUS':clarified?strengths.find(x=>x!=='NOT_REQUIRED'):kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }
@@ -159,7 +160,12 @@ export function groupJob(authority,source,language,revision){
  const {buckets,pred}=partition(source,items);
  const cols={qualifications:[],skills:[],tools:[],languages:[],duties:[],background:[],company:[],benefits:[],location:[],type:[],unconfirmed:[]};
  const seen=new Set();
+ const unresolvedSources=new Set();
  for(const s of sources){
+  // A comma can introduce an exception. Do not promote a fragment when
+  // its governing qualification is unresolved in the complete sentence.
+  const unresolved=unresolvedPredicate(s.text);
+
   const segments=s.text.split(/(?<=[。！？;；])|[，,](?!\d)/u);
   let cursor=0;
   for(const part of segments){
@@ -173,6 +179,11 @@ export function groupJob(authority,source,language,revision){
    else if(/^(?:工作地点|地点|location|work location)\s*[:：]/iu.test(text)||overlaps.some(x=>x.category==='location'))target='location';
    else if(overlaps.some(x=>x.category==='type'||x.category==='mode'))target='type';
    const meta=classify(text);
+   if(unresolved&&(unresolvedPredicate(text)||explicitModals(text)!==text)){
+    unresolvedSources.add(start);
+    meta.kind='AMBIGUOUS';
+    meta.review=true;
+   }
    if(target==='background'&&meta.kind!=='UNSPECIFIED')target='qualifications';
    if(target==='duties')meta.kind='RESPONSIBILITY';
    else if(['company','background'].includes(target)&&meta.kind==='UNSPECIFIED')meta.kind='BACKGROUND';
@@ -188,7 +199,9 @@ export function groupJob(authority,source,language,revision){
   const language=p.category==='languages'||/^(?:中文|英语|英文|普通话|粤语|汉语|法语|日语|德语|西班牙语|English|Mandarin|Cantonese|French|Spanish|German|Japanese)$/iu.test(p.text);
   const group=parent.r.logic.some(op=>['OR','AT_LEAST_N','CONDITIONAL'].includes(op))
     ?{kind:parent.r.kind,source:parent.r.ids[0],minimum:parent.r.minimum,logic:parent.r.logic,text:parent.r.text}:null;
-  const annotation=group?{group,kind:'UNSPECIFIED',strength:'confirm',alternative:true}:{kind:parent.r.kind};
+  // Keep cited tokens visible for correction. An unresolved predicate
+  // must not turn those tokens into positive, independent requirements.
+  const annotation=unresolvedSources.has(parent.r.start)?{kind:'AMBIGUOUS',strength:'confirm'}:group?{group,kind:'UNSPECIFIED',strength:'confirm',alternative:true}:{kind:parent.r.kind};
   cols[language?'languages':p.category==='tools'?'tools':'skills'].push(linked({...p,...annotation,review:true}));
  }
  // A suggestion is bound to this job revision. It is never an automatic filter.
