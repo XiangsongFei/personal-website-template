@@ -5,7 +5,7 @@ import {available,roleOf,configuredTrial,trialOrg,roomName,planStamp} from './tr
 export function trialMember(env,actor){
  const plan=configuredTrial(env)
  const role=plan&&roleOf(plan,actor)
- return role==='owner'||role==='hr'
+ return role==='owner'||role==='hr'||role==='simulation_review'
 }
 export function trialCommand(env,actor,input){
  return input?.op==='trialReview'||input?.org===trialOrg||trialMember(env,actor)
@@ -17,14 +17,23 @@ export async function trialGateway(env,actor,input,read){
  const role=roleOf(p,actor)
  if(!role)return deny(403)
  const modules=input.op==='modules'
+ if((role==='review'||role==='simulation_review')&&input.op!=='trialReview')return deny(403)
  if(modules&&Object.keys(input).length!==1)return deny(400)
- if(role==='review'&&input.op!=='trialReview')return deny(403)
  if(!modules&&(!['reviewMaterial','trialReview'].includes(input.op)||input.org!==trialOrg))return deny(403)
  const check=async()=>{
   const m=await read({op:'modules'})
   if(!Array.isArray(m.stages)||!m.stages.includes(9)||!m.stages.includes(11))return null
   if(role==='review')return m.duty==='review'?m:null
   if(m.duty!==null)return null
+  if(p.simulatedReviewer){
+   // Visibility-filtered directories cannot prove that an identity has no
+   // memberships. Request only the two predicates, never a directory.
+   const scope=await read({op:'simReviewerScope',reviewer:p.simulatedReviewer.id})
+   if(scope?.actorClear!==true)return null
+   const ownerControl=role==='owner'&&input.op==='trialReview'&&['status','revokeReviewer'].includes(input.action)
+   if(!ownerControl&&(scope.reviewerClear!==true||Date.now()>=p.simulatedReviewer.expiresAt))return null
+   return m
+  }
   // Dedicated accounts only, and no memberships of real organizations.
   const orgs=await read({op:'organizations',page:0})
   return Array.isArray(orgs)&&!orgs.length?m:null

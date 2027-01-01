@@ -23,6 +23,8 @@ node --test --test-concurrency=1 tests/recruitment/trial-native.mjs tests/recrui
 
 ## 独立审核
 
+仅限模拟的独立测试审核资格见 [SIMULATED-REVIEW.md](SIMULATED-REVIEW.md)。该选项另行启用，不能用于 provider。下文为原有正式审核路径。
+
 不要调用旧 company.mjs 的 create、submit 或 jobs 来做此试点。它们与原生测试审核不是同一流程。此方案不会创建、提交或批准数据库里的真实企业。服务只允许名单内的独立账号操作虚构任务。企业状态始终 certified=false。普通企业不出现原生入口。
 
 用户在操作端本地文件的顶层设置 origin 为 https://admin.example-cv.com，并在确认本次操作范围后设置 operatorConfirmed 为 true。命令只由 Mac 在获准情况下执行。每次打开新浏览器，使用相应角色本人登录，不使用命令行密码。状态回读的摘要必须与本地方案一致。各状态转换都要求新的版本和显式确认。
