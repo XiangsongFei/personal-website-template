@@ -25,10 +25,6 @@
 .ecv-company .ecv-preview{position:sticky;top:8px;background:var(--ecv-panel);padding:12px;border-radius:9px}
 .ecv-company .ecv-preview small{display:block;margin:10px 0}
 .ecv-company iframe{display:block;border:1px solid var(--ecv-line);background:white;width:100%;height:clamp(480px,70vh,900px);margin:auto}
-.ecv-company .ecv-full{width:min(96vw,1500px);height:95vh;border:0;border-radius:10px;padding:16px}
-.ecv-company .ecv-full::backdrop{background:#13292199}
-.ecv-company .ecv-full iframe{height:calc(100% - 80px);margin-top:12px}
-.ecv-company .ecv-device-phone{max-width:375px}
 @media(max-width:990px){.ecv-company .ecv-columns{grid-template-columns:1fr 1fr}.ecv-company .ecv-sections{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px}}
 @media(max-width:700px){.ecv-company .ecv-columns{display:flex;flex-direction:column}.ecv-company .ecv-columns>*{width:100%}.ecv-company .ecv-sections{flex-wrap:nowrap;overflow-x:auto;padding-bottom:5px}.ecv-company .ecv-sections button{flex:none}.ecv-company .ecv-preview{position:static}.ecv-company button{min-height:44px}}
 
@@ -37,3 +33,124 @@
 .enterprise-site-editor .ecv-company{margin-top:12px}
 .enterprise-shell .enterprise-site-editor .ecv-company .ecv-sections{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
 @media(max-width:960px){.enterprise-shell .enterprise-site-editor .ecv-company .ecv-sections{display:flex;overflow:auto;flex-wrap:nowrap}}
+
+/* The dashboard rail owns the section list. Keep the standalone editor independent. */
+.enterprise-shell .org-detail:has(> #enterprise-publishing){
+  max-width:1680px;padding:16px clamp(14px,1.7vw,28px) 12px;
+}
+.enterprise-shell .org-detail > #enterprise-publishing{
+  border:0;background:transparent;padding:0;margin:0;box-shadow:none;min-width:0;
+}
+.enterprise-shell #enterprise-publishing .company-trial-notice{
+  color:var(--dashboard-muted);font-size:13px;margin:0 0 6px;line-height:1.5;
+}
+.ecv-company[data-workspace-editor]{
+  container:company-editor / inline-size;
+  --ecv-height:max(24rem,calc(100svh - var(--dashboard-header-height,72px) - 132px));
+  color:var(--dashboard-ink,#222);font-size:var(--dashboard-font-field,15px);
+}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-site-bar{
+  margin:0 0 12px;gap:8px 16px;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-site-bar h2{
+  font-size:var(--dashboard-font-title,24px);line-height:1.3;color:inherit;margin:0;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] small{color:var(--dashboard-muted);font-size:13px}
+.enterprise-shell .ecv-company[data-workspace-editor] :is(.ecv-tools,.ecv-view){gap:4px 8px}
+.enterprise-shell .ecv-company[data-workspace-editor] button{
+  margin:0;min-height:34px;font:inherit;line-height:1.4;font-weight:500;
+  border-radius:5px;padding:5px 9px;color:var(--dashboard-brand-dark);background:white;
+  border:1px solid var(--dashboard-line);overflow-wrap:anywhere;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] :is(.ecv-tools,.ecv-view) button:not(.s8-primary){border-color:transparent}
+.enterprise-shell .ecv-company[data-workspace-editor] button[aria-pressed=true]{
+  background:var(--dashboard-brand-light);color:var(--dashboard-brand-dark);font-weight:600;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] button[aria-pressed=true]::before{content:none}
+.enterprise-shell .ecv-company[data-workspace-editor] button.s8-primary{
+  border-color:var(--dashboard-brand);color:var(--dashboard-brand-dark);
+}
+.enterprise-shell .ecv-company[data-workspace-editor] button:enabled:hover{background:var(--dashboard-brand-light)}
+.ecv-company[data-workspace-editor] .ecv-columns{
+  display:grid;grid-template-columns:minmax(0,47fr) minmax(0,53fr);gap:10px;
+}
+.ecv-company[data-workspace-editor] .ecv-view{display:none}
+.ecv-company[data-workspace-editor] :is(.ecv-fields,.ecv-preview){
+  display:flex;min-width:0;flex-direction:column;background:none;border:none;border-radius:0;
+  position:static;height:var(--ecv-height);padding:0;
+}
+.ecv-company[data-workspace-editor] .ecv-fields-body{
+  min-height:0;overflow:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;scrollbar-width:thin;
+  flex:1;padding:4px 16px 16px 2px;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body>h3{display:none}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body label{
+  margin:0 0 17px;font-weight:500;color:inherit;line-height:1.45;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body :is(input:not([type=checkbox]),select,textarea){
+  min-width:0;max-width:100%;box-sizing:border-box;min-height:34px;font:inherit;font-weight:400;line-height:1.5;
+  font-size:var(--dashboard-font-input,15px);padding:5px 0;color:inherit;margin:3px 0 0;
+  border:0;border-bottom:1px solid var(--dashboard-control-line,#c6d6cf);border-radius:0;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body textarea:not([rows="1"]){
+  min-height:84px;padding:9px 10px;border:1px solid #e3e6e4;border-radius:4px;
+}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body :is(input,select,textarea):focus{border-bottom-color:var(--dashboard-brand-dark)}
+.ecv-company[data-workspace-editor] .ecv-preview{
+  border-left:1px solid var(--dashboard-line);padding-left:14px;min-height:0;
+}
+.ecv-company[data-workspace-editor] .ecv-preview iframe{flex:1;min-height:0;width:100%;border:1px solid var(--dashboard-line)}
+.ecv-company[data-workspace-editor] .ecv-preview small{margin:5px 0 9px}
+.ecv-company[data-workspace-editor] .ecv-save-row{
+  border-top:1px solid var(--dashboard-line);padding:10px 0 0;display:flex;align-items:center;flex-wrap:wrap;gap:6px;
+}
+.ecv-company[data-workspace-editor] .ecv-save-row .ecv-message{
+  flex:1 1 140px;background:transparent;margin:0;font-size:13px;line-height:1.45;padding:0;color:var(--dashboard-muted);
+}
+.ecv-company[data-workspace-editor] .ecv-save-row [role=alert].ecv-message{color:var(--dashboard-danger,#8c3b15)}
+.ecv-company[data-workspace-editor] .ecv-save-tools{margin-inline-start:auto;justify-content:flex-end}
+@container company-editor (width < 1000px){
+  .ecv-company[data-workspace-editor] .ecv-view{display:flex;flex-wrap:wrap}
+  .ecv-company[data-workspace-editor] .ecv-columns{max-width:840px;margin-inline:auto}
+  .ecv-company[data-workspace-editor] .ecv-columns{grid-template-columns:minmax(0,1fr)}
+  .ecv-company[data-workspace-editor] .ecv-columns[data-view=edit] .ecv-preview,
+  .ecv-company[data-workspace-editor] .ecv-columns[data-view=preview] .ecv-fields{display:none}
+  .ecv-company[data-workspace-editor] .ecv-preview{border:0;padding:0}
+  .ecv-company[data-workspace-editor] .ecv-fields{height:auto}
+  .ecv-company[data-workspace-editor] .ecv-fields-body{overflow:visible;padding:0;scroll-padding-bottom:130px}
+
+  .ecv-company[data-workspace-editor] .ecv-save-row{background:white;padding-bottom:env(safe-area-inset-bottom,0px)}
+  .enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body :is(input,textarea,select){font-size:16px}
+  .enterprise-shell .ecv-company[data-workspace-editor] button{min-height:40px}
+}
+
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body label:has(input[type=checkbox]){align-items:center}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body input[type=checkbox]{width:18px;min-height:0;height:18px;margin:0;padding:0}
+@media(max-width:360px){
+  .enterprise-shell:has([data-workspace-editor]) .dashboard-mobile-brand{font-size:11px;letter-spacing:.06em}
+}
+
+@media(max-width:800px){
+  .enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body>h3{display:block;margin:0 0 14px;color:inherit}
+}
+.ecv-company .ecv-fields-body{container:company-form / inline-size;min-width:0}
+.ecv-company .ecv-fields-body fieldset.ecv-pair{
+  min-width:0;margin:17px 0;display:block;padding:0;border:0;width:100%;
+}
+.ecv-company .ecv-fields-body .ecv-pair legend{
+  margin:0 0 3px;padding:0;font-size:var(--dashboard-font-body,15px);font-weight:500;
+}
+.ecv-company .ecv-pair-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+.ecv-company .ecv-fields-body .ecv-pair-values label{display:block;min-width:0;margin:0}
+.ecv-company .ecv-fields-body .ecv-pair-values span{
+  display:block;color:var(--dashboard-muted,#626a65);font-size:var(--dashboard-font-small,13px);
+  font-weight:400;line-height:24px;
+}
+.ecv-company .ecv-fields-body .ecv-pair-values textarea{field-sizing:content;max-height:19rem;min-height:84px}
+.ecv-company .ecv-preview-guide{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-preview-guide button{
+  flex:none;border:0;color:var(--dashboard-brand-dark);background:transparent;
+}
+@container company-form (max-width:430px){
+ .ecv-company .ecv-pair-values{grid-template-columns:minmax(0,1fr)}
+}

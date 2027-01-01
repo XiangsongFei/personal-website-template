@@ -9,7 +9,7 @@ import {companyHtml} from '../../../../lib/company/template';
 import {companyImage} from './media';
 import './site.css';
 
-type Props={initialPanel?:Panel;onPanel?:(value:Panel)=>void;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
+type Props={initialPanel?:Panel;workspaceNavigation?:boolean;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
 type Advice={field:Field;lang:Lang;suggestion:string;source:string};
 type State=CompanyView&{advice?:Advice};
 export const companyGroups={
@@ -42,20 +42,27 @@ export function CompanyEditor(props:Props){
   return <Workspace key={props.scope+'-'+props.org} {...props}/>;
 }
 
-function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identity',onPanel}:Props){
+function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identity',workspaceNavigation=false}:Props){
   const t=useText(),locale=useUiLocale().locale;
   const tr=(label:readonly[string,string])=>t(label[0],label[1]);
   const [state,set]=useState<State>(),[draft,edit]=useState(emptyCompany),[localPanel,setLocalPanel]=useState<Panel>(initialPanel);
-  const panel=onPanel?initialPanel:localPanel;
-  const choose=onPanel??setLocalPanel;
-  const [language,select]=useState<Lang>(locale),[phone,mobile]=useState(false),[preview,show]=useState(false);
+  const panel=workspaceNavigation?initialPanel:localPanel;
+  const [view,setView]=useState({panel,preview:false});
+  if(view.panel!==panel)setView({panel,preview:false});
+  const formBody=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(formBody.current)formBody.current.scrollTop=0;
+  },[panel]);
+  const [language,select]=useState<Lang>(locale),[previewLocale,setPreviewLocale]=useState<Lang>(locale);
+  // Publication scope is always enforced on the publishing panel.
+  const preview=panel==='versions';
   const [note,tell]=useState(''),[error,report]=useState(''),[busy,lock]=useState('');
   const [contact,acceptContact]=useState(false),[team,acceptTeam]=useState(false),[approve,accept]=useState(false);
   const [advice,review]=useState<Advice>(),[field,focus]=useState<Field>('introduction');
   const [uploaded,offer]=useState(''),[destination,pick]=useState('');
   const [missing,failed]=useState<string[]>([]),[attempt,retry]=useState(0);
   const [assets,showAssets]=useState<Record<string,string>>({});
-  const active=useRef<AbortController|null>(null),ticket=useRef({key:'',request:''}),full=useRef<HTMLDialogElement>(null);
+  const active=useRef<AbortController|null>(null),ticket=useRef({key:'',request:''});
   const dirty=!!state&&JSON.stringify(state.draft)!==JSON.stringify(draft);
   const canEdit=!!state?.allowed&&writable;
   const canRelease=canEdit&&!!state?.publishable;
@@ -81,7 +88,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   function discard(){return !dirty||window.confirm(t('丢弃未保存的官网修改？','Discard unsaved website edits?'));}
   function alertProblem(e:unknown){
     const code=e instanceof Error?e.message:'';
-    if(code==='CLOSED'){set(undefined);edit(emptyCompany());showAssets({});review(undefined);full.current?.close();}
+    if(code==='CLOSED'){set(undefined);edit(emptyCompany());showAssets({});review(undefined);}
     report(code==='CLOSED'?t('官网未启用或权限已变更。','Website unavailable or access changed.'):
       code==='STALE'?t('其他成员已更新，请复制修改后重新读取。','The website changed. Copy your edits before reloading.'):
       code==='CAP'?t('企业素材库已满。','Your company library is full.'):
@@ -155,15 +162,32 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   },[state,imageKeys,attempt]);
   if(!state)return <div className="ecv-company"><p role={error?'alert':'status'}>{error||t('正在读取企业官网…','Opening company website…')}</p>
     {error&&<button type="button" onClick={()=>void send('load')}>{t('重新读取','Reload')}</button>}</div>;
-  const lang=language,d=draft[lang];
+  const lang=language,d=draft[previewLocale];
   const images=new Map<string,string>();
   for(const [slot,id]of selected)if(assets[id]&&(!preview||state.grants[slot]===id))images.set(slot,assets[id]);
-  const doc=companyHtml(draft,{lang,images,virtual,contact:!preview||contact,team:!preview||team});
+  const doc=companyHtml(draft,{lang:previewLocale,images,virtual,contact:!preview||contact,team:!preview||team});
   const update=(entry:Item)=>change({...draft,items:draft.items.map(x=>x.id===entry.id?entry:x)});
-  function text(key:Field,placeholder:string,short=false){
-    const common={value:d[key],placeholder,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>
-      change({...draft,[lang]:{...d,[key]:e.target.value}})};
-    return <label key={key}>{tr(sections[key])}{short?<input {...common} maxLength={key==='tagline'?240:120}/>:<textarea {...common} maxLength={1800} rows={4}/>}</label>;
+  // Pair the existing records by stable field, never by which preview is open.
+  function pair(key:string,label:string,hints:readonly[string,string],limit:number,
+    values:Record<Lang,string>,write:(language:Lang,value:string)=>void){
+    return <fieldset className="ecv-pair" key={key} data-field={key}>
+      <legend>{label}</legend>
+      <div className="ecv-pair-values">
+        {(['zh','en'] as const).map((code,index)=>{
+          const caption=code==='zh'?'中文':'English';
+          const inputProps={lang:code==='zh'?'zh-CN':'en','aria-label':label+' · '+caption,placeholder:hints[index],
+            value:values[code],maxLength:limit,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>write(code,e.target.value)};
+          return <label key={code}><span lang={inputProps.lang}>{caption}</span>
+            {limit<=240?<input {...inputProps}/>:<textarea {...inputProps} rows={3}/>}
+          </label>;
+        })}
+      </div>
+    </fieldset>;
+  }
+  function text(key:Field,hints:readonly[string,string],short=false){
+    return pair(key,tr(sections[key]),hints,short?(key==='tagline'?240:120):1800,
+      {zh:draft.zh[key],en:draft.en[key]},
+      (code,value)=>change({...draft,[code]:{...draft[code],[key]:value}}));
   }
   function attachUploaded(){
     if(!uploaded||!destination||!state?.assets.some(asset=>asset.id===uploaded))return;
@@ -194,7 +218,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
     return <>
       {!rows.length&&<p>{type==='product'?t('还没有产品或服务。添加一项，介绍它能解决的问题。','Add a product or service and the problem it solves.'):t('添加经客户同意展示的案例。','Add a case study approved for publication.')}</p>}
       {rows.map((entry,i)=>{
-        const langCopy=entry[lang];
+        const langCopy=entry[locale];
         function move(step:number){
           const all=[...draft.items],index=all.indexOf(entry),to=all.indexOf(rows[i+step]);
           if(index===-1||to===-1)return;
@@ -202,16 +226,16 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
         }
         const keys:(keyof typeof itemFields)[]=type==='case'?['name','intro','background','need','solution','outcome']:['name','intro','detail'];
         return <details key={entry.id} open={i===0} className="ecv-editor-item">
-          <summary>{i+1} · {langCopy.name||tr(itemKinds[type])}</summary>
-          {keys.map(k=><label key={k}>{tr(itemFields[k])}
-            <textarea placeholder={tr(examples[k])} rows={k==='name'?1:3} value={langCopy[k]} maxLength={k==='name'?120:1800}
-              onChange={e=>update({...entry,[lang]:{...langCopy,[k]:e.target.value}})}/></label>)}
+          <summary>{i+1} · {langCopy.name||entry[nextLang(locale)].name||tr(itemKinds[type])}</summary>
+          {keys.map(k=>pair(k,tr(itemFields[k]),examples[k],k==='name'?120:1800,
+            {zh:entry.zh[k],en:entry.en[k]},
+            (code,value)=>update({...entry,[code]:{...entry[code],[k]:value}})))}
           <label>{t('详情链接（HTTPS）','Details link (HTTPS)')}<input type="url" placeholder="https://" value={entry.link} maxLength={600} onChange={e=>update({...entry,link:e.target.value})}/></label>
           {media(entry)}
           {type==='product'&&<label>{t('关联案例','Related case')}
             <select value={entry.related} onChange={e=>update({...entry,related:e.target.value})}>
               <option value="">{t('无','None')}</option>
-              {draft.items.filter(x=>x.type==='case').map(x=><option key={x.id} value={x.id}>{x[lang].name||x[nextLang(lang)].name||x.id.slice(0,6)}</option>)}
+              {draft.items.filter(x=>x.type==='case').map(x=><option key={x.id} value={x.id}>{x[locale].name||x[nextLang(locale)].name||x.id.slice(0,6)}</option>)}
             </select></label>}
           <label><input type="checkbox" checked={entry.visible} onChange={e=>update({...entry,visible:e.target.checked})}/>{t('展示此项','Show this item')}</label>
           <div className="ecv-tools"><button type="button" disabled={!i} onClick={()=>move(-1)}>{t('上移','Move up')}</button>
@@ -228,7 +252,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   function consent(slot:string,asset:string){
     const yes=state!.grants[slot]===asset;
     const item=draft.items.find(x=>x.id===slot);
-    const label=item?(item[lang].name||tr(itemKinds[item.type])):tr(names[slot as Slot]);
+    const label=item?(item[locale].name||tr(itemKinds[item.type])):tr(names[slot as Slot]);
     return <div key={slot} className="ecv-consent">
       <b>{label}</b>
       <small>{state!.assets.find(x=>x.id===asset)?.name} · {yes?t('已授权','Approved'):t('仅企业内部','Private')}</small>
@@ -238,37 +262,38 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
       }}>{yes?t('撤销公开授权','Revoke permission'):t('允许公开此图','Allow publication')}</button>
     </div>;
   }
-  const frame=(large:boolean)=><iframe sandbox="" referrerPolicy="no-referrer" title={large?t('全屏官网','Full preview'):t('企业官网预览','Website preview')}
-    className={phone?'ecv-device-phone':''} srcDoc={doc}/>;
-  const previewBar=<div className="ecv-tools">
-    <button type="button" aria-pressed={!phone} onClick={()=>mobile(false)}>{t('桌面','Desktop')}</button>
-    <button type="button" aria-pressed={phone} onClick={()=>mobile(true)}>{t('手机','Mobile')}</button>
-    <button type="button" aria-pressed={preview} onClick={()=>show(!preview)}>{preview?t('编辑预览','Editing view'):t('发布预览','Publication preview')}</button>
-  </div>;
   const labels:Record<string,readonly[string,string]>={save:['保存','Save'],upload:['上传','Upload'],review:['提交审核','Submit'],publish:['发布','Publish'],withdraw:['撤回','Withdraw'],restore:['恢复','Restore'],release:['释放网址','Release address'],cancel:['取消释放','Cancel release'],grant:['授权','Approve'],revoke:['撤权','Revoke']};
-  return <div className="ecv-company" data-editing={dirty||!!busy}>
-    <div className="ecv-site-bar">
-      <div><h2>{t('企业官网','Company website')}</h2>
-        <small>{state.slug} · v{state.version} · {state.published?t('有已发布版本','Published version'):t('未发布','Not published')}</small></div>
-      <div className="ecv-tools">
-        <button type="button" aria-pressed={lang==='zh'} onClick={()=>select('zh')}>中文</button>
-        <button type="button" aria-pressed={lang==='en'} onClick={()=>select('en')}>English</button>
+  const message=<p className="ecv-message" role={error?'alert':'status'}>{error||(busy?t('正在处理…','Working…'):dirty?
+      validCompany(draft)?t('有未保存的官网修改','Unsaved website edits'):t('请检查 HTTPS 链接与内容长度。','Check HTTPS links and content size.'):
+      note||(canEdit?t('只保存到当前企业。中英文内容分别填写。','Saved to this company only. Edit both languages separately.'):t('当前成员只读。','Read-only for this member.')))}</p>;
+  const controls=<div className="ecv-tools ecv-save-tools">
         <button type="button" disabled={!!busy} onClick={()=>void send('load')}>{t('刷新','Reload')}</button>
         {canEdit&&<>
           <button type="button" disabled={!!busy||!dirty} onClick={()=>{if(discard()){edit(state.draft);reset();}}}>{t('取消修改','Discard edits')}</button>
           <button type="button" className="s8-primary" disabled={!!busy||!dirty||!validCompany(draft)}
             onClick={()=>void send('save',{draft})}>{t('保存草稿','Save draft')}</button>
         </>}
+  </div>;
+  const viewOnly=view.panel===panel&&view.preview;
+  return <div className="ecv-company" data-workspace-editor={workspaceNavigation||undefined} data-editing={dirty||!!busy}>
+    <div className="ecv-site-bar">
+      <div><h2>{t('企业官网','Company website')}</h2>
+        <small>{state.slug} · v{state.version} · {state.published?t('有已发布版本','Published version'):t('未发布','Not published')}</small></div>
+      <div className="ecv-tools">
+        {!workspaceNavigation&&controls}
+        {workspaceNavigation&&<div className="ecv-view editor-switch" role="group" aria-label={t('工作区视图','Workspace view')}>
+          <button type="button" className="dashboard-action dashboard-action-text" data-view-option="edit" aria-pressed={!viewOnly} onClick={()=>setView({panel,preview:false})}>{t('编辑','Edit')}</button>
+          <button type="button" className="dashboard-action dashboard-action-text" data-view-option="preview" aria-pressed={viewOnly} onClick={()=>setView({panel,preview:true})}>{t('预览','Preview')}</button>
+        </div>}
       </div>
     </div>
-    <p className="ecv-message" role={error?'alert':'status'}>{error||(busy?t('正在处理…','Working…'):dirty?
-      validCompany(draft)?t('有未保存的官网修改','Unsaved website edits'):t('请检查 HTTPS 链接与内容长度。','Check HTTPS links and content size.'):
-      note||(canEdit?t('只保存到当前企业。中英文内容分别填写。','Saved to this company only. Edit both languages separately.'):t('当前成员只读。','Read-only for this member.')))}</p>
-    <div className="ecv-columns">
-      <div className="ecv-sections" aria-label={t('官网栏目','Website sections')} role="group">
-        {(Object.keys(companyGroups) as Panel[]).map(key=><button key={key} type="button" aria-pressed={panel===key} onClick={()=>choose(key)}>{tr(companyGroups[key])}</button>)}
-      </div>
-      <div className="ecv-fields">
+    {!workspaceNavigation&&message}
+    <div className="ecv-columns" data-view={viewOnly?'preview':'edit'}>
+      {!workspaceNavigation&&<div className="ecv-sections" aria-label={t('官网栏目','Website sections')} role="group">
+        {(Object.keys(companyGroups) as Panel[]).map(key=><button key={key} type="button" aria-pressed={panel===key} onClick={()=>setLocalPanel(key)}>{tr(companyGroups[key])}</button>)}
+      </div>}
+      <div className="ecv-fields" role="region" aria-label={tr(companyGroups[panel])}>
+        <div className="ecv-fields-body" ref={formBody}>
         <h3>{tr(companyGroups[panel])}</h3>
         <fieldset disabled={!canEdit||!!busy}>
           {panel==='identity'&&<>
@@ -279,33 +304,33 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
                 <option value="careers">Careers</option>
               </select></label>
             <small>{virtual&&draft.template==='careers'?t('虚构站仅展示文化和办公环境，不开放招聘。','The demo shows culture and the workplace only. Recruiting is disabled.'):tr(descriptions[draft.template])}</small>
-            {text('name',t('填写对外使用的企业名称','Public company name'),true)}
-            {text('tagline',t('用一句话说清企业提供的价值','What does the company do?'),true)}
+            {text('name',['填写对外使用的企业名称','Public company name'],true)}
+            {text('tagline',['用一句话说清企业提供的价值','What does the company do?'],true)}
             {media('logo')}{media('cover')}
             <small>{t('请在素材与授权中上传企业专属图片。','Upload company assets in Media.')}</small>
           </>}
           {panel==='intro'&&<>
-            {text('introduction',t('服务哪些客户，解决什么问题？','Who do you serve and how?'))}
-            {text('founded',t('填写实际成立年份','Year founded'),true)}
-            {text('location',t('所在城市或地区','City or region'),true)}
-            {text('industry',t('企业所属行业','Industry'),true)}
-            {text('history',t('按年份介绍发展历程','Key milestones by year'))}
+            {text('introduction',['服务哪些客户，解决什么问题？','Who do you serve and how?'])}
+            {text('founded',['填写实际成立年份','Year founded'],true)}
+            {text('location',['所在城市或地区','City or region'],true)}
+            {text('industry',['企业所属行业','Industry'],true)}
+            {text('history',['按年份介绍发展历程','Key milestones by year'])}
           </>}
           {panel==='business'&&<>
-            {text('business',t('核心业务和服务范围','Core activities and services'))}
-            {text('strengths',t('仅填写可以核实的优势','Verifiable strengths'))}
-            {text('credentials',t('列出已获得的资质和荣誉','Documented awards and qualifications'))}
+            {text('business',['核心业务和服务范围','Core activities and services'])}
+            {text('strengths',['仅填写可以核实的优势','Verifiable strengths'])}
+            {text('credentials',['列出已获得的资质和荣誉','Documented awards and qualifications'])}
           </>}
           {(panel==='product'||panel==='case')&&items(panel)}
           {panel==='team'&&<>
-            {text('culture',t('介绍协作方式和价值观','How the company works'))}
-            {text('team',t('请勿填写未获同意的成员信息','Do not include staff information without consent'))}
+            {text('culture',['介绍协作方式和价值观','How the company works'])}
+            {text('team',['请勿填写未获同意的成员信息','Do not include staff information without consent'])}
             {!virtual&&<>{media('teamImage')}<small>{t('请只选已获许可的企业图片。公开团队图需单独授权此图，并在发布时再次确认团队展示。','Use cleared company images only. Approve this image separately and confirm team display at publication.')}</small></>}
-            {text('office',t('办公地点和工作环境','Working environment'))}{media('office')}
+            {text('office',['办公地点和工作环境','Working environment'])}{media('office')}
           </>}
           {panel==='contact'&&<>
-            {text('contact',t('只填写可公开的企业联系渠道','Business contact channels approved for publication'))}
-            {text('join',t('介绍招聘方向。此处不会创建岗位。','Describe hiring areas. This does not create jobs.'))}
+            {text('contact',['只填写可公开的企业联系渠道','Business contact channels approved for publication'])}
+            {text('join',['介绍招聘方向。此处不会创建岗位。','Describe hiring areas. This does not create jobs.'])}
             <small>{virtual?t('仅保存在虚构企业草稿中。访客不会看到联系方式和招聘入口。','Stored only in the fictional draft. Visitors cannot see contact details or recruitment links.'):t('招聘页只显示经确认且未过期的公开岗位。','Only approved, active public listings appear on the careers page.')}</small>
           </>}
           {panel==='media'&&<>
@@ -321,7 +346,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
                 <select value={destination} onChange={e=>pick(e.target.value)}>
                   <option value="">{t('选择企业官网栏目','Choose a company section')}</option>
                   {(Object.keys(names) as Slot[]).filter(k=>!virtual||k!=='teamImage').map(k=><option key={k} value={k}>{tr(names[k])}</option>)}
-                  {draft.items.map((item,i)=><option key={item.id} value={item.id}>{tr(itemKinds[item.type])} · {item[lang].name||item[nextLang(lang)].name||i+1}</option>)}
+                  {draft.items.map((item,i)=><option key={item.id} value={item.id}>{tr(itemKinds[item.type])} · {item[locale].name||item[nextLang(locale)].name||i+1}</option>)}
                 </select>
               </label>
               {destination&&selected.has(destination)&&<small>{t('此栏目已有图片。保存替换后，原图片的公开授权将失效。','Saving a replacement will end permission for the previous image.')}</small>}
@@ -336,6 +361,10 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
           {panel==='copy'&&<>
             <p>{t('仅以已保存的企业原文模拟整理。双语对照只读取已有译稿，不自动翻译。','Simulation from saved company facts. Bilingual review uses existing translations only.')}</p>
             <p>{t('本企业模拟整理次数','Company simulations')} · {state.calls}</p>
+            <div className="ecv-tools" role="group" aria-label={t('文案语言','Copy language')}>
+              <button type="button" aria-pressed={lang==='zh'} onClick={()=>{review(undefined);select('zh');}}>中文</button>
+              <button type="button" aria-pressed={lang==='en'} onClick={()=>{review(undefined);select('en');}}>English</button>
+            </div>
             <label>{t('双语对照栏目','Translation field')}
               <select value={field} onChange={e=>{focus(e.target.value as Field);review(undefined);}}>
                 {(Object.keys(sections) as Field[]).filter(k=>!['contact','team'].includes(k)).map(k=><option key={k} value={k}>{tr(sections[k])}</option>)}
@@ -353,14 +382,14 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
             {state.published&&<>
               <p>{t('发布回执','Published')} · v{state.published.version} · {new Date(state.published.at).toLocaleString()}</p>
               <small>{state.published.id}</small>
-              {state.publicOrigin&&<p><a target="_blank" rel="noreferrer" href={state.publicOrigin+(virtual?'/company/virtual/':'/company/')+state.slug+'?lang='+lang}>{t('访客入口','Visitor link')}</a></p>}
+              {state.publicOrigin&&<p><a target="_blank" rel="noreferrer" href={state.publicOrigin+(virtual?'/company/virtual/':'/company/')+state.slug+'?lang='+previewLocale}>{t('访客入口','Visitor link')}</a></p>}
             </>}
             <p>{t('先保存并提交审核。仅所有者和管理员可确认发布。','Save and submit for review. Only owners and admins can publish.')}</p>
             <button type="button" disabled={dirty||state.review!==null} onClick={()=>void send('review')}>{state.review?t('已提交','Submitted'):t('提交审核','Submit for review')}</button>
             {canRelease&&<>
               {!virtual&&<label><input type="checkbox" checked={contact} onChange={e=>{acceptContact(e.target.checked);accept(false);}}/>{t('确认公开企业联系方式','Publish business contact information')}</label>}
               {!virtual&&<label><input type="checkbox" checked={team} onChange={e=>{acceptTeam(e.target.checked);accept(false);}}/>{draft.teamImage?t('团队介绍和团队图片均已获同意，可公开','The team description and image are approved for publication'):t('团队介绍已获同意，可公开','Team content approved for publication')}</label>}
-              <label><input type="checkbox" checked={approve} onChange={e=>{accept(e.target.checked);show(true);}}/>{t('已审核双语内容、素材授权与发布范围','I reviewed both languages, media rights and publication scope')}</label>
+              <label><input type="checkbox" checked={approve} onChange={e=>accept(e.target.checked)}/>{t('已审核双语内容、素材授权与发布范围','I reviewed both languages, media rights and publication scope')}</label>
               {state.textExhibit?<p>{t('当前展览只展示已确认的文字版。保存和图片授权不会更换线上版本。','The exhibition keeps its approved text. Saving or granting an image does not replace it.')}</p>:!state.ready&&<p>{t('访客服务未接入，暂不能发布。','The visitor service is not connected.')}</p>}
               <div className="ecv-tools">
                 <button type="button" className="s8-primary" disabled={dirty||!approve||!state.ready||state.review!==state.version}
@@ -395,17 +424,20 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
             </div>)}
           </>}
         </fieldset>
+        </div>
+        {workspaceNavigation&&<div className="ecv-save-row">{message}{controls}</div>}
       </div>
       <div className="ecv-preview">
-        <div className="ecv-tools">{previewBar}<button type="button" onClick={()=>full.current?.showModal()}>{t('全屏','Full screen')}</button></div>
+        <div className="ecv-preview-guide">
         <small>{preview?t('仅预览已勾选且获准的内容','Only approved selections'):t('编辑预览，含私有内容','Editing preview includes private content')}</small>
+        <button className="dashboard-action dashboard-action-text" type="button" aria-label={t('切换预览语言','Switch preview language')}
+          onClick={()=>setPreviewLocale(nextLang(previewLocale))}>{previewLocale==='zh'?'EN':'中文'}</button>
+        </div>
         {!d.name.trim()&&<small>{t('在企业名片中填写当前语言的企业名称。此语言暂不对外展示。','Add a company name in this language to make its page available.')}</small>}
         {missing.length>0&&<p role="alert">{t('部分图片暂时无法预览。','Some images could not be previewed.')}
           <button type="button" disabled={!!busy} onClick={()=>retry(n=>n+1)}>{t('重试读取图片','Retry images')}</button></p>}
-        {frame(false)}
+        <iframe sandbox="" referrerPolicy="no-referrer" title={t('企业官网预览','Website preview')} srcDoc={doc}/>
       </div>
     </div>
-    <dialog ref={full} className="ecv-full"><div className="ecv-tools">{previewBar}
-      <button type="button" onClick={()=>full.current?.close()}>{t('关闭','Close')}</button></div>{frame(true)}</dialog>
   </div>;
 }

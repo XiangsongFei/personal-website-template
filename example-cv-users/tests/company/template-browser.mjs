@@ -100,7 +100,7 @@ test('three templates, two languages, image staging, discard, grants, visitor co
  for(const template of ['studio','careers','business']){
   await page.getByLabel('展示样式').selectOption(template);
   for(const lang of ['zh','en']){
-   if(lang==='en')await click('English');
+   if(lang==='en')await click('切换预览语言');
    await preview.locator('body.'+template).waitFor();
    await preview.getByText(draft[lang].name,{exact:false}).first().waitFor();
    for(const width of [320,390,768,1440]){
@@ -111,7 +111,7 @@ test('three templates, two languages, image staging, discard, grants, visitor co
      await page.screenshot({path:join(process.env.ENTERPRISE_SHOTS,template+'-'+lang+'-'+width+'.png'),fullPage:true});
    }
    assert.equal(await preview.locator('#case img').count(),1);
-   if(lang==='en')await click('中文');
+   if(lang==='en')await click('切换预览语言');
   }
  }
  await page.getByLabel('展示样式').selectOption('studio');await click('保存草稿');
