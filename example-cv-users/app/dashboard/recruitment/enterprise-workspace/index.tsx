@@ -3,6 +3,8 @@ import {EnterprisePreview} from './preview';
 import { useContext, useEffect, useEffectEvent, useState } from 'react';
 import {rememberTitleLanguage} from '../../../../lib/page-metadata';
 import {remember,selection} from './selection';
+import {WorkspaceHeader} from '../../../_components/workspace-frame';
+import {RailTarget,OrganizationRail} from './rail';
 import {sendAccountAction} from '../../../../lib/account/client';
 import {leaveWorkspace} from '../../../_components/workspace-draft';
 import { VirtualPublisher } from '../company/virtual';
@@ -24,6 +26,7 @@ export type EnterpriseProps = { scope: string; enabled: number[]; preview?: bool
 export function EnterpriseWorkspace({ scope, enabled, preview=false }: EnterpriseProps) {
   const t = useText(),
     { locale, setLocale } = useUiLocale();
+  const [rail,mount]=useState<HTMLDivElement|null>(null);
   const [generation, reset] = useState(0);
   const [closing,close]=useState(false);
   const [logoutError,showError]=useState(false);
@@ -44,8 +47,11 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
   useEffect(() => watchAccountSession(() => {remember(scope,null,0);stop(true);}, true), [scope]);
   return (
     <EnterprisePreview.Provider value={preview}><main className="dashboard enterprise-shell">
-      <div className="s8 matching careers enterprise-frame">
-        <header className="enterprise-top">
+      <div ref={mount} className="org-rail-host"/>
+      <RailTarget.Provider value={rail}>
+      <div className="dashboard-body">
+        <WorkspaceHeader kind="enterprise">
+          <span className="dashboard-breadcrumb">{t('企业工作台','Enterprise workspace')}</span>
           <a href="/dashboard?personal=1" onClick={e=>{
             if(preview&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)rememberTitleLanguage(locale);
           }}>
@@ -72,7 +78,8 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
           <a href={'/account?workspace=enterprise&lang='+locale}>{t('安全设置', 'Account security')}</a>
           <button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>
           </div>}
-        </header>
+        </WorkspaceHeader>
+        <div className="s8 matching careers enterprise-frame">
         {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
         <h1>{t('企业工作台', 'Organization workspace')}</h1>
         {switched ? (
@@ -95,6 +102,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
           />
         )}
       </div>
+      </div></RailTarget.Provider>
     </main></EnterprisePreview.Provider>
   );
 }
@@ -179,13 +187,21 @@ function Session({
     const room=data.testRoom;
     if(error||!room.synthetic||room.certified!==false)return <Problem error={error??new Error('403')} retry={retry}/>;
     return <section className="career-panel" key={room.org+':'+room.version}>
-      <h2>{room.name}</h2>
+      <OrganizationRail name={room.name}>
+        <a className="dashboard-nav-item dashboard-nav-current" href="#enterprise-room">{t('企业概览','Overview')}</a>
+        {room.state==='test_only'&&<>
+          {room.virtualPublisher&&<a className="dashboard-nav-item" href="#enterprise-publishing">{t('企业官网','Company website')}</a>}
+          <a className="dashboard-nav-item" href="#enterprise-assistants">{t('招聘 AI 助手','Recruiting AI')}</a>
+          {room.jobs?.map(job=><a key={job.id} className="dashboard-nav-item" href={'#job-'+job.id}>{job.title}</a>)}
+        </>}
+      </OrganizationRail>
+      <h2 id="enterprise-room">{room.name}</h2>
       <p>{t('仅限虚构资料测试，不代表企业认证。请勿输入真实个人信息。','Fictional test only. No employer certification. Do not enter real personal data.')}</p>
       {room.state==='test_only'&&<>
         <p>{room.mode==='provider'?t('受控模型试点','Controlled model pilot'):room.mode==='simulated'?t('模拟模式 · 不产生模型费用','Simulation · No model charges'):t('模式待核实','Mode unavailable')}
           {' · '}{t('示例岗位','Sample jobs')} {room.jobs?.length??0}</p>
         <div>
-          {room.virtualPublisher&&<VirtualPublisher room={room} scope={scope}/>}
+          {room.virtualPublisher&&<div id="enterprise-publishing"><VirtualPublisher room={room} scope={scope}/></div>}
         </div>
         <div id="enterprise-assistants" className="enterprise-assistants-intro">
           <h2>{t('招聘 AI 工作台','Recruiting AI workspace')}</h2>
@@ -193,7 +209,7 @@ function Session({
         </div>
       </>}
       {room.state!=='test_only'?<p role="status">{t('测试资格尚未生效或已停止。','Test access is pending or stopped.')}</p>:
-        room.jobs?.map(job=><section key={job.id}>
+        room.jobs?.map(job=><section id={'job-'+job.id} key={job.id}>
           <h3>{job.title}</h3>
           <MaterialPanel org={room.org} scope={scope} job={job}/>
           {room.card&&<MaterialPanel org={room.org} scope={scope} job={job} card={room.card}/>}
@@ -335,7 +351,6 @@ function Directory({
   retry: () => void;
 }) {
   const t = useText();
-  const preview=useContext(EnterprisePreview);
   const [initial]=useState(()=>selection(api.scope));
   const [page, go] = useState(initial.page),
     [id, pick] = useState<string | null>(initial.id);
@@ -438,7 +453,7 @@ function Directory({
               >
                 {current && (
                   <option value="current" disabled>
-                    {preview&&team?team.name+' · '+(team.role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[team.role][0],roles[team.role][1])):t('切换企业或加入其他团队','Switch or join an organization')}
+                    {team?team.name+' · '+(team.role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[team.role][0],roles[team.role][1])):t('切换企业或加入其他团队','Switch or join an organization')}
                   </option>
                 )}
                 {!current && (
@@ -511,6 +526,7 @@ function Directory({
           </p>
         ) : (
           <Workspace
+            navigationReady={!error&&!reconciling}
             memberRead={memberRead}
             key={[
               editorVersion,

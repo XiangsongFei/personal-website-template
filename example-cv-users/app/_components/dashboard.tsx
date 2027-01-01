@@ -2,6 +2,7 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {JobHome} from '../dashboard/recruitment/visibility';
 import {InboxLink} from '../dashboard/notifications/link';
+import {WorkspaceRail,WorkspaceHeader} from './workspace-frame';
 import {WorkspaceLink} from './workspace-link';
 import {usePreviewCapabilities,useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot,useWorkspaceTitles} from './workspace-draft';
 import {useUiLocale} from './ui-locale';
@@ -227,12 +228,11 @@ export function DashboardShell({children,section:originSection='overview',editor
       closeNavigation();
       window.scrollTo({top:0,behavior:'instant'});
     }}>{text('跳至主要内容', 'Skip to main content')}</a>
-    <aside className="dashboard-sidebar">
-      <WorkspaceLink className="dashboard-brand" href="/dashboard"><strong>EXAMPLE_CV</strong><span>{text('个人工作台', 'Personal workspace')}</span></WorkspaceLink>
-      <nav aria-label={text('工作台导航', 'Workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} onSettings={scope?settings.show:undefined} section={section} draft={draft} dirtyModules={dirtyModules}/></nav>
-    </aside>
+    <WorkspaceRail kind="personal" label={text('工作台导航', 'Workspace navigation')} brand={
+      <WorkspaceLink className="dashboard-brand" href="/dashboard"><strong>EXAMPLE_CV</strong><span>{text('个人工作台', 'Personal workspace')}</span></WorkspaceLink>}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} onSettings={scope?settings.show:undefined} section={section} draft={draft} dirtyModules={dirtyModules}/>
+    </WorkspaceRail>
     <div className="dashboard-body">
-      <header className="dashboard-header">
+      <WorkspaceHeader kind="personal">
         <div className="dashboard-header-location">
           <button className="dashboard-menu-toggle dashboard-action dashboard-action-icon" ref={toggle} type="button" aria-label={text(open ? '关闭导航' : '打开导航', open ? 'Close navigation' : 'Open navigation')} aria-expanded={open} aria-controls="dashboard-mobile-navigation" onClick={event => {
             event.currentTarget.focus();
@@ -257,7 +257,7 @@ export function DashboardShell({children,section:originSection='overview',editor
           </div>
           <WorkspaceLink className="dashboard-account-link dashboard-action dashboard-action-icon" href="/account" aria-label={text('账户与安全', 'Account & security')}><DashboardIcon kind="account"/><span>{text('账户', 'Account')}</span></WorkspaceLink>
         </div>
-      </header>
+      </WorkspaceHeader>
       <nav className="dashboard-mobile-navigation" id="dashboard-mobile-navigation" hidden={!open} aria-label={text('移动端工作台导航', 'Mobile workspace navigation')}><DashboardNavigation fileNavigation={fileNavigation} onPreview={onPreview} onEditorNavigate={onEditorNavigate} onSettings={scope?settings.show:undefined} section={section} draft={draft} dirtyModules={dirtyModules} onNavigate={closeNavigation}/></nav>
       <main className="dashboard-main" id="dashboard-main" ref={main} tabIndex={-1}>
         {children}
