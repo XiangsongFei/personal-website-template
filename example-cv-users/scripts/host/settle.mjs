@@ -119,6 +119,13 @@ export function reconcileFile(file,plan,mode='plan',approval){
     db.prepare("INSERT INTO settlement_audit(ticket,action,target,detail,at) VALUES(?,'rollback',?,?,?)")
       .run(approval.ticket,prev.ticket,prev.detail,Date.now())
    }
+   // The batch ceiling alone is insufficient after a tenant reuses a settled hold.
+   // Check in the same transaction, before either the audit or the balance commits.
+   const exceeded=db.prepare(`SELECT 1 FROM enterprise_usage u LEFT JOIN enterprise_budget b
+    ON b.org=u.org AND b.batch=u.batch
+    GROUP BY u.org,u.batch HAVING b.cap IS NULL OR b.requests IS NULL
+     OR SUM(COALESCE(u.billed,u.hold))>b.cap OR COUNT(*)>b.requests LIMIT 1`).get()
+   check(!exceeded,'ORG_BUDGET')
    const result=summary(db)
    check(result.available>=0&&result.requestsLeft>=0,'WOULD_EXCEED_CAP')
    db.exec('COMMIT')

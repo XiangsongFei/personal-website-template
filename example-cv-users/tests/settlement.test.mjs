@@ -41,7 +41,7 @@ function setup(t){
  }
  const receipt=add('one'),plan={batch,receipts:[receipt]},assess=()=>reconcileFile(file,plan)
  const approval={ticket:'approval-1',offline:true,operatorApproved:true,planId:assess().planId}
- return {file,add,db,receipt,plan,approval,assess}
+ return {file,add,db,receipt,plan,approval,assess,m}
 }
 test('one bill settles exactly once, rollback restores reserve and preserves history',t=>{
  const {file,plan,approval,db,assess}=setup(t)
@@ -60,4 +60,13 @@ test('stale balances, aggregate bills, overages and unmatched attempts never fre
  for(const diff of [{request:'lost'},{billed:201},{granularity:'daily'},{final:false},{fingerprint:'other'},{providerRef:'absent'}])
   assert.throws(()=>reconcileFile(file,{batch,receipts:[{...receipt,...diff}]}))
  assert.equal(reconcileFile(file,{batch,receipts:[]}).unknown,1)
+})
+test('rollback cannot spend a reservation already reused by the same company',t=>{
+ const {file,plan,approval,db,m}=setup(t)
+ db.prepare('UPDATE enterprise_budget SET cap=300 WHERE org=? AND batch=?').run(org,batch)
+ reconcileFile(file,plan,'apply',approval)
+ m.reserve({batch,request:'another',version:'v1',hold:150,content:'position',task:'JD_GENERATE'})
+ assert.throws(()=>reconcileFile(file,plan,'rollback',{...approval,ticket:'deny',restoreTicket:approval.ticket}),/ORG_BUDGET/)
+ assert.equal(db.prepare('SELECT sum(coalesce(billed,hold)) AS use FROM enterprise_usage').get().use,260)
+ assert.equal(db.prepare('SELECT count(*) AS n FROM settlement_audit').get().n,1)
 })
