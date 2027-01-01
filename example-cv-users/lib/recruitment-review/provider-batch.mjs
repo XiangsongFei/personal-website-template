@@ -1,5 +1,4 @@
-// Fourth trial allocation. The operator supplies approved, non-secret
-// reconciliation metadata. Identity, budget and inputs never come from a browser.
+// A pilot approval or a legacy reconciliation can select exactly one allocation. Identity, budget and inputs never come from a browser.
 import {uuid} from '../business/protocol.mjs';
 import {createHash} from 'node:crypto';
 const fields=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&
@@ -7,11 +6,20 @@ const fields=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&
 const sha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value);
 export const providerSlot='provider-independent-v1';
 export const ledger=p=>p.providerBatch?providerSlot:p.mode;
+export const independent=b=>b?.policy==='independent-pilot-v2';
+function terms(b){
+ if(!b||!uuid(b.batchId))return false;
+ if(!independent(b))return fields(b,['batchId','approvedNanoUSD','requestLimit','accountedDigest','approved','enabled'])&&
+    sha(b.accountedDigest)&&b.approvedNanoUSD===5000000000&&b.requestLimit===100;
+ return fields(b,['policy','batchId','approvedNanoUSD','requestLimit','approvalDigest','approved','enabled'])&&
+   sha(b.approvalDigest)&&Number.isSafeInteger(b.approvedNanoUSD)&&b.approvedNanoUSD>0&&
+   Number.isSafeInteger(b.requestLimit)&&b.requestLimit>0&&
+   b.requestLimit<=Math.floor(Number.MAX_SAFE_INTEGER/b.approvedNanoUSD);
+}
 export function validBatch(p){
  const b=p.providerBatch,r=p.providerReview;
  return !!(p.mode==='provider'&&!Object.hasOwn(p,'funding')&&!Object.hasOwn(p,'simulatedReviewer')&&
-   fields(b,['batchId','approvedNanoUSD','requestLimit','accountedDigest','approved','enabled'])&&
-   uuid(b.batchId)&&sha(b.accountedDigest)&&b.approvedNanoUSD===5000000000&&b.requestLimit===100&&
+   terms(b)&&
    b.approved===true&&b.enabled===true&&p.cap<=b.approvedNanoUSD&&p.requests<=b.requestLimit&&
    fields(r,['exclusive','verifiedPrices','syntheticOnly','verifiedSubjects','sourceDigests'])&&
    r.exclusive===true&&r.verifiedPrices===true&&r.syntheticOnly===true&&r.verifiedSubjects===true&&
@@ -28,5 +36,6 @@ export function allowedSynthetic(p,cmd){
 // via planStamp. Each still consumes the same permanent ledger.
 export function allocation(p){
  const {batchId,approvedNanoUSD,requestLimit,accountedDigest}=p.providerBatch;
- return [providerSlot,batchId,accountedDigest,approvedNanoUSD,requestLimit,p.org,p.owner,p.hr??null,p.reviewer,p.requests,p.cap];
+ const control=independent(p.providerBatch)?[p.providerBatch.policy,p.providerBatch.approvalDigest]:accountedDigest;
+ return [providerSlot,batchId,control,approvedNanoUSD,requestLimit,p.org,p.owner,p.hr??null,p.reviewer,p.requests,p.cap];
 }

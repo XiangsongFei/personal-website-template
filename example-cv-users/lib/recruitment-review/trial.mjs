@@ -1,7 +1,7 @@
 // A fixed virtual room, never a row in the employer or talent database.
 // Its identity must not change on config edits, version switches or restarts.
 import {uuid} from '../business/protocol.mjs'
-import {validBatch} from './provider-batch.mjs'
+import {validBatch,independent as separateApproval} from './provider-batch.mjs'
 import {ceiling} from './responses-wire.mjs'
 
 export const trialOrg='7988ee6a-057a-456e-a557-7445f05368da'
@@ -27,8 +27,9 @@ export function roleOf(p,id){
 }
 export function validateTrial(p){
  if(!exact(p,['org','owner','reviewer','simulatedReviewer','hr','until','mode','requests','cap','hold','funding','rate','providerBatch','providerReview'])||
-    p.org!==trialOrg||!pos(p.until)||!pos(p.requests)||p.requests>100||!pos(p.cap)||
-    p.cap>(Object.hasOwn(p,'providerBatch')?5000000000:3000000000)||!pos(p.hold)||p.hold>p.cap)return false
+    p.org!==trialOrg||!pos(p.until)||!pos(p.requests)||!pos(p.cap)||
+    (!separateApproval(p.providerBatch)&&(p.requests>100||
+    p.cap>(Object.hasOwn(p,'providerBatch')?5000000000:3000000000)))||!pos(p.hold)||p.hold>p.cap)return false
  // A separate schema keeps old formal stamps valid. Test assignments cannot
  // be reinterpreted as staff, including by an older Worker.
  const test=Object.hasOwn(p,'simulatedReviewer'),r=p.simulatedReviewer
@@ -69,7 +70,8 @@ export function available(env,p){
   !!env.ECV_REVIEW_STATE?.getByName&&
   (p.mode==='simulated'?env.ECV_TRIAL_PROVIDER===undefined:
     p.providerBatch?validBatch(p)&&env.ECV_TRIAL_PROVIDER===p.providerBatch.batchId&&
-      env.ECV_TRIAL_ACCOUNTED_DIGEST===p.providerBatch.accountedDigest&&!!env.ECV_TRIAL_ENTERPRISE_KEY:
+      (separateApproval(p.providerBatch)?env.ECV_TRIAL_ALLOCATION_DIGEST===p.providerBatch.approvalDigest:
+       env.ECV_TRIAL_ACCOUNTED_DIGEST===p.providerBatch.accountedDigest)&&!!env.ECV_TRIAL_ENTERPRISE_KEY:
     env.USERS_MODE!=='production'&&env.ECV_TRIAL_PROVIDER===p.funding.ticket&&!!env.ECV_TRIAL_ENTERPRISE_KEY)
 }
 export const roomName='synthetic-enterprise/v1/'+trialOrg

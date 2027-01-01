@@ -162,3 +162,43 @@ test('in-flight duplicate, changed input, simultaneous cap and shutdown after du
  const audit=db.prepare('SELECT model,price_id,hold FROM provider_attempts').get();
  assert.equal(audit.model,p.rate.model);assert.equal(audit.price_id,p.rate.priceId);assert.equal(audit.hold,p.hold);
 });
+
+function standalone(count=2,amount=120000){
+ const p=make();
+ return {...p,cap:amount,requests:count,providerBatch:{
+  policy:'independent-pilot-v2',batchId:id(),approvalDigest:hash('local separate approval'),
+  requestLimit:count,approvedNanoUSD:amount,approved:true,enabled:true
+ }};
+}
+test('an independently approved pilot has finite explicit caps, no legacy reconciliation flag or inherited review',async t=>{
+ const p=standalone();
+ const env={USERS_MODE:'production',ECV_REVIEW_MODE:'private-v1',ECV_TRIAL_ENTERPRISE_KEY:'offline-only',
+  ECV_REVIEW_TRIAL:JSON.stringify(p),ECV_REVIEW_ORGS:org,ECV_REVIEW_STATE:{getByName(){throw Error('not called')}},
+  ECV_TRIAL_PROVIDER:p.providerBatch.batchId,ECV_TRIAL_ALLOCATION_DIGEST:p.providerBatch.approvalDigest};
+ assert.equal(validateTrial(p),true);
+ assert.ok(available(env,configuredTrial(env)));
+ for(const v of [undefined,hash('an old approval')])
+  assert.equal(available({...env,ECV_TRIAL_ALLOCATION_DIGEST:v},p),false);
+ for(const limits of [[0,120000],[1,59999],[1,Infinity],[0.5,120000],[1,Number.MAX_SAFE_INTEGER+1]])
+  assert.equal(validateTrial(standalone(...limits)),false);
+ assert.equal(validateTrial(standalone(101,5000000001)),true);
+ for(const change of [{requestLimit:1},{approvedNanoUSD:119999},{approved:false},{enabled:false},{accountedDigest:hash('old')},{policy:'unknown'},{approvalDigest:''}])
+  assert.equal(validateTrial({...p,providerBatch:{...p.providerBatch,...change}}),false);
+ const {call,grant,restart,control}=fixture(t);
+ const fail=()=>{throw Error('not permitted');};
+ const x=command();
+ assert.equal((await call(p,p.owner,x,fail)).status,403);
+ await grant(p);
+ assert.equal((await call(p,p.owner,x,result)).status,200);
+ assert.equal((await call(p,p.owner,x,fail)).status,200);
+ assert.equal((await call(p,p.hr,command(),fail)).status,504);
+ restart();
+ assert.equal((await call(p,p.owner,command(),fail)).status,429);
+ const report=(await control(p,p.reviewer,'status')).body;
+ assert.equal(report.usage.outstanding,120000);
+ assert.equal(report.usage.unknown,1);
+ assert.equal(report.prior.calls,32);
+ assert.equal(report.prior.heldNanoUSD,3544528000);
+ for(const changed of [{approvalDigest:hash('other')},{batchId:id()}])
+  assert.equal((await control({...p,providerBatch:{...p.providerBatch,...changed}},p.owner,'status')).status,403);
+});
