@@ -99,6 +99,10 @@ export async function editorGateway(env,actor,cmd,stages,lookup){
   const response=await target.binding.fetch(target.url,{
     method:'POST',headers:{'Content-Type':'application/json'},body,redirect:'manual',signal:AbortSignal.timeout(15000)
   });
+  if(response.status===422&&action==='generate'&&response.headers.get('content-type')?.includes('application/json')){
+    const rejection=await response.json();
+    if(['OUTPUT_TRUNCATED','NO_USABLE_OUTPUT'].includes(rejection?.code))return Response.json({unavailable:true,code:rejection.code,retry:false},{status:422});
+  }
   if(!response.ok)return fail([400,403,409,422,429,503,504].includes(response.status)?response.status:503);
   const result=await response.json();
   // Every successful response can carry private material. A role or source

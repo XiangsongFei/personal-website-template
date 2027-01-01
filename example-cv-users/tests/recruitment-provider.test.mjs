@@ -60,3 +60,33 @@ for(const mode of ['invalid','lost'])test('reserve survives '+mode,async t=>{
  assert.equal(db.prepare('select billed from enterprise_usage').get().billed,null)
  assert.equal(db.prepare('select count(*) n from editor_results').get().n,0)
 })
+
+for(const [state,code] of [['incomplete','OUTPUT_TRUNCATED'],['completed','NO_USABLE_OUTPUT']])
+ test('offline private adapter retains usage and previous response classification '+state,async t=>{
+  const file=join(mkdtempSync(join(tmpdir(),'ecv-response-')),'snapshot.sqlite')
+  const short={...rate,maxOutput:1280}
+  let count=0
+  const transport=async()=>{
+   count++
+   return Response.json({id:'synthetic-only',status:state,service_tier:'default',model:rate.model,
+    ...(state==='incomplete'?{incomplete_details:{reason:'max_output_tokens'}}:{}),
+    usage:{input_tokens:100,output_tokens:1280},output:[]})
+  }
+  const adapter=responsesAdapter({file,rate:short,transport,apiKey:'offline-only'})
+  const service=privateEditor({file,adapter,batch:'lab',providerOpening:{calls:0,occupied:0},
+   allocations:[{org,owner:actor,cap:99999999,requests:4,hold:ceiling(short)}]})
+  const db=new DatabaseSync(file)
+  t.after(()=>{service.close();adapter.close();db.close()})
+  const cmd={task:'INTERVIEW_QUESTIONS',basis:{org,actor,role:'owner',profile:{projects:'Built a synthetic log.'},
+   job:{title:'Catalog author',spec:{roles:['analyst'],skills:['sql'],cities:[],type:[],years:null}}},
+   language:'en',action:'generate',expected:0,request:id()}
+  for(let n=0;n<2;n++){
+   const response=await service.fetch('https://editor.invalid/internal/materials',{method:'POST',body:JSON.stringify(cmd)})
+   assert.equal(response.status,422)
+   assert.deepEqual(await response.json(),{unavailable:true,code,retry:false})
+  }
+  assert.equal(count,1)
+  assert.equal(db.prepare('SELECT count(*) n FROM editor_results').get().n,0)
+  assert.equal(db.prepare('SELECT billed FROM enterprise_usage').get().billed,null)
+  assert.equal(db.prepare('SELECT outputs FROM provider_observation').get().outputs,1280)
+ })

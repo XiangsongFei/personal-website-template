@@ -150,7 +150,14 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
         signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(24000)]),
         body:JSON.stringify({...value,request})
       });
-      if(!response.ok)throw Error(String(response.status));
+      if(!response.ok){
+        if(response.status===422&&action==='generate'&&response.headers.get('content-type')?.includes('application/json')){
+          const failure=await response.json();
+          if(failure&&typeof failure==='object'&&'code' in failure&&
+              (failure.code==='OUTPUT_TRUNCATED'||failure.code==='NO_USABLE_OUTPUT'))throw Error(failure.code);
+        }
+        throw Error(String(response.status));
+      }
       const next:Row=await response.json();
       if(active.current!==ctrl)return;
       const writing=action!=='load'&&action!=='generate';
@@ -182,6 +189,8 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       notify(code==='409'?t('版本冲突，请复制修改后重新读取。','Version conflict. Copy your edits and reload.'):
         code==='403'||code==='404'?t('权限已变更或助手已关闭。','Access changed or assistant disabled.'):
         code==='429'?t('当前企业试验额度不足。','Enterprise test limit reached.'):
+        code==='OUTPUT_TRUNCATED'?t('输出达到上限，回答不完整。原草稿已保留，未自动重试。请先核对用量。','The output limit was reached. Your draft is unchanged. No automatic retry. Check usage first.'):
+        code==='NO_USABLE_OUTPUT'?t('有用量记录，但未收到可用正文。原草稿已保留，未自动重试。','Usage was recorded without usable text. Your draft is unchanged. No automatic retry.'):
         code==='422'?t('请先核实来源和正文。','Review the source and draft.'):
         action==='load'?t('读取失败，请重试。','Read failed. Retry.'):
         action==='generate'?t('未确认生成结果，请核对用量。','Generation unconfirmed. Check usage.'):
