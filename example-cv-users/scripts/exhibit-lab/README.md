@@ -2,28 +2,39 @@
 
 这是独立的合成传输测试。它没有生产绑定、对象存储、域名、公开管理接口或正式控制权限。目标固定为 ecv-private-binding-lab。五个命名入口仅回显随机挑战、入口名、协议与运行版本。不能用来授权、唤醒或停展。即使远端探测通过，生产仍为 NOT RUN。
 
-## 第一步 · 离线
+## Rev298 仅限 Mac 的单入口验证
 
-在 example-cv-users 目录使用项目锁定的 Wrangler，开发复测使用 4.154.0。
+保留已有实验服务，不部署 target 或 caller。不要再执行旧的全入口命令。此前 Commissioning 请求结果未知，禁止重发。旧运行记录留在原处。没有本地记录不证明未发过，先核对既有操作台账和同机操作人。若所有入口均已尝试或不能确认，停止在本地。
+
+在 example-cv-users 目录，使用固定的 Node 24 及 Wrangler 4.154.0。控制台不得录入密钥。下面的本地测试不会建立 Cloudflare 会话。
 
 ~~~sh
 node scripts/exhibit-lab/probe.mjs plan
-node --test scripts/exhibit-lab/probe.test.mjs
-node_modules/.bin/wrangler deploy --dry-run --config scripts/exhibit-lab/wrangler.jsonc
+node --test --test-concurrency=1 scripts/exhibit-lab/*.test.mjs
+node scripts/exhibit-lab/probe.mjs --local Recovery
+node scripts/exhibit-lab/probe.mjs status Commissioning
 ~~~
 
-plan 不获取代理或登录。测试使用本地 workerd。错误版本、错误入口和缺失的切换前置都必须被拒绝。
+最后一条预期 UNKNOWN，退出 2。旧命令、不明确角色、重复入口、错误版本、超时也不返回成功。原有 probe.test.mjs 只检查合成目标。对照中让回环的 WebSocket 升级故意返回 503，目的是观察事件循环能否处理请求，不能解释为远程结果。
 
-## 第二步 · 仅 Mac 可执行的远程测试
+## 只验证一个此前从未尝试的入口
 
-必须先核对已获准的非生产账号、现有免费额度、角色权限和隔离宿主。不得复用生产名、生产绑定或付费资源。若目标不存在且无创建授权，保持 BLOCKED。只向确认归属的专用测试服务安装 target.mjs，核查无路由、无 workers.dev、无其他绑定。记下测试版本 ID，只留 Mac。首次执行前确认本地配置与 PR 完全一致。
+下列步骤只适用于 Mac 已有获准的隔离账号、现有授权环境和现有 ecv-private-binding-lab 版本。首先确认无公网地址、无生产资源、无存储、无额外计费、当前独占操作权及实验版本未更换。使用同一系统用户和原有本机账本。不要把审批范围扩大到其他 Worker。不要运行旧客户端或并行操作。
+
+1. 变量 ENTRY 由 Mac 从 Recovery、Withdrawal、MediaWindow、MediaOwner 中明确选择一个从未尝试的角色。变量 LAB_VERSION_ID 必须是实际已核准的隔离版本 UUID。若无合适的角色，不执行命令。
+2. 先核对 plan，检查本地工作目录和远端版本，保持现有账本与既有未知记录。只有独立核准测试后才单次执行第二条。收到未知结果或超时禁止重试。第三条只读本机回执。
 
 ~~~sh
-node_modules/.bin/wrangler deploy --config scripts/exhibit-lab/wrangler.jsonc
-ECV_BINDING_LAB=approved-isolated-only node scripts/exhibit-lab/probe.mjs --mac-remote-lab "$LAB_VERSION_ID"
+node scripts/exhibit-lab/probe.mjs plan "$ENTRY"
+ECV_BINDING_LAB=approved-isolated-only ECV_LAB_UNTRIED="$ENTRY" node scripts/exhibit-lab/probe.mjs --mac-remote-lab "$ENTRY" "$LAB_VERSION_ID"
+node scripts/exhibit-lab/probe.mjs status "$ENTRY"
 ~~~
 
-第二条命令只用私有绑定，使用正式服务计划采用的 [Wrangler getPlatformProxy](https://developers.cloudflare.com/workers/wrangler/api/) 和 [指定 RPC 入口](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/)。禁止从云端运行。版本摘要仅供对照。只回传程序输出中含 remote 字段的单个 JSON 对象及退出码，不回传调试日志。remote_proxy 失败时核对本机项目版本、账号、权限和路由环境。named_rpc 失败时逐项比对命名导出和实验版本。VERSION_OR_ROLE 表示回读证据不一致。失败后不重试写入或转用公网。本程序不会自行部署、删除或停用任何 Worker。
+启动前在用户主目录 .local/state/example-cv/ecv-private-binding-lab 下排他创建该角色记录。reserved 落盘后才启动独立进程，代理就绪后先持久写 intent，再允许一次 RPC。按协议、入口、版本和挑战复核后落 receipt。所有文件仅本机使用。保留失败、未知及中断记录。换版本也不会清除占位。账本丢失或多机状态无法核实应停止，不能依靠本地工具证明跨机唯一性。
+
+父进程不加载代理。启动上限 45 秒，调用 15 秒，回收 4 秒。超时终止本次子进程组，不宣布未到达。SETUP_ERROR 或 SETUP_TIMEOUT 表示客户端未下达调用，保留占位。CALL_TIMEOUT、CALL_ERROR、RECEIPT_MISMATCH 一律 UNKNOWN。已验证回执后若清理超时，保留已收到的证据但命令仍失败。只在 VERIFIED、清理成功且退出 0 时报告本入口成功。只回传脱敏 JSON、退出码和工具版本，不能回传原始代理、调试记录或凭据。
+
+子进程用 [Wrangler API](https://developers.cloudflare.com/workers/wrangler/api/) 启动指定测试服务的代理，仅监听本机回环，工作线程通过一次性的本机 Worker 发起 [命名服务调用](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/)。没有提供业务管理路由。不能将这个探针改指正式展示服务。未实测跨区域 CDN 或生产绑定。
 
 ## 第三步 · 独立门禁接线
 
