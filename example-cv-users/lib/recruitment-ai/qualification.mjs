@@ -3,8 +3,12 @@ export function explicitModals(value) {
  // Consume only a modal with its own head noun. Preserve a second subject.
  return value
   .replace(/\bnot (?:a|an) (?:required|mandatory|essential|compulsory) (?:skill|tool|language|qualification|criterion|condition|credential|certificate|prerequisite|requirement)\b/giu,'not required')
-  .replace(/\b(?:is|are|remains?) (?:a |an )?(?:mandatory |essential )?(?:prerequisites?|requirements?)\b/giu,'is required')
-  .replace(/(?:为|属于|是)(?:硬性|强制性)(?:要求|条件)/gu,(m,i,s)=>/(?:不|非|未|并非|并不|不能)$/u.test(s.slice(0,i))?m:'必须');
+  .replace(/\b(?:is|are|remains?) (?:a |an )?(?:mandatory |essential )?(?:prerequisites?|requirements?)(?=\s*(?:[.;,!?]|$)|\s+for\b)/giu,'is required')
+  // Match the whole predicate. A negated compound verb must not fall
+  // through to a second match on its last character.
+  .replace(/(?:并非|非|(?:不|未)(?:被|再|能|会)?(?:作为|当作|视为|列为|看作|认定为|设为|定为|属于|是))(?:硬性|强制性)(?:要求|条件)/gu,'不要求')
+  .replace(/(?:作为|视为|属于|为|是)(?:硬性|强制性)(?:要求|条件)(?=[，。；！？、\s]|$)/gu,
+    (m,i,s)=>/(?:不|非|未|无|免|否|不得)[^，。；！？]{0,12}$/u.test(s.slice(0,i))?m:'必须');
 }
 export function qualificationMarkers(value) {
  return explicitModals(value)

@@ -23,3 +23,24 @@ for(const [text,expected] of [
    assert.ok(g.reviewOnly&&!g.applied);
  });
 }
+
+for(const [text,expected] of [
+ ['相关经验不作为硬性要求。','NOT_REQUIRED'],
+ ['资格证书并不视为硬性条件。','NOT_REQUIRED'],
+ ['全日制学历不被当作强制性条件。','NOT_REQUIRED'],
+ ['销售经验不属于硬性条件。','NOT_REQUIRED'],
+ ['普通话被视为硬性条件。','REQUIRED'],
+ ['This is a requirements-gathering role.','UNSPECIFIED'],
+ ['The deliverable is a requirements document.','UNSPECIFIED'],
+ ['This is a requirement analysis project.','UNSPECIFIED'],
+ ['They are requirements engineers.','UNSPECIFIED'],
+ ['Safety training is a requirement.','REQUIRED'],
+ ['A licence is not a prerequisite.','NOT_REQUIRED'],
+]){
+ test('predicate boundaries · '+text,()=>{
+   const r=groupJob(actor,text,/\p{Script=Han}/u.test(text)?'zh':'en','predicate-test').sources[0];
+   assert.equal(r.kind,expected);
+   if(expected==='NOT_REQUIRED')assert.equal(r.negated,true);
+   assert.equal(r.text,text);
+ });
+}
