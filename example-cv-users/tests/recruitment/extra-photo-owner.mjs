@@ -135,3 +135,109 @@ test('isolated signed PG17: additional verified owner and rollback',async t=>{
  await existing()
  await action('down')
 })
+
+test('five signed identities: the two opt-ins stop independently and down preserves issued files',async t=>{
+ const db=await setup(t)
+ const {sql}=db
+ const users=[]
+ for(const tag of ['first','second','third','fourth','fifth','outside'])users.push(await enrolled(db,tag))
+ const prior=users.slice(0,3).map(u=>u.id)
+ await sql("UPDATE cv_v41_files.runtime SET photo_owners=ARRAY['"+prior.join("'::uuid,'")+"'::uuid] WHERE singleton")
+ const members=async()=>assert.deepEqual(JSON.parse(await sql('SELECT to_json(photo_owners)::text FROM cv_v41_files.runtime')),prior)
+ const [,,,four,five,six]=users
+ const rpc=async(p,op,args,status=200)=>{
+  const signed=await envelope(db,p,op,args)
+  const response=await db.wire('/rpc/ecv_account_text_v1','POST',signed,p.token)
+  assert.equal(response.status,status,op+' '+response.status+' '+response.body?.code)
+  return response.body
+ }
+ const capabilities=async()=>Promise.all(users.map(async u=>
+  !(await rpc(u,'owner_file_catalog',{})).capabilities.legacyWriteOnly))
+ const inventory=()=>sql("SELECT jsonb_agg(jsonb_build_array(oid,proowner,proconfig,proacl,prosrc) ORDER BY oid)::text FROM pg_proc WHERE pronamespace='cv_v41_files'::regnamespace AND proname IN ('owner_files','owner_slots','r2_receipt')")
+ const before=await inventory()
+ const expire=new Date(Date.now()+3600000).toISOString()
+ const command=(file,mode,seat,p=five,after='',until=expire)=>sql("BEGIN;SET LOCAL ecv."+
+  (file==='transition'?'photo_owner_action':'photo_fifth_action')+"='"+mode+
+  "';SET LOCAL ecv.photo_owner_slot='"+seat+"';SET LOCAL ecv.photo_owner_uid='"+p.id+
+  "';SET LOCAL ecv.photo_owner_site='"+p.site+"';SET LOCAL ecv.photo_owner_until='"+until+
+  "';"+read('verified-owner/'+file)+after+'COMMIT;')
+ const action=(...args)=>command('fifth',...args)
+ const error={code:'P0001'}
+ await assert.rejects(action('up','five'),error)
+ await command('transition','up','four',four)
+ await command('transition','admit','four',four)
+ const afterFour=await inventory()
+ const onlyFour=[true,true,true,true,false,false]
+ const allFive=[true,true,true,true,true,false]
+ assert.deepEqual(await capabilities(),onlyFour)
+ await assert.rejects(action('up','five',five,'SELECT 1/0;'),{code:'22012'})
+ assert.equal(await inventory(),afterFour)
+ await action('up','five')
+ await assert.rejects(action('up','five'),{code:'42701'})
+ await members()
+ assert.deepEqual(await capabilities(),onlyFour)
+ await assert.rejects(action('admit','other'),error)
+ await assert.rejects(action('admit','five',users[0]),error)
+ await assert.rejects(action('admit','five',four),error)
+ await assert.rejects(action('admit','five',{...five,site:six.site}),error)
+ await assert.rejects(action('admit','five',five,'','2020-01-01Z'),error)
+ const args=(size,kind='image')=>({kind,size,requestId:id(),digest:'7'.repeat(64),fingerprint:'a'.repeat(64),name:'fixture.png'})
+ const prepare=(p,body,status)=>rpc(p,'owner_upload_admission',{action:'prepare',args:body},status)
+ await prepare(five,args(65537),400)
+ await action('admit','five')
+ await assert.rejects(action('admit','five',six),error)
+ await assert.rejects(action('stop','five',four),error)
+ await assert.rejects(action('down','five'),error)
+ assert.deepEqual(await capabilities(),allFive)
+ await prepare(six,args(65537),400)
+ await prepare(five,args(819201),400)
+ await prepare(five,args(262145,'avatar'),400)
+ const store=async(p,body,between)=>{
+  const {claim}=await prepare(p,body,200)
+  if(between)await between()
+  const receipt={uid:p.id,sid:decodeJwt(p.token).session_id,siteId:p.site,requestId:body.requestId,assetId:claim.id,objectVersion:claim.objectVersion,kind:body.kind,size:body.size,sha256:body.digest}
+  const issued=await rpc(p,'owner_internal_r2_receipt',{...receipt,action:'reserve'})
+  assert.equal(issued.state,'pending')
+  const sealed=await rpc(p,'owner_internal_r2_receipt',{...receipt,action:'seal',nativeVersion:id()})
+  assert.equal(sealed.state,'ready')
+  return claim.id
+ }
+ for(const p of users.slice(0,4))await store(p,args(262144,'avatar'))
+ const avatar=await store(five,args(262144,'avatar'))
+ const picture=await store(five,args(819200),async()=>{
+  await assert.rejects(action('stop','five'),error)
+  await sql("UPDATE cv_v41_files.runtime SET fifth_photo_until=clock_timestamp()-interval '1 second' WHERE singleton")
+  assert.deepEqual(await capabilities(),onlyFour)
+  await prepare(five,args(65537),400)
+ })
+ await action('stop','five')
+ await action('admit','five')
+ await action('stop','four',four)
+ assert.deepEqual(await capabilities(),[true,true,true,false,true,false])
+ await action('admit','four',four)
+ await db.restart()
+ assert.deepEqual(await capabilities(),allFive)
+ await action('stop','five')
+ await assert.rejects(action('down','five',five,'SELECT 1/0;'),{code:'22012'})
+ assert.deepEqual(await capabilities(),onlyFour)
+ await action('down','five')
+ assert.equal(await inventory(),afterFour)
+ assert.deepEqual(await capabilities(),onlyFour)
+ await prepare(five,args(65537),400)
+ await action('up','five')
+ assert.deepEqual(await capabilities(),onlyFour)
+ await action('down','five')
+ await command('transition','stop','four',four)
+ await command('transition','down','four',four)
+ assert.equal(await inventory(),before)
+ await members()
+ assert.deepEqual(await capabilities(),[true,true,true,false,false,false])
+ const files=(await rpc(five,'owner_file_catalog',{})).files
+ assert.deepEqual(files.map(f=>f.id).sort(),[avatar,picture].sort())
+ for(const f of files){
+  const pin=await rpc(five,'owner_fixed_asset',{assetId:f.id,sha256:f.sha256})
+  assert.equal(pin.size,f.size)
+  assert.equal(pin.assetId,f.id)
+  assert.ok(pin.objectVersion&&pin.nativeVersion)
+ }
+})
