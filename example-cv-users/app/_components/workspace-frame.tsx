@@ -44,3 +44,27 @@ export function DashboardIcon({kind}: {kind: string}) {
   };
   return <svg className="dashboard-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={paths[kind]}/></svg>;
 }
+
+// Layout only. The active workspace supplies session-aware routing callbacks.
+export function WorkspaceLanguage({label,locale,select}:{
+  label:string; locale:'zh'|'en'; select:(lang:'zh'|'en')=>void;
+}){
+  return <div className="ui-locale-switch" role="group" aria-label={label}>
+    <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='zh'} onClick={()=>select('zh')}><span lang="zh">中文</span></button>
+    <span aria-hidden="true">/</span>
+    <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='en'} onClick={()=>select('en')}><span lang="en">English</span></button>
+  </div>;
+}
+
+export function WorkspacePreviewAction({label,open}:{label:string;open:()=>void}){
+  return <div className="dashboard-preview-entry">
+    <button type="button" className="dashboard-action dashboard-preview-button" aria-haspopup="dialog"
+      aria-label={label} title={label} onClick={event=>{event.currentTarget.focus();open();}}>
+      <DashboardIcon kind="preview"/><span>{label}</span>
+    </button>
+  </div>;
+}
+
+export function WorkspaceBreadcrumb({label,children}:{label:string;children:ReactNode}){
+  return <span className="dashboard-breadcrumb"><span className="dashboard-breadcrumb-prefix">{label}<span aria-hidden="true"> / </span></span>{children}</span>;
+}

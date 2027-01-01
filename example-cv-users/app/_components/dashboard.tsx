@@ -2,7 +2,7 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {JobHome} from '../dashboard/recruitment/visibility';
 import {InboxLink} from '../dashboard/notifications/link';
-import {WorkspaceRail,WorkspaceHeader,DashboardIcon} from './workspace-frame';
+import {WorkspaceRail,WorkspaceHeader,WorkspaceLanguage,WorkspaceBreadcrumb,WorkspacePreviewAction,DashboardIcon} from './workspace-frame';
 export {DashboardIcon} from './workspace-frame';
 import {WorkspaceLink} from './workspace-link';
 import {usePreviewCapabilities,useAiMode,useShareNavigation,useWorkspaceAppearance,useWorkspaceScope,useWorkspaceSnapshot,useWorkspaceTitles} from './workspace-draft';
@@ -212,20 +212,11 @@ export function DashboardShell({children,section:originSection='overview',editor
           {section === 'recruitment'
             ? <span className="dashboard-mobile-brand">EXAMPLE_CV</span>
             : <WorkspaceLink className="dashboard-mobile-brand" href="/dashboard">EXAMPLE_CV</WorkspaceLink>}
-          <span className="dashboard-breadcrumb"><span className="dashboard-breadcrumb-prefix">{text('工作台', 'Workspace')}<span aria-hidden="true"> / </span></span>{section === 'password' && <><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')}</WorkspaceLink><span aria-hidden="true"> / </span></>}{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : sectionLabel}</span>
+          <WorkspaceBreadcrumb label={text('工作台','Workspace')}>{section === 'password' && <><WorkspaceLink href="/account">{text('账户与安全', 'Account & security')}</WorkspaceLink><span aria-hidden="true"> / </span></>}{custom ? <span className="dashboard-custom-label" title={custom}>{custom}</span> : sectionLabel}</WorkspaceBreadcrumb>
         </div>
         <div className="dashboard-header-actions">
-          {onPreview && section!=='publish' && <div className="dashboard-preview-entry">
-            <button type="button" className="dashboard-action dashboard-preview-button" aria-haspopup="dialog"
-              aria-label={text('完整预览','Full preview')} title={text('完整预览','Full preview')}
-              onClick={event=>{event.currentTarget.focus();onPreview('preview');}}>
-              <DashboardIcon kind="preview"/><span>{text('完整预览','Full preview')}</span>
-            </button>
-          </div>}
-          <div className="ui-locale-switch" role="group" aria-label={text('界面语言', 'Interface language')}>
-            <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}><span lang="zh">中文</span></button><span aria-hidden="true">/</span>
-            <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale === 'en'} onClick={() => setLocale('en')}><span lang="en">English</span></button>
-          </div>
+          {onPreview && section!=='publish' && <WorkspacePreviewAction label={text('完整预览','Full preview')} open={()=>onPreview('preview')}/>}
+          <WorkspaceLanguage label={text('界面语言','Interface language')} locale={locale} select={setLocale}/>
           <WorkspaceLink className="dashboard-account-link dashboard-action dashboard-action-icon" href="/account" aria-label={text('账户与安全', 'Account & security')}><DashboardIcon kind="account"/><span>{text('账户', 'Account')}</span></WorkspaceLink>
         </div>
       </WorkspaceHeader>

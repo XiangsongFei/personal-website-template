@@ -1,7 +1,7 @@
 'use client';
 import {useCompanyTranslation} from './translation';
 import {createPortal} from 'react-dom';
-import {DashboardIcon} from '../../../_components/workspace-frame';
+import {DashboardIcon,WorkspacePreviewAction} from '../../../_components/workspace-frame';
 import {fieldExample,examplePreview} from './preview';
 import {createContext,useContext,useEffect,useEffectEvent,useRef,useState} from 'react';
 import {useText} from '../../talent/shared';
@@ -337,12 +337,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   </div>;
   const viewOnly=view.panel===panel&&view.preview;
   return <div className="ecv-company" data-workspace-editor={workspaceNavigation||undefined} data-editing={dirty||!!busy}>
-    {workspaceNavigation&&header&&createPortal(<div className="dashboard-preview-entry">
-      <button type="button" className="dashboard-action dashboard-preview-button" aria-haspopup="dialog"
-        aria-label={t('完整预览','Full preview')} onClick={()=>openPreview(false)}>
-        <DashboardIcon kind="preview"/><span>{t('完整预览','Full preview')}</span>
-      </button>
-    </div>,header)}
+    {workspaceNavigation&&header&&createPortal(<WorkspacePreviewAction label={t('完整预览','Full preview')} open={()=>openPreview(false)}/>,header)}
     <div className="ecv-site-bar">
       {workspaceNavigation?<h1>{tr(companyGroups[panel])}</h1>:<div><h2>{t('企业官网','Company website')}</h2>
         <small>{state.slug} · v{state.version} · {state.published?t('有已发布版本','Published version'):t('未发布','Not published')}</small></div>}

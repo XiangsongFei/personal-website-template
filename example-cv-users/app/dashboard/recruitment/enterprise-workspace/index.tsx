@@ -4,7 +4,7 @@ import {EnterprisePreview} from './preview';
 import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
 import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
 import {remember,selection} from './selection';
-import {WorkspaceHeader} from '../../../_components/workspace-frame';
+import {WorkspaceHeader,WorkspaceBreadcrumb,WorkspaceLanguage} from '../../../_components/workspace-frame';
 import {RailTarget} from './rail';
 import {sendAccountAction} from '../../../../lib/account/client';
 import {leaveWorkspace} from '../../../_components/workspace-draft';
@@ -86,18 +86,13 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
               <Icon kind={open?'close':'menu'}/>
             </button>
             <a className="dashboard-mobile-brand" href={'/dashboard/enterprise?lang='+locale} onClick={ev=>{if(!discard(t))ev.preventDefault()}}>EXAMPLE_CV</a>
-            <span className="dashboard-breadcrumb">
-              <span className="dashboard-breadcrumb-prefix">{t('工作台','Workspace')}<span aria-hidden="true"> / </span></span>
+            <WorkspaceBreadcrumb label={t('工作台','Workspace')}>
               <span className="org-location" ref={mountCrumb}/><span className="org-default">{t('企业概览','Overview')}</span>
-            </span>
+            </WorkspaceBreadcrumb>
           </div>
           <div className="dashboard-header-actions">
             <div className="company-preview-target" ref={placeTools}/>
-            <div className="ui-locale-switch" role="group" aria-label={t('界面语言','Interface language')}>
-              <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='zh'} onClick={()=>setLocale('zh')}><span lang="zh">中文</span></button>
-              <span aria-hidden="true">/</span>
-              <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='en'} onClick={()=>setLocale('en')}><span lang="en">English</span></button>
-            </div>
+            <WorkspaceLanguage label={t('界面语言','Interface language')} locale={locale} select={setLocale}/>
             <details className="org-account" ref={actions}>
               <summary className="dashboard-action dashboard-action-icon dashboard-account-link" data-org-account>
                 <Icon kind="account"/><span>{t('账户','Account')}</span>
