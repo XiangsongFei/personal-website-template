@@ -133,7 +133,7 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
     <a href={account} className="dashboard-action dashboard-action-text">{t('管理账户','Manage account')} <Icon kind="arrow"/></a>
    </section>
   </div>:<div className="s8 matching careers enterprise-frame org-detail">
-   {back}
+   {(!Object.hasOwn(companyGroups,page))&&back}
    {page==='jobs'||page==='assistants'?<section id="enterprise-assistants">
     <h1>{label(page)}</h1><p>{mode} · {t('采用建议不会发布岗位或发送邀请。','Adoption never posts jobs or sends invitations.')}</p>
     {!jobs.length&&<p>{t('暂无示例岗位。','No sample jobs.')}</p>}
@@ -145,7 +145,7 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
      </>}
     </section>)}
     {selected&&<a href="#assistants">{t('查看全部岗位','See all jobs')}</a>}
-   </section>:<VirtualPublisher panel={page} onPanel={next=>navigate(href(next))} room={room} scope={scope}/>}
+   </section>:<VirtualPublisher panel={page} room={room} scope={scope}/>}
   </div>}
  </>;
 }
