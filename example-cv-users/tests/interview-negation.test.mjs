@@ -143,3 +143,27 @@ test('a required-to predicate introducing alternative skills still needs its OR'
  assert.throws(()=>validate(),/FORMAT/)
  assert.deepEqual(validate({...wire,nodes:[{op:'OR',args:[0,1],n:0}],roots:[2]}).nodes.at(-1).args,[0,1])
 })
+
+for(const [text,span,field,kind] of [
+ ['Essential Services Analyst','Essential Services Analyst','TITLE','BACKGROUND'],
+ ['The team provides essential services.','essential services','BACKGROUND','BACKGROUND'],
+ ['Maintain required records for the department.','Maintain required records','DUTY','RESPONSIBILITY'],
+ ['Coordinate mandatory training events.','Coordinate mandatory training events','DUTY','RESPONSIBILITY'],
+ ['Essential Services Analyst, SQL is not a required skill.','SQL','SKILL',waived]
+])test('descriptive modifier is not a standalone qualification: '+text,()=>{
+ const {ctx,wire,validate}=sample(text,[[span,kind]])
+ wire.facts[0].field=field
+ const expanded={...wire,nodes:[{op:'ATOM',args:[0],n:0}]}
+ assert.deepEqual(validate(),reviewedOutput(ctx,expanded,{task,request:'local-only'}))
+})
+for(const text of ['SQL is essential.','Essential skills: SQL.','SQL is an essential skill.',
+ 'SQL required.','Mandatory: SQL.','Essential Services Analyst, SQL is required.',
+ 'SQL is mandatory for this role.','Applicants must know SQL.']){
+ test('a real obligation cannot be hidden by a title or background label: '+text,()=>{
+  const {wire,validate}=sample(text,[['SQL',hard]])
+  assert.deepEqual(validate().facts,wire.facts)
+  for(const field of ['TITLE','BACKGROUND']){
+   assert.throws(()=>validate({...wire,facts:[{...wire.facts[0],kind:'BACKGROUND',field}]}),/FORMAT/)
+  }
+ })
+}

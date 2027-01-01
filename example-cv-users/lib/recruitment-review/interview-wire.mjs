@@ -24,9 +24,17 @@ function valid(ok){if(!ok)throw Error('FORMAT')}
 // Do not rewrite source text, spans or indexes. In particular "must not"
 // prohibits an action and is not a waiver.
 const waiver=/\b(?:not|isn['’]t|aren['’]t)\s+(?:(?:a|an|the)\s+)?(?:required|mandatory|essential)\b|\bno\s+(?!(?:more|less|fewer|greater)\s+than\b)[^,;.!?]+?\s+required\b|(?:不是|并非|(?<!除)非)\s*(?:必须|必备|必需|强制性?)(?:掌握|具备)?|(?:不要求|无需|无须|不必|不需要)\s*(?:必须|必备|需掌握|须具备|掌握|具备)?/giu
-const obligation=/必须|必备|必需|(?:需要?|须)(?:掌握|具备)|\b(?:required|mandatory|must|essential)\b/iu
 const withoutWaiver=s=>s.replace(waiver,' ')
-const marked=s=>withoutWaiver(s)!==s||obligation.test(s)
+// Require predicate evidence in the source, not just an adjective inside a
+// noun phrase. These checks do not trust the model's field/category choice.
+const predicate=/\b(?:is|are|be|remains?|considered|deemed)\s+(?:strictly\s+)?(?:required|mandatory|essential)\b/iu
+const qualifier=/\b(?:required|mandatory|essential)\b(?=\s*(?:$|[.!?,;:。！？；，：)]|(?:for|to|when|before|prior to|at|in|or|and|but|skills?|qualifications?|requirements?|experience|knowledge|proficiency|certifications?|licen[cs]es?|degrees?)\b))/iu
+function obligation(text){
+ const positive=withoutWaiver(text).replace(/\bmust\s+not\b/giu,' ')
+ return predicate.test(positive)||qualifier.test(positive)||
+  /必须|必备|必需|(?:需要?|须)(?:掌握|具备)|\bmust\b/iu.test(positive)
+}
+const marked=s=>withoutWaiver(s)!==s||obligation(s)
 // A purpose following an already cited qualification does not create a
 // choice of skills. Keep the whole predicate if it introduces the skills
 // ("required to know X or Y") or another explicit obligation follows.
@@ -34,8 +42,8 @@ function choiceScope(clause,local){
  const use=/\b(?:for|to)\s+|用于|以便/giu
  for(const match of clause.matchAll(use)){
   const prefix=clause.slice(0,match.index)
-  if(!obligation.test(withoutWaiver(prefix)))continue
-  if(obligation.test(clause.slice(match.index)))continue
+  if(!obligation(prefix))continue
+  if(obligation(clause.slice(match.index)))continue
   // A whole-sentence citation alone does not put a skill before an
   // infinitive (e.g. applicants are required to know X or Y).
   const purposeOnly=!/^to\s/iu.test(match[0])
@@ -55,7 +63,7 @@ function validateStrength(text,facts,choices){
   const split=clauses.length>1&&clauses.every(marked)
   for(const clause of split?clauses:[part]){
    const rest=withoutWaiver(clause)
-   const required=obligation.test(rest.replace(/\bmust\s+not\b/giu,' '))
+   const required=obligation(clause)
    const waived=rest!==clause
    if(!clause.trim())continue
    // "Preferred, not required" qualifies the preceding subject. Never
