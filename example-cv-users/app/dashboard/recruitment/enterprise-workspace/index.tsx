@@ -18,7 +18,7 @@ import { Entry } from './organization';
 import { Workspace } from './workspace';
 import './enterprise.css';
 
-type TestRoom = {virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
+type TestRoom = {mode?:string;role?:string;virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
   jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
 export type EnterpriseProps = { scope: string; enabled: number[]; preview?: boolean };
 export function EnterpriseWorkspace({ scope, enabled, preview=false }: EnterpriseProps) {
@@ -50,7 +50,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
             if(preview&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)rememberTitleLanguage(locale);
           }}>
             <span aria-hidden="true">←</span>{' '}
-            {t('个人工作台', 'Personal dashboard')}
+            {t('切换到个人工作台', 'Switch to personal workspace')}
           </a>
           <div role="group" aria-label={t('界面语言', 'Interface language')}>
             <button
@@ -68,8 +68,8 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
               English
             </button>
           </div>
-          {!preview?<a href="/account">{t('账户与退出', 'Account & sign out')}</a>:<div className="ecv-enterprise-account">
-          <a href="/account">{t('安全设置', 'Account security')}</a>
+          {!preview?<a href={'/account?workspace=enterprise&lang='+locale}>{t('账户与退出', 'Account & sign out')}</a>:<div className="ecv-enterprise-account">
+          <a href={'/account?workspace=enterprise&lang='+locale}>{t('安全设置', 'Account security')}</a>
           <button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>
           </div>}
         </header>
@@ -78,9 +78,9 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
         {switched ? (
           <p role="alert">
             {t(
-              '账号已变更，请返回个人工作台重新进入。',
-              'Account changed. Return to the personal dashboard and enter again.',
-            )}
+              '账号已变更，请重新进入企业工作台。',
+              'Account changed. Reopen your enterprise workspace.',
+            )} <a href={'/dashboard/enterprise?lang='+locale}>{t('重新进入','Reopen')}</a>
           </p>
         ) : !scope || !enabled.includes(9) ? (
           <p role="alert">
@@ -181,7 +181,17 @@ function Session({
     return <section className="career-panel" key={room.org+':'+room.version}>
       <h2>{room.name}</h2>
       <p>{t('仅限虚构资料测试，不代表企业认证。请勿输入真实个人信息。','Fictional test only. No employer certification. Do not enter real personal data.')}</p>
-      {room.state==='test_only'&&<VirtualPublisher room={room} scope={scope}/>}
+      {room.state==='test_only'&&<>
+        <p>{room.mode==='provider'?t('受控模型试点','Controlled model pilot'):room.mode==='simulated'?t('模拟模式 · 不产生模型费用','Simulation · No model charges'):t('模式待核实','Mode unavailable')}
+          {' · '}{t('示例岗位','Sample jobs')} {room.jobs?.length??0}</p>
+        <div>
+          {room.virtualPublisher&&<VirtualPublisher room={room} scope={scope}/>}
+        </div>
+        <div id="enterprise-assistants" className="enterprise-assistants-intro">
+          <h2>{t('招聘 AI 工作台','Recruiting AI workspace')}</h2>
+          <p>{t('选择岗位创建草稿，或整理已授权的虚构资料。采用建议不会发布岗位或发送邀请。','Choose a job to draft content or review authorized sample facts. Adoption never posts jobs or sends invitations.')}</p>
+        </div>
+      </>}
       {room.state!=='test_only'?<p role="status">{t('测试资格尚未生效或已停止。','Test access is pending or stopped.')}</p>:
         room.jobs?.map(job=><section key={job.id}>
           <h3>{job.title}</h3>
@@ -326,7 +336,7 @@ function Directory({
 }) {
   const t = useText();
   const preview=useContext(EnterprisePreview);
-  const [initial]=useState(()=>preview?selection(api.scope):{id:null,page:0});
+  const [initial]=useState(()=>selection(api.scope));
   const [page, go] = useState(initial.page),
     [id, pick] = useState<string | null>(initial.id);
   const [entry, chooseEntry] = useState<'create' | 'join'>();
@@ -389,7 +399,7 @@ function Directory({
     notifyRole(undefined);
     const start = next === 'create' || next === 'join' ? next : undefined;
     chooseEntry(start);
-    if(preview)remember(api.scope,start?null:next,page);
+    remember(api.scope,start?null:next,page);
     pick(start ? '' : next);
   }
   function move(delta: number) {
@@ -397,7 +407,7 @@ function Directory({
     api.clear();
     expect(undefined);
     chooseEntry(undefined);
-    if(preview)remember(api.scope,null,0);
+    remember(api.scope,null,0);
     go(page + delta);
     pick(null);
   }
@@ -481,7 +491,7 @@ function Directory({
                 go(0);
                 chooseEntry(undefined);
                 expect(org);
-                if(preview)remember(api.scope,org,0);
+                remember(api.scope,org,0);
                 pick(org);
               }}
             />
