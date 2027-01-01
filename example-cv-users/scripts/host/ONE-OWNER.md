@@ -1,5 +1,9 @@
 # One additional owner, separate from the synthetic gallery
 
+For a fifth explicitly designated owner or to manage seats four and five
+together, follow [FIVE-OWNERS.md](FIVE-OWNERS.md). Do not run the earlier
+four-seat transition on a live five-seat schema.
+
 These settings default to absent. Keep the three original file pilot hashes and
 the existing gallery rows unchanged. The separate, inactive PG17 candidate below is required for additional HD
 writes. There is no login, DNS or bucket change. Recheck the current build, class identities, project

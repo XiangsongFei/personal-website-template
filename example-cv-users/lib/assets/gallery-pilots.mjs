@@ -27,16 +27,16 @@ function initialSites(env){
  }
  return rows
 }
-// Separate one-person enrollment. Malformed configuration neither opens a
-// fourth slot nor displaces any of the original private or gallery users.
-export function verifiedOwner(env,now=Date.now()){
- if(env.ECV_FILE_WORKSPACE!=='private-pilot-v1'||!env.ECV_VERIFIED_PHOTO_OWNER||
+// Each additional seat is an explicit, independently expiring opt-in. The
+// original three-member digest list is still validated by inFilePilot.
+function checkedOwner(env,encoded,now){
+ if(env.ECV_FILE_WORKSPACE!=='private-pilot-v1'||typeof encoded!=='string'||
     typeof env.ECV_FILE_TEST_DIGEST!=='string'||env.ECV_IMAGE_POLICY||
     env.ECV_MEDIA_TRANSFER!==undefined&&env.ECV_MEDIA_TRANSFER!=='synthetic-v1')return
  const list=env.ECV_FILE_TEST_DIGEST.split(',')
  if(list.length!==3||!inFilePilot(env.ECV_FILE_TEST_DIGEST,list[0]))return
  let row
- try{row=JSON.parse(env.ECV_VERIFIED_PHOTO_OWNER)}catch{return}
+ try{row=JSON.parse(encoded)}catch{return}
  if(!row||row.verified!==true||row.optIn!==true||typeof row.enabled!=='boolean'||
   !inFilePilot(row.ownerDigest,row.ownerDigest)||list.includes(row.ownerDigest)||
   !Number.isSafeInteger(row.expiresAt)||now>=row.expiresAt||
@@ -47,11 +47,24 @@ export function verifiedOwner(env,now=Date.now()){
  if(existing.some(s=>s.site===row.site||s.origin===row.origin))return
  return row
 }
+export function verifiedOwner(env,now=Date.now()){
+ return checkedOwner(env,env.ECV_VERIFIED_PHOTO_OWNER,now)
+}
+export function additionalOwners(env,now=Date.now()){
+ const fourth=verifiedOwner(env,now)
+ const fifth=checkedOwner(env,env.ECV_FIFTH_PHOTO_OWNER,now)
+ const accepted=fourth?[fourth]:[]
+ // Preserve a previously approved fourth owner when a fifth entry collides.
+ if(fifth&&!accepted.some(row=>row.site===fifth.site||row.origin===fifth.origin||
+  row.ownerDigest===fifth.ownerDigest||row.epoch===fifth.epoch||row.manifest===fifth.manifest)){
+  accepted.push(fifth)
+ }
+ return accepted
+}
 export function pilotSites(env){
  const rows=initialSites(env)
- const owner=verifiedOwner(env)
- return owner&&env.ECV_GALLERY_STATE?.idFromName&&env.USERS_PRIVATE_FILE_R2?.get&&
-  env.USERS_PRIVATE_FILE_R2?.put?[...rows,owner]:rows
+ if(!env.ECV_GALLERY_STATE?.idFromName||!env.USERS_PRIVATE_FILE_R2?.get||!env.USERS_PRIVATE_FILE_R2?.put)return rows
+ return [...rows,...additionalOwners(env)]
 }
 export function personalGallery(env,site){
  return pilotSites(env).find(row=>row.site===site)
