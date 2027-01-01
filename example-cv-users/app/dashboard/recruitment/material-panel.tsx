@@ -119,8 +119,11 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
   const draftChanged=text!==saved||row?.action==='generate';
   const dirty=sourceChanged||draftChanged;
   const changedNumbers=row?.editIssues?.some(issue=>issue==='NUMBERS'||issue==='CLAIM_CHANGED');
-  useUnsaved(dirty||!!pending);
-  useEffect(()=>{onDirty(dirty||!!pending);},[dirty,pending,onDirty]);
+  // Opening the assistant starts a read. Switching the source cancels that
+  // read on unmount. Only unsaved edits and in-flight mutations need confirmation.
+  const protectChanges=dirty||!!pending&&pending!=='load';
+  useUnsaved(protectChanges);
+  useEffect(()=>{onDirty(protectChanges);},[protectChanges,onDirty]);
   async function perform(action:Action){
     if(active.current)return;
     if(((action==='load'&&dirty)||(action==='generate'&&draftChanged))&&
@@ -193,7 +196,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
     queueMicrotask(()=>{if(mounted)void initialRead();});
     return ()=>{mounted=false;active.current?.abort();active.current=null;};
   },[]);
-  return <div data-editing={dirty||!!pending}>
+  return <div data-editing={protectChanges}>
     <p>{draftJob?t('新岗位只使用下方完整原文，不读取已选岗位。保存仅写入独立私稿。','New job: only your complete text below is used. The selected job is excluded.'):
       t('沿用已保存的岗位和授权资料，不会发布、发送或更新岗位。','Uses saved job and authorised facts only. Never publishes, sends or updates the job.')}</p>
     <p role={problem?'alert':'status'}>{pending==='load'?t('读取中…','Loading…'):
