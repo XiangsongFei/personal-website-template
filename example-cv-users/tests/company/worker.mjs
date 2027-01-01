@@ -1,6 +1,7 @@
 // Disposable PG17, GoTrue, PostgREST and normal local application build only.
 import {fixture} from '../recruitment/fixture.mjs';
 import {setup} from '../recruitment/worker.mjs';
+import {checkImage} from './check-image.mjs';
 import {sampleCompany} from './sample.mjs';
 import {fixturePng} from '../fixtures/private-assets.mjs';
 import {randomUUID as id} from 'node:crypto';
@@ -66,7 +67,9 @@ test('signed organisation, separate company object, scoped editor, published ima
  const html=await res.text();assert.match(html,/栖木/);assert.doesNotMatch(html,/studio@example/);
  const src=html.match(/<img src="([^"]+)"/)[1];
  const photo=await read(src);assert.equal(photo.status,200);
- assert.deepEqual(Buffer.from(await photo.arrayBuffer()),fixturePng);
+ const owned=await visit({action:'asset',id:asset});
+ assert.equal(owned.status,200);assert.deepEqual(Buffer.from((await owned.json()).image,'base64'),fixturePng);
+ await checkImage(photo,fixturePng);
  await operate('revoke',{slot,asset,confirm:true});
  assert.equal((await read(src)).status,404);
  await operate('withdraw',{confirm:true});

@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {randomUUID as id} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {fixturePng,fixtureReplacementPng} from './fixtures/private-assets.mjs';
+import {checkImage,poster} from './company/check-image.mjs';
 import {sampleCompany} from './company/sample.mjs';
 import {validCompany} from '../lib/company/model.ts';
 import {companyHtml} from '../lib/company/template.ts';
@@ -31,7 +32,7 @@ function setup(t){
  const directory={...plan,confirmed:true,active:true,jobs:[]};
  const env={ECV_COMPANY_MODE:'editor-v1',ECV_COMPANY_SITES:JSON.stringify([plan]),ECV_COMPANY_ORIGIN:origin,
    ECV_COMPANY_PUBLIC:'visitor-v1',ECV_COMPANY_STORE:{getByName(name){assert.equal(name,room(org));return {
-    visit:(o,e,p,t)=>o===org&&e===plan.epoch?engine.visit(plan,p,t):null,
+    visit:(o,e,p,t,tier)=>o===org&&e===plan.epoch?engine.visit(plan,p,t,tier):null,
     run:(team,actor,cmd,epoch)=>epoch===plan.epoch?engine.run(plan,actor,team,cmd,origin):null};}},
    ECV_COMPANY_REGISTRY:{fetch:async()=>Response.json(directory)}};
  const get=(path='/company/'+slug)=>{const u=new URL(path,origin);return companyVisitor(new Request(u),u,env);};
@@ -75,7 +76,8 @@ test('grants do not follow replacement, restore, revoke, reissue or epoch change
  publish();assert.doesNotMatch(await(await get()).text(),/<img/);
  ok('grant',{confirm:true,slot,asset});assert.doesNotMatch(await(await get()).text(),/<img/);
  publish();const link=(await(await get()).text()).match(/<img src="([^"]+)"/)[1];
- assert.deepEqual(Buffer.from(await(await get(link)).arrayBuffer()),fixturePng);
+ assert.deepEqual(Buffer.from(ok('asset',{id:asset}).image,'base64'),fixturePng);
+ await checkImage(await get(link),fixturePng);
  draft.items.reverse();draft.items[2].zh.name='更名';assert.equal(ok('save',{draft}).grants[slot],asset);
  restart();assert.equal((await get(link)).status,200);
  ok('revoke',{confirm:true,slot,asset});assert.equal((await get(link)).status,404);
@@ -117,4 +119,46 @@ test('bilingual layouts, stable validation, optional fields and presentation tex
   assert.ok(!html.includes('studio@example'));
  }
  draft.items[1].id=draft.items[0].id;assert.equal(validCompany(draft),false);
+});
+
+test('two derivative sizes, private pixels, legacy links and grants shared by two placements',async t=>{
+ const {get,ok,publish,upload,env,plan,restart}=setup(t);
+ const source=await poster(1600,1000),preview=await poster(640,400);
+ const asset=upload(source),draft=sampleCompany();
+ draft.logo=asset;draft.items[2].image=asset;
+ const slot=draft.items[2].id;
+ ok('save',{draft});
+ ok('grant',{slot,asset,confirm:true});
+ ok('grant',{slot:'logo',asset,confirm:true});publish();
+ const html=await(await get()).text();
+ const urls=Array.from(html.matchAll(/<a class="company-image" href="([^"]+)"[^>]*><img src="([^"]+)"/g),m=>m.slice(1));
+ assert.equal(urls.length,2);
+ const [[logo],[detail,thumb]]=urls;
+ assert.notEqual(logo,detail);
+ assert.match(detail,/\.detail\.png$/);assert.match(thumb,/\.thumb\.png$/);
+ assert.ok(!html.includes(asset));
+ assert.deepEqual(Buffer.from(ok('asset',{id:asset}).image,'base64'),source);
+ await checkImage(await get(thumb),source,640,400,preview);
+ await checkImage(await get(detail),source,1600,1000);
+ const old=thumb.replace('.thumb.png','.png');
+ await checkImage(await get(old),source,640,400,preview);
+ restart();
+ const request=new Request(new URL(detail,env.ECV_COMPANY_ORIGIN),{method:'HEAD'});
+ const head=await companyVisitor(request,new URL(request.url),env);
+ assert.equal(head.status,200);assert.equal((await head.arrayBuffer()).byteLength,0);
+ const read=env.ECV_COMPANY_REGISTRY.fetch;
+ let n=0;
+ env.ECV_COMPANY_REGISTRY.fetch=async()=>{
+  if(++n===2)ok('revoke',{slot,asset,confirm:true});
+  return read();
+ };
+ const interrupted=await get(detail);
+ assert.equal(interrupted.status,404);assert.equal((await interrupted.arrayBuffer()).byteLength,0);
+ for(const path of [thumb,old,detail])assert.equal((await get(path)).status,404);
+ assert.equal((await get(logo)).status,200);
+ ok('grant',{slot,asset,confirm:true});
+ assert.equal((await get(detail)).status,404);publish();
+ assert.equal((await get(detail)).status,404);
+ plan.epoch++;env.ECV_COMPANY_SITES=JSON.stringify([plan]);
+ assert.equal((await get(logo)).status,404);
 });

@@ -96,6 +96,17 @@ function render({w,h,n,raw,stride},tier){
  return Buffer.concat([signature,chunk('IHDR',header),chunk('IDAT',data.subarray(0,3)),
   chunk('IDAT',data.subarray(3)),chunk('IEND',Buffer.alloc(0))])
 }
+// Pure, single-tier transform for callers which already checked the asset,
+// grant and publication. Never return source bytes or touch personal storage.
+export async function deriveAuthorizedPNG(input,tier){
+ check(input instanceof Uint8Array&&input.byteLength>0&&input.byteLength<=524288&&
+   (tier==='thumb'||tier==='detail'))
+ const source=Buffer.from(input)
+ const bytes=render(await decode(source),tier)
+ check(!bytes.equals(source)&&bytes.length<=(tier==='thumb'?1300000:6100000))
+ return new Uint8Array(bytes)
+}
+
 export async function derivePersonal(bucket,profile,kind,input,digest){
  check(profile.enabled&&Date.now()<profile.expiresAt&&['avatar','image'].includes(kind)&&
   input.byteLength<=photoLimitBytes(kind,'png-v2')&&await sha256(input)===digest)

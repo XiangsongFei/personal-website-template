@@ -34,7 +34,7 @@ export class CompanySite extends DurableObject {
     }
     return result;
   }
-  async visit(org,epoch,publicationId,token){
+  async visit(org,epoch,publicationId,token,tier){
     const p=this.plan(org,epoch);
     // An older HTTP worker can still select the short-lease visitor entry.
     // Respect the storage-side stop even there. Keep withdrawal RPCs available.
@@ -44,7 +44,7 @@ export class CompanySite extends DurableObject {
          !textOnly(this.ctx.storage,pin))return null;
     }
     if(!p||p.virtual&&!await virtualLive(this.env,p)||!publicOrigin(this.env,!!p.virtual))return null;
-    return this.engine.visit(p,publicationId,token);
+    return this.engine.visit(p,publicationId,token,tier);
   }
 }
 
