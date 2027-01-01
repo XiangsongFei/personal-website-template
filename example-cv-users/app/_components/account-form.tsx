@@ -1,4 +1,5 @@
 'use client';
+import {accountStep,enterpriseEntry} from '../../lib/account/workspace-entry';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAccountReady, useUiLocale } from './ui-locale';
 import { CodeField, PasswordField } from './form-fields';
@@ -63,15 +64,18 @@ export function AccountForm({mode}: {mode: FormMode}) {
         response = await sendAccountAction('login', {email, password, ...(returnTo ? {returnTo} : {})});
         if (response.ok && response.next === '/account') {
           const recoverEditor = new URLSearchParams(location.search).get('recoverEditor') === '1';
-          window.location.assign(returnTo ?? (recoverEditor?'/dashboard/editor':continueAt('/dashboard',location.search)));
+          window.location.assign(enterpriseEntry(location)?accountStep('/dashboard',location,locale):returnTo ?? (recoverEditor?'/dashboard/editor':continueAt('/dashboard',location.search)));
           return;
         }
       }
       setResult(response);
       if (response.ok && mode === 'signup' && response.next === '/verify-email')
-        window.location.assign(continueAt('/verify-email?email=' + encodeURIComponent(email),location.search));
-      else if (response.ok && mode === 'verify' && response.next === '/login')
-        window.location.assign(continueAt('/login',location.search));
+        window.location.assign(accountStep('/verify-email?email=' + encodeURIComponent(email),location,locale));
+      // Some deployments confirm the email with an account session. The
+      // enterprise workspace still requires a fresh password sign-in.
+      else if (response.ok && mode === 'verify' && (response.next === '/login' ||
+               (response.next === '/account' && enterpriseEntry(location))))
+        window.location.assign(accountStep('/login',location,locale));
       else if (response.ok && response.next === '/account') window.location.assign('/account');
       else if (!response.ok && response.next === '/verify-email') setVerificationEmail(email);
     } finally {

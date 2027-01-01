@@ -259,7 +259,12 @@ export default {
                 // Carry only a validated explicit language. The fragment is display-only.
                 const scopedOps = management && env.ECV_WORKSPACE_PREVIEW === 'ops';
                 const language = (managedEnterprise || scopedOps) && creationQuery(url.search).get('lang');
-                const login = language ? '/login?lang=' + language + (managedEnterprise ? '#enterprise' : '') : '/login';
+                // Keep the existing generic API challenge. A document sign-in
+                // must resume the enterprise workspace even without a locale.
+                const enterprisePage = managedEnterprise && (request.headers.get('sec-fetch-mode')==='navigate' ||
+                    request.headers.get('accept')?.split(',').some(value=>value.trim().split(';')[0]==='text/html'));
+                const login = language ? '/login?lang=' + language + (managedEnterprise ? '#enterprise' : '') :
+                    enterprisePage ? '/login#enterprise' : '/login';
                 const response = new Response(null, { status: 303, headers: { Location: landing ? continueAt('/login',url.search) : login, 'Cache-Control': 'private, no-store' } });
                 return session ? session.apply(response) : response;
             }

@@ -55,6 +55,7 @@ const english: Readonly<Record<string, string>> = {
   "注册账号": "Create an account",
   "忘记密码": "Forgot password",
   "继续验证邮箱": "Verify your email",
+  "注册后创建或加入企业。": "Create or join an organization after registration.",
   "创建你的账号": "Create your account",
   "从一个账号开始，准备你的个人网站。": "Start with an account for your personal website.",
   "已有账号？": "Already have an account?",

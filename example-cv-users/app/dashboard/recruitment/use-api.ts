@@ -272,6 +272,7 @@ export function useRead<T>(
   { scope, version, paused, wake, staff }: API,
   cmd: Cmd | null,
   profile = false,
+  pollPeriodically = true,
 ) {
   // Only editor context may stay mounted, under the same account and
   // organization. Search results and per-person evidence never use this path.
@@ -358,7 +359,7 @@ export function useRead<T>(
       if (!document.hidden && navigator.onLine && Date.now() >= retryAt)
         void reload();
     }
-    const timer = profile ? undefined : setInterval(poll, 4500);
+    const timer = profile || !pollPeriodically ? undefined : setInterval(poll, 4500);
     // Online and visible can describe the same recovery. Only resume the
     // profile once per suspension, without delaying its two ordered reads.
     let suspended = document.hidden || !navigator.onLine;
@@ -404,7 +405,7 @@ export function useRead<T>(
       window.removeEventListener('online', lifecycle);
       document.removeEventListener('visibilitychange', lifecycle);
     };
-  }, [key, input, scope, version, context, paused, wake, refresh, deny, profile]);
+  }, [key, input, scope, version, context, paused, wake, refresh, deny, profile, pollPeriodically]);
   // Keep unsaved editor state mounted under the existing disabled fieldsets.
   // Never surface old results after a pause, even for a single render.
   if (result?.key !== key) return { key, data: undefined, error: undefined };

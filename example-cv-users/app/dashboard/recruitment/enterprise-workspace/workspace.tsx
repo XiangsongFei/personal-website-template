@@ -3,6 +3,7 @@ import { useState, useCallback, useSyncExternalStore } from 'react';
 import { validTaskAccess, type TaskAccess } from '../../../../lib/recruitment/task-access';
 import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
+import {Overview} from './overview';
 import { CapacityPanel } from './capacity-panel';
 import { CompanyProfile } from '../team';
 import { Sent } from '../communication';
@@ -24,10 +25,10 @@ import {
 import type { Cmd } from '../../../../lib/recruitment/contract';
 
 const tabs = {
-  home: ['概览', 'Home'],
-  jobs: ['岗位', 'Jobs'],
-  people: ['找人才', 'Talent'],
-  history: ['联系记录', 'History'],
+  home: ['企业概览', 'Overview'],
+  jobs: ['岗位管理', 'Jobs'],
+  people: ['人才管理', 'Talent'],
+  history: ['招聘意向', 'Requests'],
   team: ['团队设置', 'Team'],
 } as const;
 const hints = {
@@ -286,29 +287,13 @@ export function Workspace({
   );
   return (
     <>
+      <div className="ecv-enterprise-layout">
+      <div className="ecv-enterprise-content">
       {header}
       {agent && (panel === 'home' || panel === 'jobs') && <p className="enterprise-notice" role="status" data-task-hold>{t(
         '新建招聘任务和申请联系确认暂未开放。您仍可查看、暂停或取消已有任务。',
         'Creating recruiting tasks and requesting approval to contact candidates are temporarily unavailable. You can still view, pause or cancel existing tasks.',
       )}</p>}
-      <nav aria-label={t('企业功能', 'Organization tools')}>
-        {(Object.keys(tabs) as Array<keyof typeof tabs>)
-          .filter((id) => canOpen(id, current, stages))
-          .map((id) => (
-            <button
-              key={id}
-              data-section={id}
-              aria-pressed={
-                id === panel ||
-                (id === 'jobs' && panel === 'newJob') ||
-                ((panel === 'members' || panel === 'edit') && id === 'team')
-              }
-              onClick={() => change(id)}
-            >
-              {t(tabs[id][0], tabs[id][1])}
-            </button>
-          ))}
-      </nav>
       {verified && (agent || !writable) && ['home', 'jobs'].includes(panel) && (
         <CapacityPanel
           team={current}
@@ -321,6 +306,7 @@ export function Workspace({
       )}
       {panel === 'home' && (
         <>
+          {verified&&<Overview team={current} api={api} stages={stages} open={change}/>}
           <CompanyProfile data={current.profile} />
           {current.memberRef && (
             <details>
@@ -449,6 +435,26 @@ export function Workspace({
           </fieldset>
         </>
       )}
+      </div>
+      <nav className="ecv-org-nav" aria-label={t('企业功能', 'Organization tools')}>
+        {(Object.keys(tabs) as Array<keyof typeof tabs>)
+          .filter((id) => canOpen(id, current, stages))
+          .map((id) => (
+            <button
+              key={id}
+              data-section={id}
+              aria-pressed={
+                id === panel ||
+                (id === 'jobs' && panel === 'newJob') ||
+                ((panel === 'members' || panel === 'edit') && id === 'team')
+              }
+              onClick={() => change(id)}
+            >
+              {t(tabs[id][0], tabs[id][1])}
+            </button>
+          ))}
+      </nav>
+      </div>
     </>
   );
 }
