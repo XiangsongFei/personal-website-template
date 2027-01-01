@@ -30,6 +30,10 @@ async function request<T>(
   }
   return response.json();
 }
+export function readMyComparison(scope:string, spec:unknown, signal:AbortSignal){
+  return request<{current:unknown}>(scope,{op:'compare',spec},signal);
+}
+
 export function readModules(scope: string, signal: AbortSignal) {
   return request<unknown>(scope, { op: 'modules' }, signal);
 }
