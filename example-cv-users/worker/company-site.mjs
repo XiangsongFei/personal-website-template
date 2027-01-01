@@ -22,10 +22,27 @@ export class CompanySite extends DurableObject {
   async run(team,actor,cmd,epoch){
     const p=this.plan(team.org,epoch);
     if(!p||p.virtual&&!await virtualLive(this.env,p))return {status:403};
-    return this.engine.run(p,actor,team,cmd,publicOrigin(this.env,!!p.virtual));
+    const scoped=p.virtual&&(this.env.ECV_VIRTUAL_STORAGE_STAGE!==undefined||this.env.ECV_VIRTUAL_EXHIBIT!==undefined);
+    if(scoped&&cmd.action==='publish')return {status:409};
+    const result=this.engine.run(p,actor,team,cmd,publicOrigin(this.env,!!p.virtual));
+    if(scoped&&result.status===200&&result.body?.draft){
+      result.body.ready=false;
+      const pin=storageExhibition(this.env);
+      if(pin&&pin.approval===p.approval&&pin.epoch===epoch&&textOnly(this.ctx.storage,pin)){
+        result.body.textExhibit=true;
+      }
+    }
+    return result;
   }
   async visit(org,epoch,publicationId,token){
     const p=this.plan(org,epoch);
+    // An older HTTP worker can still select the short-lease visitor entry.
+    // Respect the storage-side stop even there. Keep withdrawal RPCs available.
+    if(p?.virtual&&this.env.ECV_VIRTUAL_EXHIBIT!==undefined){
+      const pin=storageExhibition(this.env)
+      if(!pin||pin.publicationId!==publicationId||token||
+         !textOnly(this.ctx.storage,pin))return null;
+    }
     if(!p||p.virtual&&!await virtualLive(this.env,p)||!publicOrigin(this.env,!!p.virtual))return null;
     return this.engine.visit(p,publicationId,token);
   }

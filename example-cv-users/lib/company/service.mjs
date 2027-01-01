@@ -61,6 +61,10 @@ export async function companyApi(env,actor,cmd,read,trialStatus=null){
   if(virtual&&(!publisherAllowed(plan,actor,trialStatus)||cmd.contact===true||cmd.team===true||
       !await virtualLive(env,plan)))return {status:403};
   if(!plan)return {status:404};
+  const exhibit=virtual&&(env.ECV_VIRTUAL_EXHIBIT!==undefined||env.ECV_VIRTUAL_STORAGE_STAGE!==undefined);
+  // Publication replacement requires its own approved cutover. A draft,
+  // withdrawal, removal or explicit address release must remain possible.
+  if(exhibit&&cmd.action==='publish')return {status:409};
   const page=cmd.page??0;
   if(!Number.isInteger(page)||page<0||page>1000)return {status:400};
   const orgs=virtual?[{org:trialOrg,role:'owner',state:'test_only',expires:new Date(plan.validUntil).toISOString()}]:
@@ -86,7 +90,10 @@ export async function companyApi(env,actor,cmd,read,trialStatus=null){
   if(!authority||result.status!==200||!result.body?.draft)return result
   if(!address){result.body.ready=false;return result}
   let record=address
-  const restrict=!!result.body.published&&['save','restore','revoke'].includes(cmd.action)
+  // Only the storage object that inspected the immutable live receipt can
+  // assert that a private save cannot change any public image grant.
+  const protectedText=virtual&&result.body.textExhibit===true;
+  const restrict=!protectedText&&!!result.body.published&&['save','restore','revoke'].includes(cmd.action)
   if(change||cmd.action==='publish'||cmd.action==='withdraw'||restrict){
     try{
       record=await authority.directory(ref,{version:result.body.version,action:restrict?'restrict':cmd.action,request:cmd.request,
@@ -98,7 +105,7 @@ export async function companyApi(env,actor,cmd,read,trialStatus=null){
     if(!record)return {status:409}
   }
   result.body.address={state:record.state,days:record.days,until:record.until,owner:role==='owner'}
-  result.body.ready=result.body.ready&&['held','published','withdrawn'].includes(record.state)
+  result.body.ready=!exhibit&&!protectedText&&result.body.ready&&['held','published','withdrawn'].includes(record.state)
   return result
 }
 

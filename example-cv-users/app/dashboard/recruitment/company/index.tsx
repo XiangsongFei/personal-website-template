@@ -303,7 +303,7 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
               {!virtual&&<label><input type="checkbox" checked={contact} onChange={e=>{acceptContact(e.target.checked);accept(false);}}/>{t('确认公开企业联系方式','Publish business contact information')}</label>}
               {!virtual&&<label><input type="checkbox" checked={team} onChange={e=>{acceptTeam(e.target.checked);accept(false);}}/>{t('团队介绍已获同意，可公开','Team content approved for publication')}</label>}
               <label><input type="checkbox" checked={approve} onChange={e=>{accept(e.target.checked);show(true);}}/>{t('已审核双语内容、素材授权与发布范围','I reviewed both languages, media rights and publication scope')}</label>
-              {!state.ready&&<p>{t('访客服务未接入，暂不能发布。','The visitor service is not connected.')}</p>}
+              {state.textExhibit?<p>{t('当前展览只展示已确认的文字版。保存和图片授权不会更换线上版本。','The exhibition keeps its approved text. Saving or granting an image does not replace it.')}</p>:!state.ready&&<p>{t('访客服务未接入，暂不能发布。','The visitor service is not connected.')}</p>}
               <div className="ecv-tools">
                 <button type="button" className="s8-primary" disabled={dirty||!approve||!state.ready||state.review!==state.version}
                   onClick={()=>void send('publish',{confirm:true,team,contact})}>

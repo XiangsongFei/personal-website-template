@@ -1,5 +1,7 @@
+import {checkHandoff} from './split-readers.mjs'
 // Local Workers and disposable PG 17.12 only. Never grant a real company role.
 import test from 'node:test';
+import {fixturePng} from '../fixtures/private-assets.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -68,6 +70,7 @@ test('text-only exhibition pins the current grant, stops on withdrawal and does 
    approval:lease.approval,receipt:lease.receipt,publicationId:doc.published.id,version:doc.published.version,
    issuedAt:Date.now(),expiresAt:Date.now()+86400000*3600}
  await app.mf.dispose()
+ await checkHandoff(dir,plan,lease,pin)
  const wrong=await boot(lease,{...pin,publicationId:id()})
  assert.equal((await read(wrong)).status,404)
  await wrong.mf.dispose()
@@ -79,6 +82,41 @@ test('text-only exhibition pins the current grant, stops on withdrawal and does 
  assert.equal(live.status,200)
  assert.match(await live.text(),/虚构站点/)
  assert.equal((await display.mf.dispatchFetch('https://website.example.invalid'+virtualPath+'/careers')).status,404)
+ // Pin the actual public bytes, not just the HTTP status. Private writes,
+ // selections and revocation must not move the exhibit directory revision.
+ const editor=await display.session('owner',false)
+ const render=async(lang)=>{
+  const response=await display.mf.dispatchFetch(pin.origin+virtualPath+'?lang='+lang)
+  assert.equal(response.status,200)
+  const text=await response.text()
+  assert.doesNotMatch(text,/<img |<section id="(?:join|team|contact)"/)
+  return text
+ }
+ const texts=[await render('zh'),await render('en')]
+ const act=async(action,fields={})=>{
+  const r=await site(editor,{action,request:id(),expected,...fields})
+  assert.equal(r.status,200,action)
+  const data=await r.json()
+  expected=data.version
+  assert.equal(data.textExhibit,true)
+  assert.equal(data.ready,false)
+  assert.equal(data.published.id,pin.publicationId)
+  assert.equal(data.published.version,9)
+  assert.deepEqual([await render('zh'),await render('en')],texts)
+  return data
+ }
+ const {assets}=await act('upload',{image:fixturePng.toString('base64'),name:'private-logo.png'})
+ const draft=structuredClone(doc.draft)
+ draft.zh.name='仅限草稿'
+ draft.en.name='Never publish this draft'
+ draft.logo=assets[0].id
+ await act('save',{draft})
+ await act('grant',{slot:'logo',asset:draft.logo,confirm:true})
+ await act('review')
+ const blocked=await site(editor,{action:'publish',request:id(),expected,confirm:true})
+ assert.equal(blocked.status,409)
+ await act('revoke',{slot:'logo',asset:draft.logo,confirm:true})
+ await act('restore',{target:7,confirm:true})
  await update(await display.session('judge',false),'stop')
  assert.equal((await read(display)).status,404)
  assert.equal(await f.sql('SELECT count(*) FROM cv_recruit.orgs'),'0')
