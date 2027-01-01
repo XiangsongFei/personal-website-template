@@ -10,10 +10,36 @@ const headers={
  'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, noarchive'
 };
 const closed=()=>new Response(null,{status:404,headers});
+// The directory is an approved public projection, never the recruitment draft
+// table. Resolve versioned events before applying visibility or the render limit.
+// A later withdrawal can legitimately contain only the identity and revision.
+function currentPostings(rows,org){
+ const latest=new Map(),invalid=new Set(),legacy=[];
+ for(const row of rows){
+  if(row?.org!==org)continue;
+  if(!Object.hasOwn(row,'jobId')&&!Object.hasOwn(row,'revision')){
+   legacy.push(row);
+   continue;
+  }
+  if(!matchId(row.jobId))continue;
+  const id=row.jobId;
+  if(!Number.isSafeInteger(row.revision)||row.revision<1){invalid.add(id);continue;}
+  const prior=latest.get(id);
+  if(!prior||row.revision>prior.row.revision)latest.set(id,{row,conflict:false});
+  else if(row.revision===prior.row.revision&&JSON.stringify(row)!==JSON.stringify(prior.row))prior.conflict=true;
+ }
+ // Do not mix a legacy snapshot with a partial version feed. Legacy directories
+ // must continue to supply their whole current public snapshot until cutover.
+ if(!latest.size&&!invalid.size)return legacy;
+ return [...latest.values()].filter(({row,conflict})=>
+  !conflict&&!invalid.has(row.jobId)&&row.state==='published').map(x=>x.row);
+}
 export function openJobs(rows,org,lang,now){
- if(!Array.isArray(rows))return [];
+ if(!Array.isArray(rows)||rows.length>1000||!matchId(org)||!Number.isSafeInteger(now))return [];
  const jobs=[];
- for(const row of rows.slice(0,50)){
+ for(const row of currentPostings(rows,org)){
+   if(jobs.length===50)break;
+   if(row.paused||row.deleted||row.withdrawn||row.state!==undefined&&row.state!=='published')continue;
    if(row?.org!==org||row.public!==true||row.active!==true||row.approved!==true||
       !Number.isSafeInteger(row.validUntil)||row.validUntil<=now||
       typeof row.title?.[lang]!=='string'||!row.title[lang].trim()||row.title[lang].length>100||
