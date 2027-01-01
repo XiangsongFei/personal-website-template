@@ -136,12 +136,18 @@ export function RegistrationIntro() {
   const enterprise=useEnterpriseEntry();
   return <PageIntro title={enterprise?'企业账号注册':'创建你的账号'} description={enterprise?'注册后创建或加入企业。':'从一个账号开始，准备你的个人网站。'} />;
 }
-export function LoginIntro() {
+export function LoginIntro({ children }: { children: ReactNode }) {
   const enterprise=useEnterpriseEntry();
   const ready=useAccountReady();
   const personal=ready&&new URLSearchParams(location.search).get('personal')==='1';
-  if(!enterprise&&!personal)return <PageIntro title="欢迎回来" description="选择个人或企业登录，或直接继续上次的工作台。"/>;
-  return <PageIntro title={enterprise?'企业登录':'欢迎回来'} description={enterprise ? '登录以进入企业工作台。' : '登录以继续管理你的个人网站。'} />;
+  const description=enterprise?'登录以进入企业工作台。':personal?'登录以继续管理你的个人网站。':'选择个人或企业登录，或直接继续上次的工作台。';
+  return <>
+    <div className="login-heading">
+      <h1><UiText text={enterprise?'企业登录':'欢迎回来'}/></h1>
+      {children}
+    </div>
+    <p className="account-description"><UiText text={description}/></p>
+  </>;
 }
 
 const subscribeReady = () => () => undefined;
