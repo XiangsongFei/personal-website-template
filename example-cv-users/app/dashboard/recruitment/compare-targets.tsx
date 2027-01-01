@@ -65,14 +65,16 @@ export function CompareTargets({api}:{api:API}){
    wait(true);
    try{
      const plans=texts.map(parseJob);
-     if(plans.some(x=>!x.lines.length)||!plans.some(x=>x.lines.some(l=>l.field==='skills'||l.field==='roles'))){
+     const comparable=plans.filter(p=>p.lines.length);
+     if(!plans.some(x=>x.lines.some(l=>l.field==='skills'||l.field==='roles'))){
+       show(texts.map(value=>({lines:[],unparsed:[value],outcomes:[]})));
        say(t('请检查每个岗位的条件，至少有一项可识别的技能或岗位方向。','Check each job and include at least one recognized skill or role.'));return;
      }
      const result=await compareJobs({action:'compare-my-selected-jobs',authorizedFields:selected,
        preferences:choices.flatMap(field=>prefs[field]?[{field,only:prefs[field]}]:[]),
-       jobs:plans.map(p=>jobSpec(p.lines,lang))},
+       jobs:comparable.map(p=>jobSpec(p.lines,lang))},
        ({spec}:{spec:unknown})=>readMyComparison(api.scope,spec,AbortSignal.any([ctrl.signal,AbortSignal.timeout(9000)])));
-     if(!ctrl.signal.aborted)show(plans.map((p,i)=>({...p,outcomes:result[i]})));
+     if(!ctrl.signal.aborted)show(plans.map(p=>({...p,outcomes:p.lines.length?result[comparable.indexOf(p)]:[]})));
    }catch(error){
      if(!ctrl.signal.aborted)say(error instanceof Error&&error.message==='LIMIT'?
        t('每个岗位最多 30 条条件，请拆分。','Split jobs with more than 30 conditions.'):

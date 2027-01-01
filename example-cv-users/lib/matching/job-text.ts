@@ -65,7 +65,20 @@ export function parseJob(text:string){
     }
     const hits=find(quote);
     const skills=hits.filter(h=>h.field==='skills');
-    const years=quote.match(/(?<!\d)(\d{1,2})\s*\+?\s*(?:年(?:以上)?(?:相关)?经验|years?(?: of)? experience)/iu);
+    const years=quote.match(/(?<!\d)(\d{1,2})\s*\+?\s*(?:年(?:以上)?(?:相关)?经验|years?(?: of)?(?: relevant| work| professional)? experience)/iu);
+    const durations=quote.match(/(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[一二两三四五六七八九十]+)\s*\+?\s*(?:年|个月|years?\b|yrs?\b|months?\b)/giu)??[];
+    // Overall experience cannot establish years using a specific skill.
+    // Never project a partial match when the remaining clause changes scope.
+    if(durations.length&&(!years||durations.length!==1||Number(years[1])>30||skills.length)){
+      unparsed.push(quote);continue;
+    }
+    if(any.test(quote)){
+      const arms=quote.split(/\bor\b|或者|或/iu);
+      if(durations.length||new Set(hits.map(h=>h.field)).size!==1||hits.length<2||
+        arms.some(arm=>!find(arm).length)||/\b(?:either|one of)\b|任选|至少一项/iu.test(quote)&&arms.length===1){
+        unparsed.push(quote);continue;
+      }
+    }
     // The comparison contract represents integer lower bounds only.
     if(years&&/(?:\d\s*(?:[.\-‐‑–—~～至到]|to)\s*\d|\b(?:up to|at most|less than|under|maximum|between|exactly|no more than)\b|不超过|最多|至多|以下|以内|少于|[<≤])/iu.test(quote)){
       unparsed.push(quote);continue;

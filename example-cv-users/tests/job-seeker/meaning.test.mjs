@@ -70,3 +70,15 @@ test('only required minimum years can conflict',async()=>{
    assert.equal(rows[1].status,kind==='required'?'conflict':'verify');
  }
 });
+
+test('cross-dimension OR and unknown alternatives must not become simultaneous requirements',()=>{
+ for(const s of ['SQL or 5 years experience required','3 年经验或 Python 必须','SQL or equivalent experience required','Python or SQL or Rust or Perl required','Python or a degree required','上海或全职']){
+   assert.deepEqual(parseJob(s),{lines:[],unparsed:[s]},s);
+ }
+});
+test('only comparable overall years become thresholds, subject-specific years always need review',()=>{
+ for(const s of ['5 years of SQL experience required','5 年 SQL 经验','One year of SQL experience','SQL requires 12 months of experience','3 years React experience or 4 years SQL experience','SQL 35 years experience required']){
+   assert.deepEqual(parseJob(s),{lines:[],unparsed:[s]},s);
+ }
+ assert.deepEqual(parseJob('At least 4 years of relevant experience required').lines[0].values,[4]);
+});
