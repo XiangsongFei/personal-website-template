@@ -43,7 +43,7 @@ export function companyHtml(doc:CompanyDoc,{lang,images,details,team,contact,pat
  const about=section('about',sections.introduction[idx],paragraph(d.introduction)+(facts?'<dl>'+facts+'</dl>':''));
  const business=section('business',sections.business[idx],paragraph(d.business));
  const field=(k:'strengths'|'history'|'credentials'|'culture'|'team'|'office')=>
-   k==='team'&&(!team||virtual)?'':section(k,sections[k][idx],(k==='office'?img('office',sections.office[idx]):'')+paragraph(d[k]));
+   k==='team'&&(!team||virtual)?'':section(k,sections[k][idx],(k==='office'?img('office',sections.office[idx]):k==='team'?img('teamImage',sections.team[idx]):'')+paragraph(d[k]));
  const people=field('culture')+field('team')+field('office');
  const track=field('strengths')+field('history')+field('credentials');
  const entry=contact&&!virtual?section('contact',sections.contact[idx],paragraph(d.contact)):'';

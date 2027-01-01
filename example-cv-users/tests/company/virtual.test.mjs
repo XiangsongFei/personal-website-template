@@ -92,6 +92,7 @@ test('virtual only: operator expiry denies both derivatives on the separate demo
  assert.equal(result.status,200);
  const asset=result.body.assets[0].id;
  const draft=sampleCompany();draft.cover=asset;
+ assert.notEqual((await api('save',1,{draft:{...draft,teamImage:asset}})).status,200);
  assert.equal((await api('save',1,{draft})).status,200);
  assert.equal((await api('grant',2,{asset,slot:'cover',confirm:true})).status,200);
  assert.equal((await api('review',3)).status,200);

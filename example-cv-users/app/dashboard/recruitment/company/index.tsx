@@ -36,7 +36,7 @@ const descriptions={
   studio:['先展示作品与案例，再介绍创作团队。','Lead with project work, then introduce the people behind it.'],
   careers:['突出团队文化、办公环境与公开岗位。','Highlight culture, the workplace and published roles.']
 } as const;
-const names={logo:['企业标志','Logo'],cover:['首页主图','Cover image'],office:['办公环境图片','Office image']} as const;
+const names={logo:['企业标志','Logo'],cover:['首页主图','Cover image'],office:['办公环境图片','Office image'],teamImage:['团队图片','Team image']} as const;
 type Slot=keyof typeof names;
 export function CompanyEditor(props:Props){
   return <Workspace key={props.scope+'-'+props.org} {...props}/>;
@@ -165,7 +165,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   }
   function attachUploaded(){
     if(!uploaded||!destination||!state?.assets.some(asset=>asset.id===uploaded))return;
-    if(destination==='logo'||destination==='cover'||destination==='office'){
+    if(destination==='logo'||destination==='cover'||destination==='office'||!virtual&&destination==='teamImage'){
       change({...draft,[destination]:uploaded});
     }else{
       const item=draft.items.find(x=>x.id===destination);
@@ -175,10 +175,12 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
     offer('');pick('');
   }
   function media(slot:Slot|Item){
-    const selected=typeof slot==='string'?draft[slot]:slot.image;
+    const selected=typeof slot==='string'?draft[slot]??'':slot.image;
     return <label>{typeof slot==='string'?tr(names[slot]):t('展示图片','Image')}
       <select value={selected} onChange={e=>{
-        if(typeof slot==='string')change({...draft,[slot]:e.target.value});
+        if(slot==='teamImage'&&!e.target.value){
+          const next={...draft};delete next.teamImage;change(next);
+        }else if(typeof slot==='string')change({...draft,[slot]:e.target.value});
         else update({...slot,image:e.target.value});
       }}>
         <option value="">{t('不使用图片','No image')}</option>
@@ -296,6 +298,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
           {panel==='team'&&<>
             {text('culture',t('介绍协作方式和价值观','How the company works'))}
             {text('team',t('请勿填写未获同意的成员信息','Do not include staff information without consent'))}
+            {!virtual&&<>{media('teamImage')}<small>{t('请只选已获许可的企业图片。公开团队图需单独授权此图，并在发布时再次确认团队展示。','Use cleared company images only. Approve this image separately and confirm team display at publication.')}</small></>}
             {text('office',t('办公地点和工作环境','Working environment'))}{media('office')}
           </>}
           {panel==='contact'&&<>
@@ -315,7 +318,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
               <label>{t('将新素材关联到','Attach new image to')}
                 <select value={destination} onChange={e=>pick(e.target.value)}>
                   <option value="">{t('选择企业官网栏目','Choose a company section')}</option>
-                  {(Object.keys(names) as Slot[]).map(k=><option key={k} value={k}>{tr(names[k])}</option>)}
+                  {(Object.keys(names) as Slot[]).filter(k=>!virtual||k!=='teamImage').map(k=><option key={k} value={k}>{tr(names[k])}</option>)}
                   {draft.items.map((item,i)=><option key={item.id} value={item.id}>{tr(itemKinds[item.type])} · {item[lang].name||item[nextLang(lang)].name||i+1}</option>)}
                 </select>
               </label>
@@ -354,7 +357,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
             <button type="button" disabled={dirty||state.review!==null} onClick={()=>void send('review')}>{state.review?t('已提交','Submitted'):t('提交审核','Submit for review')}</button>
             {canRelease&&<>
               {!virtual&&<label><input type="checkbox" checked={contact} onChange={e=>{acceptContact(e.target.checked);accept(false);}}/>{t('确认公开企业联系方式','Publish business contact information')}</label>}
-              {!virtual&&<label><input type="checkbox" checked={team} onChange={e=>{acceptTeam(e.target.checked);accept(false);}}/>{t('团队介绍已获同意，可公开','Team content approved for publication')}</label>}
+              {!virtual&&<label><input type="checkbox" checked={team} onChange={e=>{acceptTeam(e.target.checked);accept(false);}}/>{draft.teamImage?t('团队介绍和团队图片均已获同意，可公开','The team description and image are approved for publication'):t('团队介绍已获同意，可公开','Team content approved for publication')}</label>}
               <label><input type="checkbox" checked={approve} onChange={e=>{accept(e.target.checked);show(true);}}/>{t('已审核双语内容、素材授权与发布范围','I reviewed both languages, media rights and publication scope')}</label>
               {state.textExhibit?<p>{t('当前展览只展示已确认的文字版。保存和图片授权不会更换线上版本。','The exhibition keeps its approved text. Saving or granting an image does not replace it.')}</p>:!state.ready&&<p>{t('访客服务未接入，暂不能发布。','The visitor service is not connected.')}</p>}
               <div className="ecv-tools">
