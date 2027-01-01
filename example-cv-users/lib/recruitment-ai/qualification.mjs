@@ -1,6 +1,6 @@
 // Match on a derived string only. Never rewrite the cited sentence.
 const predicate=/\b(?:is|are|remains?) (?:a |an )?(?:mandatory |essential )?(?:prerequisites?|requirements?)(?=\s*(?:[.;,!?]|$)|\s+for\b)/iu;
-const qualification=/^(?:an? )?(?:[a-z-]+ ){0,3}(?:degree|experience|fluency|certification|certificate|diploma|licen[cs]e|training|education|skill|qualification)$/iu;
+const qualification=/^(?:an? )?(?:(?:academic|technical|professional|relevant|safety|work|prior|industry|valid|current|driving|forklift|commercial|formal|trade|practical|university|college|language) ){0,2}(?:degree|experience|fluency|certification|certificate|diploma|licen[cs]e|training|education|skill|qualification)$/iu;
 export function unresolvedPredicate(text){
  return predicate.test(explicitModals(text));
 }
@@ -13,7 +13,9 @@ export function explicitModals(value) {
    // be normalized. Preserve all other scopes for explicit human review.
    const tail=s.slice(i+m.length).split(/[.!?;\n]/u)[0].trim();
    if(tail&&!/^for (?:this|the|that|both|all) (?:role|job|position|post|placement|roles|jobs|positions)$/iu.test(tail))return m;
-   const subject=s.slice(0,i).split(/[.!?;,\n]|\b(?:but|whereas|however)\b|\b(?:prerequisites?|requirements?)\s+and\b/iu).at(-1).trim();
+   // Recognize complete subjects. Never discard an introductory
+   // condition, a denial or a reporting verb before testing the subject.
+   const subject=s.slice(0,i).split(/[.!?;\n]/u).at(-1).trim();
    if(/^no\s/iu.test(subject)){
      return qualification.test(subject.slice(3))?'is not required':m;
    }
@@ -21,8 +23,8 @@ export function explicitModals(value) {
      const choices=subject.slice(8).split(/\s+nor\s+/iu);
      return choices.length>1&&choices.every(x=>qualification.test(x))?'is not required':m;
    }
-   // Unresolved scope cannot safely become a positive predicate.
-   return !subject||/\b(?:never|neither|nor|not|no|without|unless|if|whether|except|only if)\b/iu.test(subject)?m:'is required';
+   return qualification.test(subject)||/^(?:written |spoken |fluent )?(?:English|French|Mandarin|Cantonese|Spanish|Japanese|German|Portuguese)$/iu.test(subject)
+     ?'is required':m;
   })
   // Match the whole predicate. A negated compound verb must not fall
   // through to a second match on its last character.

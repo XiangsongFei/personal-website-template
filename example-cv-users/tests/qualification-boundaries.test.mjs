@@ -103,3 +103,17 @@ test('an unresolved qualifier in a following clause keeps the governing requirem
   assert.equal(source.slice(parent.start,parent.end),parent.text);
  }
 });
+
+test('governing prefixes, embedded denials and reported speech stay under human review',()=>{
+ for(const source of ['Without experience, a degree is a requirement.',
+  'If no internship was completed, a licence is a prerequisite.',
+  'It is false that a degree is a requirement.',
+  'The client asked whether training is a requirement.',
+  'Some staff believe certification is a requirement.',
+  'Apparently a degree is a requirement.', 'Is a degree a requirement?']){
+  const g=groupJob(actor,source,'en','governing-scope');
+  assert.notEqual(g.sources[0].kind,'REQUIRED');
+  if(source.includes(' is a '))assert.equal(g.sources[0].review,true);
+  assert.ok(g.columns.qualifications.every(r=>r.kind!=='REQUIRED'&&r.review));
+ }
+});
