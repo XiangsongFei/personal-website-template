@@ -9,6 +9,7 @@ import { FiltersPanel, initialSearch } from './filters';
 import { Facts, Picker } from './editor';
 import { Narrative } from './disclosure';
 import type { Details, PublicLink } from '../../../lib/recruitment/disclosure';
+import {PersonalGuidance} from './personal-guidance';
 import { Evidence } from '../matching/evidence';
 import { useText, feedback } from '../talent/shared';
 import { MaterialPanel } from './material-panel';
@@ -80,7 +81,7 @@ export function JobEditor({
     [compare, check] = useState<Criteria>();
   const [pending, block] = useState(false),
     [dirty, mark] = useState(false);
-  const self = useRead<{ current: Criteria | null }>(
+  const self = useRead<{ current: Criteria | null;personalGuidance?:boolean }>(
     api,
     compare ? { op: 'compare', spec: compare } : null,
   );
@@ -177,7 +178,11 @@ export function JobEditor({
             (self.error ? (
               <p role="alert">{feedback(self.error, t)}</p>
             ) : self.data?.current ? (
-              <Evidence spec={compare} facts={self.data.current} personal />
+              <>
+                <Evidence spec={compare} facts={self.data.current} personal />
+                {self.data.personalGuidance&&<PersonalGuidance scope={api.scope} spec={compare}
+                  facts={self.data.current} key={JSON.stringify([api.scope,compare,self.data.current])}/>}
+              </>
             ) : self.data ? (
               <div className="career-guide" data-compare-empty>
                 <p>

@@ -1,3 +1,4 @@
+import {personalPlan,selfGuide} from '../matching/guidance-server.mjs';
 import {publisherAllowed,virtualPlan} from '../company/virtual.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
 import {configuredTrial,roleOf} from '../recruitment-review/trial.mjs';
@@ -115,6 +116,10 @@ async function send(env: RecruitEnv, token: string, cmd: Cmd|ExchangeCommand|Tri
     );
   if (!data || typeof data !== 'object') return deny(503);
   const enabled = enabledStages(env);
+  if(cmd.op==='compare'){
+    delete data.personalGuidance;
+    if(data.current&&personalPlan(env,claims.sub))data.personalGuidance=true;
+  }
   if(cmd.op==='organizations'&&enabled.includes(9))companyAccess(env,claims.sub,data);
   if(cmd.op==='workspaceExchange'){
     if(!exchangeEnabled(env)||data.intent!==cmd.intent||!data.id||!Number.isInteger(data.revision)||
@@ -415,6 +420,17 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
           if(input.op==='modules'&&result.status===200&&publisherAllowed(virtualPlan(env),uid,result.body?.testRoom)){
             result.body.testRoom.virtualPublisher=true;
           }
+          return Response.json(result.body,{status:result.status,headers});
+        });
+      }
+      if(input?.op==='selfGuide'){
+        if(!permits(enabled,'compare')||!personalPlan(env,uid))return deny(404);
+        return await withCredential(handle,async(token:string)=>{
+          const result=await selfGuide(env,uid,input,async(query:Cmd)=>{
+            const r=await send(env,token,query,false);
+            if(!r.ok)throw new BusinessError('COMPARE_UNAVAILABLE',r.status);
+            return r.json();
+          });
           return Response.json(result.body,{status:result.status,headers});
         });
       }
