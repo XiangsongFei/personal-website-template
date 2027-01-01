@@ -8,6 +8,7 @@ import {companyGroups} from '../company';
 import {VirtualPublisher} from '../company/virtual';
 import {MaterialPanel} from '../material-panel';
 import {OrganizationRail} from './rail';
+import {SiteStatus} from './site-status';
 import {discard} from './model';
 import type {TestRoom} from './index';
 
@@ -76,11 +77,13 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
     {active&&navItem('jobs')}
   </>)}
   {canEdit&&group('resume',t('企业资料','Company profile'),fields.map(([key])=>navItem(key)))}
-  {active&&group('tools',t('工具与发布','Tools & publishing'),<>
-    {canEdit&&navItem('media',t('企业素材库','Company media'))}
+  {active&&group('ai',t('AI 助手','AI assistants'),<>
     {navItem('assistants')}
     {canEdit&&navItem('copy')}
-    {canEdit&&navItem('versions')}
+  </>)}
+  {canEdit&&group('tools',t('工具与发布','Tools & publishing'),<>
+    {navItem('media',t('企业素材库','Company media'))}
+    {navItem('versions')}
   </>)}
   {group('settings',t('账户与设置','Account & settings'),<li><a className="dashboard-nav-item" href={account} onClick={e=>{if(!discard(t))e.preventDefault()}}>{t('账户与安全','Account & security')}</a></li>)}
  </>;
@@ -94,7 +97,7 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
   {crumb&&createPortal(label(page),crumb)}
   {page==='overview'?<div className="dashboard-main org-home" id="enterprise-room">
    <section className="org-recruitment" aria-labelledby="org-hiring">
-    <header><h1 id="org-hiring">{t('招聘中心','Recruiting center')}</h1><span>{name}</span></header>
+    <header><h1 id="org-hiring">{t('招聘中心','Recruiting center')}</h1><span>{name} · {room.role==='owner'?t('所有者','Owner'):room.role==='hr'?t('招聘人员','Recruiter'):t('测试成员','Test member')}</span></header>
     <p>{t('仅限虚构资料测试，不代表企业认证。请勿输入真实个人信息。','Fictional test only. No employer certification. Do not enter real personal data.')}</p>
     {active?<nav aria-label={t('招聘工具','Recruiting tools')}>
      <a href="#jobs" className="dashboard-action dashboard-action-primary">{t('进入招聘中心','Open recruiting center')}</a>
@@ -109,7 +112,7 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
     </section>
     <div className="dashboard-overview-status"><section>
      <div className="dashboard-overview-label"><Icon kind="website"/><div><h2>{t('企业官网','Company website')}</h2>
-      <p>{t('企业私人草稿','Private company draft')}</p>
+      <SiteStatus key={scope+room.org} scope={scope} org={room.org}/>
       <p>{t('保存后可预览中英文版本，公开内容以已确认的版本为准。','Preview both languages after saving. Only confirmed content is public.')}</p>
      </div></div>
      <a href="#versions" className="dashboard-action dashboard-action-text">{t('管理企业官网','Manage website')} <Icon kind="arrow"/></a>
