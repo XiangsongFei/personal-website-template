@@ -43,6 +43,8 @@ export async function trialGateway(env,actor,input,read){
  const stub=()=>env.ECV_REVIEW_STATE.getByName(roomName)
  const cmd=modules?{op:'trialReview',org:trialOrg,action:'status'}:input
  const result=await stub().run(actor,planStamp(p),cmd,m.stages)
+ if(result.status===422&&input.op==='reviewMaterial'&&input.action==='generate'&&['OUTPUT_TRUNCATED','NO_USABLE_OUTPUT'].includes(result.body?.code))
+  return {status:422,body:{unavailable:true,code:result.body.code,retry:false}}
  if(result.status!==200)return deny(result.status)
  if(modules){
   const testRoom=result.body

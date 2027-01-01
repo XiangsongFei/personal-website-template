@@ -224,3 +224,37 @@ test('changed roster or expired plan stops access; declined applications require
  assert.equal((await call(p.owner,query)).status,403)
  assert.equal(db.prepare('SELECT count(*) n FROM calls').get().n,0)
 })
+
+test('1280: explicit interview truncation is not an unknown bill or an invitation to retry',async t=>{
+ const {p,cmd,db,call,restart}=await opened(t,{...make(),rate:{...rate,maxOutput:1280}})
+ const question={...cmd,task:'INTERVIEW_QUESTIONS',card:sample.id,consent:1}
+ let attempts=0
+ const model=async raw=>{
+  attempts++
+  const request=JSON.parse(raw)
+  assert.equal(request.max_output_tokens,1280)
+  return Response.json({id:'only-fixture',model:rate.model,status:'incomplete',
+   incomplete_details:{reason:'max_output_tokens'},service_tier:'default',usage:{input_tokens:352,output_tokens:1280},
+   output:[{type:'message',content:[{type:'output_text',text:'{"unfinished":'}]}]})
+ }
+ const response=await call(p.owner,question,model)
+ assert.equal(response.status,422)
+ assert.equal(response.body.code,'OUTPUT_TRUNCATED')
+ assert.equal(response.body.retry,false)
+ assert.equal(response.body.proposal,undefined)
+ restart()
+ const again=await call(p.owner,question,model)
+ assert.equal(again.body.code,'OUTPUT_TRUNCATED')
+ assert.equal(attempts,1)
+ const rec=db.prepare('SELECT state,hold,observation,proposal FROM calls').get()
+ assert.equal(rec.state,'invalid')
+ assert.equal(rec.hold,p.hold)
+ assert.equal(rec.proposal,null)
+ const obs=JSON.parse(rec.observation)
+ assert.equal(obs.output,1280)
+ assert.equal(obs.input,352)
+ assert.equal(obs.estimate,2912)
+ assert.equal(obs.reason,'OUTPUT_TRUNCATED')
+ assert.ok(!rec.observation.includes('unfinished'))
+ assert.equal(db.prepare('select count(*) n from drafts').get().n,0)
+})

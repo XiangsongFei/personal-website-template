@@ -96,6 +96,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
 }){
   const t=useText();
   const [row,put]=useState<Row>(),[text,edit]=useState(''),[saved,checkpoint]=useState('');
+  const [usagePending,markUsagePending]=useState(false);
   const [note,notify]=useState(''),[problem,report]=useState(false);
   const [confirmed,confirm]=useState(false),[pending,pause]=useState<Action>();
   const active=useRef<AbortController|null>(null);
@@ -150,7 +151,14 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
         signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(24000)]),
         body:JSON.stringify({...value,request})
       });
-      if(!response.ok)throw Error(String(response.status));
+      if(!response.ok){
+        if(response.status===422&&action==='generate'&&response.headers.get('content-type')?.includes('application/json')){
+          const failure=await response.json();
+          if(failure&&typeof failure==='object'&&'code' in failure&&
+              (failure.code==='OUTPUT_TRUNCATED'||failure.code==='NO_USABLE_OUTPUT'))throw Error(failure.code);
+        }
+        throw Error(String(response.status));
+      }
       const next:Row=await response.json();
       if(active.current!==ctrl)return;
       const writing=action!=='load'&&action!=='generate';
@@ -158,6 +166,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
          (writing&&(next.version!==expected+1||next.text!==text||next.adopted!==(action==='adopt'))))
         throw Error('RECEIPT');
       const copied=action==='load'&&draftJob&&initial&&next.version===0;
+      markUsagePending(false);
       put(next);setBrief(copied?initial:next.brief??'');
       if(initial)clearTransfer();
       replace(next.replaceField??'');confirm(false);retry.current=null;
@@ -178,10 +187,13 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       if(code==='403'||code==='404'){
         put(undefined);setBrief('');edit('');checkpoint('');confirm(false);
       }
+      if(action==='generate')markUsagePending(true);
       report(true);
       notify(code==='409'?t('版本冲突，请复制修改后重新读取。','Version conflict. Copy your edits and reload.'):
         code==='403'||code==='404'?t('权限已变更或助手已关闭。','Access changed or assistant disabled.'):
         code==='429'?t('当前企业试验额度不足。','Enterprise test limit reached.'):
+        code==='OUTPUT_TRUNCATED'?t('输出达到上限，回答不完整。原草稿已保留，未自动重试。请先核对用量。','The output limit was reached. Your draft is unchanged. No automatic retry. Check usage first.'):
+        code==='NO_USABLE_OUTPUT'?t('有用量记录，但未收到可用正文。原草稿已保留，未自动重试。','Usage was recorded without usable text. Your draft is unchanged. No automatic retry.'):
         code==='422'?t('请先核实来源和正文。','Review the source and draft.'):
         action==='load'?t('读取失败，请重试。','Read failed. Retry.'):
         action==='generate'?t('未确认生成结果，请核对用量。','Generation unconfirmed. Check usage.'):
@@ -204,12 +216,13 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       pending?t('保存中…','Saving…'):note}</p>
     <button type="button" disabled={!!pending} onClick={()=>void perform('load')}>{t('重新读取','Reload')}</button>
     {pending==='generate'&&<button type="button" onClick={()=>{
-      active.current?.abort();active.current=null;pause(undefined);
+      active.current?.abort();active.current=null;pause(undefined);markUsagePending(true);
       notify(t('已取消等待。请先核对用量。','Stopped waiting. Check usage before retrying.'));
     }}>{t('取消','Cancel')}</button>}
     {row&&<fieldset disabled={!!pending}>
       <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):t('待人审','Human review')} · v{row.version}</legend>
-      <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>
+      {usagePending?<small>{t('最新用量待核对，请保留编辑内容后重新读取。','Latest usage unconfirmed. Keep your edits before reloading.')}</small>:
+      <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>}
       {!sourceChanged&&row.source.length>0&&<>
         <p>{t('原文依据','Sources')}</p>
         {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
