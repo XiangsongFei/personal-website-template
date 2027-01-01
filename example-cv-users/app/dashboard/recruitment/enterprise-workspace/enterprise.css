@@ -498,3 +498,29 @@
 .enterprise-shell #dashboard-main>:is(p,div[role]){margin:24px}
 .enterprise-shell .org-detail>.career-panel{margin-top:18px}
 @media(max-width:540px){.org-recruitment .dashboard-action-primary{width:100%}.enterprise-shell .org-account summary{min-width:34px}}
+
+/* Leave room for the full wordmark when the editor mounts its preview action. */
+@media (max-width: 374px) {
+  .enterprise-shell .dashboard-header:has(.dashboard-preview-entry) {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+  .enterprise-shell .dashboard-header:has(.dashboard-preview-entry) :is(.dashboard-header-location, .dashboard-header-actions) {
+    column-gap: 0;
+  }
+  .enterprise-shell .dashboard-header:has(.dashboard-preview-entry) .dashboard-preview-entry {
+    padding-inline-end: 2px;
+    border-inline-end: 0;
+  }
+  .enterprise-shell .dashboard-header:has(.dashboard-preview-entry) .ui-locale-switch button > span {
+    padding-inline: 2px;
+  }
+  .enterprise-shell .dashboard-header:has(.dashboard-preview-entry) .ui-locale-switch > span {
+    display: none;
+  }
+}
+@media (min-width: 375px) and (max-width: 389px) {
+  .enterprise-shell .dashboard-header:has(.dashboard-preview-entry) {
+    padding-inline: 6px;
+  }
+}
