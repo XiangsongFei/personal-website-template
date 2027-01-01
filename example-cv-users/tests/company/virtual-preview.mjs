@@ -123,6 +123,36 @@ test('fictional publisher: both preview paths and the visitor page share the sam
  assert.equal(await name.inputValue(),sample.zh.name)
  const editor=page.locator('.ecv-company')
  const click=label=>editor.getByRole('button',{name:label,exact:true}).first().click()
+ await page.setViewportSize({width:1440,height:960})
+ const rail=page.locator('[data-workspace="enterprise"]')
+ const edited=sample.zh.name+' 甲'
+ await name.fill(edited)
+ await editor.locator('[aria-pressed]').filter({hasText:'素材与授权'}).click()
+ await rail.locator('a[href="#media"][aria-current="page"]').waitFor()
+ assert.equal(new URL(page.url()).hash,'#media')
+ assert.match(await page.locator('.dashboard-breadcrumb').innerText(),/素材与授权/)
+ await rail.locator('a[href="#identity"]').click()
+ await name.waitFor()
+ assert.equal(await name.inputValue(),edited)
+ const dialogs=[]
+ const deny=async dialog=>{dialogs.push(dialog.type());await dialog.dismiss()}
+ page.on('dialog',deny)
+ await rail.locator('a[href="#jobs"]').click()
+ await page.waitForFunction(()=>location.hash==='#identity')
+ assert.deepEqual(dialogs,['confirm'])
+ assert.equal(await name.inputValue(),edited)
+ assert.ok(await page.evaluate(()=>!dispatchEvent(new Event('beforeunload',{cancelable:true}))))
+ page.off('dialog',deny)
+ const accept=async dialog=>{dialogs.push(dialog.type());await dialog.accept()}
+ page.on('dialog',accept)
+ await rail.locator('a[href="#jobs"]').click()
+ await page.getByRole('heading',{name:'招聘中心',exact:true}).waitFor()
+ assert.deepEqual(dialogs,['confirm','confirm'])
+ page.off('dialog',accept)
+ await rail.locator('a[href="#identity"]').click()
+ await name.waitFor()
+ assert.equal(await name.inputValue(),sample.zh.name)
+ await page.setViewportSize({width:390,height:844})
  const view=page.frameLocator('.ecv-preview iframe').locator('body')
  async function scope(lang){
   const value=sample[lang]

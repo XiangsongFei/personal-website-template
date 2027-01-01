@@ -47,14 +47,16 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
    const update=()=>{
      const next=window.location.hash;
      if(next===current.current)return;
-     if(current.current&&!discard(t)){window.history.replaceState(history.state,'',location.pathname+location.search+current.current);return;}
+     // Switching panes in the same mounted editor preserves its draft.
+     const withinEditor=canEdit&&Object.hasOwn(companyGroups,destination(current.current))&&Object.hasOwn(companyGroups,destination(next));
+     if(!withinEditor&&!discard(t)){window.history.replaceState(history.state,'',location.pathname+location.search+current.current);return;}
      current.current=next;
      choose(next);
      window.scrollTo({top:0,behavior:'instant'});
    };
    update();window.addEventListener('hashchange',update);
    return ()=>window.removeEventListener('hashchange',update);
- },[t]);
+ },[t,canEdit]);
  const navigate=(target:string)=>{
    if(target===current.current)return;
    window.location.hash=target;
@@ -143,7 +145,7 @@ export function TrialHome({room,scope}:{room:TestRoom;scope:string}){
      </>}
     </section>)}
     {selected&&<a href="#assistants">{t('查看全部岗位','See all jobs')}</a>}
-   </section>:<VirtualPublisher panel={page} room={room} scope={scope}/>}
+   </section>:<VirtualPublisher panel={page} onPanel={next=>navigate(href(next))} room={room} scope={scope}/>}
   </div>}
  </>;
 }
