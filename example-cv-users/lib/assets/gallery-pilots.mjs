@@ -9,7 +9,7 @@ export function galleryOrigin(value){
  const match=/^https:\/\/(?:sites\.example-cv\.com\/([a-z0-9-]+)|([a-z0-9-]+)\.sites\.example-cv\.com)$/.exec(value)
  return !!match&&!!normalizeSlug(match[1]??match[2])
 }
-export function pilotSites(env){
+function initialSites(env){
  if(!env.ECV_GALLERY_SITES||env.ECV_IMAGE_POLICY||env.ECV_FILE_WORKSPACE!=='private-pilot-v1'||
     !env.ECV_GALLERY_STATE?.idFromName||!env.USERS_PRIVATE_FILE_R2?.get||!env.USERS_PRIVATE_FILE_R2?.put||
     env.ECV_MEDIA_TRANSFER!==undefined&&env.ECV_MEDIA_TRANSFER!=='synthetic-v1')return []
@@ -26,6 +26,32 @@ export function pilotSites(env){
   sites.add(row.site);origins.add(row.origin);owners.add(row.ownerDigest)
  }
  return rows
+}
+// Separate one-person enrollment. Malformed configuration neither opens a
+// fourth slot nor displaces any of the original private or gallery users.
+export function verifiedOwner(env,now=Date.now()){
+ if(env.ECV_FILE_WORKSPACE!=='private-pilot-v1'||!env.ECV_VERIFIED_PHOTO_OWNER||
+    typeof env.ECV_FILE_TEST_DIGEST!=='string'||env.ECV_IMAGE_POLICY||
+    env.ECV_MEDIA_TRANSFER!==undefined&&env.ECV_MEDIA_TRANSFER!=='synthetic-v1')return
+ const list=env.ECV_FILE_TEST_DIGEST.split(',')
+ if(list.length!==3||!inFilePilot(env.ECV_FILE_TEST_DIGEST,list[0]))return
+ let row
+ try{row=JSON.parse(env.ECV_VERIFIED_PHOTO_OWNER)}catch{return}
+ if(!row||row.verified!==true||row.optIn!==true||typeof row.enabled!=='boolean'||
+  !inFilePilot(row.ownerDigest,row.ownerDigest)||list.includes(row.ownerDigest)||
+  !Number.isSafeInteger(row.expiresAt)||now>=row.expiresAt||
+  !assetId(row.site)||row.site===env.ECV_MEDIA_PILOT_SITE||!galleryOrigin(row.origin)||
+  row.origin===env.ECV_GALLERY_ORIGIN||!assetId(row.epoch)||!assetId(row.manifest)||
+  row.previous!==undefined&&(!assetId(row.previous)||row.previous===row.epoch))return
+ const existing=initialSites(env)
+ if(existing.some(s=>s.site===row.site||s.origin===row.origin))return
+ return row
+}
+export function pilotSites(env){
+ const rows=initialSites(env)
+ const owner=verifiedOwner(env)
+ return owner&&env.ECV_GALLERY_STATE?.idFromName&&env.USERS_PRIVATE_FILE_R2?.get&&
+  env.USERS_PRIVATE_FILE_R2?.put?[...rows,owner]:rows
 }
 export function personalGallery(env,site){
  return pilotSites(env).find(row=>row.site===site)

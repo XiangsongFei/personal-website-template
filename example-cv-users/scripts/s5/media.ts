@@ -13,7 +13,7 @@ function origins(env:Host):string[]{
  if(env.SITE_MEDIA_ORIGINS===undefined)return legacy;
  let values:unknown;
  try{values=JSON.parse(env.SITE_MEDIA_ORIGINS)}catch{return []}
- if(!Array.isArray(values)||values.length>3||!values.every(galleryOrigin))return [];
+ if(!Array.isArray(values)||values.length>4||!values.every(galleryOrigin))return [];
  const list=[...legacy,...values];
  return new Set(list).size===list.length?list:[];
 }
