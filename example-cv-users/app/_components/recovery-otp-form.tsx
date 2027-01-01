@@ -1,5 +1,6 @@
 'use client';
-import {accountStep,enterpriseEntry} from '../../lib/account/workspace-entry';
+import {CreationLink} from './creation-link';
+import {accountStep} from '../../lib/account/workspace-entry';
 import {useEffectEvent,useEffect, useRef, useState, type FormEvent} from 'react';
 import {useUiLocale} from './ui-locale';
 import {CodeField} from './form-fields';
@@ -10,7 +11,7 @@ import {messages} from '../../lib/account/messages';
 import {EMAIL_MAX_LENGTH, isOtp, normalizeEmail, isRealEmail} from '../../lib/account/policy';
 
 export function RecoveryRequestForm() {
-  const {t} = useUiLocale();
+  const {t,locale} = useUiLocale();
   const form = useRef<HTMLFormElement>(null);
   const locked = useRef(false);
   const [step,setStep] = useState<'checking'|'start'|'verify'|'reset'|'restart'>('checking');
@@ -47,7 +48,7 @@ export function RecoveryRequestForm() {
       setResult(response);
       if (send) clock.start(response.retryAfter);
       if (response.ok && send) setStep('verify');
-      else if (response.ok && response.next === '/reset-password') window.location.assign(enterpriseEntry(location)?accountStep(response.next,location):response.next);
+      else if (response.ok && response.next === '/reset-password') window.location.assign(accountStep(response.next,location,locale));
       else if ([copy.restart,copy.verifyUnknown].some(s => s === response.message)) setStep('restart');
     } finally {locked.current = false; setBusy(false);}
   }
@@ -62,7 +63,7 @@ export function RecoveryRequestForm() {
   }
   function submit(event: FormEvent<HTMLFormElement>) {event.preventDefault();void perform(step === 'start');}
   if (step === 'checking') return <p role="status">{t('正在检查本次操作…')}</p>;
-  if (step === 'reset') return <a className="button-link" href="/reset-password">{t('继续设置新密码')}</a>;
+  if (step === 'reset') return <CreationLink className="button-link" href="/reset-password">{t('继续设置新密码')}</CreationLink>;
   if (step === 'restart') return <section className="recovery-state"><h2>{t('请重新开始恢复')}</h2>
     <Feedback result={result}/><button type="button" onClick={restart} disabled={busy}>{t('重新开始')}</button></section>;
   return <form ref={form} className="account-form" method="post" action="/forgot-password" onSubmit={submit} aria-busy={busy}>
