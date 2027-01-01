@@ -530,7 +530,8 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
         {!d.name.trim()&&<small>{t('在企业名片中填写当前语言的企业名称。此语言暂不对外展示。','Add a company name in this language to make its page available.')}</small>}
         {missing.length>0&&<p role="alert">{t('部分图片暂时无法预览。','Some images could not be previewed.')}
           <button type="button" disabled={!!busy} onClick={()=>retry(n=>n+1)}>{t('重试读取图片','Retry images')}</button></p>}
-        {workspaceNavigation&&!preview?<SectionPreview title={t('企业官网预览','Website preview')} html={doc} target={anchor}/>:
+        {workspaceNavigation&&!preview?<SectionPreview title={t('企业官网预览','Website preview')} html={doc} target={anchor}
+          settled={[...selected.values()].every(id=>assets[id]||missing.includes(id))}/>:
           <iframe sandbox="" referrerPolicy="no-referrer" title={t('企业官网预览','Website preview')} srcDoc={doc}/>}
       </div>
     </div>

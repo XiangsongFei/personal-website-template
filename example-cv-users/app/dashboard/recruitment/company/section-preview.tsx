@@ -25,7 +25,7 @@ function measure(html:string,host:HTMLElement){
   return body;
 }
 
-export function SectionPreview({html,title,target}:{html:string;title:string;target:string}){
+export function SectionPreview({html,title,target,settled}:{html:string;title:string;target:string;settled:boolean}){
   const frame=useRef<HTMLIFrameElement>(null),host=useRef<HTMLDivElement>(null);
   const previous=useRef<string|null>(null);
   useLayoutEffect(()=>{
@@ -33,6 +33,7 @@ export function SectionPreview({html,title,target}:{html:string;title:string;tar
     const box=child?.parentElement;
     if(!mirror||!child||!box)return;
     const body=measure(html,mirror);
+    const pictures=[...body.querySelectorAll('img')];
     function size(){
       if(!box||!child||!box.clientWidth||!box.clientHeight)return;
       child.style.height=Math.max(box.clientHeight,Math.ceil(body.getBoundingClientRect().height))+'px';
@@ -41,13 +42,23 @@ export function SectionPreview({html,title,target}:{html:string;title:string;tar
       if(target!=='top'&&!anchor)return;
       const y=anchor?anchor.getBoundingClientRect().top-body.getBoundingClientRect().top:0;
       box.scrollTop=Math.max(0,y-8);
-      previous.current=target;
+      // The editor resolves private assets after the first HTML render.
+      // A provisional position is not final until all images have geometry.
+      if(settled&&pictures.every(img=>img.complete))previous.current=target;
     }
     const observer=new ResizeObserver(size);
     observer.observe(box);observer.observe(body);
+    for(const img of pictures){
+      img.addEventListener('load',size);img.addEventListener('error',size);
+    }
     size();
-    return ()=>observer.disconnect();
-  },[html,target]);
+    return ()=>{
+      observer.disconnect();
+      for(const img of pictures){
+        img.removeEventListener('load',size);img.removeEventListener('error',size);
+      }
+    };
+  },[html,target,settled]);
   return <div className="ecv-preview-scroll" data-anchor={target}>
     <div inert aria-hidden="true" className="ecv-layout-probe" ref={host}/>
     <iframe ref={frame} sandbox="" referrerPolicy="no-referrer" title={title} srcDoc={html}/>
