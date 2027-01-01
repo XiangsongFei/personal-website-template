@@ -67,9 +67,6 @@ export function Careers({
         <a href={staffPanel ? '/dashboard?personal=1' : '/dashboard'}>
           ← {t('返回个人工作台', 'Personal dashboard')}
         </a>
-        {!error && !api.paused && !api.busy && !api.pending && data?.duty === null && stages.includes(9) && (
-          <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise workspace')} →</a>
-        )}
       </header>
       <h1>{t('求职中心', 'Job search')}</h1>
       {api.paused ? (

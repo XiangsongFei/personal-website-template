@@ -20,8 +20,8 @@ export function OrganizationRail({name,children,compact}:{name:string;children:R
  return createPortal(<WorkspaceRail kind="enterprise" label={t('企业功能','Organization tools')}
    brand={<a className="dashboard-brand" href={'/dashboard/enterprise?lang='+locale}
     onClick={event=>{if(!discard(t))event.preventDefault()}}>
-    <strong>EXAMPLE_CV</strong>
+    <strong title={name}>EXAMPLE_CV</strong>
     <span>{t('企业工作台','Enterprise workspace')}</span>
-    <b title={name}>{name}</b>
+
    </a>}>{children}</WorkspaceRail>,target)
 }

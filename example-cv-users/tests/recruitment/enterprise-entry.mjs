@@ -102,6 +102,7 @@ test('enterprise intent through sign in, scoped navigation, two teams and separa
    await capture(second,'personal-'+lang+'-390')
    await second.setViewportSize({width:1440,height:980})
   }
+  await page.locator('[data-org-account]').click()
   await page.getByRole('link',{name:'Account security'}).click()
   await page.waitForURL(url=>url.pathname==='/account'&&url.searchParams.get('workspace')==='enterprise')
   await page.getByRole('link',{name:/Return to enterprise workspace/}).waitFor()
@@ -114,6 +115,7 @@ test('enterprise intent through sign in, scoped navigation, two teams and separa
   await page.getByRole('link',{name:/Return to enterprise workspace/}).click()
   await page.locator('[data-team]').waitFor()
   await page.getByRole('heading',{name:'Lakeside Studio',exact:true}).waitFor()
+  await page.locator('[data-org-account]').click()
   await page.locator('[data-enterprise-logout]').click()
   await page.waitForURL(u=>u.pathname==='/login'&&u.hash==='#enterprise')
   await page.goto(origin+'/dashboard/enterprise')

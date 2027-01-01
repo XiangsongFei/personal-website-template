@@ -1,3 +1,4 @@
+import {configuredTrial,roleOf} from '../lib/recruitment-review/trial.mjs';
 import {enterprisePreview} from '../lib/account/enterprise-preview';
 import {titleLanguage} from '../lib/page-metadata';
 import {creationQuery,continueAt} from '../lib/account/creation';
@@ -302,21 +303,30 @@ export default {
             return session?session.apply(response):response;
         }
 
-        const personal = url.searchParams.getAll('personal').length === 1 &&
+        // An expired trial can still select a shell. It must never grant an operation.
+        const plan = user?.passwordPurpose ? configuredTrial(env) : undefined;
+        const dedicated = !!(plan && user && ['owner','hr'].includes(roleOf(plan,user.id)??''));
+        // Preserve the existing HEAD workspace-scope contract for signed clients.
+        if(request.method==='GET'&&dedicated&&session&&dashboard&&!landing&&!managedEnterprise&&!management&&
+           ['/dashboard/recruitment','/dashboard/editor','/dashboard/website','/dashboard/history','/dashboard/files','/dashboard/ai'].includes(url.pathname)){
+            const language=creationQuery(url.search).get('lang');
+            return session.apply(new Response(null,{status:303,headers:{Location:'/dashboard/enterprise'+(language?'?lang='+language:''),'Cache-Control':'private, no-store'}}));
+        }
+        const personal = !dedicated && url.searchParams.getAll('personal').length === 1 &&
             url.searchParams.get('personal') === '1' &&
             url.searchParams.getAll('lang').length <= 1 &&
             (!url.searchParams.has('lang') || creationQuery(url.search).has('lang')) &&
             Array.from(url.searchParams.keys()).every(k => k === 'personal' || k === 'lang');
-        const creating=creationQuery(url.search).has('create');
+        const creating=!dedicated&&creationQuery(url.search).has('create');
         const preferenceKey=(landing||managedEnterprise)&&user?.passwordPurpose&&enabledStages(env).includes(9)
             ? await digest('workspace-choice-v1/'+user.id):undefined;
-        const previous=preferenceKey?preference(request.headers.get('cookie')??'',preferenceKey):undefined;
+        const previous=dedicated?'enterprise':preferenceKey?preference(request.headers.get('cookie')??'',preferenceKey):undefined;
         const access = (management || managedEnterprise || landing) && user?.passwordPurpose && session && workspaceDraftScope
             ? await readWorkspaceAccess(env, session, user.id, workspaceDraftScope,landing&&!personal&&!creating&&!previous)
             : null;
         const workspace = access && access !== 'unavailable' ? access : undefined;
         const managementDuty = workspace?.duty ?? undefined;
-        if ((management && !managementDuty) || (managedEnterprise && !workspace?.enterprise)) {
+        if ((management && !managementDuty) || ((managedEnterprise || (landing && dedicated)) && !workspace?.enterprise)) {
             const denied = workspaceDenial(request,
                 management ? '/dashboard/management' : '/dashboard/enterprise',
                 closedFileRoute(failure || access === 'unavailable' ? 503 : 403));

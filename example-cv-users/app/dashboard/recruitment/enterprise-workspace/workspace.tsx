@@ -4,6 +4,7 @@ import { validTaskAccess, type TaskAccess } from '../../../../lib/recruitment/ta
 import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
 import {OrganizationRail} from './rail';
+import {DashboardIcon as Icon} from '../../../_components/dashboard';
 import {CompanyEditor,companyGroups} from '../company';
 import {useContext} from 'react';
 import {EnterprisePreview} from './preview';
@@ -322,23 +323,29 @@ export function Workspace({
     compact={<nav aria-label={t('企业功能','Organization tools')}>
       {(Object.keys(tabs) as Array<keyof typeof tabs>).map(id=>link(id))}
     </nav>}>
-    <div className="org-group">{t('工作台','Workspace')}</div>
-    {link('home',true)}{link('website',true)}
+    <details className="dashboard-nav-group" open>
+      <summary><Icon kind="workspace"/><span>{t('工作台','Workspace')}</span><Icon kind="chevron"/></summary>
+      {link('home',true)}{link('website',true)}
+    </details>
     {site&&<details className="dashboard-nav-group" open>
-      <summary>{t('官网栏目','Site sections')}</summary>
+      <summary><Icon kind="resume"/><span>{t('企业资料','Company profile')}</span><Icon kind="chevron"/></summary>
       {(Object.keys(companyGroups) as Array<keyof typeof companyGroups>)
         .filter(k=>k!=='identity'&&k!=='copy')
         .map(k=><button type="button" key={k} className="dashboard-nav-item" data-editor-section={k}
          onClick={()=>change('website',k)}>{t(companyGroups[k][0],companyGroups[k][1])}</button>)}
     </details>}
-    {(hasJob||hasSearch||canOpen('history',current,stages))&&<div className="org-group">{t('招聘管理','Recruiting')}</div>}
-    {link('jobs',true)}{link('people',true)}{link('history',true)}
-    <div className="org-group">{t('企业管理','Organization')}</div>
+    {(hasJob||hasSearch||canOpen('history',current,stages))&&<details className="dashboard-nav-group" open>
+      <summary><Icon kind="tools"/><span>{t('招聘管理','Recruiting')}</span><Icon kind="chevron"/></summary>
+      {link('jobs',true)}{link('people',true)}{link('history',true)}
+    </details>}
+    <details className="dashboard-nav-group" open>
+    <summary><Icon kind="settings"/><span>{t('企业管理','Organization')}</span><Icon kind="chevron"/></summary>
     {link('team',true)}
     {canOpen('members',current,stages)&&<button className="dashboard-nav-item" type="button" onClick={()=>change('members')}>{t('成员与权限','Members and roles')}</button>}
     {metered&&<a className="dashboard-nav-item" href="#org-usage" onClick={e=>{
       if(panel!=='home'){e.preventDefault();change('home')}
     }}>{t('套餐与用量','Plan and usage')}</a>}
+    </details>
   </OrganizationRail>;
   const content=<>
       {header}

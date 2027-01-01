@@ -38,7 +38,11 @@ test('signed virtual applicant from generic sign-in, new job and explicit adopti
   await page.getByText(/仅限虚构资料测试/).waitFor()
   const label=x=>page.getByLabel(x,{exact:true}).first()
   assert.equal(await page.locator('.job-home,[href^="/dashboard/editor"]').count(),0)
+  assert.equal(await page.locator('a[href*="personal=1"]').count(),0)
+  assert.equal(await page.locator('.career-guide').count(),0)
   await shot('direct-enterprise')
+  await page.getByRole('link',{name:'招聘 AI 助手',exact:true}).filter({visible:true}).first().click()
+  await page.locator('#enterprise-assistants').waitFor()
   await btn('岗位助手').click()
   await btn('新建独立岗位私稿').click()
   const src='岗位名称：展览协调员。负责合成展品登记。Excel 优先。'

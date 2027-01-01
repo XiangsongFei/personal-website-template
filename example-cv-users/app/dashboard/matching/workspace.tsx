@@ -52,7 +52,6 @@ export function Workspace({
           )}
         </p>
         <div className="s8-row">
-          <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise')}</a>
           <a href="/dashboard/talent">
             {t('我的人才资料', 'My talent profile')}
           </a>

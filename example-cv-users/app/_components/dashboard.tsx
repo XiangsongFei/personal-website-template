@@ -268,7 +268,7 @@ export function DashboardShell({children,section:originSection='overview',editor
   </div>;
 }
 
-export function Dashboard({personalStages,managementDuty,recruitment,site,fileNavigation,savedPreview,productText,enterprise,inboxScope,agent,platform,matching}: {personalStages?:number[];managementDuty?:'review'|'operations';recruitment?:boolean;platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
+export function Dashboard({personalStages,managementDuty,recruitment,site,fileNavigation,savedPreview,productText,inboxScope,platform,matching}: {personalStages?:number[];managementDuty?:'review'|'operations';recruitment?:boolean;platform?:boolean;agent?:boolean;matching?:boolean;inboxScope?:string;enterprise?:boolean;site: SiteViewModel;fileNavigation?:boolean;savedPreview?:boolean;productText?:boolean}) {
   const {locale} = useUiLocale();
   const draft=useWorkspaceTitles();
   const shares = useShareNavigation();
@@ -290,7 +290,7 @@ export function Dashboard({personalStages,managementDuty,recruitment,site,fileNa
   ];
   return <DashboardShell fileNavigation={fileNavigation}>
     {careers && <div className="dashboard-destinations">
-      <JobHome scope={careers} stages={personalStages ?? []} enterprise={!managementDuty && !!personalStages?.includes(9)} />
+      <JobHome scope={careers} stages={personalStages ?? []} />
     </div>}
     <section className="dashboard-intro dashboard-overview-intro" id="overview">
       <div>{careers ? <h2>{text('简历与网站', 'Résumé and website')}</h2> : <h1>{text('我的工作台', 'My workspace')}</h1>}
@@ -301,10 +301,8 @@ export function Dashboard({personalStages,managementDuty,recruitment,site,fileNa
       {managementDuty === 'review' ? text('企业认证审核', 'Organization review') : text('运营工单处理', 'Operations desk')} →
     </a>}
     {platform&&<a className="dashboard-action" href="/dashboard/platform">{text("套餐与服务","Plans and support")} →</a>}
-    {agent&&<a className="dashboard-action" href="/dashboard/agent">{text('招聘助手','Recruiting assistant')} →</a>}
     {matching&&<a className="dashboard-action" href="/dashboard/matching">{text('岗位对照','Job comparison')} →</a>}
     {inboxScope&&<InboxLink scope={inboxScope}/>}
-    {enterprise&&<a className="dashboard-action dashboard-action-primary" href="/dashboard/enterprise">{text('进入企业工作台','Enterprise workspace')} →</a>}
     <div className="dashboard-overview-status">
       <section aria-labelledby="dashboard-website-title">
         <div className="dashboard-overview-label"><DashboardIcon kind="website"/><div>

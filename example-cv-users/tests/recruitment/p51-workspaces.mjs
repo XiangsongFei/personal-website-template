@@ -33,14 +33,14 @@ test('P51 signed enterprise access, stage withdrawal and role boundaries', async
   for (const alias of [enterprise+'/',enterprise+'.rsc','/dashboard/Enterprise','/dashboard/%65nterprise',enterprise+'/jobs'])
     await page(c,alias,404);
   const home = await page(c, '/dashboard?personal=1');
-  assert.match(home,/href="\/dashboard\/enterprise"/);
+  assert.doesNotMatch(home,/href="\/dashboard\/enterprise"/);
   assert.doesNotMatch(home,/staff-work|data-staff-panel|name="org"/);
   const hub = await page(c, enterprise+'?role=owner&duty=operations');
   // Confirm the independent enterprise shell before client-side data reads.
   assert.match(hub, /<main class="dashboard enterprise-shell">/);
   assert.match(hub, /<h1>企业工作台<\/h1>/);
-  assert.match(hub, /href="\/dashboard\?personal=1"/);
-  assert.match(hub, /href="\/account"/);
+  assert.doesNotMatch(hub, /href="\/dashboard\?personal=1"|切换到个人工作台/);
+  assert.match(hub, /href="\/account\?workspace=enterprise&amp;lang=zh"/);
   assert.match(hub, /role="status">正在核对企业权限/);
   assert.doesNotMatch(hub, /data-team|data-ticket|data-staff-panel|dashboard-sidebar|job-home/);
   assert.doesNotMatch(hub,/staff-work|data-choice|\/dashboard\/talent|synthetic-only/);
