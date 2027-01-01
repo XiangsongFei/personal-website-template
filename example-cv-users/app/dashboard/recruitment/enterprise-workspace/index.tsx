@@ -1,4 +1,5 @@
 'use client';
+import {ExhibitArt} from '../../enterprise/exhibit-art';
 import {EnterprisePreview} from './preview';
 import { useContext, useEffect, useEffectEvent, useState } from 'react';
 import {rememberTitleLanguage} from '../../../../lib/page-metadata';
@@ -21,7 +22,7 @@ import './enterprise.css';
 type TestRoom = {virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
   jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
 export type EnterpriseProps = { scope: string; enabled: number[]; preview?: boolean };
-export function EnterpriseWorkspace({ scope, enabled, preview=false }: EnterpriseProps) {
+export function EnterpriseWorkspace({ scope, enabled, preview=false, art=false }: EnterpriseProps & {art?:boolean}) {
   const t = useText(),
     { locale, setLocale } = useUiLocale();
   const [generation, reset] = useState(0);
@@ -75,6 +76,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
         </header>
         {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
         <h1>{t('企业工作台', 'Organization workspace')}</h1>
+        {art&&!switched&&scope&&enabled.includes(9)&&<ExhibitArt scope={scope}/>}
         {switched ? (
           <p role="alert">
             {t(

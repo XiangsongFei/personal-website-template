@@ -1,3 +1,4 @@
+import {image,pictures} from './media.mjs'
 import {exhibitionRead} from '../lib/company/exhibit.mjs'
 import {virtualPath} from '../lib/company/virtual.mjs'
 import {companyHtml} from '../lib/company/template.ts'
@@ -13,7 +14,7 @@ async function snapshot(env,s){
 }
 export async function visit(request,env){
  const url=new URL(request.url)
- if(!['GET','HEAD'].includes(request.method)||url.pathname!==virtualPath||!['','?lang=zh','?lang=en'].includes(url.search))return closed()
+ if(!['GET','HEAD'].includes(request.method)||(url.pathname===virtualPath?!['','?lang=zh','?lang=en'].includes(url.search):!url.pathname.startsWith(virtualPath+'/pictures/')||!!url.search))return closed()
  try{
   const state=await current(env)
   if(!live(state)||url.origin!==state.site.origin)return closed()
@@ -27,8 +28,14 @@ export async function visit(request,env){
    await transition(env,receipt(state).tip,'hold')
    throw problem
   }
+  if(url.pathname!==virtualPath)return await image(env,state,doc,url.pathname,request.method)??closed()
+  const {images,links}=await pictures(env,state,doc)
   const lang=url.search==='?lang=en'?'en':'zh'
-  const html=companyHtml(doc,{lang,images:new Map(),path:virtualPath,virtual:true,team:false,contact:false,jobs:[]})
+  let html=companyHtml(doc,{lang,images,path:virtualPath,virtual:true,team:false,contact:false,jobs:[]})
+  // Only wrap exact generated image addresses, never untrusted labels or links.
+  if(links.size)html=html.replace(/<img src="([^"]+)"[^>]*>/gu,(tag,src)=>
+   links.has(src)?'<a href="'+links.get(src)+'" target="_blank" rel="noopener noreferrer" aria-label="'+
+     (lang==='zh'?'查看高清图':'Open full image')+'">'+tag+'</a>':tag)
   await same(env,state)
   return new Response(request.method==='HEAD'?null:html,{headers:{...headers,'Content-Type':'text/html; charset=UTF-8'}})
  }catch(error){

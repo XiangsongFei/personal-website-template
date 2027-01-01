@@ -8,6 +8,8 @@
   "vars": { "DISPLAY_MINIMUM": "1" },
   "durable_objects": {
     "bindings": [
+      { "name": "MEDIA_LOG", "class_name": "MediaLog" },
+      { "name": "MEDIA_WITNESS", "class_name": "MediaWitness" },
       { "name": "DISPLAY_LOG", "class_name": "DisplayLog" },
       { "name": "DISPLAY_WITNESS", "class_name": "DisplayWitness" },
       { "name": "ECV_COMPANY_STORE", "class_name": "CompanySite", "script_name": "example-cv-users" },
@@ -15,5 +17,6 @@
       { "name": "ECV_REVIEW_STATE", "class_name": "EnterpriseMaterialTrial", "script_name": "example-cv-users" }
     ]
   },
-  "migrations": [ { "tag": "display-v1", "new_sqlite_classes": ["DisplayLog", "DisplayWitness"] } ]
+  "migrations": [ { "tag": "display-v1", "new_sqlite_classes": ["DisplayLog", "DisplayWitness"] },
+    { "tag": "display-media-v1", "new_sqlite_classes": ["MediaLog","MediaWitness"] } ]
 }

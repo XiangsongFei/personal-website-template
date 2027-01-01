@@ -1,3 +1,4 @@
+import {bookName,mediaLog,ownerScope,switchMedia} from './media.mjs'
 import {trialOrg} from '../lib/recruitment-review/trial.mjs'
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers'
 import {journal,key,need,terminalStop} from './ledger.mjs'
@@ -30,3 +31,23 @@ export class Withdrawal extends WorkerEntrypoint{
  }
 }
 export default {fetch:visit}
+
+class Images extends DurableObject{
+ constructor(ctx,env){
+  super(ctx,env)
+  need(ctx.id.name===bookName)
+  this.book=mediaLog(ctx.storage)
+ }
+ read(){return this.book.read()}
+ append(event,asset){return this.book.append(event,asset)}
+}
+export class MediaLog extends Images{
+ bytes(handle,tier){return this.book.bytes(handle,tier)}
+}
+export class MediaWitness extends Images{}
+export class MediaWindow extends WorkerEntrypoint{
+ run(cmd){return switchMedia(this.env,cmd)}
+}
+export class MediaOwner extends WorkerEntrypoint{
+ run(actor,cmd){return ownerScope(this.env,actor,cmd)}
+}
