@@ -48,6 +48,7 @@ test('three templates, two languages, image staging, discard, grants, visitor co
  t.after(()=>browser.close());
  const ctx=await browser.newContext({locale:'zh-CN',viewport:{width:1440,height:970},serviceWorkers:'block'});
  let failingAsset;
+ const navigations=new Map();
  const errors=[];
  ctx.on('page',p=>p.on('pageerror',e=>errors.push(e.name)));
  await ctx.route('**/*',async route=>{
@@ -67,7 +68,9 @@ test('three templates, two languages, image staging, discard, grants, visitor co
   }
   if(u.pathname.startsWith('/company/')){
    const response=await companyVisitor(new Request(u),u,publicEnv);
-   return route.fulfill({headers:Object.fromEntries(response.headers),status:response.status,body:Buffer.from(await response.arrayBuffer())});
+   const body=Buffer.from(await response.arrayBuffer());
+   if(req.isNavigationRequest())navigations.set(req,{status:response.status,bytes:body.byteLength});
+   return route.fulfill({headers:Object.fromEntries(response.headers),status:response.status,body});
   }
   return route.fulfill({status:404});
  });
@@ -128,7 +131,27 @@ test('three templates, two languages, image staging, discard, grants, visitor co
  const old=full.url();await full.close();
  await click('素材与授权');await click('撤销公开授权');
  await page.getByText('已撤销图片展示。',{exact:true}).waitFor();
- assert.equal((await published.goto(old)).status(),404);
+ // Chromium can reject goto after it receives a zero-length HTTP error.
+ // Require both the actual main-frame response and its original visitor bytes.
+ const observed=[];
+ function record(response){
+  const request=response.request();
+  if(request.isNavigationRequest()&&request.frame()===published.mainFrame()&&request.url()===old)
+   observed.push(response);
+ }
+ published.on('response',record);
+ try{
+  const response=await published.goto(old);
+  assert.equal(response.status(),404);
+ }catch(error){
+  if(!error.message.includes('net::ERR_HTTP_RESPONSE_CODE_FAILURE'))throw error;
+  assert.equal(observed.length,1,error.message);
+ }finally{
+  published.off('response',record);
+ }
+ assert.equal(observed.length,1);
+ assert.equal(observed[0].status(),404);
+ assert.deepEqual(navigations.get(observed[0].request()),{status:404,bytes:0});
  const replacement=await poster(512,320);
  await page.locator('input[type=file]').setInputFiles({name:'brand.png',mimeType:'image/png',buffer:replacement});
  await select.selectOption('logo');await click('关联到草稿');
