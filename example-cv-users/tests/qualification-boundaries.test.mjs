@@ -75,3 +75,15 @@ test('a negative predicate cannot consume the next qualification and compound wa
   assert.equal(r.negated,true);
  }
 });
+
+test('ambiguous absence demands and negated complements require a person to check the source',()=>{
+ for(const text of ['No criminal record is a requirement for this role.',
+   'No conflict of interest is a prerequisite.', 'Experience is a prerequisite for neither role.',
+   'A licence is a requirement for no position.', 'A qualification is a requirement for some but not all roles.']){
+   const g=groupJob(actor,text,'en','manual-review');
+   assert.equal(g.sources[0].kind,'AMBIGUOUS');
+   assert.equal(g.sources[0].review,true);
+   assert.equal(g.sources[0].text,text);
+   for(const c of g.columns.qualifications)assert.equal(c.review,true);
+ }
+});

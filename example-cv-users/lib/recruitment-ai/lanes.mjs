@@ -1,4 +1,4 @@
-import {explicitModals,qualificationMarkers} from './qualification.mjs';
+import {explicitModals,qualificationMarkers,unresolvedPredicate} from './qualification.mjs';
 import {request}from '../recruitment-prompts/instructions.mjs';
 import {checkedJob,readContext}from './contract.ts';
 import {extract}from './extract.ts';
@@ -32,7 +32,7 @@ function classify(original){
  const raw=amount?.[1]??amount?.[2];
  const numeric=raw?Number(raw)||({'一':1,'两':2,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,one:1,two:2,three:3,four:4,five:5})[raw.toLowerCase()]:undefined;
  const minimum=numeric??(logic.includes('OR')||/任一|之一|一种|一项/u.test(text)?1:undefined);
- const complex=strengths.length>1;
+ const complex=unresolvedPredicate(original)||strengths.length>1;
  const review=complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
  return {kind:complex?'AMBIGUOUS':kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }
@@ -134,7 +134,7 @@ function advisory(original){
    (forward.test(text)||reverse.test(text)||zh.test(text));
  const doubleNegative=/不得不|并非不要求|\bnot\s+(?:optional|unnecessary|not\s+required)\b|(?:并非|不是|不能)(?:不需要|无需|不必|不要求)/iu.test(text);
  if(doubleNegative&&!logic.includes('NOT'))logic.push('NOT');
- const complex=uncertainWaiver||doubleNegative||(strengths.length>1&&!clarified);
+ const complex=unresolvedPredicate(original)||uncertainWaiver||doubleNegative||(strengths.length>1&&!clarified);
  const review=clarified||complex||logic.includes('CONDITIONAL')||logic.includes('AT_LEAST_N')||(logic.includes('OR')&&logic.includes('AND'));
  return {kind:complex?'AMBIGUOUS':clarified?strengths.find(x=>x!=='NOT_REQUIRED'):kind,negated,minimum,logic,review,numbers:text.match(/\d+(?:\.\d+)?(?:[-–]\d+)?/gu)??[]};
 }

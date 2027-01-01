@@ -1,11 +1,26 @@
 // Match on a derived string only. Never rewrite the cited sentence.
+const predicate=/\b(?:is|are|remains?) (?:a |an )?(?:mandatory |essential )?(?:prerequisites?|requirements?)(?=\s*(?:[.;,!?]|$)|\s+for\b)/iu;
+const qualification=/^(?:an? )?(?:[a-z-]+ ){0,3}(?:degree|experience|fluency|certification|certificate|diploma|licen[cs]e|training|education|skill|qualification)$/iu;
+export function unresolvedPredicate(text){
+ return predicate.test(explicitModals(text));
+}
 export function explicitModals(value) {
  // Consume only a modal with its own head noun. Preserve a second subject.
  return value
   .replace(/\bnot (?:a|an) (?:required|mandatory|essential|compulsory) (?:skill|tool|language|qualification|criterion|condition|credential|certificate|prerequisite|requirement)\b/giu,'not required')
-  .replace(/\b(?:is|are|remains?) (?:a |an )?(?:mandatory |essential )?(?:prerequisites?|requirements?)(?=\s*(?:[.;,!?]|$)|\s+for\b)/giu,(m,i,s)=>{
+  .replace(new RegExp(predicate.source,'giu'),(m,i,s)=>{
+   // Only unqualified predicates or simple, positive job complements can
+   // be normalized. Preserve all other scopes for explicit human review.
+   const tail=s.slice(i+m.length).split(/[.!?;,\n]/u)[0].trim();
+   if(tail&&!/^for (?:this|the|that|both|all) (?:role|job|position|post|placement|roles|jobs|positions)$/iu.test(tail))return m;
    const subject=s.slice(0,i).split(/[.!?;,\n]|\b(?:but|whereas|however)\b|\b(?:prerequisites?|requirements?)\s+and\b/iu).at(-1).trim();
-   if(/^(?:neither\b[^;]*\bnor\b|no\b(?!\s+(?:less|more|fewer|greater)\b))/iu.test(subject))return 'is not required';
+   if(/^no\s/iu.test(subject)){
+     return qualification.test(subject.slice(3))?'is not required':m;
+   }
+   if(/^neither\s/iu.test(subject)){
+     const choices=subject.slice(8).split(/\s+nor\s+/iu);
+     return choices.length>1&&choices.every(x=>qualification.test(x))?'is not required':m;
+   }
    // Unresolved scope cannot safely become a positive predicate.
    return !subject||/\b(?:never|neither|nor|not|no|without|unless|if|whether|except|only if)\b/iu.test(subject)?m:'is required';
   })
