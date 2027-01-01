@@ -71,10 +71,19 @@ test('real Worker with separate address store, owner release and staff eligibili
  const res=await read(link);assert.equal(res.status,200);
  const html=await res.text();assert.match(html,/栖木/);assert.doesNotMatch(html,/studio@example/);
  const src=html.match(/<img src="([^"]+)"/)[1];
+ const checkHead=async status=>{
+   const r=await worker.mf.dispatchFetch(origin+src,{method:'HEAD'});
+   assert.equal(r.status,status);
+   assert.equal((await r.arrayBuffer()).byteLength,0);
+   for(const name of ['cache-control','cdn-cache-control','cloudflare-cdn-cache-control'])
+     assert.match(r.headers.get(name),/no-store/);
+ }
+ await checkHead(200);
  const photo=await read(src);assert.equal(photo.status,200);
+ // Consume the visitor body before dispatching another in-process fetch.
+ await checkImage(photo,fixturePng);
  const owned=await visit({action:'asset',id:asset});
  assert.equal(owned.status,200);assert.deepEqual(Buffer.from((await owned.json()).image,'base64'),fixturePng);
- await checkImage(photo,fixturePng);
  const career=await read(link+'/careers?lang=en')
  assert.equal(career.status,200);assert.match(await career.text(),/Garden planner/)
  assert.equal((await visit({action:'release',expected,confirm:true,label:'different-name',request:id()})).status,403)
@@ -82,6 +91,7 @@ test('real Worker with separate address store, owner release and staff eligibili
  const closed=await operate('release',{confirm:true,label:plan.slug})
  assert.equal(closed.address.state,'recovering');assert.equal(closed.address.days,30)
  assert.equal((await read(src)).status,404)
+ await checkHead(404)
  assert.equal((await read(link)).status,404)
  assert.equal((await operate('load')).address.days,30)
  const restored=await operate('cancel',{confirm:true,label:plan.slug})
@@ -93,6 +103,7 @@ test('real Worker with separate address store, owner release and staff eligibili
  await operate('review');await operate('publish',{confirm:true})
  assert.equal((await read(link)).status,200)
  assert.equal((await read(src)).status,404)
+ await checkHead(404)
  await operate('withdraw',{confirm:true})
  assert.equal((await read(link)).status,404)
 })
