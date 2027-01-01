@@ -22,6 +22,20 @@ type Panel=keyof typeof groups;
 const tasks={tagline:['标语','Tagline'],about:['简介','About'],strengths:['优势','Strengths'],product:['业务介绍','Business'],
   culture:['文化','Culture'],careers:['招聘介绍','Careers'],translate:['对照译稿','Bilingual copy']} as const;
 const nextLang=(lang:Lang)=>lang==='zh'?'en':'zh';
+const examples={
+  name:['客户可见的名称','Name used on the company site'],
+  intro:['一句话说明服务对象与解决的问题','Who was this for and what did it solve?'],
+  detail:['介绍交付内容、适用场景与服务边界','Describe deliverables, use cases and scope'],
+  background:['说明项目缘起，隐去不宜公开的客户资料','Describe the project context without private client details'],
+  need:['客户最希望解决的问题','What did the client need?'],
+  solution:['团队采用的方法与交付过程','How did your team deliver the solution?'],
+  outcome:['仅填写已核实并可公开的成果','Include only verified outcomes cleared for publication']
+} as const;
+const descriptions={
+  business:['先介绍企业与主营业务，再展示产品和案例。','Lead with the company and its services, followed by products and case studies.'],
+  studio:['先展示作品与案例，再介绍创作团队。','Lead with project work, then introduce the people behind it.'],
+  careers:['突出团队文化、办公环境与公开岗位。','Highlight culture, the workplace and published roles.']
+} as const;
 const names={logo:['企业标志','Logo'],cover:['首页主图','Cover image'],office:['办公环境图片','Office image']} as const;
 type Slot=keyof typeof names;
 export function CompanyEditor(props:Props){
@@ -36,6 +50,8 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
   const [note,tell]=useState(''),[error,report]=useState(''),[busy,lock]=useState('');
   const [contact,acceptContact]=useState(false),[team,acceptTeam]=useState(false),[approve,accept]=useState(false);
   const [advice,review]=useState<Advice>(),[field,focus]=useState<Field>('introduction');
+  const [uploaded,offer]=useState(''),[destination,pick]=useState('');
+  const [missing,failed]=useState<string[]>([]),[attempt,retry]=useState(0);
   const [assets,showAssets]=useState<Record<string,string>>({});
   const active=useRef<AbortController|null>(null),ticket=useRef({key:'',request:''}),full=useRef<HTMLDialogElement>(null);
   const dirty=!!state&&JSON.stringify(state.draft)!==JSON.stringify(draft);
@@ -83,6 +99,10 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
       if(!validCompany(result.draft)||!Number.isSafeInteger(result.version)||
           (!['load','assist'].includes(action)&&result.version!==cmd.expected+1))throw Error('RECEIPT');
       ticket.current={key:'',request:''};reset();set(result);
+      if(action==='upload'){
+        const added=result.assets.filter(a=>!state?.assets.some(old=>old.id===a.id));
+        offer(added.length===1?added[0].id:'');pick('');
+      }else if(action==='load'||action==='restore'){offer('');pick('');}
       if(!dirty||!['upload','assist'].includes(action))edit(result.draft);
       review(result.advice);
       const messages:Record<string,string>={
@@ -108,23 +128,29 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
   },[]);
   const previewImages=useEffectEvent(async(signal:AbortSignal)=>{
     if(!state)return;
-    try{
-      for(const id of new Set(selected.values())){
+    const unavailable:string[]=[];
+    for(const id of new Set(selected.values())){
+      if(signal.aborted)return;
+      if(assets[id])continue;
+      if(!state.assets.some(f=>f.id===id)){unavailable.push(id);continue;}
+      try{
+        const value=await api({action:'asset',id},signal) as {image:string};
         if(signal.aborted)return;
-        if(!assets[id]&&state.assets.some(f=>f.id===id)){
-          const value=await api({action:'asset',id},signal) as {image:string};
-          if(signal.aborted)return;
-          showAssets(old=>({...old,[id]:'data:image/png;base64,'+value.image}));
-        }
+        showAssets(old=>({...old,[id]:'data:image/png;base64,'+value.image}));
+      }catch(e){
+        if(signal.aborted)return;
+        if(e instanceof Error&&e.message==='CLOSED'){alertProblem(e);return;}
+        unavailable.push(id);
       }
-    }catch(e){if(!signal.aborted)alertProblem(e);}
+    }
+    if(!signal.aborted)failed(unavailable);
   });
   const imageKeys=[...selected.values()].join(',');
   useEffect(()=>{
     const c=new AbortController();
     queueMicrotask(()=>{if(!c.signal.aborted)void previewImages(c.signal);});
     return ()=>c.abort();
-  },[state,imageKeys]);
+  },[state,imageKeys,attempt]);
   if(!state)return <div className="ecv-company"><p role={error?'alert':'status'}>{error||t('正在读取企业官网…','Opening company website…')}</p>
     {error&&<button type="button" onClick={()=>void send('load')}>{t('重新读取','Reload')}</button>}</div>;
   const lang=language,d=draft[lang];
@@ -136,6 +162,17 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
     const common={value:d[key],placeholder,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>
       change({...draft,[lang]:{...d,[key]:e.target.value}})};
     return <label key={key}>{tr(sections[key])}{short?<input {...common} maxLength={key==='tagline'?240:120}/>:<textarea {...common} maxLength={1800} rows={4}/>}</label>;
+  }
+  function attachUploaded(){
+    if(!uploaded||!destination||!state?.assets.some(asset=>asset.id===uploaded))return;
+    if(destination==='logo'||destination==='cover'||destination==='office'){
+      change({...draft,[destination]:uploaded});
+    }else{
+      const item=draft.items.find(x=>x.id===destination);
+      if(!item)return;
+      update({...item,image:uploaded});
+    }
+    offer('');pick('');
   }
   function media(slot:Slot|Item){
     const selected=typeof slot==='string'?draft[slot]:slot.image;
@@ -163,9 +200,9 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
         return <details key={entry.id} open={i===0} className="ecv-editor-item">
           <summary>{i+1} · {langCopy.name||tr(itemKinds[type])}</summary>
           {keys.map(k=><label key={k}>{tr(itemFields[k])}
-            <textarea rows={k==='name'?1:3} value={langCopy[k]} maxLength={k==='name'?120:1800}
+            <textarea placeholder={tr(examples[k])} rows={k==='name'?1:3} value={langCopy[k]} maxLength={k==='name'?120:1800}
               onChange={e=>update({...entry,[lang]:{...langCopy,[k]:e.target.value}})}/></label>)}
-          <label>{t('详情链接（HTTPS）','Details link (HTTPS)')}<input type="url" value={entry.link} maxLength={600} onChange={e=>update({...entry,link:e.target.value})}/></label>
+          <label>{t('详情链接（HTTPS）','Details link (HTTPS)')}<input type="url" placeholder="https://" value={entry.link} maxLength={600} onChange={e=>update({...entry,link:e.target.value})}/></label>
           {media(entry)}
           {type==='product'&&<label>{t('关联案例','Related case')}
             <select value={entry.related} onChange={e=>update({...entry,related:e.target.value})}>
@@ -234,9 +271,10 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
             <label>{t('展示样式','Template')}
               <select value={draft.template} onChange={e=>change({...draft,template:e.target.value as Template})}>
                 <option value="business">Business</option>
-                <option value="studio">Studio · {t('预览版','Preview')}</option>
-                <option value="careers">Careers · {t('预览版','Preview')}</option>
+                <option value="studio">Studio</option>
+                <option value="careers">Careers</option>
               </select></label>
+            <small>{virtual&&draft.template==='careers'?t('虚构站仅展示文化和办公环境，不开放招聘。','The demo shows culture and the workplace only. Recruiting is disabled.'):tr(descriptions[draft.template])}</small>
             {text('name',t('填写对外使用的企业名称','Public company name'),true)}
             {text('tagline',t('用一句话说清企业提供的价值','What does the company do?'),true)}
             {media('logo')}{media('cover')}
@@ -263,7 +301,7 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
           {panel==='contact'&&<>
             {text('contact',t('只填写可公开的企业联系渠道','Business contact channels approved for publication'))}
             {text('join',t('介绍招聘方向。此处不会创建岗位。','Describe hiring areas. This does not create jobs.'))}
-            <small>{t('招聘页只显示经确认且未过期的公开岗位。','Only approved, active public listings appear on the careers page.')}</small>
+            <small>{virtual?t('仅保存在虚构企业草稿中。访客不会看到联系方式和招聘入口。','Stored only in the fictional draft. Visitors cannot see contact details or recruitment links.'):t('招聘页只显示经确认且未过期的公开岗位。','Only approved, active public listings appear on the careers page.')}</small>
           </>}
           {panel==='media'&&<>
             <p>{t('图片默认仅企业内部可见。先在栏目中选择并保存，再逐图授权。更换图片不会继承授权。','Private by default. Select and save an image, then approve each use. Replacement clears permission.')}</p>
@@ -272,6 +310,21 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
                 const f=e.target.files?.[0];e.target.value='';if(f)void send('upload',{},f);
               }}/></label>
             <small>{t('请先保存修改。PNG、JPG、WebP，原图至多 15 MiB。','Save edits first. PNG, JPG, WebP, up to 15 MiB per original.')}</small>
+            {uploaded&&state.assets.some(a=>a.id===uploaded)&&<div className="ecv-consent">
+              <span>{state.assets.find(a=>a.id===uploaded)?.name}</span>
+              <label>{t('将新素材关联到','Attach new image to')}
+                <select value={destination} onChange={e=>pick(e.target.value)}>
+                  <option value="">{t('选择企业官网栏目','Choose a company section')}</option>
+                  {(Object.keys(names) as Slot[]).map(k=><option key={k} value={k}>{tr(names[k])}</option>)}
+                  {draft.items.map((item,i)=><option key={item.id} value={item.id}>{tr(itemKinds[item.type])} · {item[lang].name||item[nextLang(lang)].name||i+1}</option>)}
+                </select>
+              </label>
+              {destination&&selected.has(destination)&&<small>{t('此栏目已有图片。保存替换后，原图片的公开授权将失效。','Saving a replacement will end permission for the previous image.')}</small>}
+              <div className="ecv-tools">
+                <button type="button" disabled={!destination} onClick={attachUploaded}>{t('关联到草稿','Attach to draft')}</button>
+                <button type="button" onClick={()=>{offer('');pick('');}}>{t('暂不关联','Keep in library')}</button>
+              </div>
+            </div>}
             <p>{state.assets.length} / 48</p>
             {!selected.size?<p>{t('尚未关联图片。','No images assigned.')}</p>:[...selected].map(([k,id])=>consent(k,id))}
           </>}
@@ -341,6 +394,9 @@ function Workspace({scope,org,writable,page=0,virtual=false}:Props){
       <div className="ecv-preview">
         <div className="ecv-tools">{previewBar}<button type="button" onClick={()=>full.current?.showModal()}>{t('全屏','Full screen')}</button></div>
         <small>{preview?t('仅预览已勾选且获准的内容','Only approved selections'):t('编辑预览，含私有内容','Editing preview includes private content')}</small>
+        {!d.name.trim()&&<small>{t('在企业名片中填写当前语言的企业名称。此语言暂不对外展示。','Add a company name in this language to make its page available.')}</small>}
+        {missing.length>0&&<p role="alert">{t('部分图片暂时无法预览。','Some images could not be previewed.')}
+          <button type="button" disabled={!!busy} onClick={()=>retry(n=>n+1)}>{t('重试读取图片','Retry images')}</button></p>}
         {frame(false)}
       </div>
     </div>
