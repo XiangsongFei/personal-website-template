@@ -96,6 +96,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
 }){
   const t=useText();
   const [row,put]=useState<Row>(),[text,edit]=useState(''),[saved,checkpoint]=useState('');
+  const [usagePending,markUsagePending]=useState(false);
   const [note,notify]=useState(''),[problem,report]=useState(false);
   const [confirmed,confirm]=useState(false),[pending,pause]=useState<Action>();
   const active=useRef<AbortController|null>(null);
@@ -165,6 +166,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
          (writing&&(next.version!==expected+1||next.text!==text||next.adopted!==(action==='adopt'))))
         throw Error('RECEIPT');
       const copied=action==='load'&&draftJob&&initial&&next.version===0;
+      markUsagePending(false);
       put(next);setBrief(copied?initial:next.brief??'');
       if(initial)clearTransfer();
       replace(next.replaceField??'');confirm(false);retry.current=null;
@@ -185,6 +187,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       if(code==='403'||code==='404'){
         put(undefined);setBrief('');edit('');checkpoint('');confirm(false);
       }
+      if(action==='generate')markUsagePending(true);
       report(true);
       notify(code==='409'?t('版本冲突，请复制修改后重新读取。','Version conflict. Copy your edits and reload.'):
         code==='403'||code==='404'?t('权限已变更或助手已关闭。','Access changed or assistant disabled.'):
@@ -213,12 +216,13 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       pending?t('保存中…','Saving…'):note}</p>
     <button type="button" disabled={!!pending} onClick={()=>void perform('load')}>{t('重新读取','Reload')}</button>
     {pending==='generate'&&<button type="button" onClick={()=>{
-      active.current?.abort();active.current=null;pause(undefined);
+      active.current?.abort();active.current=null;pause(undefined);markUsagePending(true);
       notify(t('已取消等待。请先核对用量。','Stopped waiting. Check usage before retrying.'));
     }}>{t('取消','Cancel')}</button>}
     {row&&<fieldset disabled={!!pending}>
       <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):t('待人审','Human review')} · v{row.version}</legend>
-      <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>
+      {usagePending?<small>{t('最新用量待核对，请保留编辑内容后重新读取。','Latest usage unconfirmed. Keep your edits before reloading.')}</small>:
+      <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>}
       {!sourceChanged&&row.source.length>0&&<>
         <p>{t('原文依据','Sources')}</p>
         {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
