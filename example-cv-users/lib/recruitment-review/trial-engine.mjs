@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {changedClaim,context,draftTransition,requireValue as need,reviewedOutput,status} from './workspace-core.mjs'
 import {carry,jobs,planStamp,roleOf,sample,trialName,trialOrg,validateTrial} from './trial.mjs'
 import {validateMaterial} from './workspace-gateway.mjs'
+import {ledger,allocation,allowedSynthetic,providerSlot} from './provider-batch.mjs'
 import {serialize,receive} from './responses-wire.mjs'
 
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
@@ -20,6 +21,11 @@ export function createTrialStore(storage){
   sql(`CREATE TABLE IF NOT EXISTS simulation_decisions(
    version INTEGER PRIMARY KEY, stamp TEXT NOT NULL, state TEXT NOT NULL, actor TEXT NOT NULL,
    at INTEGER NOT NULL, appointment TEXT NOT NULL, action TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE)`)
+  sql('CREATE TABLE IF NOT EXISTS provider_decisions(version INTEGER PRIMARY KEY, stamp TEXT NOT NULL,state TEXT NOT NULL,actor TEXT NOT NULL,at INTEGER NOT NULL)')
+  sql('CREATE TABLE IF NOT EXISTS provider_allocation(slot INTEGER PRIMARY KEY CHECK(slot=1), batch TEXT NOT NULL, terms TEXT NOT NULL)')
+  sql(`CREATE TABLE IF NOT EXISTS provider_attempts(
+    attempt TEXT PRIMARY KEY,batch TEXT NOT NULL,model TEXT NOT NULL,price_id TEXT NOT NULL,
+    input_rate INTEGER NOT NULL,output_rate INTEGER NOT NULL,hold INTEGER NOT NULL,stamp TEXT NOT NULL)`)
   sql('CREATE TABLE IF NOT EXISTS budgets(mode TEXT PRIMARY KEY, terms TEXT)')
   sql('CREATE TABLE IF NOT EXISTS calls(request TEXT PRIMARY KEY, mode TEXT, actor TEXT, task TEXT, signature TEXT, attempt TEXT UNIQUE, hold INTEGER, state TEXT, at INTEGER, observation TEXT, proposal TEXT)')
   sql('CREATE TABLE IF NOT EXISTS drafts(pin TEXT, version INTEGER, request TEXT UNIQUE, signature TEXT, doc TEXT, PRIMARY KEY(pin,version))')
@@ -28,13 +34,24 @@ export function createTrialStore(storage){
  })
  const latest=pin=>JSON.parse(one('SELECT doc FROM drafts WHERE pin=? ORDER BY version DESC LIMIT 1',pin)?.doc??'{"version":0,"text":"","adopted":false}')
  // Separate sequences prevent a simulation vote from authorizing a formal plan.
- const decision=p=>(p.simulatedReviewer
+ const decision=p=>(p.providerBatch?one('SELECT * FROM provider_decisions ORDER BY version DESC LIMIT 1'):p.simulatedReviewer
   ?one('SELECT * FROM simulation_decisions ORDER BY version DESC LIMIT 1')
   :one('SELECT * FROM decisions ORDER BY version DESC LIMIT 1'))??{version:0}
  const revoked=r=>one("SELECT 1 FROM simulation_decisions WHERE appointment=? AND action='revokeReviewer'",r.appointment)
  const live=p=>Date.now()<p.until&&(!p.simulatedReviewer||
    (Date.now()<p.simulatedReviewer.expiresAt&&!revoked(p.simulatedReviewer)))
  const usage=(mode,actor)=>one('SELECT count(*) calls,coalesce(sum(hold),0) outstanding FROM calls WHERE mode=? AND (? IS NULL OR actor=?)',mode,actor,actor)
+ const observations=()=>one(`SELECT
+  coalesce(sum(CASE WHEN state='unknown' THEN 1 ELSE 0 END),0) AS unknown,
+  coalesce(sum(CASE WHEN state='reserved' THEN 1 ELSE 0 END),0) AS pending,
+  coalesce(sum(CASE WHEN state='stale' THEN 1 ELSE 0 END),0) AS stale,
+  coalesce(sum(CASE WHEN state='invalid' THEN 1 ELSE 0 END),0) AS invalid,
+  coalesce(sum(CASE WHEN state='ready' THEN 1 ELSE 0 END),0) AS ready,
+  coalesce(sum(json_extract(observation,'$.estimate')),0) AS estimated,
+  coalesce(sum(json_extract(observation,'$.input')),0) AS inputTokens,
+  coalesce(sum(json_extract(observation,'$.output')),0) AS outputTokens,
+  coalesce(max(json_extract(observation,'$.estimate')>hold),0) AS overrun
+  FROM calls WHERE mode=?`,providerSlot)
  const pending=()=>({status:503,body:{unavailable:true}})
  function control(p,actor,cmd){
   const who=roleOf(p,actor),stamp=digest(planStamp(p)),r=p.simulatedReviewer
@@ -45,6 +62,12 @@ export function createTrialStore(storage){
   if(!allowedAction||
    Object.keys(cmd).some(k=>!['op','org','action','expected','confirmed','stamp'].includes(k)))return stop(400)
   return atomic(()=>{
+   const batch=p.providerBatch
+   if(batch){
+    const anchor=one('SELECT * FROM provider_allocation WHERE slot=1')
+    if(anchor)need(anchor.batch===batch.batchId&&anchor.terms===digest(allocation(p)),'DENIED')
+    else need(cmd.action==='status'||cmd.action==='submit','DENIED')
+   }
    let last=decision(p)
    let state=last.stamp===stamp?last.state:'unreviewed',version=last.version
    if(cmd.action!=='status'){
@@ -70,6 +93,9 @@ export function createTrialStore(storage){
      sql('INSERT INTO simulation_decisions VALUES(?,?,?,?,?,?,?,?)',
        ++version,stamp,state,actor,Date.now(),r.appointment,cmd.action,randomUUID())
      last=decision(p)
+    }else if(batch){
+     sql('INSERT OR IGNORE INTO provider_allocation VALUES(1,?,?)',batch.batchId,digest(allocation(p)))
+     sql('INSERT INTO provider_decisions VALUES(?,?,?,?,?)',++version,stamp,state,actor,Date.now())
     }else sql('INSERT INTO decisions VALUES(?,?,?,?,?)',++version,stamp,state,actor,Date.now())
    }
    const receipt=r&&last.stamp===stamp?{
@@ -81,7 +107,7 @@ export function createTrialStore(storage){
     role:who,mode:p.mode,until:p.until,...(r?{reviewUntil:r.expiresAt,receipt}:{})}
    if(who==='simulation_review')return {status:200,body:info}
    return {status:200,body:{...info,requests:p.requests,cap:p.cap,hold:p.hold,
-    ...(who==='review'?{usage:usage(p.mode,null),prior:carry}:{}),
+    ...(who==='review'?{usage:{...usage(ledger(p),null),...(batch?observations():{})},prior:carry}:{}),
     ...(state==='test_only'&&who!=='review'?{jobs:subjects,card}:{})}}
   })
  }
@@ -90,6 +116,7 @@ export function createTrialStore(storage){
   need(state.state==='test_only'&&state.stamp===digest(planStamp(p))&&state.version===version&&
    live(p)&&['owner','hr'].includes(role),'DENIED')
   return {org:trialOrg,actor,role,member:actor,organizationRevision:version,
+   ...(p.providerBatch?{providerBatch:p.providerBatch.batchId}:{}),
    ...(p.simulatedReviewer?{testAppointment:p.simulatedReviewer.appointment}:{})}
  }
  function materialBasis(p,actor,cmd,stages){
@@ -146,13 +173,20 @@ export function createTrialStore(storage){
   }
   const frozen=one('SELECT * FROM prior WHERE batch=?',carry.batch)
   need(frozen?.calls===carry.calls&&frozen.held===carry.heldNanoUSD,'LIMIT')
-  const terms=digest([p.requests,p.cap,p.hold,p.funding,p.rate])
-  sql('INSERT OR IGNORE INTO budgets VALUES(?,?)',p.mode,terms)
-  need(one('SELECT terms FROM budgets WHERE mode=?',p.mode).terms===terms,'LIMIT')
-  const used=usage(p.mode,null)
+  const mode=ledger(p)
+  const terms=digest(p.providerBatch?allocation(p):[p.requests,p.cap,p.hold,p.funding,p.rate])
+  if(p.providerBatch){
+   need(one('SELECT terms FROM provider_allocation WHERE slot=1')?.terms===terms,'DENIED')
+   need(!observations().overrun,'LIMIT')
+  }
+  sql('INSERT OR IGNORE INTO budgets VALUES(?,?)',mode,terms)
+  need(one('SELECT terms FROM budgets WHERE mode=?',mode).terms===terms,'LIMIT')
+  const used=usage(mode,null)
   need(used.calls<p.requests&&used.outstanding<=p.cap-p.hold,'LIMIT')
   const attempt=crypto.randomUUID()
-  sql('INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL)',request,p.mode,actor,task,signature,attempt,p.hold,'reserved',Date.now())
+  sql('INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL)',request,mode,actor,task,signature,attempt,p.hold,'reserved',Date.now())
+  if(p.providerBatch)sql('INSERT INTO provider_attempts VALUES(?,?,?,?,?,?,?,?)',
+    attempt,p.providerBatch.batchId,p.rate.model,p.rate.priceId,p.rate.inputRate,p.rate.outputRate,p.hold,digest(planStamp(p)))
   return {attempt}
  }
  function present(p,cmd,pin,ctx,row){
@@ -166,15 +200,16 @@ export function createTrialStore(storage){
   const issues=new Set(row.editIssues??[])
   if(proposal.suggestion&&row.text&&changedClaim(proposal,row.text,ctx))issues.add('CLAIM_CHANGED')
   return {status:200,approval:cmd.basis.organizationRevision,body:{...proposal,...row,action:cmd.action,request:cmd.request,history,editIssues:[...issues],
-   source:proposal.source??ctx.source,usage:usage(p.mode,cmd.basis.actor),mode:p.mode}}
+   source:proposal.source??ctx.source,usage:usage(ledger(p),cmd.basis.actor),mode:p.mode}}
  }
  async function handle(p,actor,input,stages,provider){
-  if(Object.hasOwn(p,'simulatedReviewer'))need(validateTrial(p),'DENIED')
+  if(Object.hasOwn(p,'simulatedReviewer')||Object.hasOwn(p,'providerBatch')||Object.hasOwn(p,'providerReview'))need(validateTrial(p),'DENIED')
   need(input.org===trialOrg&&stages.includes(9)&&stages.includes(11),'DENIED')
   if(input.op==='trialReview')return control(p,actor,input)
   need(input.op==='reviewMaterial','DENIED')
   const error=validateMaterial(actor,input)
   if(error)return stop(error)
+  need(allowedSynthetic(p,input),'DENIED')
   const basis=materialBasis(p,actor,input,stages)
   const cmd={...input,basis}
   const {request,task,action,language,expected}=cmd
@@ -190,7 +225,8 @@ export function createTrialStore(storage){
   await storage.sync()
   const current=()=>authority(p,actor,basis.organizationRevision)
   const record=(state,info=null)=>sql('UPDATE calls SET state=?,observation=? WHERE request=?',state,JSON.stringify(info),request)
-  current()
+  try{current()}
+  catch(error){record('stale');throw error}
   let output,observation
   try{
    if(p.mode==='provider'){
