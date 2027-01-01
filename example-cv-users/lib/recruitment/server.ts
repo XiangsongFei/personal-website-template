@@ -1,4 +1,3 @@
-import {personalPlan,selfGuide} from '../matching/guidance-server.mjs';
 import {publisherAllowed,virtualPlan} from '../company/virtual.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
 import {configuredTrial,roleOf} from '../recruitment-review/trial.mjs';
@@ -20,6 +19,7 @@ import { withCredential } from '../business/identity.mjs';
 import { BusinessError } from '../business/protocol.mjs';
 import { validTaskAccess } from './task-access';
 import { taskCapacity } from './task-capacity';
+import {personalPlan,selfGuide} from '../matching/guidance-server.mjs';
 import { commands, parseCommand, permits, permitsReceipt, type Cmd } from './contract';
 // Private signed projection only. Not a browser command.
 type TrialScope={op:'simReviewerScope';reviewer:string};
