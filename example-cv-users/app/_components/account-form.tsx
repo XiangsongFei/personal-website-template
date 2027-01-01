@@ -71,7 +71,10 @@ export function AccountForm({mode}: {mode: FormMode}) {
       setResult(response);
       if (response.ok && mode === 'signup' && response.next === '/verify-email')
         window.location.assign(accountStep('/verify-email?email=' + encodeURIComponent(email),location,locale));
-      else if (response.ok && mode === 'verify' && response.next === '/login')
+      // Some deployments confirm the email with an account session. The
+      // enterprise workspace still requires a fresh password sign-in.
+      else if (response.ok && mode === 'verify' && (response.next === '/login' ||
+               (response.next === '/account' && enterpriseEntry(location))))
         window.location.assign(accountStep('/login',location,locale));
       else if (response.ok && response.next === '/account') window.location.assign('/account');
       else if (!response.ok && response.next === '/verify-email') setVerificationEmail(email);

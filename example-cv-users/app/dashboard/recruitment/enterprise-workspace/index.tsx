@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useEffectEvent, useState } from 'react';
+import {rememberTitleLanguage} from '../../../../lib/page-metadata';
 import {remember,selection} from './selection';
 import {sendAccountAction} from '../../../../lib/account/client';
 import {leaveWorkspace} from '../../../_components/workspace-draft';
@@ -43,7 +44,9 @@ export function EnterpriseWorkspace({ scope, enabled }: EnterpriseProps) {
     <main className="dashboard enterprise-shell">
       <div className="s8 matching careers enterprise-frame">
         <header className="enterprise-top">
-          <a href="/dashboard?personal=1">
+          <a href="/dashboard?personal=1" onClick={e=>{
+            if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)rememberTitleLanguage(locale);
+          }}>
             <span aria-hidden="true">←</span>{' '}
             {t('个人工作台', 'Personal dashboard')}
           </a>
