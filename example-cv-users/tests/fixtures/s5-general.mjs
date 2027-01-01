@@ -19,7 +19,7 @@ export const button=(at,name)=>at.getByRole('button',{name,exact:true});
 export const editor=origin+'/dashboard/editor';
 export const website=origin+'/dashboard/website';
 const clock=()=>Math.round(performance.now());
-export async function generalFixture(t,{previous=false,enablePublish=false,selfPublish=false,timezoneId,root=process.env.S5_OWNER_BUILD??'dist'}={}){
+export async function generalFixture(t,{previous=false,enablePublish=false,selfPublish=false,addressRelease=false,timezoneId,root=process.env.S5_OWNER_BUILD??'dist'}={}){
  const cleanup=[],errors=[],calls=[],requests=[],controls={};
  t.after(async()=>{
    for(const fn of cleanup)try{await fn();}catch(e){errors.push(e.name);}
@@ -40,7 +40,8 @@ export async function generalFixture(t,{previous=false,enablePublish=false,selfP
  const signup=await grant('signup',{email,password:TEST_PASSWORD});
  assert.equal(signup.status,200);
  assert.equal((await grant('verify',{email,type:'signup',token:TEST_OTP})).status,200);
- const bindings={...env,USERS_PRODUCT_TEXT_MODE:managedMode,USERS_PRODUCT_RPC_SECRET:f.secret,
+ const bindings={...env,USERS_PRODUCT_TEXT_MODE:managedMode,
+   ...(addressRelease?{ECV_ADDRESS_RELEASE_SITE:a.target,ECV_ADDRESS_RELEASE_MODE:'text-only-v1'}:{}),USERS_PRODUCT_RPC_SECRET:f.secret,
    USERS_AI_MODE:'account-text-meter-v1',USERS_AI_AUDIENCE:'pilot-sha256:'+'a'.repeat(64),
    USERS_AI_INLINE_FAST:'on',USERS_PRIVATE_TEXT_HISTORY:'private-text-v1',USERS_OWNER_AI_OPENAI_KEY:'local-only',
    ...(previous?{USERS_S5_OWNER_PIN:createHash('sha256').update(env.USERS_PROJECT_REF+'\0private-review-v1\0'+auth.ids.A).digest('hex')}:
@@ -93,7 +94,7 @@ export async function generalFixture(t,{previous=false,enablePublish=false,selfP
  await boot();
  cleanup.unshift(async()=>{if(worker)await worker.dispose();});
  const {chromium}=await import(pathToFileURL(process.env.S5_PLAYWRIGHT_MODULE).href);
- const browser=await chromium.launch({channel:'chrome'});
+ const browser=await chromium.launch(process.env.S5_LOCAL_CHROMIUM==='1'?{}:{channel:'chrome'});
  cleanup.unshift(()=>browser.close());
  async function context(width=1440){
    const c=await browser.newContext({viewport:{width,height:width<600?844:960},serviceWorkers:'block',locale:'zh-CN',...(timezoneId?{timezoneId}:{})});

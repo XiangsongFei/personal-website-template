@@ -15,6 +15,7 @@ import {FullSitePreview} from './full-site-preview';
 import {PublicationReview} from './publication-review';
 import {useUiLocale} from './ui-locale';
 import {WorkspaceLink} from './workspace-link';
+import {AddressRelease} from './address-release';
 import {AddressRename} from './address-rename';
 import {BEIJING_TIME_ZONE,beijingZoneLabel} from '../../lib/history/reading';
 import './publication-panel.css';
@@ -421,7 +422,9 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
         <div><dt>{t('平台域名服务','Domain service')}</dt><dd>{t('域名购买与配置服务待开放。','Domain purchases and setup are not available yet.')}</dd></div>
       </dl>
       {state&&<fieldset disabled={phase!=='ready'||busyAddress}>{addressFields}</fieldset>}
-      {self&&state&&reserved&&<AddressRename scope={scope} siteId={siteId} state={state} disabled={phase!=='ready'||busyAddress} reload={reload}/>}
+      {self&&state?.releaseInfo&&reserved&&<AddressRelease key={scope+state.releaseInfo.version} scope={scope} siteId={siteId}
+        info={state.releaseInfo} disabled={phase!=='ready'||busyAddress} reload={reload}/>}
+      {self&&state&&reserved&&!['recovering','review','frozen'].includes(state.releaseInfo?.state??'')&&<AddressRename scope={scope} siteId={siteId} state={state} disabled={phase!=='ready'||busyAddress} reload={reload}/>}
     </section>
   </div>;
 

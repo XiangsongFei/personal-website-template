@@ -2,6 +2,7 @@ import {committedHistoryActions,isCommittedHistoryAction,readHistoryCommand} fro
 // V60 compatibility is isolated from workspace admission. The trusted auth
 // adapter verifies the account, and every target is resolved from its own
 // product session and checked independently by the signed database RPC.
+import {isLifecycle,lifecycleActions,checkedChoice} from '../publication/address-release.ts';
 import {isRenameAction,readRenameCommand,renameActions} from '../publication/address-rename';
 import {decodeJwt} from 'jose';
 import {productionBuild} from '../production-build.ts';
@@ -61,12 +62,16 @@ export function privateOwner(env:UsersEnv){
         return unavailable();
       const release=op==='s5_release';
       const args=exact(JSON.parse(init.body),['target',release?'view_key':'action','command']);
-      if(!uuid(args.target)||!(release?['source','status','details','review','receipt',...(general?['check','reserve','admission']:[]),...(selfPublish?[...renameActions,...committedHistoryActions]:[]),
+      if(!uuid(args.target)||!(release?['source','status','details','review','receipt',...(general?['check','reserve','admission']:[]),...(selfPublish?[...renameActions,...committedHistoryActions,...lifecycleActions]:[]),
           ...(general&&(publishing||args.command?.action==='withdraw')?['submit']:[])].includes(args.view_key):
         ['save','receipt','read'].includes(args.action))||args.view_key==='review'&&
         (general?!normalizeSlug(args.command?.slug):args.command?.slug!=='xiangsongfei'))
         return unavailable();
       if(release&&isCommittedHistoryAction(args.view_key)){if(!selfPublish)return unavailable();readHistoryCommand(args.view_key,args.command);}
+      if(release&&isLifecycle(args.view_key)){
+        if(!selfPublish||args.target!==(env as UsersEnv&{ECV_ADDRESS_RELEASE_SITE?:string}).ECV_ADDRESS_RELEASE_SITE)return unavailable();
+        checkedChoice(args.view_key,args.command);
+      }
       if(release&&isRenameAction(args.view_key)){if(!selfPublish)return unavailable();readRenameCommand(args.view_key,args.command);}
       if(release&&args.view_key==='review'&&args.command?.purpose!==undefined&&
         (!selfPublish||args.command.purpose!==publicationNotice))return unavailable();
