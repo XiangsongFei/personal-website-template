@@ -132,3 +132,24 @@ test('enumerated one-of conditions always keep the single shared group',async()=
    assert.deepEqual(parseJob(text),{lines:[],unparsed:[text]});
  }
 });
+test('independently qualified conjuncts across languages never share a modality',()=>{
+ for(const link of ['且','以及','与','并且','和','及','、','但','同时','，且',' and ',' but ', ', and ']){
+   assert.deepEqual(parseJob('Python 必须'+link+'SQL 不要求').lines.map(l=>l.strength),['required','waived'],link);
+ }
+});
+test('subjectless qualification notes belong to their field, conflicting modifiers need review',()=>{
+ for(const note of ['(not required)','（不要求）','(not mandatory)','（无需）']){
+   const r=parseJob('Python '+note);
+   assert.deepEqual(r.lines.map(l=>[l.values,l.strength,l.quote]),[[['python'],'waived','Python '+note]]);
+ }
+ for(const s of ['SQL required (optional)','Python required SQL not required','Required Python / SQL optional']){
+   assert.deepEqual(parseJob(s),{lines:[],unparsed:[s]});
+ }
+});
+test('explicit minimum phrases use the same required threshold',async()=>{
+ for(const title of ['Minimum of 5 years experience','Minimum 5 years experience','At least 5 years experience','至少 5 年经验']){
+   const r=jobSpec(parseJob('SQL required. '+title).lines,'en');
+   const [rows]=await compareJobs({action:'compare-my-selected-jobs',authorizedFields:['years'],preferences:[],jobs:[r]},card);
+   assert.equal(rows[1].status,'conflict',title);
+ }
+});

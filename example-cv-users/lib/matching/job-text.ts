@@ -26,14 +26,28 @@ function find(text:string){
     return !suffix;
   });
 }
-function strength(text:string):Strength{
-  if(/不是不|并非不|不得不|不能不|not\s+(?:unnecessary|optional)|must not|禁止|不得|排除/iu.test(text))return 'unknown';
-  if(/不(?:要求|需要|必|强制)|无须|无需|非必[须需]|\b(?:not (?:a )?(?:required|needed|mandatory)|no [^,;]{0,60}required)\b/iu.test(text))return 'waived';
-  if(/优先|加分|\b(?:preferred|desirable|nice to have|a plus)\b/iu.test(text))return 'preferred';
-  if(/可选|选修|\boptional\b/iu.test(text))return 'optional';
-  if(/必须|必需|至少|要求|需掌握|\b(?:required|mandatory|must|at least)\b/iu.test(text))return 'required';
-  return 'unknown';
+// Consume each cue once. In particular, "required" inside a waiver
+// cannot bind a second skill or silently suppress a separate requirement.
+const markers=[
+ ['waived',/不(?:要求|需要|必|强制)|无须|无需|非必[须需]|\b(?:not (?:an? )?(?:required|needed|mandatory|essential)|no [^,;]{0,60}required)\b/iu],
+ ['preferred',/优先|加分|\b(?:preferred|desirable|nice to have|a plus)\b/iu],
+ ['optional',/可选|选修|\boptional\b/iu],
+ ['required',/必须|必需|至少|要求|需掌握|\b(?:required|mandatory|must|minimum|at least)\b/iu],
+] as const;
+function strengths(text:string){
+ const result=new Set<Strength>();
+ for(const [kind,pattern] of markers){
+   if(!pattern.test(text))continue;
+   result.add(kind);
+   text=text.replace(new RegExp(pattern.source,'giu'),' ');
+ }
+ return result;
 }
+function strength(text:string):Strength{
+ const result=strengths(text);
+ return result.size===1?[...result][0]:'unknown';
+}
+const separator=/[,，、]|\b(?:but|and|however|whereas)\b|但是|但|并且|以及|同时|且|与|和|及/iu;
 // Recognize only a small, explicit grammar. A dictionary hit is never
 // evidence that every requirement in the source sentence was recognized.
 function residual(text:string,hits:Found[]){
@@ -62,6 +76,14 @@ export function parseJob(text:string){
       if(!note||!note[1].trim()||strength(note[2])==='unknown'||/(?:\band|\bor|且|或)\s*$/iu.test(note[1])){
         unparsed.push(quote);continue;
       }
+      if(/^(?:not (?:required|mandatory|needed|essential)|required|mandatory|optional|preferred|不要求|无需|无须|必需|必须|可选|加分|优先)$/iu.test(note[2].trim())){
+        const subject=parseJob(note[1]);
+        if(subject.lines.length===1&&!subject.unparsed.length&&subject.lines[0].strength==='unknown'){
+          lines.push({...subject.lines[0],quote,strength:strength(note[2])});
+          if(lines.length>30)throw Error('LIMIT');
+        }else unparsed.push(quote);
+        continue;
+      }
       for(const part of note.slice(1)){
         const child=parseJob(part);
         lines.push(...child.lines);unparsed.push(...child.unparsed);
@@ -77,7 +99,7 @@ export function parseJob(text:string){
     }
     // Separate independently qualified fragments before resolving OR, even
     // when they carry the same modality. Keep bare lists under their one cue.
-    const parts=quote.split(/[,，]|\b(?:but|and)\b|但是|但|并且/iu).map(v=>v.trim()).filter(Boolean);
+    const parts=quote.split(separator).map(v=>v.trim()).filter(Boolean);
     if(parts.length>1&&parts.filter(v=>strength(v)!=='unknown').length>1){
       for(const part of parts){
         const child=parseJob(part);
@@ -86,6 +108,7 @@ export function parseJob(text:string){
       if(lines.length>30)throw Error('LIMIT');
       continue;
     }
+    if(strengths(quote).size>1){unparsed.push(quote);continue;}
     const hits=find(quote);
     // The offered-value contract has no exclusion operator. Preserve
     // negative statements and unconnected labels for review instead.
@@ -113,7 +136,7 @@ export function parseJob(text:string){
       unparsed.push(quote);continue;
     }
     const rest=years?'':residual(quote,hits);
-    if(rest&&(any.test(quote)||offers.length)){
+    if(rest&&(any.test(quote)||offers.length||strength(quote)==='waived')){
       unparsed.push(quote);continue;
     }
     if(/(?:不是不|并非不|不得不|不能不|禁止|不得|must not|not optional|工作职责|日常|负责|responsibilit|duties)/iu.test(quote)||
@@ -124,7 +147,7 @@ export function parseJob(text:string){
     const count=lines.length;
     const kind=strength(quote);
     const keys=[...new Set(skills.map(h=>h.code))];
-    if(keys.length>10||/\b(?:not|no)\b|不要求|无需/iu.test(quote)&&kind!=='waived'){
+    if(keys.length>10||/\b(?:not|no|never|neither|nor)\b|不要求|无需/iu.test(quote)&&kind!=='waived'){
       unparsed.push(quote);continue;
     }
     for(const values of any.test(quote)&&keys.length?[keys]:keys.map(v=>[v])){
