@@ -140,7 +140,7 @@ export function LoginIntro({ children }: { children: ReactNode }) {
   const enterprise=useEnterpriseEntry();
   const ready=useAccountReady();
   const personal=ready&&new URLSearchParams(location.search).get('personal')==='1';
-  const description=enterprise?'登录以进入企业工作台。':personal?'登录以继续管理你的个人网站。':'选择个人或企业登录，或直接继续上次的工作台。';
+  const description=enterprise?'登录以进入企业工作台。':personal?'登录以继续管理你的个人网站。':'登录后进入工作台。';
   return <>
     <div className="login-heading">
       <h1><UiText text={enterprise?'企业登录':'欢迎回来'}/></h1>
