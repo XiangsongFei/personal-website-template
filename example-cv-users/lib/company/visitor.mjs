@@ -1,3 +1,4 @@
+import {exhibition,exhibitionRead} from './exhibit.mjs'
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,virtualPath}from'./virtual.mjs'
 import {nativeDirectory,addressRoom}from'./address.mjs'
 import {Buffer} from 'node:buffer';
@@ -24,6 +25,21 @@ export function openJobs(rows,org,lang,now){
 }
 export async function companyVisitor(request,url,env){
  const virtual=url.pathname.startsWith(virtualPath+'/')||url.pathname===virtualPath;
+ if(virtual&&env.ECV_VIRTUAL_EXHIBIT!==undefined){
+   try{
+     const pin=exhibition(env)
+     if(!pin||url.origin!==pin.origin||url.pathname!==virtualPath||!['GET','HEAD'].includes(request.method)||
+        !['','?lang=en','?lang=zh'].includes(url.search))return closed()
+     const lang=url.search==='?lang=en'?'en':'zh'
+     const draft=await exhibitionRead(env,pin)
+     if(!draft?.[lang]?.name?.trim())return closed()
+     const html=companyHtml(draft,{lang,images:new Map(),path:virtualPath,jobs:[],team:false,contact:false,virtual:true})
+     return new Response(request.method==='HEAD'?null:html,{headers:{...headers,'Content-Type':'text/html; charset=UTF-8'}})
+   }catch(error){
+     console.warn('Fictional text exhibit unavailable',error.name)
+     return closed()
+   }
+ }
  const origin=publicOrigin(env,virtual);
  if(!origin||origin!==url.origin||!['GET','HEAD'].includes(request.method))return closed();
  const m=/^\/company\/([a-z0-9-]+)(?:\/(careers)|\/media\/([0-9a-f-]+)\/([0-9a-f-]+)\.png)?$/.exec(virtual?url.pathname.replace('/company/virtual/','/company/'):url.pathname);

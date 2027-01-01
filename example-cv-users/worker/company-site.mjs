@@ -1,3 +1,4 @@
+import {exhibition,textOnly,published} from '../lib/company/exhibit.mjs';
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive} from '../lib/company/virtual.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {configuration,createCompanyEngine,publicOrigin,room} from '../lib/company/service.mjs';
@@ -13,6 +14,10 @@ export class CompanySite extends DurableObject {
     const p=virtualPlan(this.env);
     if(p&&org===p.org&&epoch===p.epoch&&this.ctx.id.name===virtualSiteRoom(p))return p;
     return configuration(this.env).find(p=>p.org===org&&p.epoch===epoch&&room(org)===this.ctx.id.name);
+  }
+  async exhibitText(id){
+    const p=exhibition(this.env)
+    return p&&p.publicationId===id&&this.ctx.id.name===virtualSiteRoom(p)?textOnly(this.ctx.storage,p):null
   }
   async run(team,actor,cmd,epoch){
     const p=this.plan(team.org,epoch);
@@ -32,6 +37,10 @@ export class CompanyAddress extends DurableObject{
  constructor(ctx,env){
   super(ctx,env)
   this.record=addressStore(ctx.storage)
+ }
+ async exhibitCurrent(id){
+  const p=exhibition(this.env)
+  return !!p&&p.publicationId===id&&this.ctx.id.name===virtualAddressRoom(p)&&published(this.ctx.storage,p)
  }
  async directory({org,slug,epoch},cmd){
   const p=virtualPlan(this.env)
