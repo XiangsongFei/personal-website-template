@@ -1,3 +1,4 @@
+import {translateCompany,translationAction} from './translation.mjs';
 import {deriveAuthorizedPNG} from '../assets/private-derivatives.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,publisherAllowed} from './virtual.mjs';
@@ -88,6 +89,10 @@ export async function companyApi(env,actor,cmd,read,trialStatus=null){
   const result=await env.ECV_COMPANY_STORE.getByName(virtual?virtualSiteRoom(plan):room(org)).run(
     {org,role,expires,state,...(virtual?{approval:plan.approval}:{})},actor,cmd,plan.epoch)
   if(virtual&&!await virtualLive(env,plan))return {status:403}
+  if(translationAction(cmd.action)&&!virtual&&result.status===200){
+    const current=await read({op:'organizations',page});
+    if(!Array.isArray(current)||!rights(plan,actor,current.find(o=>o.org===org))?.companyWritable)return {status:403};
+  }
   if(!authority||result.status!==200||!result.body?.draft)return result
   if(!address){result.body.ready=false;return result}
   let record=address
@@ -252,6 +257,9 @@ export function createCompanyEngine(storage){
     return view();
   }
   return {
+    translate(env,plan,actor,team,cmd){
+      return translateCompany(env,plan,actor,cmd,sql,state,()=>rights(plan,actor,team)?.companyWritable);
+    },
     run(plan,actor,team,cmd,origin){
       const access=rights(plan,actor,team);
       if(!access||cmd.org!==plan.org)return {status:403};

@@ -1,3 +1,4 @@
+import {translationAction,translationPlan} from '../lib/company/translation.mjs';
 import {storageExhibition,textOnly,published} from '../lib/company/exhibit.mjs';
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive} from '../lib/company/virtual.mjs';
 import {DurableObject} from 'cloudflare:workers';
@@ -24,7 +25,12 @@ export class CompanySite extends DurableObject {
     if(!p||p.virtual&&!await virtualLive(this.env,p))return {status:403};
     const scoped=p.virtual&&(this.env.ECV_VIRTUAL_STORAGE_STAGE!==undefined||this.env.ECV_VIRTUAL_EXHIBIT!==undefined);
     if(scoped&&cmd.action==='publish')return {status:409};
+    if(translationAction(cmd.action))return this.engine.translate(this.env,p,actor,team,cmd);
     const result=this.engine.run(p,actor,team,cmd,publicOrigin(this.env,!!p.virtual));
+    if(result.body?.draft&&result.body.allowed){
+      const gate=translationPlan(this.env,p,actor);
+      if(gate)result.body.translation={mode:gate.mode,epoch:gate.epoch};
+    }
     if(scoped&&result.status===200&&result.body?.draft){
       result.body.ready=false;
       const pin=storageExhibition(this.env);

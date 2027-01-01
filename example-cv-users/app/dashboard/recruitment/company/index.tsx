@@ -1,4 +1,5 @@
 'use client';
+import {useCompanyTranslation} from './translation';
 import {createPortal} from 'react-dom';
 import {DashboardIcon} from '../../../_components/workspace-frame';
 import {fieldExample,examplePreview} from './preview';
@@ -15,7 +16,7 @@ import './site.css';
 export const PreviewTarget=createContext<HTMLElement|null>(null);
 type Props={initialPanel?:Panel;workspaceNavigation?:boolean;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
 type Advice={field:Field;lang:Lang;suggestion:string;source:string};
-type State=CompanyView&{advice?:Advice};
+type State=CompanyView&{advice?:Advice;translation?:{mode:'provider'|'synthetic';epoch:number}};
 export const companyGroups={
   identity:['企业名片','Identity'],intro:['企业简介','About'],business:['业务与优势','Business'],
   product:['产品与服务','Products'],case:['客户案例','Case studies'],team:['团队与文化','Culture'],
@@ -87,7 +88,10 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
     if(!response.ok)throw Error('INVALID');
     return response.json();
   }
+  const translation=useCompanyTranslation(canEdit?state?.translation:undefined,
+    JSON.stringify([panel,locale,language,previewLocale,view.preview,dialogView,busy]),locale,api,state?.draft,state?.version??0,draft,change);
   function reset(){
+    translation.clear();
     accept(false);acceptContact(false);acceptTeam(false);review(undefined);tell('');report('');
   }
   function change(next:CompanyDoc){
@@ -203,18 +207,22 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   const update=(entry:Item)=>change({...draft,items:draft.items.map(x=>x.id===entry.id?entry:x)});
   // Pair the existing records by stable field, never by which preview is open.
   function pair(key:string,label:string,hints:readonly[string,string],limit:number,
-    values:Record<Lang,string>,write:(language:Lang,value:string)=>void){
+    values:Record<Lang,string>,write:(language:Lang,value:string)=>void,item:string|null=null){
     return <div role="group" aria-label={label} className="ecv-pair" key={key} data-field={key} data-kind={limit<=240?'short':'long'}>
       <div className="ecv-field-caption">{label}</div>
       <div className="ecv-pair-values">
         {(['zh','en'] as const).map((code,index)=>{
           const caption=code==='zh'?'中文':'English';
-          const inputProps={lang:code==='zh'?'zh-CN':'en','aria-label':label+' · '+caption,placeholder:!workspaceNavigation?hints[index]:examplesVisible?(panel==='product'||panel==='case'?undefined:fieldExample(key as Field,code))??hints[index]:'',
-            value:values[code],maxLength:limit,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>write(code,e.target.value)};
-          return <label key={code}><span lang={inputProps.lang}>{caption}</span>
+          const hint=translation.bind(key,item,code);
+          const inputProps={...hint.input,lang:code==='zh'?'zh-CN':'en','aria-label':label+' · '+caption,placeholder:hint.suggestion??(!workspaceNavigation?hints[index]:examplesVisible?(panel==='product'||panel==='case'?undefined:fieldExample(key as Field,code))??hints[index]:''),
+            value:values[code],maxLength:limit,onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>{
+              write(code,e.target.value);translation.edited(key,item,code,e.target.value);
+            }};
+          const control=<label key={code}><span lang={inputProps.lang}>{caption}</span>
             {limit<=240?<input {...inputProps}/>:<textarea {...inputProps} rows={panel==='intro'&&key==='introduction'?4:3}/>}
             {limit>240&&<small className="ecv-count">{values[code].length.toLocaleString('en-US')} / {limit.toLocaleString('en-US')}</small>}
           </label>;
+          return state?.translation?<div key={code}>{control}{hint.chip}</div>:control;
         })}
       </div>
     </div>;
@@ -281,7 +289,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
           <summary>{i+1} · {langCopy.name||entry[nextLang(locale)].name||tr(itemKinds[type])}</summary>
           {keys.map(k=>pair(k,tr(itemFields[k]),examples[k],k==='name'?120:1800,
             {zh:entry.zh[k],en:entry.en[k]},
-            (code,value)=>update({...entry,[code]:{...entry[code],[k]:value}})))}
+            (code,value)=>update({...entry,[code]:{...entry[code],[k]:value}}),entry.id))}
           <label>{t('详情链接（HTTPS）','Details link (HTTPS)')}<input type="url" placeholder="https://" value={entry.link} maxLength={600} onChange={e=>update({...entry,link:e.target.value})}/></label>
           {media(entry)}
           {type==='case'&&uploadHere(entry)}
@@ -339,6 +347,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
       {workspaceNavigation?<h1>{tr(companyGroups[panel])}</h1>:<div><h2>{t('企业官网','Company website')}</h2>
         <small>{state.slug} · v{state.version} · {state.published?t('有已发布版本','Published version'):t('未发布','Not published')}</small></div>}
       <div className="ecv-tools">
+        {translation.control}
         {!workspaceNavigation&&controls}
         {workspaceNavigation&&<div className="ecv-view editor-switch" role="group" aria-label={t('工作区视图','Workspace view')}>
           <button type="button" className="dashboard-action dashboard-action-text" data-view-option="edit" aria-pressed={!viewOnly} onClick={()=>setView({panel,preview:false})}>{t('编辑','Edit')}</button>
@@ -346,6 +355,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
         </div>}
       </div>
     </div>
+    {translation.message}
     {!workspaceNavigation&&message}
     <div className="ecv-columns" data-view={viewOnly?'preview':'edit'}>
       {!workspaceNavigation&&<div className="ecv-sections" aria-label={t('官网栏目','Website sections')} role="group">
