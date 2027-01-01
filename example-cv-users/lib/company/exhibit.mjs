@@ -13,8 +13,18 @@ const parse=raw=>{
  if(typeof raw!=='string'||raw.length>2048)return null
  try{return JSON.parse(raw)}catch(e){if(e instanceof SyntaxError)return null;throw e}
 }
+// Objects may run the previous deployment while the caller already serves
+// the next one. Stage only their ability to check the exact v9 receipt.
+// HTTP readers still require ECV_VIRTUAL_EXHIBIT. An explicit stop wins.
+export function storageExhibition(env,now=Date.now()){
+ const active=env.ECV_VIRTUAL_EXHIBIT
+ return validateExhibition(env,active===undefined?env.ECV_VIRTUAL_STORAGE_STAGE:active,now)
+}
 export function exhibition(env,now=Date.now()){
- const pin=parse(env.ECV_VIRTUAL_EXHIBIT),lease=parse(env.ECV_VIRTUAL_PUBLISHER)
+ return validateExhibition(env,env.ECV_VIRTUAL_EXHIBIT,now)
+}
+function validateExhibition(env,raw,now){
+ const pin=parse(raw),lease=parse(env.ECV_VIRTUAL_PUBLISHER)
  const p=configuredTrial(env)
  if(!pin||!lease||!p?.simulatedReviewer||p.mode!=='simulated'||env.ECV_REVIEW_MODE!=='private-v1'||
     env.ECV_REVIEW_ORGS!==trialOrg||env.ECV_TRIAL_PROVIDER!==undefined||
