@@ -3,12 +3,14 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {changedClaim,context,draftTransition,requireValue as need,reviewedOutput,status} from './workspace-core.mjs'
 import {carry,jobs,planStamp,roleOf,sample,trialName,trialOrg,validateTrial} from './trial.mjs'
+import {compact,decode,edition} from './interview-wire.mjs'
 import {validateMaterial} from './workspace-gateway.mjs'
 import {serialize,receive} from './responses-wire.mjs'
 
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
 const subjects=jobs.map(({id,revision,title})=>({id,revision,title}))
 const card={id:sample.id,revision:sample.revision,contact:sample.contact}
+const rejected=reason=>({status:422,body:{unavailable:true,code:reason==='OUTPUT_TRUNCATED'?'OUTPUT_TRUNCATED':'NO_USABLE_OUTPUT',retry:false}})
 const stop=code=>({status:code,body:{unavailable:true}})
 
 export function createTrialStore(storage){
@@ -94,6 +96,7 @@ export function createTrialStore(storage){
  }
  function materialBasis(p,actor,cmd,stages){
   const basis=authority(p,actor,decision(p).version)
+  if(cmd.draftJob)basis.draftJob=cmd.draftJob
   if(cmd.job!==undefined){
    const j=jobs.find(x=>x.id===cmd.job)
    need(j&&j.revision===cmd.version,'STALE')
@@ -138,9 +141,13 @@ export function createTrialStore(storage){
   const signature=digest([pin,expected,ctx])
   need(latest(pin).version===expected,'STALE')
   need(!one('SELECT 1 FROM drafts WHERE request=?',request),'REQUEST_CONFLICT')
-  const prior=one('SELECT signature,state FROM calls WHERE request=?',request)
+  const prior=one('SELECT signature,state,observation FROM calls WHERE request=?',request)
   if(prior){
    need(prior.signature===signature,'REQUEST_CONFLICT')
+   if(prior.state==='invalid'){
+    const reason=JSON.parse(prior.observation)?.reason
+    if(reason)return {reason}
+   }
    return prior.state==='ready'?{replay:answer(pin,request)}:{blocked:true}
   }
   const frozen=one('SELECT * FROM prior WHERE batch=?',carry.batch)
@@ -160,7 +167,7 @@ export function createTrialStore(storage){
    .map(({doc})=>{
     const {text,version,proposal}=JSON.parse(doc)
     const old=answer(pin,proposal)
-    return {text,version,proposal,brief:old.brief,source:old.source}
+    return {text,version,proposal,brief:old.brief,replaceField:old.replaceField,source:old.source}
    })
   const issues=new Set(row.editIssues??[])
   if(proposal.suggestion&&row.text&&changedClaim(proposal,row.text,ctx))issues.add('CLAIM_CHANGED')
@@ -182,6 +189,7 @@ export function createTrialStore(storage){
   if(action!=='generate')return atomic(()=>present(p,cmd,pin,ctx,action==='load'?latest(pin):persist(cmd,pin,ctx)))
   const body=p.mode==='provider'?serialize(ctx,p.rate):null
   const ticket=atomic(()=>reserve(p,cmd,pin,ctx))
+  if(ticket.reason)return rejected(ticket.reason)
   if(ticket.blocked)return pending()
   if(ticket.replay)return present(p,cmd,pin,ctx,{version:expected,...ticket.replay})
   // Flush reservation before leaving the isolate. A lost response remains
@@ -195,12 +203,16 @@ export function createTrialStore(storage){
    if(p.mode==='provider'){
     const reply=await provider(body,ticket.attempt)
     const {text,...info}=await receive(reply,p.rate)
-    observation={...info,model:p.rate.model,priceId:p.rate.priceId,elapsed:Date.now()-one('SELECT at FROM calls WHERE request=?',request).at}
+    observation={...info,...(compact(ctx,p.rate)?{wire:edition}:{}),model:p.rate.model,priceId:p.rate.priceId,elapsed:Date.now()-one('SELECT at FROM calls WHERE request=?',request).at}
     if(!info.usable||info.estimate>p.hold)throw Error('FORMAT')
-    output=JSON.parse(text)
+    output=decode(text,ctx,p.rate)
    }else output=simulation(ctx)
   }catch(error){
    record(observation?'invalid':'unknown',observation)
+   if(observation?.reason){
+    await storage.sync()
+    return rejected(observation.reason)
+   }
    throw Error(observation?'FORMAT':'UNKNOWN',{cause:error})
   }
   let value

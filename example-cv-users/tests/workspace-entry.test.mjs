@@ -15,3 +15,17 @@ test('enterprise intent survives fixed sign-in steps; personal template state st
  assert.equal(enterpriseEntry(from('#enterprise-extra')),false);
  assert.equal(accountStep('/dashboard',new URL('https://hr.example-cv.com/login')),'/dashboard/enterprise');
 });
+
+import {companyLandingAllowed,preference,rememberWorkspace} from '../lib/account/landing.ts';
+test('an enterprise role selects the shell, while rollout and a bare account do not',()=>{
+ const member={allowed:true,member:true,explicitPersonal:false,creating:false};
+ assert.equal(companyLandingAllowed(member),true);
+ for(const change of [{allowed:false},{explicitPersonal:true},{creating:true},{member:false},{previous:'personal'}])
+  assert.equal(companyLandingAllowed({...member,...change}),false);
+ assert.equal(companyLandingAllowed({...member,allowed:false,previous:'enterprise'}),false);
+ assert.equal(preference(rememberWorkspace('account1','enterprise'),'account1'),'enterprise');
+ assert.equal(preference(rememberWorkspace('account1','enterprise'),'account2'),undefined);
+ for(const path of ['/register','/verify-email','/forgot-password','/login','/dashboard'])
+  assert.equal(accountStep(path,from('?personal=1&lang=zh')),path+'?lang=zh&personal=1');
+ assert.equal(accountStep('/dashboard',from('?personal=1#enterprise')),'/dashboard/enterprise');
+});

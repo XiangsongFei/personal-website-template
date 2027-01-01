@@ -1,3 +1,4 @@
+import {deriveAuthorizedPNG} from '../assets/private-derivatives.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,publisherAllowed} from './virtual.mjs';
 import {nativeDirectory,addressRoom}from'./address.mjs'
@@ -143,6 +144,23 @@ export function createCompanyEngine(storage){
   const state=()=>JSON.parse(sql('SELECT body FROM company_site WHERE k=1')[0]?.body??'null')??blank();
   const assets=()=>sql('SELECT id,name,size FROM company_media ORDER BY rowid DESC');
   const media=id=>sql('SELECT image FROM company_media WHERE id=?',id)[0]?.image;
+  // Decode only after grant selection. Limit simultaneous large pixel buffers
+  // per company. The queue holds ids only and never caches bytes after return.
+  const queue=[];
+  let running=0;
+  async function derive(read,tier){
+    if(running>=2){
+      if(queue.length>=64)return null;
+      await new Promise(resolve=>queue.push(resolve));
+    }else running++;
+    try{
+      const source=read();
+      return source?await deriveAuthorizedPNG(source,tier):null;
+    }finally{
+      if(queue.length)queue.shift()();
+      else running--;
+    }
+  }
   function handle(plan,actor,access,cmd,origin,expires,teamOwner){
     const s=state(),{action}=cmd;
     need(s.epoch<=plan.epoch,'STALE');
@@ -187,6 +205,7 @@ export function createCompanyEngine(storage){
         need(prev,'MISSING');draft=JSON.parse(prev.draft);
       }
       need(validCompany(draft));
+      need(!plan.virtual||!draft.teamImage,'DENIED');
       const refs=slots(draft);
       for(const asset of refs.values())need(media(asset),'MISSING');
       // Preserve active publication until explicit update. Removed links close immediately.
@@ -203,7 +222,7 @@ export function createCompanyEngine(storage){
       need(access.companyPublish,'DENIED');
       need(cmd.confirm===true&&active.has(cmd.slot)&&active.get(cmd.slot)===cmd.asset);
       if(action==='revoke')delete s.grants[cmd.slot];
-      else if(!s.grants[cmd.slot])s.grants[cmd.slot]={asset:cmd.asset,token:uid()};
+      else if(!s.grants[cmd.slot])s.grants[cmd.slot]={asset:cmd.asset,token:uid(),hash:dig(media(cmd.asset))};
     }else if(action==='review'){
       need(s.draft.zh.name.trim()||s.draft.en.name.trim(),'NAME');
       s.review=s.version+1;
@@ -215,6 +234,12 @@ export function createCompanyEngine(storage){
       for(const lang of ['zh','en']){
         if(!receipt.contact)draft[lang].contact='';
         if(!receipt.team)draft[lang].team='';
+      }
+      // Granting an image does not approve a team release. Clear the public
+      // reference and retire the grant before an unchecked release commits.
+      if(!receipt.team||plan.virtual){
+        delete draft.teamImage;
+        delete s.grants.teamImage;
       }
       draft.items=draft.items.filter(x=>x.visible);
       s.live={draft,slug:plan.slug,expires,grants:structuredClone(s.grants),receipt};
@@ -247,13 +272,31 @@ export function createCompanyEngine(storage){
         return {status:status[code],body:{code}};
       }
     },
-    visit(plan,publicationId,token){
+    async visit(plan,publicationId,token,tier='thumb'){
       const {epoch,live,grants,version}=state();
-      if(!live||epoch!==plan.epoch||live.slug!==plan.slug||live.expires<=Date.now()||live.receipt.id!==publicationId)return null;
-      const links={};
+      if(!live||plan.validUntil<=Date.now()||epoch!==plan.epoch||live.slug!==plan.slug||live.expires<=Date.now()||live.receipt.id!==publicationId)return null;
+      const links={},publishedSlots=slots(live.draft);
       for(const [slot,grant] of Object.entries(live.grants)){
-        if(grants[slot]?.token!==grant.token)continue;
-        if(token===grant.token)return {image:media(grant.asset),version};
+        if(slot==='teamImage'&&(plan.virtual||live.receipt.team!==true))continue;
+        if(grants[slot]?.token!==grant.token||grants[slot].asset!==grant.asset||
+           publishedSlots.get(slot)!==grant.asset)continue;
+        if(token===grant.token){
+          if(!['thumb','detail','check'].includes(tier))return null;
+          const read=()=>{
+            const s=state(),active=s.grants[slot],pin=s.live?.grants[slot];
+            if(s.epoch!==epoch||s.live?.receipt.id!==publicationId||s.live.slug!==plan.slug||
+               active?.token!==token||pin?.token!==token||active.asset!==grant.asset||pin.asset!==grant.asset||
+               s.live.expires<=Date.now()||plan.validUntil<=Date.now())return null;
+            const image=media(grant.asset);
+            if(!image||grant.hash!==undefined&&dig(image)!==grant.hash)return null;
+            return Buffer.from(image,'base64');
+          };
+          const stamp=dig([plan.org,epoch,publicationId,slot,token,grant.asset,grant.hash]);
+          if(tier==='check')return read()?{stamp,version}:null;
+          const bytes=await derive(read,tier);
+          if(!bytes||!read())return null;
+          return {bytes,tier,stamp,version};
+        }
         links[slot]=grant.token;
       }
       if(token)return null;

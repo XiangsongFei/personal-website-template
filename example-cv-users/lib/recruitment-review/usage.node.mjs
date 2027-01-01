@@ -59,7 +59,7 @@ export function usageBook(file,{membership,receipt,shared}){
    const prev=entry.get(org,batch,request);
    if(prev){
     if(prev.fingerprint!==hash)throw Error('REQUEST_CONFLICT');
-    return {dispatch:false,state:prev.state};
+    return {dispatch:false,state:prev.state,fingerprint:prev.fingerprint};
    }
    if(opening){
     const total=db.prepare('SELECT count(*) AS calls,coalesce(sum(coalesce(billed,hold)),0) AS occupied FROM enterprise_usage').get();

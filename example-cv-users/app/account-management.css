@@ -1,3 +1,5 @@
+.enterprise-settings.dashboard > .dashboard-main {width:100%; min-width:0; box-sizing:border-box;}
+.enterprise-settings.dashboard > .dashboard-main > a {margin-bottom:var(--dashboard-space-3);}
 .dashboard-main:has(.account-workspace) {
   max-width: 1200px;
   padding-block: clamp(24px, 5svh, 48px);

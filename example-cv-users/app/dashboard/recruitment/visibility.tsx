@@ -36,10 +36,9 @@ export function Visibility({ api, active, contact, invitations }: {
   );
 }
 
-export function JobHome({ scope, stages, enterprise }: {
+export function JobHome({ scope, stages }: {
   scope: string;
   stages: number[];
-  enterprise: boolean;
 }) {
   const t = useText();
   const api = useMutation(scope);
@@ -49,7 +48,6 @@ export function JobHome({ scope, stages, enterprise }: {
     <section className="job-home" aria-labelledby="dashboard-careers-title">
       <header>
         <h1 id="dashboard-careers-title">{t('求职中心', 'Job search')}</h1>
-        {enterprise && <a href="/dashboard/enterprise">{t('企业工作台', 'Enterprise workspace')} →</a>}
       </header>
       {api.paused || error ? (
         <div role="alert">

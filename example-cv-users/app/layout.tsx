@@ -58,5 +58,5 @@ export default async function Layout({children}: {children: ReactNode}) {
       <meta name="twitter:card" content="summary"/><meta name="twitter:title" content={meta.title}/>
       <meta name="twitter:description" content={meta.description}/></>:<title>{dashboard ? 'Example CV · Dashboard' : 'Example CV · 账户'}</title>}
     <meta name="robots" content="noindex,nofollow"/></head>
-    <body><UiLocaleProvider initialLocale={initialLocale} pageTitle={dashboard ? 'dashboard' : 'account'}>{dashboard ? <AiBrowserScope account={account}>{children}</AiBrowserScope> : <AccountShell clearDraftOnEntry={!context?.accountWorkspace}>{children}</AccountShell>}</UiLocaleProvider></body></html>;
+    <body><UiLocaleProvider enterpriseLanding={context?.enterpriseWorkspace} initialLocale={initialLocale} pageTitle={dashboard ? 'dashboard' : 'account'}>{dashboard ? <AiBrowserScope account={account}>{children}</AiBrowserScope> : <AccountShell clearDraftOnEntry={!context?.accountWorkspace}>{children}</AccountShell>}</UiLocaleProvider></body></html>;
 }

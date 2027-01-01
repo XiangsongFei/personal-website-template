@@ -33,7 +33,7 @@ function lab(t){
   ECV_COMPANY_STORE:{getByName:key=>{
    assert.equal(key,virtualSiteRoom(lease));
    return {run:(team,actor,cmd)=>engine.run(virtualPlan(env),actor,team,cmd,origin),
-    visit:(org,epoch,pub,token)=>engine.visit(virtualPlan(env),pub,token)};
+    visit:(org,epoch,pub,token,tier)=>engine.visit(virtualPlan(env),pub,token,tier)};
   }},
   ECV_COMPANY_ADDRESSES:{getByName:key=>{
    assert.equal(key,virtualAddressRoom(lease));
@@ -109,3 +109,24 @@ test('an invalid single-owner navigation appointment also closes the virtual pub
  env.ECV_ENTERPRISE_PREVIEW=JSON.stringify({...pin,otherOwner:id()})
  assert.equal(virtualPlan(env),undefined)
 })
+test('virtual only: operator expiry denies both derivatives on the separate demo route',async t=>{
+ const {api,visit,env,lease}=lab(t);
+ const {poster,checkImage}=await import('./check-image.mjs');
+ const source=await poster(1280,800),preview=await poster(640,400);
+ const result=await api('upload',0,{image:source.toString('base64'),name:'test.png'});
+ assert.equal(result.status,200);
+ const asset=result.body.assets[0].id;
+ const draft=sampleCompany();draft.cover=asset;
+ assert.notEqual((await api('save',1,{draft:{...draft,teamImage:asset}})).status,200);
+ assert.equal((await api('save',1,{draft})).status,200);
+ assert.equal((await api('grant',2,{asset,slot:'cover',confirm:true})).status,200);
+ assert.equal((await api('review',3)).status,200);
+ assert.equal((await api('publish',4,{confirm:true})).status,200);
+ const page=await(await visit()).text();
+ const [,detail,thumb]=page.match(/<a class="company-image" href="([^"]+)"[^>]*><img src="([^"]+)"/);
+ assert.ok(detail.startsWith(virtualPath+'/media/'));
+ await checkImage(await visit(thumb),source,640,400,preview);
+ await checkImage(await visit(detail),source,1280,800);
+ env.ECV_VIRTUAL_PUBLISHER=JSON.stringify({...lease,validUntil:Date.now()});
+ for(const path of [detail,thumb,virtualPath])assert.equal((await visit(path)).status,404);
+});
