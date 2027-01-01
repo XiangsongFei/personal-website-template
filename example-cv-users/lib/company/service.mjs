@@ -1,0 +1,200 @@
+// One SQL namespace per verified organisation, never per employee.
+// No external network, model authority, publication or personal file binding here.
+import {createHash} from 'node:crypto';
+import {Buffer} from 'node:buffer';
+import {validateBoundedPNG} from '../business/storage-png-validator.node.mjs';
+import {emptyCompany,matchId,validCompany,slots,sections} from './model.ts';
+
+const uid=()=>crypto.randomUUID();
+const dig=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+function need(value,code='INVALID'){
+  if(!value)throw Error(code);
+}
+export function configuration(env){
+  if(env?.ECV_COMPANY_MODE!=='editor-v1'||typeof env.ECV_COMPANY_STORE?.getByName!=='function'||
+     typeof env.ECV_COMPANY_SITES!=='string'||env.ECV_COMPANY_SITES.length>32000)return [];
+  try{
+    const plan=JSON.parse(env.ECV_COMPANY_SITES);
+    if(!Array.isArray(plan)||plan.length>64||!plan.every(x=>matchId(x?.org)&&typeof x.slug==='string'&&
+      /^[a-z][a-z0-9-]{1,46}[a-z0-9]$/.test(x.slug)&&
+      !/^(?:admin|hr|ops|cms-admin|www|mail|example-cv|api|company|demo|templates|login|register|support|assets)$/.test(x.slug)&&
+      Number.isSafeInteger(x.epoch)&&x.epoch>0&&Number.isSafeInteger(x.validUntil)&&
+      (x.editors===undefined||Array.isArray(x.editors)&&x.editors.every(matchId)))||
+      new Set(plan.map(x=>x.org)).size!==plan.length||new Set(plan.map(x=>x.slug)).size!==plan.length)return [];
+    return plan.filter(x=>x.validUntil>Date.now());
+  }catch(error){if(error instanceof SyntaxError)return [];throw error;}
+}
+export function publicOrigin(env){
+  const url=env.ECV_COMPANY_ORIGIN;
+  return env.ECV_COMPANY_PUBLIC==='visitor-v1'&&typeof env.ECV_COMPANY_REGISTRY?.fetch==='function'&&
+    typeof url==='string'&&/^https:\/\/(?:sites\.example-cv\.com|example-cv\.com|[a-z0-9-]+\.example\.invalid)$/.test(url)?url:'';
+}
+export function rights(plan,actor,team){
+  if(!plan||!matchId(actor)||team?.org!==plan.org||team.state!=='approved'||
+    !(Date.parse(team.expires)>Date.now())||!['owner','admin','hr','viewer'].includes(team.role))return null;
+  const publish=['owner','admin'].includes(team.role);
+  return {companySite:true,companyPublish:publish,companyWritable:publish||
+    (team.role==='viewer'&&!!plan.editors?.includes(actor))};
+}
+export function companyAccess(env,actor,rows){
+  const plans=configuration(env);
+  if(!Array.isArray(rows))return;
+  for(const team of rows){
+    delete team.companySite;delete team.companyWritable;delete team.companyPublish;
+    const plan=plans.find(x=>x.org===team.org);
+    const access=rights(plan,actor,team);
+    if(access)Object.assign(team,access);
+  }
+}
+export function room(org){return 'company-site-v1:'+org;}
+export async function companyApi(env,actor,cmd,read){
+  const plan=configuration(env).find(s=>s.org===cmd.org);
+  if(!plan)return {status:404};
+  const page=cmd.page??0;
+  if(!Number.isInteger(page)||page<0||page>1000)return {status:400};
+  const orgs=await read({op:'organizations',page});
+  const team=Array.isArray(orgs)&&orgs.find(o=>o.org===plan.org);
+  if(!rights(plan,actor,team))return {status:403};
+  const {org,role,expires,state}=team;
+  return env.ECV_COMPANY_STORE.getByName(room(org)).run(
+    {org,role,expires,state},actor,cmd,plan.epoch);
+}
+
+const blank=()=>({version:0,epoch:0,review:null,draft:emptyCompany(),grants:{},live:null});
+function assistant(s,cmd){
+  const tasks={tagline:'tagline',about:'introduction',strengths:'strengths',product:'business',culture:'culture',careers:'join',translate:null};
+  need(Object.hasOwn(tasks,cmd.task)&&['en','zh'].includes(cmd.lang));
+  const translate=cmd.task==='translate',field=translate?cmd.field:tasks[cmd.task];
+  need(Object.hasOwn(sections,field)&&!['contact','team'].includes(field));
+  const lang=cmd.lang;
+  const text=s.draft[lang][field].trim();
+  need(text,'NO_SOURCE');
+  // A simulated extractive editor only. Never invent a translation or a product fact.
+  const target=translate?(lang==='en'?'zh':'en'):lang;
+  const result=translate?s.draft[target][field].trim():[...new Set(text.split(/\n+/u).map(x=>x.trim()).filter(Boolean))].join('\n');
+  need(result,'NO_TRANSLATION');
+  return {field,lang:target,source:text,suggestion:result,mode:'simulation'};
+}
+export function createCompanyEngine(storage){
+  const sql=(query,...args)=>storage.sql.exec(query,...args).toArray();
+  sql('CREATE TABLE IF NOT EXISTS company_site (k INTEGER PRIMARY KEY,body TEXT NOT NULL)');
+  sql('CREATE TABLE IF NOT EXISTS company_media (id TEXT PRIMARY KEY,name TEXT NOT NULL,image TEXT NOT NULL,size INTEGER NOT NULL)');
+  sql('CREATE TABLE IF NOT EXISTS company_versions (version INTEGER PRIMARY KEY,at INTEGER NOT NULL,action TEXT NOT NULL,draft TEXT NOT NULL,actor TEXT NOT NULL,receipt TEXT)');
+  sql('CREATE TABLE IF NOT EXISTS company_receipts (id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,version INTEGER NOT NULL)');
+  sql('CREATE TABLE IF NOT EXISTS company_copy (request TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,task TEXT NOT NULL,at INTEGER NOT NULL,actor TEXT NOT NULL)');
+  const state=()=>JSON.parse(sql('SELECT body FROM company_site WHERE k=1')[0]?.body??'null')??blank();
+  const assets=()=>sql('SELECT id,name,size FROM company_media ORDER BY rowid DESC');
+  const media=id=>sql('SELECT image FROM company_media WHERE id=?',id)[0]?.image;
+  function handle(plan,actor,access,cmd,origin,expires){
+    const s=state(),{action}=cmd;
+    need(s.epoch<=plan.epoch,'STALE');
+    if(s.epoch!==plan.epoch){
+      s.grants={};s.review=null;s.live=null;s.epoch=plan.epoch;
+      sql('INSERT OR REPLACE INTO company_site VALUES(1,?)',JSON.stringify(s));
+    }
+    const view=()=>({
+      version:s.version,draft:s.draft,review:s.review,slug:plan.slug,publicOrigin:origin,
+      allowed:access.companyWritable,publishable:access.companyPublish,ready:!!origin,
+      history:sql('SELECT version,at,action FROM company_versions ORDER BY version DESC LIMIT 50'),
+      grants:Object.fromEntries(Object.entries(s.grants).map(([k,v])=>[k,v.asset])),
+      assets:assets(),calls:sql('SELECT count(*) AS n FROM company_copy')[0].n,
+      published:s.live?.receipt??null,
+    });
+    if(action==='load')return view();
+    if(action==='asset'){need(matchId(cmd.id));const image=media(cmd.id);need(image,'MISSING');return {image};}
+    if(action==='history'){
+      need(Number.isSafeInteger(cmd.target));const row=sql('SELECT draft FROM company_versions WHERE version=?',cmd.target)[0];
+      need(row,'MISSING');return {draft:JSON.parse(row.draft)};
+    }
+    need(access.companyWritable,'DENIED');
+    need(matchId(cmd.request)&&Number.isSafeInteger(cmd.expected)&&cmd.expected>=0);
+    const hash=dig([actor,plan.epoch,cmd]);
+    const prior=sql('SELECT fingerprint,version FROM company_receipts WHERE id=?',cmd.request)[0];
+    if(prior){need(prior.fingerprint===hash&&prior.version===s.version,'STALE');return view();}
+    need(cmd.expected===s.version,'STALE');
+    if(action==='assist'){
+      const advice=assistant(s,cmd);
+      const copy=sql('SELECT fingerprint FROM company_copy WHERE request=?',cmd.request)[0];
+      if(copy)need(copy.fingerprint===hash,'STALE');
+      else sql('INSERT INTO company_copy VALUES (?,?,?,?,?)',cmd.request,hash,cmd.task,Date.now(),actor);
+      return {...view(),advice};
+    }
+    const active=slots(s.draft);
+    if(action==='save'||action==='restore'){
+      let draft=cmd.draft;
+      if(action==='restore'){
+        need(cmd.confirm===true&&Number.isSafeInteger(cmd.target));
+        const prev=sql('SELECT draft FROM company_versions WHERE version=?',cmd.target)[0];
+        need(prev,'MISSING');draft=JSON.parse(prev.draft);
+      }
+      need(validCompany(draft));
+      const refs=slots(draft);
+      for(const asset of refs.values())need(media(asset),'MISSING');
+      // Preserve active publication until explicit update. Removed links close immediately.
+      for(const [key,grant] of Object.entries(s.grants))if(refs.get(key)!==grant.asset)delete s.grants[key];
+      s.draft=draft;
+    }else if(action==='upload'){
+      need(typeof cmd.name==='string'&&cmd.name.length<=96&&cmd.name.trim()&&typeof cmd.image==='string'&&cmd.image.length<=700000);
+      const bytes=Buffer.from(cmd.image,'base64');
+      need(bytes.toString('base64')===cmd.image&&bytes.length<=524288&&
+        validateBoundedPNG(bytes,{mime_type:'image/png',maxPixels:1600000}).valid,'BAD_IMAGE');
+      need(assets().length<48,'CAP');
+      sql('INSERT INTO company_media VALUES(?,?,?,?)',uid(),cmd.name,cmd.image,bytes.length);
+    }else if(action==='grant'||action==='revoke'){
+      need(access.companyPublish,'DENIED');
+      need(cmd.confirm===true&&active.has(cmd.slot)&&active.get(cmd.slot)===cmd.asset);
+      if(action==='revoke')delete s.grants[cmd.slot];
+      else if(!s.grants[cmd.slot])s.grants[cmd.slot]={asset:cmd.asset,token:uid()};
+    }else if(action==='review'){
+      need(s.draft.zh.name.trim()||s.draft.en.name.trim(),'NAME');
+      s.review=s.version+1;
+    }else if(action==='publish'){
+      need(access.companyPublish,'DENIED');
+      need(origin&&s.review===s.version&&cmd.confirm===true,'REVIEW');
+      const receipt={id:uid(),at:Date.now(),version:s.version+1,team:cmd.team===true,contact:cmd.contact===true};
+      const draft=structuredClone(s.draft);
+      for(const lang of ['zh','en']){
+        if(!receipt.contact)draft[lang].contact='';
+        if(!receipt.team)draft[lang].team='';
+      }
+      draft.items=draft.items.filter(x=>x.visible);
+      s.live={draft,slug:plan.slug,expires,grants:structuredClone(s.grants),receipt};
+    }else if(action==='withdraw'){
+      need(access.companyPublish,'DENIED');
+      need(cmd.confirm===true&&s.live,'REVIEW');
+      s.live=null;
+    }else throw Error('INVALID');
+    if(action!=='review')s.review=null;
+    s.version++;
+    sql('INSERT INTO company_versions VALUES(?,?,?,?,?,?)',s.version,Date.now(),action,JSON.stringify(s.draft),actor,
+      action==='publish'?JSON.stringify(s.live.receipt):null);
+    sql('INSERT INTO company_receipts VALUES(?,?,?)',cmd.request,hash,s.version);
+    sql('INSERT OR REPLACE INTO company_site VALUES(1,?)',JSON.stringify(s));
+    return view();
+  }
+  return {
+    run(plan,actor,team,cmd,origin){
+      const access=rights(plan,actor,team);
+      if(!access||cmd.org!==plan.org)return {status:403};
+      try{return {status:200,body:storage.transactionSync(()=>handle(plan,actor,access,cmd,origin,Date.parse(team.expires)))};}
+      catch(error){
+        const code=error.message;
+        const status={DENIED:403,STALE:409,MISSING:404,CAP:429,BAD_IMAGE:422,REVIEW:422,NAME:422,INVALID:400,NO_SOURCE:422,NO_TRANSLATION:422};
+        if(!Object.hasOwn(status,code))throw error;
+        return {status:status[code],body:{code}};
+      }
+    },
+    visit(plan,publicationId,token){
+      const {epoch,live,grants}=state();
+      if(!live||epoch!==plan.epoch||live.slug!==plan.slug||live.expires<=Date.now()||live.receipt.id!==publicationId)return null;
+      const links={};
+      for(const [slot,grant] of Object.entries(live.grants)){
+        if(grants[slot]?.token!==grant.token)continue;
+        if(token===grant.token)return {image:media(grant.asset)};
+        links[slot]=grant.token;
+      }
+      if(token)return null;
+      return {draft:live.draft,links,receipt:live.receipt};
+    }
+  };
+}

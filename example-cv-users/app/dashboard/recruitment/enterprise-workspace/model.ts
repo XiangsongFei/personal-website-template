@@ -22,6 +22,9 @@ export const states = {
   disabled: ['已停用', 'Disabled'],
 } as const;
 export type Organization = {
+  companySite?:boolean;
+  companyWritable?:boolean;
+  companyPublish?:boolean;
   org: string;
   name: string;
   role: Role;
@@ -61,6 +64,7 @@ export type Panel =
   | 'team'
   | 'edit'
   | 'members'
+  | 'website'
   | 'newJob';
 export type Usage = {
   provisioned: boolean;
@@ -109,6 +113,8 @@ export function canOpen(panel: Panel, team: Organization, stages: number[]) {
       !['disabled', 'pending', 'unavailable'].includes(team.state)
     );
   if (team.state !== 'approved') return false;
+  if (panel === 'website') return team.companySite===true;
+  if (team.role==='viewer'&&team.companyWritable===true) return false;
   if (panel === 'newJob')
     return team.role !== 'viewer' && stages.includes(8) && stages.includes(11);
   if (panel === 'members')

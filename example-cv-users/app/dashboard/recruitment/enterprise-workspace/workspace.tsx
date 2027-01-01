@@ -3,6 +3,7 @@ import { useState, useCallback, useSyncExternalStore } from 'react';
 import { validTaskAccess, type TaskAccess } from '../../../../lib/recruitment/task-access';
 import { taskCapacity } from '../../../../lib/recruitment/task-capacity';
 import { useText } from '../../talent/shared';
+import {CompanyEditor} from '../company';
 import {Overview} from './overview';
 import { CapacityPanel } from './capacity-panel';
 import { CompanyProfile } from '../team';
@@ -26,6 +27,7 @@ import type { Cmd } from '../../../../lib/recruitment/contract';
 
 const tabs = {
   home: ['企业概览', 'Overview'],
+  website: ['企业官网', 'Website'],
   jobs: ['岗位管理', 'Jobs'],
   people: ['人才管理', 'Talent'],
   history: ['招聘意向', 'Requests'],
@@ -85,11 +87,13 @@ function useExpiry(stamp?: string | null) {
 
 export function Workspace({
   memberRead,
+  page=0,
   team,
   api,
   stages,
 }: {
   memberRead: boolean;
+  page?: number;
   team: Organization;
   api: API;
   stages: number[];
@@ -208,11 +212,15 @@ export function Workspace({
   }
   const hasJob = canOpen('jobs', current, stages),
     hasSearch = canOpen('people', current, stages);
+  if(panel==='website')return <section className="enterprise-site-editor">
+    <button type="button" onClick={()=>change('home')}>← {team.name} · {t('企业概览','Overview')}</button>
+    <CompanyEditor scope={api.scope} page={page} org={org} writable={team.companyWritable===true}/>
+  </section>;
   const header = (
     <div className="enterprise-summary">
       <h2>{current.name}</h2>
       <div className="enterprise-meta">
-        <span>{t(roles[role][0], roles[role][1])}</span>
+        <span>{role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[role][0], roles[role][1])}</span>
         <strong>{t(states[state][0], states[state][1])}</strong>
         <span data-organization-revision={revision}>v{revision}</span>
         {verified && current.expires && (
@@ -231,6 +239,9 @@ export function Workspace({
       )}
       {panel === 'home' && verified && (
         <>
+          {canOpen('website',current,stages)&&<button className="s8-primary" data-shortcut="website" onClick={()=>change('website')}>
+            {team.companyWritable?t('编辑企业官网','Edit company website'):t('预览企业官网','Preview company website')}
+          </button>}
           {hasJob && writable ? (
             <button className="s8-primary" onClick={() => change('jobs')}>
               {t('管理岗位', 'Manage jobs')}
@@ -239,7 +250,7 @@ export function Workspace({
             <button className="s8-primary" onClick={() => change('people')}>
               {t('查找人才', 'Browse profiles')}
             </button>
-          ) : (
+          ) : team.companyWritable?null:(
             <p>{t('人才检索暂未开放。', 'Search is not available.')}</p>
           )}
         </>

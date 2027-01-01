@@ -1,0 +1,68 @@
+import {Buffer} from 'node:buffer';
+import {configuration,room,publicOrigin} from './service.mjs';
+import {external,matchId} from './model.ts';
+import {companyHtml} from './template.ts';
+const headers={
+ 'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Cloudflare-CDN-Cache-Control':'no-store',
+ 'Content-Security-Policy':"default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+ 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, noarchive'
+};
+const closed=()=>new Response(null,{status:404,headers});
+export function openJobs(rows,org,lang,now){
+ if(!Array.isArray(rows))return [];
+ const jobs=[];
+ for(const row of rows.slice(0,50)){
+   if(row?.org!==org||row.public!==true||row.active!==true||row.approved!==true||
+      !Number.isSafeInteger(row.validUntil)||row.validUntil<=now||
+      typeof row.title?.[lang]!=='string'||!row.title[lang].trim()||row.title[lang].length>100||
+      typeof row.url!=='string'||!external(row.url))continue;
+   jobs.push({title:row.title[lang],url:row.url});
+ }
+ return jobs;
+}
+export async function companyVisitor(request,url,env){
+ const origin=publicOrigin(env);
+ if(!origin||origin!==url.origin||!['GET','HEAD'].includes(request.method))return closed();
+ const m=/^\/company\/([a-z0-9-]+)(?:\/(careers)|\/media\/([0-9a-f-]+)\/([0-9a-f-]+)\.png)?$/.exec(url.pathname);
+ if(!m||!['','?lang=en','?lang=zh'].includes(url.search)||m[3]&&(url.search||!matchId(m[3])||!matchId(m[4])))return closed();
+ const plan=configuration(env).find(row=>row.slug===m[1]);
+ if(!plan)return closed();
+ const {org,slug,epoch}=plan;
+ const lang=url.search==='?lang=en'?'en':'zh';
+ const directory=async()=>{
+   const res=await env.ECV_COMPANY_REGISTRY.fetch('https://company.invalid/status',{
+     method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({org,slug,epoch}),signal:AbortSignal.timeout(2500)
+   });
+   if(!res.ok)return null;
+   const row=await res.json();
+   if(row?.org!==org||row.slug!==slug||row.epoch!==epoch||row.confirmed!==true||
+      row.active!==true||!Number.isSafeInteger(row.validUntil)||row.validUntil<=Date.now()||!matchId(row.publicationId))return null;
+   return row;
+ };
+ try{
+   const state=await directory();
+   if(!state||m[3]&&m[3]!==state.publicationId)return closed();
+   const service=env.ECV_COMPANY_STORE.getByName(room(org));
+   const snapshot=await service.visit(org,epoch,state.publicationId,m[4]??null);
+   if(!snapshot)return closed();
+   if(m[4]){
+     const current=await directory();
+     if(!current||current.publicationId!==state.publicationId)return closed();
+     // Re-read the exact grant after asynchronous registry checks.
+     const verified=await service.visit(org,epoch,state.publicationId,m[4]);
+     if(!verified?.image||verified.image!==snapshot.image||current.validUntil<=Date.now())return closed();
+     return new Response(request.method==='HEAD'?null:Buffer.from(verified.image,'base64'),
+       {headers:{...headers,'Content-Type':'image/png'}});
+   }
+   if(!snapshot.draft[lang]?.name?.trim())return closed();
+   const path='/company/'+slug;
+   const images=new Map(Object.entries(snapshot.links).map(([slot,token])=>[slot,path+'/media/'+state.publicationId+'/'+token+'.png']));
+   const html=companyHtml(snapshot.draft,{lang,images,path,careers:!!m[2],jobs:openJobs(state.jobs,org,lang,Date.now()),
+     team:snapshot.receipt.team,contact:snapshot.receipt.contact});
+   return new Response(request.method==='HEAD'?null:html,{headers:{...headers,'Content-Type':'text/html; charset=UTF-8'}});
+ }catch(error){
+   console.warn('Company publication unavailable',error.name);
+   return closed();
+ }
+}

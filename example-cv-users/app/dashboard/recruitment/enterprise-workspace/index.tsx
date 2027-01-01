@@ -422,7 +422,7 @@ function Directory({
               >
                 {current && (
                   <option value="current" disabled>
-                    {team?team.name+' · '+t(roles[team.role][0],roles[team.role][1]):t('切换企业或加入其他团队','Switch or join an organization')}
+                    {team?team.name+' · '+(team.role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[team.role][0],roles[team.role][1])):t('切换企业或加入其他团队','Switch or join an organization')}
                   </option>
                 )}
                 {!current && (
@@ -500,9 +500,10 @@ function Directory({
               editorVersion,
               team.org,
               team.role,
-              team.state,
+              team.state,team.companySite,team.companyWritable,team.companyPublish,
               stages.join(','),
             ].join(':')}
+            page={page}
             team={team}
             api={{ ...api, run }}
             stages={stages}

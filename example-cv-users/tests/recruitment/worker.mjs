@@ -5,13 +5,19 @@ import { workspaceScopeHeader } from '../../lib/editor/introduction-dto.ts';
 import { fixture } from './fixture.mjs';
 import assert from 'node:assert/strict';
 export const origin = env.USERS_APP_ORIGIN;
-export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor, nativeTrial) {
+export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRead, hr=false, pilot, editor, nativeTrial, company) {
   const origin=hr?'https://hr.example-cv.com':env.USERS_APP_ORIGIN;
-  const f = nativeTrial?.fixture ?? editor?.fixture ?? siteFixture ?? (await fixture(t)),
+  const f = company?.fixture ?? nativeTrial?.fixture ?? editor?.fixture ?? siteFixture ?? (await fixture(t)),
     unknown = [];
   const ordinary=process.env.ECV_FILE_TEST==='ordinary';
   const paired=(ordinary||process.env.ECV_P325==='paired')&&!!siteFixture&&memberRead===undefined&&stages==='8,9,10,11,12,13';
   const mf = runtime({
+    ...(company?{
+      resourcePersistencePath:company.dir,
+      durableObjects:{USERS_RECOVERY_STATE:{className:'RecoveryState',useSQLite:true},
+         ECV_COMPANY_STORE:{className:'CompanySite',useSQLite:true}},
+      serviceBindings:{ECV_COMPANY_REGISTRY:company.registry}
+    }:{}),
     ...(nativeTrial?{
       resourcePersistencePath:nativeTrial.dir,
       durableObjects:{USERS_RECOVERY_STATE:{className:'RecoveryState',useSQLite:true},
@@ -21,6 +27,8 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     ...(paired?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-pause-test'}}:{}),
     bindings: {
       ...env,
+      ...(company?{ECV_COMPANY_MODE:'editor-v1',ECV_COMPANY_SITES:JSON.stringify(company.plans),
+        ECV_COMPANY_ORIGIN:'https://website.example.invalid',ECV_COMPANY_PUBLIC:'visitor-v1'}:{}),
       ...(nativeTrial?.plan?{ECV_REVIEW_TRIAL:JSON.stringify(nativeTrial.plan),
         ECV_REVIEW_ORGS:nativeTrial.plan.org,ECV_REVIEW_MODE:'private-v1'}:{}),
       ...(editor ? {ECV_REVIEW_ORGS:editor.orgs.join(','),ECV_REVIEW_MODE:'private-v1'}:{}),
