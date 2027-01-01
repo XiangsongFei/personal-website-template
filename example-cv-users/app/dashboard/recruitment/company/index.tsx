@@ -11,6 +11,7 @@ import {emptyCompany,itemFields,itemKinds,newItem,sections,slots,validCompany,
   type CompanyView,type CompanyDoc,type Lang,type Item,type Field,type Template} from '../../../../lib/company/model';
 import {companyHtml} from '../../../../lib/company/template';
 import {companyImage} from './media';
+import {SectionPreview} from './section-preview';
 import './site.css';
 
 export const PreviewTarget=createContext<HTMLElement|null>(null);
@@ -59,6 +60,8 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   const modal=useRef<HTMLDialogElement>(null);
   const [view,setView]=useState({panel,preview:false});
   if(view.panel!==panel)setView({panel,preview:false});
+  const [focusItem,locate]=useState('');
+  if(view.panel!==panel&&focusItem)locate('');
   const formBody=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     if(formBody.current)formBody.current.scrollTop=0;
@@ -108,7 +111,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
       code==='BAD_IMAGE'?t('请选择 15 MiB 以内的 JPG、PNG 或 WebP 图片。','Choose a JPG, PNG or WebP up to 15 MiB.'):
       t('操作未确认，请检查输入或重新读取。','Action unconfirmed. Check the input or reload.'));
   }
-  async function send(action:string,extra:Record<string,unknown>={},file?:File,target?:'logo'|Item){
+  async function send(action:string,extra:Record<string,unknown>={},file?:File,target?:'logo'|'cover'|Item){
     if(active.current||action==='load'&&!discard())return;
     const controller=new AbortController();active.current=controller;lock(action);report('');tell('');
     try{
@@ -129,7 +132,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
           if(!asset)throw Error('RECEIPT');
           // The upload only writes the private library. The proposed slot is
           // part of the local draft until its owner explicitly saves it.
-          if(target==='logo')edit({...draft,logo:asset});
+          if(typeof target==='string')edit({...draft,[target]:asset});
           else edit({...draft,items:draft.items.map(item=>item.id===target.id?{...item,image:asset}:item)});
         }else if(!dirty)edit(result.draft);
       }else{
@@ -193,6 +196,15 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   const options={lang:previewLocale,images,virtual,contact:!preview||contact,team:!preview||team};
   const displayHints=workspaceNavigation&&examplesVisible&&!preview;
   const doc=displayHints?examplePreview(draft,options):companyHtml(draft,options);
+  const firstItem=draft.items.find(x=>x.type===panel&&x.visible&&(displayHints||x[previewLocale].name.trim()));
+  const currentItem=draft.items.find(x=>x.id===focusItem&&x.type===panel&&x.visible&&(displayHints||x[previewLocale].name.trim()))??firstItem;
+  const sectionIds:Partial<Record<Panel,string[]>>={
+    intro:['about','history'],team:['culture','team','office'],business:['business','strengths','credentials'],
+    contact:['contact','join'],case:['case'],product:['product'],
+  };
+  // Resolve the actual editor document, never the publishing consent checkbox.
+  const anchor=currentItem?'i-'+currentItem.id:
+    sectionIds[panel]?.find(id=>doc.includes('<section id="'+id+'">'))??'top';
   function savedDocument(value:CompanyDoc){
     const media=new Map<string,string>();
     for(const [slot,id] of slots(value))if(assets[id])media.set(slot,assets[id]);
@@ -208,7 +220,8 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
   // Pair the existing records by stable field, never by which preview is open.
   function pair(key:string,label:string,hints:readonly[string,string],limit:number,
     values:Record<Lang,string>,write:(language:Lang,value:string)=>void,item:string|null=null){
-    return <div role="group" aria-label={label} className="ecv-pair" key={key} data-field={key} data-kind={limit<=240?'short':'long'}>
+    const compact=limit<=240&&(!workspaceNavigation||key!=='tagline');
+    return <div role="group" aria-label={label} className="ecv-pair" key={key} data-field={key} data-kind={compact?'short':'long'}>
       <div className="ecv-field-caption">{label}</div>
       <div className="ecv-pair-values">
         {(['zh','en'] as const).map((code,index)=>{
@@ -219,8 +232,8 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
               write(code,e.target.value);translation.edited(key,item,code,e.target.value);
             }};
           const control=<label key={code}><span lang={inputProps.lang}>{caption}</span>
-            {limit<=240?<input {...inputProps}/>:<textarea {...inputProps} rows={panel==='intro'&&key==='introduction'?4:3}/>}
-            {limit>240&&<small className="ecv-count">{values[code].length.toLocaleString('en-US')} / {limit.toLocaleString('en-US')}</small>}
+            {compact?<input {...inputProps}/>:<textarea {...inputProps} rows={panel==='intro'&&key==='introduction'?4:3}/>}
+            {!compact&&<small className="ecv-count">{values[code].length.toLocaleString('en-US')} / {limit.toLocaleString('en-US')}</small>}
           </label>;
           return state?.translation?<div key={code}>{control}{hint.chip}</div>:control;
         })}
@@ -256,10 +269,11 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
         {state!.assets.map(f=><option key={f.id} value={f.id}>{f.name} · {Math.ceil(f.size/1024)} KiB · {f.id.slice(0,5)}</option>)}
       </select></label>;
   }
-  function uploadHere(target:'logo'|Item){
+  function uploadHere(target:'logo'|'cover'|Item){
     if(!workspaceNavigation||!canEdit)return null;
     const logo=target==='logo';
-    const caption=logo?t('上传企业 Logo','Upload company logo'):t('上传案例图片','Upload case image');
+    const caption=logo?t('上传企业 Logo','Upload company logo'):target==='cover'?t('上传首页主图','Upload cover'):
+      target.type==='case'?t('上传案例图片','Upload case image'):t('上传产品图片','Upload product image');
     return <div className="ecv-direct">
       <label>
         <input type="file" aria-label={caption} accept="image/png,image/jpeg,image/webp" disabled={!!busy}
@@ -270,7 +284,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
           }}/>
         <span>{caption}</span>
       </label>
-      <small>{t('PNG、JPG、WebP · 至多 15 MiB · 上传后仅企业内部可见','PNG, JPG, WebP · up to 15 MiB · private to your company')}</small>
+      {typeof target!=='string'&&<small>{t('PNG、JPG、WebP · 至多 15 MiB · 企业私有','PNG, JPG, WebP · up to 15 MiB · private')}</small>}
     </div>;
   }
   function items(type:Item['type']){
@@ -285,14 +299,15 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
           [all[index],all[to]]=[all[to],all[index]];change({...draft,items:all});
         }
         const keys:(keyof typeof itemFields)[]=type==='case'?['name','intro','background','need','solution','outcome']:['name','intro','detail'];
-        return <details key={entry.id} open={i===0} className="ecv-editor-item">
+        return <details key={entry.id} open={i===0} className="ecv-editor-item"
+          onFocusCapture={()=>locate(entry.id)} onToggle={event=>{if(event.currentTarget.open)locate(entry.id);}}>
           <summary>{i+1} · {langCopy.name||entry[nextLang(locale)].name||tr(itemKinds[type])}</summary>
           {keys.map(k=>pair(k,tr(itemFields[k]),examples[k],k==='name'?120:1800,
             {zh:entry.zh[k],en:entry.en[k]},
             (code,value)=>update({...entry,[code]:{...entry[code],[k]:value}}),entry.id))}
           <label>{t('详情链接（HTTPS）','Details link (HTTPS)')}<input type="url" placeholder="https://" value={entry.link} maxLength={600} onChange={e=>update({...entry,link:e.target.value})}/></label>
           {media(entry)}
-          {type==='case'&&uploadHere(entry)}
+          {uploadHere(entry)}
           {type==='product'&&<label>{t('关联案例','Related case')}
             <select value={entry.related} onChange={e=>update({...entry,related:e.target.value})}>
               <option value="">{t('无','None')}</option>
@@ -369,8 +384,8 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
               </span>}
               <div>{media('logo')}{uploadHere('logo')}</div>
             </div>
-            {media('cover')}
-            <small>{t('请在素材与授权中上传企业专属图片。','Upload company assets in Media.')}</small>
+            {media('cover')}{uploadHere('cover')}
+            <small>{workspaceNavigation?t('标志和主图支持 PNG、JPG、WebP，每张至多 15 MiB。上传至企业素材库后仍需保存关联，公开需单独授权。','Logo and cover use PNG, JPG or WebP up to 15 MiB each. Save the association after upload. Publication requires separate permission.'):t('请在素材与授权中上传企业专属图片。','Upload company assets in Media.')}</small>
             {workspaceNavigation&&<h3>{t('基本资料','Basic information')}</h3>}
             {text('name',['填写对外使用的企业名称','Public company name'],true)}
             {text('tagline',['用一句话说清企业提供的价值','What does the company do?'],true)}
@@ -515,7 +530,9 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
         {!d.name.trim()&&<small>{t('在企业名片中填写当前语言的企业名称。此语言暂不对外展示。','Add a company name in this language to make its page available.')}</small>}
         {missing.length>0&&<p role="alert">{t('部分图片暂时无法预览。','Some images could not be previewed.')}
           <button type="button" disabled={!!busy} onClick={()=>retry(n=>n+1)}>{t('重试读取图片','Retry images')}</button></p>}
-        <iframe sandbox="" referrerPolicy="no-referrer" title={t('企业官网预览','Website preview')} srcDoc={doc}/>
+        {workspaceNavigation&&!preview?<SectionPreview title={t('企业官网预览','Website preview')} html={doc} target={anchor}
+          settled={[...selected.values()].every(id=>assets[id]||missing.includes(id))}/>:
+          <iframe sandbox="" referrerPolicy="no-referrer" title={t('企业官网预览','Website preview')} srcDoc={doc}/>}
       </div>
     </div>
     {workspaceNavigation&&<dialog className="ecv-website-dialog" ref={modal} onClose={()=>setDialogView(null)}
