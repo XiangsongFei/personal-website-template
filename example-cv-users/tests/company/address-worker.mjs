@@ -1,6 +1,7 @@
 // Disposable PG17, GoTrue, PostgREST and normal local application build only.
 import {fixture} from '../recruitment/fixture.mjs';
 import {setup} from '../recruitment/worker.mjs';
+import {checkImage} from './check-image.mjs';
 import {sampleCompany} from './sample.mjs';
 import {fixturePng} from '../fixtures/private-assets.mjs';
 import {randomUUID as id} from 'node:crypto';
@@ -71,7 +72,9 @@ test('real Worker with separate address store, owner release and staff eligibili
  const html=await res.text();assert.match(html,/栖木/);assert.doesNotMatch(html,/studio@example/);
  const src=html.match(/<img src="([^"]+)"/)[1];
  const photo=await read(src);assert.equal(photo.status,200);
- assert.deepEqual(Buffer.from(await photo.arrayBuffer()),fixturePng);
+ const owned=await visit({action:'asset',id:asset});
+ assert.equal(owned.status,200);assert.deepEqual(Buffer.from((await owned.json()).image,'base64'),fixturePng);
+ await checkImage(photo,fixturePng);
  const career=await read(link+'/careers?lang=en')
  assert.equal(career.status,200);assert.match(await career.text(),/Garden planner/)
  assert.equal((await visit({action:'release',expected,confirm:true,label:'different-name',request:id()})).status,403)

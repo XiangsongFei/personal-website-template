@@ -1,6 +1,5 @@
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,virtualPath}from'./virtual.mjs'
 import {nativeDirectory,addressRoom}from'./address.mjs'
-import {Buffer} from 'node:buffer';
 import {configuration,room,publicOrigin} from './service.mjs';
 import {external,matchId} from './model.ts';
 import {companyHtml} from './template.ts';
@@ -26,7 +25,7 @@ export async function companyVisitor(request,url,env){
  const virtual=url.pathname.startsWith(virtualPath+'/')||url.pathname===virtualPath;
  const origin=publicOrigin(env,virtual);
  if(!origin||origin!==url.origin||!['GET','HEAD'].includes(request.method))return closed();
- const m=/^\/company\/([a-z0-9-]+)(?:\/(careers)|\/media\/([0-9a-f-]+)\/([0-9a-f-]+)\.png)?$/.exec(virtual?url.pathname.replace('/company/virtual/','/company/'):url.pathname);
+ const m=/^\/company\/([a-z0-9-]+)(?:\/(careers)|\/media\/([0-9a-f-]+)\/([0-9a-f-]+)(?:\.(thumb|detail))?\.png)?$/.exec(virtual?url.pathname.replace('/company/virtual/','/company/'):url.pathname);
  if(!m||!['','?lang=en','?lang=zh'].includes(url.search)||m[3]&&(url.search||!matchId(m[3])||!matchId(m[4])))return closed();
  const plan=virtual?virtualPlan(env):configuration(env).find(row=>row.slug===m[1]);
  if(!plan||virtual&&m[2])return closed();
@@ -54,23 +53,29 @@ export async function companyVisitor(request,url,env){
    const state=await directory();
    if(!state||m[3]&&m[3]!==state.publicationId)return closed();
    const service=env.ECV_COMPANY_STORE.getByName(virtual?virtualSiteRoom(plan):room(org));
-   const snapshot=await service.visit(org,epoch,state.publicationId,m[4]??null);
+   // A legacy .png URL only ever resolves to the bounded list derivative.
+   const tier=m[5]??'thumb';
+   const snapshot=await service.visit(org,epoch,state.publicationId,m[4]??null,tier);
    if(!snapshot||internal&&!(snapshot.version>=state.floor))return closed();
    if(m[4]){
      const current=await directory();
      if(!current||current.publicationId!==state.publicationId)return closed();
      // Re-read the exact grant after asynchronous registry checks.
-     const verified=await service.visit(org,epoch,state.publicationId,m[4]);
-     if(!verified?.image||internal&&!(verified.version>=current.floor)||verified.image!==snapshot.image||current.validUntil<=Date.now())return closed();
-     return new Response(request.method==='HEAD'?null:Buffer.from(verified.image,'base64'),
+     const verified=await service.visit(org,epoch,state.publicationId,m[4],'check');
+     if(!verified?.stamp||verified.stamp!==snapshot.stamp||snapshot.tier!==tier||
+        !(snapshot.bytes instanceof Uint8Array)||!snapshot.bytes.length||
+        internal&&!(verified.version>=current.floor)||current.validUntil<=Date.now()||plan.validUntil<=Date.now())return closed();
+     return new Response(request.method==='HEAD'?null:snapshot.bytes,
        {headers:{...headers,'Content-Type':'image/png'}});
    }
    if(!snapshot.draft[lang]?.name?.trim())return closed();
    const latest=await directory()
    if(!latest||latest.publicationId!==state.publicationId||internal&&!(snapshot.version>=latest.floor))return closed()
    const path=virtual?virtualPath:'/company/'+slug;
-   const images=new Map(Object.entries(snapshot.links).map(([slot,token])=>[slot,path+'/media/'+state.publicationId+'/'+token+'.png']));
-   const html=companyHtml(snapshot.draft,{lang,images,path,careers:!!m[2],jobs:openJobs(latest.jobs,org,lang,Date.now()),
+   const variants=tier=>new Map(Object.entries(snapshot.links).map(([slot,token])=>
+     [slot,path+'/media/'+state.publicationId+'/'+token+'.'+tier+'.png']));
+   const images=variants('thumb'),details=variants('detail');
+   const html=companyHtml(snapshot.draft,{lang,images,details,path,careers:!!m[2],jobs:openJobs(latest.jobs,org,lang,Date.now()),
      team:!virtual&&snapshot.receipt.team,contact:!virtual&&snapshot.receipt.contact,virtual});
    return new Response(request.method==='HEAD'?null:html,{headers:{...headers,'Content-Type':'text/html; charset=UTF-8'}});
  }catch(error){

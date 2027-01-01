@@ -19,10 +19,10 @@ export class CompanySite extends DurableObject {
     if(!p||p.virtual&&!await virtualLive(this.env,p))return {status:403};
     return this.engine.run(p,actor,team,cmd,publicOrigin(this.env,!!p.virtual));
   }
-  async visit(org,epoch,publicationId,token){
+  async visit(org,epoch,publicationId,token,tier){
     const p=this.plan(org,epoch);
     if(!p||p.virtual&&!await virtualLive(this.env,p)||!publicOrigin(this.env,!!p.virtual))return null;
-    return this.engine.visit(p,publicationId,token);
+    return this.engine.visit(p,publicationId,token,tier);
   }
 }
 
