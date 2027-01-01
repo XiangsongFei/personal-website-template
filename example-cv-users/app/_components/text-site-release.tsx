@@ -129,10 +129,12 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
     }catch{
       if(id===generation.current){setState(undefined);setPhase('unavailable');}
     }
-  },[scope,siteId,privateReview]);
+  },[scope,siteId,privateReview,setIntent,setRetry,setContact,setLinks,setEmail,setPending]);
   useEffect(()=>{
     active.current=true;
-    void reload();
+    const start=generation.current;
+    queueMicrotask(()=>{if(active.current&&start===generation.current)void reload();});
+    const invalidate=()=>{active.current=false;generation.current++;};
     const stop=watchAccountSession(()=>{
       active.current=false;
       generation.current++;
@@ -143,7 +145,7 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
     window.addEventListener('pageshow',refresh);
     document.addEventListener('visibilitychange',refresh);
     return ()=>{
-      active.current=false;generation.current++;
+      invalidate();
       stop();saved();
       window.removeEventListener('pageshow',refresh);
       document.removeEventListener('visibilitychange',refresh);
@@ -381,8 +383,8 @@ export function TextSiteRelease({scope,siteId,persistent,managed=false,privateRe
           t('未填写中文姓名，中文页将显示“个人简历”。','No Chinese name is saved. The Chinese page will show “个人简历”.'):
           t('未填写英文姓名，英文页将显示“Résumé”。','No English name is saved. The English page will show “Résumé”.')}</p>}
         <p>{t('联系栏目','Contact section')} · {contact?t('公开','Public'):t('私人','Private')}
-          {persistent&&<>　{t('邮箱','Email')} · {email?t('公开','Public'):t('私人','Private')}</>}
-          　{persistent?t('社交链接','Social links'):t('邮箱与社交链接','Email and social links')} · {links?t('公开','Public'):t('私人','Private')}</p>
+          {persistent&&<>{'\u3000'}{t('邮箱','Email')} · {email?t('公开','Public'):t('私人','Private')}</>}
+          {'\u3000'}{persistent?t('社交链接','Social links'):t('邮箱与社交链接','Email and social links')} · {links?t('公开','Public'):t('私人','Private')}</p>
         <FullSitePreview preview={preview.preview} module="profile" fullSite snapshot locale={language}
           onLocaleChange={setLanguage} appearance={review.appearance??undefined}/></>:
         <p>{self?t('确认撤回后，访客将无法打开中英文网站。网址仍为你保留，私人资料和历史不受影响，你可以再次发布。',
