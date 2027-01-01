@@ -228,3 +228,16 @@
 }
 .ecv-company .ecv-tools button.translation-switch[aria-checked=true]{background:#47765b;justify-content:flex-end}
 .ecv-company .translation-switch>span{width:16px;height:16px;border-radius:50%;background:white;border:1px solid #9eada3}
+.ecv-company .ecv-preview-scroll{flex:1 1 0;min-height:0;overflow:auto;position:relative;overflow-anchor:none;overscroll-behavior:contain}
+.ecv-company .ecv-layout-probe{position:absolute;inset:0;overflow:hidden;visibility:hidden;pointer-events:none;container-type:inline-size}
+.ecv-company[data-workspace-editor] .ecv-save-row .ecv-save-tools{flex-wrap:nowrap;flex:none}
+.ecv-company[data-workspace-editor] .ecv-save-tools button{white-space:nowrap}
+.ecv-company[data-workspace-editor] .ecv-direct{margin-block:0 12px}
+.ecv-company[data-workspace-editor] .ecv-fields-body textarea{field-sizing:content}
+@media(max-width:540px){
+ .enterprise-shell .dashboard-preview-button{white-space:nowrap;flex:none}
+ .enterprise-shell .ecv-company[data-workspace-editor] .ecv-save-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+ .enterprise-shell .ecv-company[data-workspace-editor] .ecv-save-row .ecv-save-tools{display:flex;flex-flow:row nowrap;gap:4px}
+ .enterprise-shell .ecv-company[data-workspace-editor] .ecv-save-row .ecv-save-tools button{width:auto;min-width:0;white-space:nowrap;padding-inline:7px}
+ .enterprise-shell .ecv-company[data-workspace-editor] .ecv-site-bar .ecv-tools{flex-wrap:nowrap}
+}

@@ -133,7 +133,7 @@ test('company translation on a synthetic lease · editable fields, approval, rel
  const tag=box('tagline','en');
  await tag.fill('Garden notes');
  await apply.tap();
- await page.waitForFunction(()=>document.querySelector('[data-field=tagline] input[lang=zh-CN]').value==='花园观察');
+ await page.waitForFunction(()=>document.querySelector('[data-field=tagline] textarea[lang=zh-CN]').value==='花园观察');
  await page.getByRole('button',{name:'保存草稿'}).click();
  await page.getByText('企业草稿已保存，尚未发布。',{exact:true}).waitFor();
  const next=await worker.session('owner',false);
