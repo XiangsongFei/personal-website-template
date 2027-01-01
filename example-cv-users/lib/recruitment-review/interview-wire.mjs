@@ -20,6 +20,51 @@ export function compactInterview(ctx){
  return {instructions,schema:form}
 }
 function valid(ok){if(!ok)throw Error('FORMAT')}
+// Remove just the negated modal when testing for a separate obligation.
+// Do not rewrite source text, spans or indexes. In particular "must not"
+// prohibits an action and is not a waiver.
+const waiver=/\b(?:not|isn['’]t|aren['’]t)\s+(?:(?:a|an|the)\s+)?(?:required|mandatory|essential)\b|\bno\s+(?!(?:more|less|fewer|greater)\s+than\b)[^,;.!?]+?\s+required\b|(?:不是|并非|(?<!除)非)\s*(?:必须|必备|必需|强制性?)(?:掌握|具备)?|(?:不要求|无需|无须|不必|不需要)\s*(?:必须|必备|需掌握|须具备|掌握|具备)?/giu
+const obligation=/必须|必备|必需|(?:需要?|须)(?:掌握|具备)|\b(?:required|mandatory|must|essential)\b/iu
+const withoutWaiver=s=>s.replace(waiver,' ')
+const marked=s=>withoutWaiver(s)!==s||obligation.test(s)
+function validateStrength(text,facts,choices){
+ const scoped=withoutWaiver(text)!==text
+ const parts=scoped?text.split(/[,，;；]|\b(?:but|whereas|while|however)\b|但是?|而且|同时/iu):[text]
+ let previous
+ for(const part of parts){
+  // Keep skill lists intact. Split "and" only between independent predicates.
+  const clauses=part.split(/\s+and\s+|并且|且/iu)
+  const split=scoped&&clauses.length>1&&clauses.every(marked)
+  for(const clause of split?clauses:[part]){
+   const rest=withoutWaiver(clause)
+   const required=obligation.test(rest.replace(/\bmust\s+not\b/giu,' '))
+   const waived=rest!==clause
+   if(!clause.trim())continue
+   // "Preferred, not required" qualifies the preceding subject. Never
+   // transfer a strength if another subject follows the conjunction.
+   const before=previous
+   previous=clause
+   if(!required&&!waived)continue
+   if(waived&&before&&/^[\s.!。]*$/u.test(rest)){
+    const soft=/\boptional\b|可选/iu.test(before)?'OPTIONAL':
+     /\b(?:preferred|desirable)\b|优先|加分/iu.test(before)?'PREFERRED':null
+    if(soft){
+     valid(facts.some(f=>before.includes(f.span)&&f.kind===soft))
+     continue
+    }
+   }
+   const local=facts.filter(f=>clause.includes(f.span))
+   if(waived){
+    valid(local.some(f=>f.kind==='NOT_REQUIRED'))
+    if(!required)valid(!local.some(f=>f.kind==='REQUIRED'))
+   }
+   if(!required)continue
+   valid(local.some(f=>f.kind==='REQUIRED'))
+   if(/\bor\b|或者|或(?!许)/iu.test(rest)&&!/(?:at least|至少)/iu.test(rest))
+    valid(choices.some(group=>group.every(f=>local.includes(f))))
+  }
+ }
+}
 export function decode(text,ctx,rate){
  const data=JSON.parse(text)
  if(!compact(ctx,rate))return data
@@ -34,26 +79,19 @@ export function decode(text,ctx,rate){
  valid(data.draft.some(line=>line.sources.some(id=>ctx.source.some(s=>s.scope==='job'&&s.id===id))))
  // Trace the referenced source of each child without accepting an unlinked
  // alternative or borrowing a preferred condition from a different sentence.
- const origins=data.facts.map(f=>f?.source)
- const choices=new Set()
+ const leaves=data.facts.map(f=>[f])
+ const choices=[]
  for(const node of data.nodes){
   valid(Array.isArray(node.args)&&node.args.length<=256)
-  const source=origins[node.args[0]]
-  const same=source&&node.args.every(i=>Number.isSafeInteger(i)&&origins[i]===source)
-  if(node.op==='OR'&&same&&new Set(node.args).size>=2)choices.add(source)
-  origins.push(same?source:null)
+  valid(node.args.every(i=>Number.isSafeInteger(i)&&i>=0&&i<leaves.length))
+  const group=[...new Set(node.args.flatMap(i=>leaves[i]))]
+  if(node.op==='OR'&&new Set(node.args).size>=2&&group.length>=2)choices.push(group)
+  leaves.push(group)
  }
  for(const source of ctx.source){
   const facts=data.facts.filter(f=>f?.source===source.id)
   valid(facts.length>0&&facts.every(f=>typeof f.span==='string'&&f.span.trim()&&source.text.includes(f.span)))
-  if(source.scope!=='job')continue
-  const positive=source.text.replace(/\b(?:must not|not (?:required|mandatory|essential)|no [^,;]+? required)\b|不要求|非必需|无需/giu,'')
-  if(/必须|必备|需掌握|须具备|\b(?:required|mandatory|must|essential)\b/iu.test(positive))
-  {
-   valid(facts.some(f=>f.kind==='REQUIRED'))
-   if(/\bor\b|或者|或(?!许)/iu.test(positive)&&!/(?:at least|至少)/iu.test(positive))
-    valid(choices.has(source.id))
-  }
+  if(source.scope==='job')validateStrength(source.text,facts,choices)
  }
  const atoms=data.facts.map((_,i)=>({op:'ATOM',args:[i],n:0}))
  // The original strict contract, all-source coverage, logic checks and
