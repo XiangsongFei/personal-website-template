@@ -2,6 +2,7 @@
 import {useEffect, useEffectEvent, useRef, useState} from 'react';
 import {useText} from '../talent/shared';
 import {useUnsaved} from '../talent/unsaved';
+import {needsChoice} from '../../../lib/recruitment-review/source-mode.mjs';
 import {useUiLocale} from '../../_components/ui-locale';
 
 const operations = {
@@ -18,7 +19,7 @@ type Props = {org:string; scope:string; job?:Subject; card?:Subject & {contact:b
 type Action = 'load'|'generate'|'save'|'adopt'|'undo';
 type Row = {
   version:number; request:string; action:Action; adopted?:boolean; proposal?:string;
-  brief?:string;history?:{version:number;proposal:string;text:string;brief?:string;source:{id:string;text:string}[]}[];
+  replaceField?:string;brief?:string;history?:{version:number;proposal:string;text:string;replaceField?:string;brief?:string;source:{id:string;text:string}[]}[];
   text?:string; suggestion?:string; source:{id:string;text:string}[];
   lines?:{sources:string[];text:string}[]; issues?:string[]; mode:string;
   usage:{calls:number;outstanding:number}; editIssues?:string[]; review?:string[];
@@ -38,12 +39,37 @@ export function MaterialPanel(props:Props) {
   const task=tasks.includes(chosen)?chosen:tasks[0];
   const dirty=useRef(false);
   const discard=()=>!dirty.current||window.confirm(t('放弃未保存的建议修改？','Discard unsaved edits?'));
+  const [draftJob,start]=useState('');
+  const [pointerLost,warn]=useState(false);
+  // Session-only navigation handle. Store no source, company name, response or instruction.
+  const pointer=['company-new-draft',scope,org,job?.id].join(':');
+  function switchSource(mode:'new'|'selected'|'resume'){
+    if(!discard())return;
+    let next=mode==='new'?crypto.randomUUID():'';
+    if(mode==='resume'){
+      try{next=sessionStorage.getItem(pointer)??'';}
+      catch{warn(true);return;}
+      if(!next){warn(true);return;}
+    }
+    dirty.current=false;warn(false);start(next);
+  }
+  function remember(){
+    if(!draftJob)return;
+    try{sessionStorage.setItem(pointer,draftJob);}
+    catch{warn(true);}
+  }
   return <section className="career-guide">
     <button type="button" aria-expanded={open} onClick={()=>{
       if(open&&!discard())return;
       dirty.current=false;setOpen(!open);
     }}>{card?t('资料助手','Profile Assistant'):t('岗位助手','Job Assistant')}</button>
     {open&&<>
+      {!card&&<div className="s8-row">
+        <button type="button" onClick={()=>switchSource('new')}>{t('新建独立岗位私稿','Start a separate job draft')}</button>
+        <button type="button" aria-pressed={!draftJob} onClick={()=>switchSource('selected')}>{t('沿用已选岗位','Use selected job')}</button>
+        <button type="button" onClick={()=>switchSource('resume')}>{t('继续本标签最近的新岗位私稿','Resume last new draft in this tab')}</button>
+      </div>}
+      {pointerLost&&<p role="alert">{t('本标签没有可用的草稿记录，请保留当前输入。','No draft link is available in this tab. Keep your current input.')}</p>}
       <select aria-label={t('辅助任务','Assistant task')} value={task} onChange={e=>{
         if(!discard())return;
         dirty.current=false;choose(e.target.value as Task);
@@ -51,13 +77,14 @@ export function MaterialPanel(props:Props) {
         {tasks.map(k=><option key={k} value={k}>{t(operations[k][0],operations[k][1])}</option>)}
       </select>
       {card&&!job&&<p>{t('如需面试或邀请草稿，请从已保存岗位查看授权资料。','Open this profile from a saved job for interview or invitation drafts.')}</p>}
-      <MaterialDraft key={[scope,org,job?.id,job?.revision,card?.id,card?.revision,task,locale].join(':')}
-        {...props} task={task} language={locale} onDirty={value=>{dirty.current=value;}}/>
+      <MaterialDraft key={[scope,org,job?.id,job?.revision,card?.id,card?.revision,task,locale,draftJob].join(':')}
+        {...props} draftJob={draftJob} onSaved={remember} task={task} language={locale} onDirty={value=>{dirty.current=value;}}/>
     </>}
   </section>;
 }
 
-function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
+function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSaved}:Props&{
+  draftJob:string;onSaved:()=>void;
   language:string;task:Task;onDirty:(dirty:boolean)=>void
 }){
   const t=useText();
@@ -68,10 +95,13 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
   const retry=useRef<{key:string;id:string}|null>(null);
   const [brief,setBrief]=useState('');
   const originalBrief=row?.brief??'';
-  const sourceChanged=brief!==originalBrief;
+  const [replaceField,replace]=useState('');
+  const sourceChanged=brief!==originalBrief||replaceField!==(row?.replaceField??'');
+  const clarify=!card&&!draftJob&&!replaceField&&needsChoice(brief);
+  const noSource=!!(draftJob||replaceField)&&!brief.trim();
   function editNotice(nextBrief:string,nextText:string){
     confirm(false);report(false);
-    if(nextBrief!==originalBrief){
+    if(nextBrief!==originalBrief||replaceField!==(row?.replaceField??'')){
       notify(t('原文已修改，请重新生成并核对。','Source changed. Generate again and review.'));
     }else if(row?.action==='generate'||nextText!==saved){
       notify(t('已修改，尚未保存。','Edited, not saved.'));
@@ -92,7 +122,8 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
     const value={
       op:'reviewMaterial',org,task,language,action,expected,
       ...(action==='generate'&&!card&&brief.trim()?{brief:brief.trim()}:{}),
-      ...(task==='AUTHORIZED_PROFILE_SUMMARY'?{}:{job:job?.id,version:job?.revision}),
+      ...(action==='generate'&&replaceField?{replaceField}:{}),
+      ...(draftJob?{draftJob}:task==='AUTHORIZED_PROFILE_SUMMARY'?{}:{job:job?.id,version:job?.revision}),
       ...(card?{card:card.id,consent:card.revision}:{}),
       ...(['save','adopt'].includes(action)?{text,proposal:row?.proposal}:{}),
       confirmed:action==='undo'||confirmed
@@ -116,7 +147,8 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
       if(next.action!==action||next.request!==request||!Number.isSafeInteger(next.version)||
          (writing&&(next.version!==expected+1||next.text!==text||next.adopted!==(action==='adopt'))))
         throw Error('RECEIPT');
-      put(next);setBrief(next.brief??'');confirm(false);retry.current=null;
+      put(next);setBrief(next.brief??'');replace(next.replaceField??'');confirm(false);retry.current=null;
+      if(action==='save'&&draftJob)onSaved();
       if(action==='generate'){
         edit(next.suggestion??'');
         notify(t('建议尚未保存，请核对来源。','Unsaved suggestion. Review the sources.'));
@@ -152,7 +184,8 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
     return ()=>{mounted=false;active.current?.abort();active.current=null;};
   },[]);
   return <div data-editing={dirty||!!pending}>
-    <p>{t('只使用已保存的岗位和授权资料，不会发布、发送或更新岗位。','Uses saved job and authorised facts only. Never publishes, sends or updates the job.')}</p>
+    <p>{draftJob?t('新岗位只使用下方完整原文，不读取已选岗位。保存仅写入独立私稿。','New job: only your complete text below is used. The selected job is excluded.'):
+      t('沿用已保存的岗位和授权资料，不会发布、发送或更新岗位。','Uses saved job and authorised facts only. Never publishes, sends or updates the job.')}</p>
     <p role={problem?'alert':'status'}>{pending==='load'?t('读取中…','Loading…'):
       pending==='generate'?t('生成中…','Generating…'):
       pending?t('保存中…','Saving…'):note}</p>
@@ -164,27 +197,48 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty}:Props&{
     {row&&<fieldset disabled={!!pending}>
       <legend>{row.mode==='simulated'?t('模拟结果','Simulation'):t('待人审','Human review')} · v{row.version}</legend>
       <small>{t('个人试验次数','My test calls')} {row.usage.calls} · {t('待核金额（纳美元）','Pending (nano-USD)')} {row.usage.outstanding}</small>
-      <p>{t('原文依据','Sources')}</p>
-      {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
-      {!card&&<label>{t('补充岗位原文（可选）','Additional job notes (optional)')}
+      {!sourceChanged&&row.source.length>0&&<>
+        <p>{t('原文依据','Sources')}</p>
+        {row.source.map(v=><p key={v.id}><b>{v.id}</b> {v.text}</p>)}
+      </>}
+      {!card&&!draftJob&&<label>{t('如何处理已选岗位','How to use the selected job')}
+        <select value={replaceField} onChange={e=>{
+          replace(e.target.value);confirm(false);report(false);
+          notify(t('请核对条件，重新生成后才能保存。','Check the criteria and generate again before saving.'));
+        }}>
+          <option value="">{t('补充原文，保留已有条件','Add notes and keep existing criteria')}</option>
+          <option value="title">{t('只替换岗位名称','Replace job title only')}</option>
+          <option value="roles">{t('只替换岗位方向','Replace role categories only')}</option>
+          <option value="skills">{t('只替换技能条件','Replace skills only')}</option>
+          <option value="cities">{t('只替换工作地点','Replace locations only')}</option>
+          <option value="type">{t('只替换工作类型','Replace work type only')}</option>
+          <option value="years">{t('只替换经验年限','Replace years of experience only')}</option>
+        </select></label>}
+      {!card&&<label>{draftJob?t('新岗位完整原文','Full text for the new job'):replaceField?
+          t('替换字段的完整内容','Complete replacement text'):t('补充岗位原文（可选）','Additional job notes (optional)')}
         <textarea maxLength={1800} rows={3} value={brief} onChange={e=>{
           setBrief(e.target.value);editNotice(e.target.value,text);
         }}/>
       </label>}
+      {clarify&&<p role="alert">{t('这是一个新岗位，还是只修改当前岗位的一项条件？请先选择。','New job or a change to one criterion? Choose a source first.')}</p>}
+      {noSource&&<p>{t('请先提供明确的岗位原文。','Enter the job text first.')}</p>}
       {!dirty&&!!row.history?.length&&<details>
         <summary>{t('最近的私人版本','Recent private versions')}</summary>
         {row.history.map(older=><div key={older.version}>
           <p>v{older.version}</p><pre>{older.text}</pre>
           <button type="button" onClick={()=>{
-            put({...row,action:'generate',adopted:false,proposal:older.proposal,source:older.source,brief:older.brief,
+            put({...row,action:'generate',adopted:false,proposal:older.proposal,source:older.source,brief:older.brief,replaceField:older.replaceField,
               lines:[],review:[],facts:[],editIssues:[]});
-            setBrief(older.brief??'');edit(older.text);confirm(false);
+            setBrief(older.brief??'');replace(older.replaceField??'');edit(older.text);confirm(false);
             notify(t('已载入旧稿，保存后生成新版本。','Previous draft loaded. Save to create a new version.'));
           }}>{t('恢复到编辑区','Restore to editor')}</button>
         </div>)}
       </details>}
-      <button type="button" onClick={()=>void perform('generate')}>{t('生成建议','Generate suggestion')}</button>
-      {row.proposal&&<>
+      <button type="button" disabled={clarify||noSource} onClick={()=>void perform('generate')}>
+        {row.proposal?t('重新生成建议','Regenerate suggestion'):task==='JD_OPTIMIZE'?t('优化岗位说明','Improve job description'):t('生成建议','Generate suggestion')}
+      </button>
+      {sourceChanged&&row.proposal&&<button type="button" onClick={()=>void perform('load')}>{t('取消修改','Discard edits')}</button>}
+      {!sourceChanged&&row.proposal&&<>
         <details><summary>{t('原始建议与来源','Suggestion and sources')}</summary>
           {row.facts?.map((f,i)=><p key={'fact-'+i}>{f.source} · {f.kind} · {f.span}</p>)}
           {row.review?.map((hint,i)=><p key={'review-'+i}>{hint}</p>)}
