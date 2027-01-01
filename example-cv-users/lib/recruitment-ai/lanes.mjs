@@ -1,4 +1,4 @@
-import {qualificationMarkers} from './qualification.mjs';
+import {explicitModals,qualificationMarkers} from './qualification.mjs';
 import {request}from '../recruitment-prompts/instructions.mjs';
 import {checkedJob,readContext}from './contract.ts';
 import {extract}from './extract.ts';
@@ -15,7 +15,7 @@ const signals=[
 ];
 function classify(original){
  // Expand negation only for matching. Keep the exact source and offsets for citations.
- const text=original.replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
+ const text=explicitModals(original).replace(/\b(is|are|was|were|do|does|did|need|must)n['’]t\b/giu,'$1 not');
  // Only consume the modal inside a negative phrase, not a later positive clause.
  const negated=absence.test(text)||/\bneed\s+not\b|非必需|非必备|不是必需|未(?:明确)?要求|不(?:需要|要求)|无需|\b(?:not required|no [^.!?,;]+?required)\b/iu.test(text);
  const positive=text.replace(new RegExp(absence.source,'giu'),' ').replace(/非必需|非必备|不是必需|\bneed\s+not\b|\bmust\s+not\b|\bnot\s+(?:required|needed|mandatory|essential)\b|\bno\s+[^.!?,;]+?\s+required\b|(?:不需要|不要求|无需|未(?:明确)?要求)(?:\s*至少(?:具备|掌握|会|拥有|满足)?)?/giu,' ');
