@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID as id} from 'node:crypto'
-import {anniversary,exhibition,confirmed,published,textOnly,exhibitionRead} from '../lib/company/exhibit.mjs'
+import {anniversary,exhibition,storageExhibition,confirmed,published,textOnly,exhibitionRead} from '../lib/company/exhibit.mjs'
 import {virtualPlan,virtualSlug} from '../lib/company/virtual.mjs'
 import {trialOrg as org} from '../lib/recruitment-review/trial.mjs'
 const until=Date.parse('2027-01-02T10:55:48+08:00')
@@ -51,4 +51,17 @@ test('a concurrent withdrawal during a read suppresses the result',async()=>{
  const gate={getByName:()=>({exhibitCurrent:()=>active})}
  const store={getByName:()=>({exhibitText(){active=false;return {name:'visible'}}})}
  assert.equal(await exhibitionRead({...env,ECV_REVIEW_STATE:gate,ECV_COMPANY_ADDRESSES:gate,ECV_COMPANY_STORE:store},pin),null)
+})
+
+test('staged object readers can only serve a pinned caller and never override a stop',()=>{
+ const {env,display}=lab()
+ const stage={...env,ECV_VIRTUAL_STORAGE_STAGE:env.ECV_VIRTUAL_EXHIBIT}
+ delete stage.ECV_VIRTUAL_EXHIBIT
+ assert.equal(exhibition(stage,until),null)
+ assert.deepEqual(storageExhibition(stage,until),exhibition(env,until))
+ assert.equal(storageExhibition(stage,expiresAt),null)
+ assert.equal(storageExhibition({...stage,ECV_VIRTUAL_EXHIBIT:'off'},until),null)
+ assert.equal(storageExhibition({...stage,ECV_VIRTUAL_EXHIBIT:''},until),null)
+ assert.equal(storageExhibition({...stage,ECV_TRIAL_PROVIDER:'enabled'},until),null)
+ assert.equal(storageExhibition({...stage,ECV_VIRTUAL_STORAGE_STAGE:JSON.stringify({...display,version:10})},until),null)
 })

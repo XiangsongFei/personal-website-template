@@ -1,4 +1,4 @@
-import {exhibition,confirmed} from '../lib/company/exhibit.mjs';
+import {storageExhibition,confirmed} from '../lib/company/exhibit.mjs';
 import {DurableObject} from 'cloudflare:workers'
 import {available,configuredTrial,planStamp,roomName} from '../lib/recruitment-review/trial.mjs'
 import {createTrialStore} from '../lib/recruitment-review/trial-engine.mjs'
@@ -12,7 +12,7 @@ export class EnterpriseMaterialTrial extends DurableObject{
   ctx.blockConcurrencyWhile(async()=>{this.#handle=createTrialStore(ctx.storage)})
  }
  async exhibitCurrent(id){
-  const p=exhibition(this.env)
+  const p=storageExhibition(this.env)
   return !!p&&p.publicationId===id&&this.ctx.id.name===roomName&&confirmed(this.ctx.storage,p)
  }
  async run(actor,stamp,cmd,stages){
