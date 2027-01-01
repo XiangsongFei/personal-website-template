@@ -47,7 +47,8 @@ function strength(text:string):Strength{
  const result=strengths(text);
  return result.size===1?[...result][0]:'unknown';
 }
-const separator=/[,，、]|\b(?:but|and|however|whereas)\b|但是|但|并且|以及|同时|且|与|和|及/iu;
+const conjunction=/\b(?:but|and|however|whereas)\b|但是|但|并且|以及|同时|且|与|和|及/iu;
+const separator=new RegExp('[,，、]|'+conjunction.source,'iu');
 // Recognize only a small, explicit grammar. A dictionary hit is never
 // evidence that every requirement in the source sentence was recognized.
 function residual(text:string,hits:Found[]){
@@ -126,9 +127,15 @@ export function parseJob(text:string){
       unparsed.push(quote);continue;
     }
     if(any.test(quote)){
+      // An explicit whole-list selection may use punctuation. Otherwise
+      // every arm must have its own OR separator and a single known option.
+      const list=/任选|任一|至少一项|二选一|之一|\bone of\b/iu.test(quote);
+      if(conjunction.test(quote)||!list&&/[,，、]/u.test(quote)){
+        unparsed.push(quote);continue;
+      }
       const arms=quote.split(/\bor\b|或者|或/iu);
       if(durations.length||new Set(hits.map(h=>h.field)).size!==1||hits.length<2||
-        arms.some(arm=>!find(arm).length)||arms.length===1&&!/[、,，]/u.test(quote)){
+        arms.some(arm=>!find(arm).length||!list&&find(arm).length!==1)||arms.length===1&&!/[、,，]/u.test(quote)){
         unparsed.push(quote);continue;
       }
     }
@@ -140,7 +147,6 @@ export function parseJob(text:string){
       unparsed.push(quote);continue;
     }
     if(/(?:不是不|并非不|不得不|不能不|禁止|不得|must not|not optional|工作职责|日常|负责|responsibilit|duties)/iu.test(quote)||
-       (any.test(quote)&&/(?:以及|并且|同时|\band\b|至少[二两2]|[()（）])/iu.test(quote))||
        /(?:至少[两二2]项|任选[两二2]|at least (?:two|2) of)/iu.test(quote)){
       unparsed.push(quote);continue;
     }

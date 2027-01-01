@@ -153,3 +153,10 @@ test('explicit minimum phrases use the same required threshold',async()=>{
    assert.equal(rows[1].status,'conflict',title);
  }
 });
+test('mixed mandatory and alternative skills never become one unconditional choice',()=>{
+ for(const join of ['且','和','与','并且','以及','同时','及',' and ',' but ',' & ',' + ',' / ','、']){
+   for(const text of ['SQL 或 Python'+join+'Go 必需','SQL'+join+'Python or Go required']){
+     assert.deepEqual(parseJob(text),{lines:[],unparsed:[text]},text);
+   }
+ }
+});
