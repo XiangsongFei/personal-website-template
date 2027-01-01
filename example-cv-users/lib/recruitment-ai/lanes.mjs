@@ -1,3 +1,4 @@
+import {qualificationMarkers} from './qualification.mjs';
 import {request}from '../recruitment-prompts/instructions.mjs';
 import {checkedJob,readContext}from './contract.ts';
 import {extract}from './extract.ts';
@@ -67,7 +68,7 @@ function advisory(original){
   /\b(?:experience|knowledge|ability|fluency|proficiency|expertise|skills?|certification|mastery|training|competence|literacy)\b|\b[A-Z][A-Z0-9+#]{1,10}\b/u.test(object);
  const explicitOptional=/\boptional\b|可选/iu.test(original);
  const uncertainWaiver=/\bnot (?:always|necessarily|universally|normally|usually|generally|typically) compulsory\b/iu.test(original);
- const normalized=original
+ const normalized=(explicitOptional?original:qualificationMarkers(original))
   .replace(/\bno (?:less|fewer) than\b/giu,'at least')
   .replace(/\bno (?:more|greater) than\b/giu,'at most')
   .replace(/\b(?:non[- ]?|not (?:strictly )?)compulsory\b/giu,'not required')
