@@ -1,7 +1,7 @@
 import {Buffer} from 'node:buffer';
 import {publisherAllowed,virtualPlan} from '../company/virtual.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
-import {configuredTrial} from '../recruitment-review/trial.mjs';
+import {configuredTrial,roleOf} from '../recruitment-review/trial.mjs';
 import {trialMember,trialCommand,trialGateway} from '../recruitment-review/trial-gateway.mjs';
 import { editorEnabled, editorGateway } from '../recruitment-review/workspace-gateway.mjs';
 import { decodeJwt } from 'jose';
@@ -203,7 +203,8 @@ export async function readWorkspaceAccess(
   session: Session,
   userId: string,
   workspace: string,
-): Promise<{ duty: Duty | null; enterprise: boolean; stages: number[] } | null | 'unavailable'> {
+  resolveLanding = false,
+): Promise<{ duty: Duty | null; enterprise: boolean; stages: number[]; member?:boolean } | null | 'unavailable'> {
   if (!enabledStages(env).length) return null;
   try {
     const { handle, uid, scope } = await authorizeDraft(env, session);
@@ -214,7 +215,20 @@ export async function readWorkspaceAccess(
     );
     if (!response.ok) return response.status >= 500 ? 'unavailable' : null;
     const modules = await response.json<{ stages: number[]; duty?: unknown; enterprise: boolean }>();
-    return { duty: managementDuty(modules), enterprise: modules.enterprise, stages: modules.stages };
+    const result={ duty: managementDuty(modules), enterprise: modules.enterprise, stages: modules.stages };
+    if(!resolveLanding||!modules.enterprise||result.duty)return result;
+    const trial=configuredTrial(env);
+    // A named applicant remains in the enterprise shell when the appointment
+    // or pilot ends. trialGateway still independently refuses expired commands.
+    if(trial&&['owner','hr'].includes(roleOf(trial,uid)??''))return {...result,member:true};
+    // Stage 9 is available to prospective founders, not proof of membership.
+    // Project just the existence of a current, signed organization to routing.
+    const orgs:Response=await withCredential(handle,(token:string)=>send(env,token,{op:'organizations',page:0},false));
+    if(!orgs.ok)return result;
+    const rows=await orgs.json<unknown>();
+    const member=Array.isArray(rows)&&rows.some(row=>row&&typeof row.org==='string'&&
+      ['owner','admin','hr','viewer'].includes(row.role));
+    return {...result,member};
   } catch {
     // Allow a personal landing during a recruitment outage, never a staff view.
     return 'unavailable';

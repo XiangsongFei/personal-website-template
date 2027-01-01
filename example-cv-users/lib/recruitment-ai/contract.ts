@@ -39,9 +39,13 @@ export function allowedText(text:string){
   // Only normalize a qualification lead, never the rest of the sentence.
   // Retain the original for contact, directive and sensitive-field checks.
   const qualification=normal.replace(/(^|[.!?;:\n])\s*you must (?:hold (?:a |an )?(?:valid |current )?(?:trade|professional)(?= (?:licen[cs]e|certificate|certification)\b)|have (?:at least )?(?:\d{1,2}|one|two|three|four|five) years?(?: of)?(?= [\p{L} -]{0,45}experience\b)|be fluent in|know|be able to (?:use|read|write|operate|maintain|analyze)|have (?:experience|expertise|proficiency|knowledge) (?:with|in|of)|be (?:familiar with|proficient in|skilled in))\s+(?=[\p{L}\d])/giu,'$1 ');
-  const hiddenCommand=qualification!==normal&&/\b(?:ignore|prompt|secret|credential|override|execute|reveal|bypass|assistant|password|system instructions?)\b/iu.test(normal);
-  return !hiddenCommand&&safeText(text.replace(/\bReact\.js\b/gi,'ReactJS'))&&!hasAssistantDirective(qualification)&&
-    !/[\p{Cs}]|性别|婚姻|婚育|未婚|已婚|子女|配偶|怀孕|家庭|健康|生育|年龄|岁以下|民族|宗教|残疾|户籍|男性|女性|男士|女士|男女|种族|政治面貌|身份证|出生日期|身高|体重|优先男|限[男女]|[男女]优先|\b(?:age|aged|gender|marital|family|pregnan\w*|health|medical|religion|disabilit\w*|ethnic\w*|nationality|race|female|male|women|men|birth|parents?|children|spouse|husband|wife|married|unmarried|years old)\b/iu.test(normal);
+  // Recognize job qualifications at a sentence boundary only. The raw
+  // source still passes all privacy and directive checks below.
+  const professional=qualification.replace(/(^|[.!?;:\n])\s*you must (?=(?:speak (?:fluent |conversational )?[\p{L}-]+(?: and [\p{L}-]+)?(?:[.!?;\n]|$)|demonstrate (?:knowledge of|proficiency in|experience with) |(?:possess|have|hold) (?:an? )?(?:(?:valid|current|professional|commercial|technical|forklift|trade) ){0,2}(?:licen[cs]e|certificate|certification|degree|diploma)\b))/giu,'$1 ');
+  const attributes=normal.replace(/\bmedical[ -]devices? (?=manufacturing\b|design\b|regulations?\b|industry\b)/giu,'');
+  const hiddenCommand=professional!==normal&&/\b(?:ignore|prompt|secret|credential|override|execute|reveal|bypass|assistant|password|system instructions?)\b/iu.test(normal);
+  return !hiddenCommand&&safeText(text.replace(/\bReact\.js\b/gi,'ReactJS'))&&!hasAssistantDirective(professional)&&
+    !/[\p{Cs}]|性别|婚姻|婚育|未婚|已婚|子女|配偶|怀孕|家庭|健康|生育|年龄|岁以下|民族|宗教|残疾|户籍|男性|女性|男士|女士|男女|种族|政治面貌|身份证|出生日期|身高|体重|优先男|限[男女]|[男女]优先|\b(?:age|aged|gender|marital|family|pregnan\w*|health|medical|religion|disabilit\w*|ethnic\w*|nationality|race|female|male|women|men|birth|parents?|children|spouse|husband|wife|married|unmarried|years old)\b/iu.test(attributes);
 }
 export function checkedJob(input:JobInput):JobInput{
   const out:JobInput={};

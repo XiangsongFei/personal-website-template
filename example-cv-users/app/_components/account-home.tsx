@@ -23,7 +23,7 @@ function AccountStatus({email}: {email?: string}) {
     </> : <p role="alert">{t('请先登录。')}</p>}
   </section>;
 }
-export function AccountHome({email, passwordOpen}: {email: string; passwordOpen: boolean}) {
+export function AccountHome({email, passwordOpen, enterprise}: {email: string; passwordOpen: boolean;enterprise?:boolean}) {
   const {t, locale} = useUiLocale();
   const text = (zh: string, en: string) => locale === 'zh' ? zh : en;
   const lock = useRef(false);
@@ -38,7 +38,7 @@ export function AccountHome({email, passwordOpen}: {email: string; passwordOpen:
       const response = await sendAccountAction(action, {});
       if (action === 'logout' && response.ok) {
         leaveWorkspace();
-        window.location.replace('/login');
+        window.location.replace(enterprise?'/login/enterprise?lang='+locale:'/login');
         return;
       }
       if (response.ok && response.user) setIdentityEmail(response.user.email);
@@ -55,7 +55,7 @@ export function AccountHome({email, passwordOpen}: {email: string; passwordOpen:
       <h2 id="account-security-title">{text('安全设置', 'Security settings')}</h2>
       <div className="account-settings-row">
         <div className="account-row-label"><DashboardIcon kind="lock"/><h3>{text('登录密码', 'Sign-in password')}</h3></div>
-        <WorkspaceLink className="dashboard-action dashboard-action-text" href="/change-password" aria-current={passwordOpen ? 'page' : undefined}>
+        <WorkspaceLink className="dashboard-action dashboard-action-text" href={enterprise?'/change-password?workspace=enterprise&lang='+locale:'/change-password'} aria-current={passwordOpen ? 'page' : undefined}>
           {t('修改密码')}<DashboardIcon kind="arrow"/>
         </WorkspaceLink>
       </div>
@@ -78,7 +78,7 @@ export function AccountHome({email, passwordOpen}: {email: string; passwordOpen:
         </button>
       </div>
     </section> :
-      <a className="dashboard-action dashboard-action-secondary" href="/login">{t('返回登录')}</a>}
+      <a className="dashboard-action dashboard-action-secondary" href={enterprise?'/login/enterprise?lang='+locale:'/login'}>{t('返回登录')}</a>}
     <Feedback result={result}/>
   </>;
 }

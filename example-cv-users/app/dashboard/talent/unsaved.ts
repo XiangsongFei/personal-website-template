@@ -16,6 +16,10 @@ export function useUnsaved(dirty: boolean) {
           : null;
       if (
         !link ||
+        // TrialHome owns same-document transitions, including Back and Forward.
+        // Keep the unload guard until the editor unmounts or the draft is clean.
+        (link.getAttribute('href')?.startsWith('#') &&
+          link.closest('.enterprise-shell')?.querySelector('.org-detail')) ||
         link.target === '_blank' ||
         e.ctrlKey ||
         e.metaKey ||

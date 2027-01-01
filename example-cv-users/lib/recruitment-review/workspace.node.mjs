@@ -64,6 +64,8 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,pr
     if(!ticket.dispatch){
       const prior=answer(m,request);
       if(ticket.state==='pending'||ticket.state==='unknown')await meter.reconcile(batch,request);
+      const reason=adapter.failure?.({org:m.org,actor:m.actor,batch,request,fingerprint:ticket.fingerprint});
+      if(reason)throw Error(reason);
       requireValue(prior?.pin===pin,'PENDING');
       return JSON.parse(prior.document);
     }
@@ -75,6 +77,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,pr
     }catch(error){
       meter.unknown(batch,request);
       if(!expiry.aborted)await meter.reconcile(batch,request);
+      if(['OUTPUT_TRUNCATED','NO_USABLE_OUTPUT'].includes(error.message))throw error;
       throw Error('UNKNOWN',{cause:error});
     }
     const settled=await meter.reconcile(batch,request);
@@ -103,7 +106,7 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,pr
         const original=answer(m,proposal);
         requireValue(original?.pin===pin,'STALE');
         const linked=JSON.parse(original.document);
-        return {version,proposal,text,brief:linked.brief,source:linked.source??ctx.source};
+        return {version,proposal,text,brief:linked.brief,replaceField:linked.replaceField,source:linked.source??ctx.source};
        });
       const issues=new Set(row.editIssues??[]);
       if(material.suggestion&&row.text&&changedClaim(material,row.text,ctx))issues.add('CLAIM_CHANGED');
@@ -115,7 +118,9 @@ export function privateEditor({file,adapter,allocations,batch,providerOpening,pr
     async fetch(url,init){
       if(url!=='https://editor.invalid/internal/materials'||init?.method!=='POST')return Response.json({}, {status:404});
       try{return Response.json(await run(JSON.parse(init.body)),{headers:{'Cache-Control':'private, no-store'}});}
-      catch(error){return Response.json({unavailable:true},{status:status[error.message]??503});}
+      catch(error){
+        if(['OUTPUT_TRUNCATED','NO_USABLE_OUTPUT'].includes(error.message))return Response.json({unavailable:true,code:error.message,retry:false},{status:422,headers:{'Cache-Control':'no-store'}});
+        return Response.json({unavailable:true},{status:status[error.message]??503});}
     },
     // Internal-only receipt repair. The caller supplies no price or budget adjustment.
     async reconcile({org,actor,request}){

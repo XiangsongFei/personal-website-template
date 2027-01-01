@@ -1,13 +1,15 @@
 'use client';
 import {ExhibitArt} from '../../enterprise/exhibit-art';
+import {PreviewTarget} from '../company';
 import {EnterprisePreview} from './preview';
-import { useContext, useEffect, useEffectEvent, useState } from 'react';
-import {rememberTitleLanguage} from '../../../../lib/page-metadata';
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
+import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
 import {remember,selection} from './selection';
+import {WorkspaceHeader} from '../../../_components/workspace-frame';
+import {RailTarget} from './rail';
 import {sendAccountAction} from '../../../../lib/account/client';
 import {leaveWorkspace} from '../../../_components/workspace-draft';
-import { VirtualPublisher } from '../company/virtual';
-import { MaterialPanel } from '../material-panel';
+import {LocationLabel,MobileRail,TrialHome} from './trial-home';
 import { AssistantRequirements } from './guidance';
 import { watchAccountSession } from '../../../../lib/account/session-change';
 import type { Cmd } from '../../../../lib/recruitment/contract';
@@ -19,12 +21,41 @@ import { Entry } from './organization';
 import { Workspace } from './workspace';
 import './enterprise.css';
 
-type TestRoom = {virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
+export type TestRoom = {mode?:string;role?:string;virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
   jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
 export type EnterpriseProps = { scope: string; enabled: number[]; preview?: boolean };
 export function EnterpriseWorkspace({ scope, enabled, preview=false, art=false }: EnterpriseProps & {art?:boolean}) {
   const t = useText(),
     { locale, setLocale } = useUiLocale();
+  const [rail,mount]=useState<HTMLDivElement|null>(null);
+  const [mobile,mountMobile]=useState<HTMLElement|null>(null);
+  const [tools,placeTools]=useState<HTMLDivElement|null>(null);
+  const [crumb,mountCrumb]=useState<HTMLSpanElement|null>(null);
+  const [open,menu]=useState(false);
+  const actions=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    const outside=(event:PointerEvent)=>{
+      if(actions.current&&event.target instanceof Node&&!actions.current.contains(event.target))actions.current.open=false;
+    };
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'){
+        if(actions.current?.open){actions.current.open=false;actions.current.querySelector('summary')?.focus();}
+        menu(false);
+      }
+    };
+    const follow=(event:MouseEvent)=>{
+      if(event.target instanceof Element&&event.target.closest('a,button'))menu(false);
+    };
+    mobile?.addEventListener('click',follow);
+    window.addEventListener('pointerdown',outside);
+    window.addEventListener('keydown',escape);
+    return ()=>{
+      mobile?.removeEventListener('click',follow);
+      window.removeEventListener('pointerdown',outside);
+      window.removeEventListener('keydown',escape);
+    };
+  },[mobile]);
+  const account='/account?workspace=enterprise&lang='+locale;
   const [generation, reset] = useState(0);
   const [closing,close]=useState(false);
   const [logoutError,showError]=useState(false);
@@ -45,44 +76,53 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false, art=false }
   useEffect(() => watchAccountSession(() => {remember(scope,null,0);stop(true);}, true), [scope]);
   return (
     <EnterprisePreview.Provider value={preview}><main className="dashboard enterprise-shell">
-      <div className="s8 matching careers enterprise-frame">
-        <header className="enterprise-top">
-          <a href="/dashboard?personal=1" onClick={e=>{
-            if(preview&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey)rememberTitleLanguage(locale);
-          }}>
-            <span aria-hidden="true">←</span>{' '}
-            {t('个人工作台', 'Personal dashboard')}
-          </a>
-          <div role="group" aria-label={t('界面语言', 'Interface language')}>
-            <button
-              type="button"
-              aria-pressed={locale === 'zh'}
-              onClick={() => setLocale('zh')}
-            >
-              中文
+      <div ref={mount} className="org-rail-host"/>
+      <RailTarget.Provider value={rail}>
+      <div className="dashboard-body">
+        <WorkspaceHeader kind="enterprise">
+          <div className="dashboard-header-location">
+            <button type="button" className="dashboard-menu-toggle dashboard-action dashboard-action-icon"
+              aria-label={open?t('关闭导航','Close navigation'):t('打开导航','Open navigation')}
+              aria-controls="org-mobile-nav" aria-expanded={open} onClick={()=>menu(!open)}>
+              <Icon kind={open?'close':'menu'}/>
             </button>
-            <button
-              type="button"
-              aria-pressed={locale === 'en'}
-              onClick={() => setLocale('en')}
-            >
-              English
-            </button>
+            <a className="dashboard-mobile-brand" href={'/dashboard/enterprise?lang='+locale} onClick={ev=>{if(!discard(t))ev.preventDefault()}}>EXAMPLE_CV</a>
+            <span className="dashboard-breadcrumb">
+              <span className="dashboard-breadcrumb-prefix">{t('工作台','Workspace')}<span aria-hidden="true"> / </span></span>
+              <span className="org-location" ref={mountCrumb}/><span className="org-default">{t('企业概览','Overview')}</span>
+            </span>
           </div>
-          {!preview?<a href="/account">{t('账户与退出', 'Account & sign out')}</a>:<div className="ecv-enterprise-account">
-          <a href="/account">{t('安全设置', 'Account security')}</a>
-          <button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>
-          </div>}
-        </header>
+          <div className="dashboard-header-actions">
+            <div className="company-preview-target" ref={placeTools}/>
+            <div className="ui-locale-switch" role="group" aria-label={t('界面语言','Interface language')}>
+              <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='zh'} onClick={()=>setLocale('zh')}><span lang="zh">中文</span></button>
+              <span aria-hidden="true">/</span>
+              <button className="dashboard-action dashboard-action-text" type="button" aria-pressed={locale==='en'} onClick={()=>setLocale('en')}><span lang="en">English</span></button>
+            </div>
+            <details className="org-account" ref={actions}>
+              <summary className="dashboard-action dashboard-action-icon dashboard-account-link" data-org-account>
+                <Icon kind="account"/><span>{t('账户','Account')}</span>
+              </summary>
+              <div>
+                <a href={account} onClick={ev=>{if(!discard(t))ev.preventDefault()}}>{preview?t('安全设置','Account security'):t('账户与退出','Account & sign out')}</a>
+                {preview&&<button type="button" data-enterprise-logout disabled={closing} onClick={()=>void signOut()}>{t('退出登录','Sign out')}</button>}
+              </div>
+            </details>
+          </div>
+        </WorkspaceHeader>
+        <nav aria-label={t('企业导航','Organization navigation')} className="dashboard-mobile-navigation" id="org-mobile-nav"
+          ref={mountMobile} hidden={!open}/>
+        <PreviewTarget.Provider value={tools}><MobileRail.Provider value={mobile}><LocationLabel.Provider value={crumb}>
+        <div id="dashboard-main">
         {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
-        <h1>{t('企业工作台', 'Organization workspace')}</h1>
         {art&&!switched&&scope&&enabled.includes(9)&&<ExhibitArt scope={scope}/>}
+
         {switched ? (
           <p role="alert">
             {t(
-              '账号已变更，请返回个人工作台重新进入。',
-              'Account changed. Return to the personal dashboard and enter again.',
-            )}
+              '账号已变更，请重新进入企业工作台。',
+              'Account changed. Reopen your enterprise workspace.',
+            )} <a href={'/dashboard/enterprise?lang='+locale}>{t('重新进入','Reopen')}</a>
           </p>
         ) : !scope || !enabled.includes(9) ? (
           <p role="alert">
@@ -96,7 +136,8 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false, art=false }
             retry={() => reset((n) => n + 1)}
           />
         )}
-      </div>
+      </div></LocationLabel.Provider></MobileRail.Provider></PreviewTarget.Provider>
+      </div></RailTarget.Provider>
     </main></EnterprisePreview.Provider>
   );
 }
@@ -166,9 +207,9 @@ function Session({
     return <Problem error={error ?? new Error(api.failure)} retry={retry} />;
   if (data === undefined)
     return (
-      <p role="status">
+      <><h1>{t('企业工作台','Organization workspace')}</h1><p role="status">
         {t('正在核对企业权限…', 'Checking organization access…')}
-      </p>
+      </p></>
     );
   if (
     !data ||
@@ -180,21 +221,12 @@ function Session({
   if(data.testRoom){
     const room=data.testRoom;
     if(error||!room.synthetic||room.certified!==false)return <Problem error={error??new Error('403')} retry={retry}/>;
-    return <section className="career-panel" key={room.org+':'+room.version}>
-      <h2>{room.name}</h2>
-      <p>{t('仅限虚构资料测试，不代表企业认证。请勿输入真实个人信息。','Fictional test only. No employer certification. Do not enter real personal data.')}</p>
-      {room.state==='test_only'&&<VirtualPublisher room={room} scope={scope}/>}
-      {room.state!=='test_only'?<p role="status">{t('测试资格尚未生效或已停止。','Test access is pending or stopped.')}</p>:
-        room.jobs?.map(job=><section key={job.id}>
-          <h3>{job.title}</h3>
-          <MaterialPanel org={room.org} scope={scope} job={job}/>
-          {room.card&&<MaterialPanel org={room.org} scope={scope} job={job} card={room.card}/>}
-        </section>)}
-    </section>;
+    return <TrialHome key={room.org+':'+room.version} room={room} scope={scope}/>;
   }
   const stages = data.stages.filter((s) => enabled.includes(s));
   return (
-    <>
+    <div className="s8 matching careers enterprise-frame">
+      <h1>{t('企业工作台', 'Organization workspace')}</h1>
       {error && <Problem error={error} retry={api.resume} />}
       <div hidden={!!error}>
         <div
@@ -286,7 +318,7 @@ function Session({
           />
         </fieldset>
       </div>
-    </>
+    </div>
   );
 }
 function Problem({ error, retry }: { error: Error; retry: () => void }) {
@@ -327,8 +359,7 @@ function Directory({
   retry: () => void;
 }) {
   const t = useText();
-  const preview=useContext(EnterprisePreview);
-  const [initial]=useState(()=>preview?selection(api.scope):{id:null,page:0});
+  const [initial]=useState(()=>selection(api.scope));
   const [page, go] = useState(initial.page),
     [id, pick] = useState<string | null>(initial.id);
   const [entry, chooseEntry] = useState<'create' | 'join'>();
@@ -391,7 +422,7 @@ function Directory({
     notifyRole(undefined);
     const start = next === 'create' || next === 'join' ? next : undefined;
     chooseEntry(start);
-    if(preview)remember(api.scope,start?null:next,page);
+    remember(api.scope,start?null:next,page);
     pick(start ? '' : next);
   }
   function move(delta: number) {
@@ -399,7 +430,7 @@ function Directory({
     api.clear();
     expect(undefined);
     chooseEntry(undefined);
-    if(preview)remember(api.scope,null,0);
+    remember(api.scope,null,0);
     go(page + delta);
     pick(null);
   }
@@ -430,7 +461,7 @@ function Directory({
               >
                 {current && (
                   <option value="current" disabled>
-                    {preview&&team?team.name+' · '+(team.role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[team.role][0],roles[team.role][1])):t('切换企业或加入其他团队','Switch or join an organization')}
+                    {team?team.name+' · '+(team.role==='viewer'&&team.companyWritable?t('内容编辑','Content editor'):t(roles[team.role][0],roles[team.role][1])):t('切换企业或加入其他团队','Switch or join an organization')}
                   </option>
                 )}
                 {!current && (
@@ -483,7 +514,7 @@ function Directory({
                 go(0);
                 chooseEntry(undefined);
                 expect(org);
-                if(preview)remember(api.scope,org,0);
+                remember(api.scope,org,0);
                 pick(org);
               }}
             />
@@ -503,6 +534,7 @@ function Directory({
           </p>
         ) : (
           <Workspace
+            navigationReady={!error&&!reconciling}
             memberRead={memberRead}
             key={[
               editorVersion,

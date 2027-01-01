@@ -75,6 +75,10 @@ test('real enterprise pages, signed recruitment reads and isolated material bind
     await same.waitFor();
     assert.equal(await page.getByRole('button',{name:'保存私人草稿',exact:true}).isDisabled(),true);
     await extra.fill('');
+    assert.equal(await box.inputValue(),text+'\n');
+    assert.ok(await page.getByRole('button',{name:'保存私人草稿',exact:true}).isDisabled());
+    assert.equal(await page.getByRole('button',{name:'确认采用到私稿',exact:true}).count(),0);
+    assert.equal(await page.getByText('原始建议与来源',{exact:true}).count(),0);
     await box.fill(text+'\n\n');
     await warning.waitFor();
     assert.equal(await same.count(),0);
