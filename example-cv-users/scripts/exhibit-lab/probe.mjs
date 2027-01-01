@@ -1,6 +1,6 @@
-// Plan by default. Only Mac may opt into the dedicated non-production test target.
+// Offline only. Real lab attempts remain unknown. No remote execution path.
 import {randomUUID} from 'node:crypto';
-import {eligible,inspect,target,methods as entries,versionOK} from './journal.mjs';
+import {eligible,inspect,target,methods as entries} from './journal.mjs';
 import {runOnce} from './supervisor.mjs';
 import {homedir} from 'node:os';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -32,38 +32,46 @@ export function switchPlan(r){
  return ['zh','en'].every(k=>r[k]?.status===200&&r[k].sameText===true&&r[k].fictional===true)
    ?'MAC_REVIEW_ONLY':'HOLD';
 }
+function history(root,role){
+ if(role==='Commissioning'||role==='Recovery')return {target,role,result:'UNKNOWN',reason:'PRIOR_RUN',retry:false}
+ return inspect(root,role)
+}
 async function main(){
- const [mode='plan',role,id,...extra]=process.argv.slice(2)
+ const [mode='plan',role,...other]=process.argv.slice(2)
  const root=join(homedir(),'.local','state','example-cv',target)
- const info={wrangler:version,production:'NOT_RUN',target,remote:'NOT_RUN',retry:false}
- if(mode==='plan'&&!id&&!extra.length){
-  if(role)eligible(role)
-  const roles=role?[role]:Object.keys(entries)
-  console.log(JSON.stringify({...info,entries:roles.map(k=>inspect(root,k))}))
+ const info={wrangler:version,production:'NOT_RUN',target,remote:'NOT_RUN',remoteEnabled:false,retry:false}
+ if(mode==='diagnose'||mode==='timing'||mode==='verify'){
+  if(role||other.length)throw Error('NO_ARGUMENTS_ALLOWED')
+  const {diagnose}=await import('./diagnose.mjs')
+  const report=await diagnose(mode)
+  console.log(JSON.stringify(report))
+  if(!report.matched)process.exitCode=2
   return
  }
- if(mode==='status'&&role&&!id&&!extra.length){
-  const result=inspect(root,role)
+ if(mode==='plan'&&!other.length){
+  if(role&&!Object.hasOwn(entries,role))throw Error('UNKNOWN_ENTRY')
+  console.log(JSON.stringify({...info,entries:(role?[role]:Object.keys(entries)).map(k=>history(root,k))}))
+  return
+ }
+ if(mode==='status'&&role&&!other.length){
+  const result=history(root,role)
   console.log(JSON.stringify({...info,operation:'LOCAL_RECEIPT_CHECK',receipt:result}))
   if(result.result!=='VERIFIED')process.exitCode=2
   return
  }
+ if(mode!=='--local'||other.length)throw Error('REMOTE_DISABLED')
  eligible(role)
- const local=mode==='--local'&&!id&&!extra.length
- if(!local&&(mode!=='--mac-remote-lab'||!versionOK(id)||extra.length||version!=='4.154.0'||
-    process.env.ECV_BINDING_LAB!=='approved-isolated-only'||process.env.ECV_LAB_UNTRIED!==role))
-   throw Error('PLAN_REQUIRED')
- const path=local?mkdtempSync(join(tmpdir(),'lab-local-')):root
+ const path=mkdtempSync(join(tmpdir(),'lab-local-'))
  try{
-  const receipt=await runOnce({root:path,id:local?randomUUID():id,role,remote:!local})
-  console.log(JSON.stringify({...info,[local?'local':'remote']:receipt.result,receipt}))
+  const receipt=await runOnce({root:path,id:randomUUID(),role})
+  console.log(JSON.stringify({...info,local:receipt.result,receipt}))
   if(receipt.result!=='VERIFIED'||receipt.cleanup!=='CLOSED'||receipt.exit!==0)process.exitCode=2
- }finally{if(local)rmSync(path,{recursive:true})}
+ }finally{rmSync(path,{recursive:true})}
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  try{await main()}catch(error){
   const code=error.code==='EEXIST'?'ALREADY_RESERVED':
-    ['PREVIOUS_ATTEMPT_UNKNOWN','UNKNOWN_ENTRY','PLAN_REQUIRED','UNSAFE_JOURNAL'].includes(error.message)?error.message:'INSPECT_LEDGER'
+    ['PREVIOUS_ATTEMPT_UNKNOWN','UNKNOWN_ENTRY','REMOTE_DISABLED','NO_ARGUMENTS_ALLOWED','UNSAFE_JOURNAL'].includes(error.message)?error.message:'INSPECT_LEDGER'
   console.error(JSON.stringify({code,retry:false,production:'NOT_RUN'}))
   process.exitCode=2
  }

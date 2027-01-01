@@ -9,13 +9,13 @@ import {need,reserve,inspect} from './journal.mjs'
 export async function runOnce({root,role,id,remote=false,setupMs=45000,callMs=15000,cleanupMs=4000,
  runner=new URL('./runner.mjs',import.meta.url)}){
  need(process.platform==='darwin'||process.platform==='linux','POSIX_REQUIRED')
- if(remote)need(process.env.ECV_BINDING_LAB==='approved-isolated-only'&&process.env.ECV_LAB_UNTRIED===role,'UNAPPROVED')
+ need(!remote,'REMOTE_DISABLED')
  const ticket=reserve(root,role,id)
  const dir=mkdtempSync(join(tmpdir(),'ecv-probe-'))
  try{
   return await new Promise((resolve,reject)=>{
    const child=fork(fileURLToPath(runner),[],{detached:true,cwd:dir,execArgv:[],
-    stdio:['ignore','ignore','ignore','ipc'],env:{...(remote?process.env:{PATH:process.env.PATH,HOME:dir}),
+    stdio:['ignore','ignore','ignore','ipc'],env:{PATH:process.env.PATH,HOME:dir,
       WRANGLER_SEND_METRICS:'false',WRANGLER_LOG:'error'}})
    let timer,ready=false,recorded=false,closed=false,diagnosis='STARTUP_EXIT',cleanup='UNCONFIRMED'
    function stop(reason){
