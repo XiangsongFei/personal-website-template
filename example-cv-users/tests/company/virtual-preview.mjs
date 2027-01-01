@@ -89,6 +89,11 @@ test('fictional publisher: both preview paths and the visitor page share the sam
  assert.equal(await page.locator('[data-section=people],.staff-work,.job-home').count(),0)
  const clickArea=name=>page.getByRole('button',{name,exact:true}).click()
  await page.getByText(/模拟模式/).waitFor()
+ const snapshot=page.locator('[data-site-summary="1"]')
+ await snapshot.waitFor()
+ assert.match(await snapshot.innerText(),/企业草稿 v1/)
+ assert.match(await snapshot.innerText(),/最近更新/)
+ assert.doesNotMatch(await snapshot.innerText(),/example.invalid|林间设计工作室/)
  assert.equal(await page.locator('a[href*="personal=1"], .job-home, .career-guide').count(),0)
  assert.equal(await page.locator('.org-home .dashboard-shortcuts h3').count(),7)
  for(const width of [320,390,1024,1440]){

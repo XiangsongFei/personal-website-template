@@ -173,6 +173,14 @@ export function createCompanyEngine(storage){
       published:s.live?.receipt??null,
     });
     if(plan.virtual&&(cmd.contact===true||cmd.team===true))throw Error('DENIED');
+    if(action==='overview'){
+      const keys=Object.keys(sections).filter(key=>!plan.virtual||!['team','contact','join'].includes(key));
+      const filled=lang=>keys.filter(key=>s.draft[lang][key].trim()).length;
+      return {version:s.version,publishedVersion:s.live?.receipt?.version??null,
+        updated:sql('SELECT at FROM company_versions ORDER BY version DESC LIMIT 1')[0]?.at??null,
+        assets:sql('SELECT count(*) AS n FROM company_media')[0].n,fields:keys.length,
+        sections:{zh:filled('zh'),en:filled('en')}};
+    }
     if(action==='load')return view();
     if(action==='asset'){need(matchId(cmd.id));const image=media(cmd.id);need(image,'MISSING');return {image};}
     if(action==='history'){

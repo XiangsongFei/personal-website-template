@@ -194,3 +194,26 @@ test('team picture requires both slot consent and release consent; independent o
  assert.equal(result.grants.teamImage,undefined);
  assert.equal((await get(changed)).status,404);
 });
+test('overview returns only current counts and saved receipts within one organization',async t=>{
+ const {plan,actor,team,env,ok,publish,upload}=setup(t);
+ const cmd={op:'companySite',action:'overview',org:plan.org};
+ const summary=async(teamRows=[team])=>companyApi(env,actor,cmd,async()=>teamRows);
+ assert.equal((await summary([])).status,403);
+ assert.equal((await summary([{...team,state:'unavailable'}])).status,403);
+ const blank=(await summary()).body;
+ assert.equal(blank.updated,null);
+ assert.deepEqual(blank.sections,{zh:0,en:0});
+ const draft=sampleCompany();draft.en.introduction='';
+ ok('save',{draft});
+ upload();
+ publish();
+ const result=(await summary()).body;
+ assert.deepEqual(Object.keys(result).sort(),['assets','fields','publishedVersion','sections','updated','version']);
+ assert.equal(result.sections.en,result.sections.zh-1);
+ assert.equal(result.publishedVersion,ok('load').published.version);
+ assert.equal(result.assets,1);
+ assert.ok(result.updated>0);
+ assert.equal(result.version,ok('load').version);
+ ok('withdraw',{confirm:true});
+ assert.equal((await summary()).body.publishedVersion,null);
+});

@@ -8,6 +8,7 @@ import {DashboardIcon as Icon} from '../../../_components/workspace-frame';
 import {CompanyEditor,companyGroups} from '../company';
 import {useContext} from 'react';
 import {EnterprisePreview} from './preview';
+import {SiteStatus} from './site-status';
 import {Overview} from './overview';
 import { CapacityPanel } from './capacity-panel';
 import { CompanyProfile } from '../team';
@@ -366,6 +367,7 @@ export function Workspace({
       )}
       {panel === 'home' && (
         <>
+          {verified&&current.companySite&&<SiteStatus key={api.scope+org+page} scope={api.scope} org={org} page={page}/>}
           {verified&&<Overview team={current} api={api} stages={stages} open={change}/>}
           <CompanyProfile data={current.profile} />
           {current.memberRef && (
