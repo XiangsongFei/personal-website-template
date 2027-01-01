@@ -1,6 +1,6 @@
 import {publisherAllowed,virtualPlan} from '../company/virtual.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
-import {available,configuredTrial,roleOf} from '../recruitment-review/trial.mjs';
+import {configuredTrial,roleOf} from '../recruitment-review/trial.mjs';
 import {trialMember,trialCommand,trialGateway} from '../recruitment-review/trial-gateway.mjs';
 import { editorEnabled, editorGateway } from '../recruitment-review/workspace-gateway.mjs';
 import { decodeJwt } from 'jose';
@@ -217,7 +217,9 @@ export async function readWorkspaceAccess(
     const result={ duty: managementDuty(modules), enterprise: modules.enterprise, stages: modules.stages };
     if(!resolveLanding||!modules.enterprise||result.duty)return result;
     const trial=configuredTrial(env);
-    if(trial&&available(env,trial)&&['owner','hr'].includes(roleOf(trial,uid)??''))return {...result,member:true};
+    // A named applicant remains in the enterprise shell when the appointment
+    // or pilot ends. trialGateway still independently refuses expired commands.
+    if(trial&&['owner','hr'].includes(roleOf(trial,uid)??''))return {...result,member:true};
     // Stage 9 is available to prospective founders, not proof of membership.
     // Project just the existence of a current, signed organization to routing.
     const orgs:Response=await withCredential(handle,(token:string)=>send(env,token,{op:'organizations',page:0},false));
