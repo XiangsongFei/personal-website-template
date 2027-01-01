@@ -104,7 +104,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
       code==='BAD_IMAGE'?t('请选择 15 MiB 以内的 JPG、PNG 或 WebP 图片。','Choose a JPG, PNG or WebP up to 15 MiB.'):
       t('操作未确认，请检查输入或重新读取。','Action unconfirmed. Check the input or reload.'));
   }
-  async function send(action:string,extra:Record<string,unknown>={},file?:File){
+  async function send(action:string,extra:Record<string,unknown>={},file?:File,target?:'logo'|Item){
     if(active.current||action==='load'&&!discard())return;
     const controller=new AbortController();active.current=controller;lock(action);report('');tell('');
     try{
@@ -119,9 +119,19 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
       ticket.current={key:'',request:''};reset();set(result);
       if(action==='upload'){
         const added=result.assets.filter(a=>!state?.assets.some(old=>old.id===a.id));
-        offer(added.length===1?added[0].id:'');pick('');
-      }else if(action==='load'||action==='restore'){offer('');pick('');}
-      if(!dirty||!['upload','assist'].includes(action))edit(result.draft);
+        const asset=added.length===1?added[0].id:'';
+        offer(target?'':asset);pick('');
+        if(target){
+          if(!asset)throw Error('RECEIPT');
+          // The upload only writes the private library. The proposed slot is
+          // part of the local draft until its owner explicitly saves it.
+          if(target==='logo')edit({...draft,logo:asset});
+          else edit({...draft,items:draft.items.map(item=>item.id===target.id?{...item,image:asset}:item)});
+        }else if(!dirty)edit(result.draft);
+      }else{
+        if(action==='load'||action==='restore'){offer('');pick('');}
+        if(!dirty||action!=='assist')edit(result.draft);
+      }
       review(result.advice);
       const messages:Record<string,string>={
         save:t('企业草稿已保存，尚未发布。','Draft saved. Not published.'),
@@ -238,6 +248,23 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
         {state!.assets.map(f=><option key={f.id} value={f.id}>{f.name} · {Math.ceil(f.size/1024)} KiB · {f.id.slice(0,5)}</option>)}
       </select></label>;
   }
+  function uploadHere(target:'logo'|Item){
+    if(!workspaceNavigation||!canEdit)return null;
+    const logo=target==='logo';
+    const caption=logo?t('上传企业 Logo','Upload company logo'):t('上传案例图片','Upload case image');
+    return <div className="ecv-direct">
+      <label>
+        <input type="file" aria-label={caption} accept="image/png,image/jpeg,image/webp" disabled={!!busy}
+          onChange={event=>{
+            const file=event.target.files?.[0];
+            event.target.value='';
+            if(file)void send('upload',{},file,target);
+          }}/>
+        <span>{caption}</span>
+      </label>
+      <small>{t('PNG、JPG、WebP · 至多 15 MiB · 上传后仅企业内部可见','PNG, JPG, WebP · up to 15 MiB · private to your company')}</small>
+    </div>;
+  }
   function items(type:Item['type']){
     const rows=draft.items.filter(x=>x.type===type);
     return <>
@@ -257,6 +284,7 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
             (code,value)=>update({...entry,[code]:{...entry[code],[k]:value}})))}
           <label>{t('详情链接（HTTPS）','Details link (HTTPS)')}<input type="url" placeholder="https://" value={entry.link} maxLength={600} onChange={e=>update({...entry,link:e.target.value})}/></label>
           {media(entry)}
+          {type==='case'&&uploadHere(entry)}
           {type==='product'&&<label>{t('关联案例','Related case')}
             <select value={entry.related} onChange={e=>update({...entry,related:e.target.value})}>
               <option value="">{t('无','None')}</option>
@@ -334,8 +362,9 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
                 {draft.logo&&assets[draft.logo]?<span className="ecv-logo-image" style={{backgroundImage:`url("${assets[draft.logo]}")`}}/>:
                   Array.from(d.name.trim()).slice(0,2).join('').toUpperCase()||<DashboardIcon kind="website"/>}
               </span>}
-              <div>{media('logo')}{media('cover')}</div>
+              <div>{media('logo')}{uploadHere('logo')}</div>
             </div>
+            {media('cover')}
             <small>{t('请在素材与授权中上传企业专属图片。','Upload company assets in Media.')}</small>
             {workspaceNavigation&&<h3>{t('基本资料','Basic information')}</h3>}
             {text('name',['填写对外使用的企业名称','Public company name'],true)}

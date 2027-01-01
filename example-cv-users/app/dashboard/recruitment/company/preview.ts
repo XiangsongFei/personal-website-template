@@ -50,13 +50,20 @@ export function examplePreview(draft:CompanyDoc,options:Options){
   while(walker.nextNode())nodes.push(walker.currentNode);
   for(const node of nodes){
     const source=node.textContent??'';
-    const tip=tips.get(source);
-    if(!tip)continue;
-    const span=doc.createElement('span');
-    span.dataset.example='true';
-    span.style.color='#969e99';
-    span.textContent=tip;
-    node.parentNode?.replaceChild(span,node);
+    if(!source.includes('example-'))continue;
+    const parts=source.split(/(example-[0-9a-f-]{36})/g);
+    if(!parts.some(part=>tips.has(part)))continue;
+    const replacement=doc.createDocumentFragment();
+    for(const part of parts){
+      const tip=tips.get(part);
+      if(!tip){replacement.append(part);continue;}
+      const span=doc.createElement('span');
+      span.dataset.example='true';
+      span.style.color='#969e99';
+      span.textContent=tip;
+      replacement.append(span);
+    }
+    node.parentNode?.replaceChild(replacement,node);
   }
   for(const image of doc.images)image.alt=tips.get(image.alt)??image.alt;
   doc.title=tips.get(doc.title)??doc.title;

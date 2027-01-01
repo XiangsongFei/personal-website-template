@@ -210,3 +210,13 @@
 @container company-form (min-width:431px){
   .enterprise-shell .ecv-company[data-workspace-editor] .ecv-brand-row label{display:grid;grid-template-columns:100px minmax(0,1fr);gap:8px;align-items:center}
 }
+.ecv-company .ecv-direct{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:8px 0 16px}
+.enterprise-shell .ecv-company[data-workspace-editor] .ecv-fields-body .ecv-direct label{
+  position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:38px;
+  background:var(--dashboard-brand-dark);color:white;padding:7px 12px;border-radius:5px;
+  line-height:1.4;font-weight:600;margin:0;overflow:hidden;
+}
+.ecv-company .ecv-direct label:focus-within{outline:2px solid var(--dashboard-brand);outline-offset:2px}
+.ecv-company .ecv-direct label:has(input:disabled){opacity:.55}
+.ecv-company .ecv-direct label input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.ecv-company .ecv-direct small{flex:1 1 140px}

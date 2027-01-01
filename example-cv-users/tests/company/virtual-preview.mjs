@@ -12,6 +12,7 @@ import {decide} from '../../scripts/trial/native.mjs';
 import {reviewerSQL} from '../../scripts/trial/eligibility.mjs';
 import {fixture} from '../recruitment/fixture.mjs';
 import {setup} from '../recruitment/worker.mjs';
+import {poster} from './check-image.mjs'
 import {sampleCompany} from './sample.mjs';
 import {virtualPath,virtualSlug} from '../../lib/company/virtual.mjs';
 
@@ -165,6 +166,53 @@ test('fictional publisher: both preview paths and the visitor page share the sam
  await page.keyboard.press('Escape')
  await dialog.waitFor({state:'hidden'})
  if(process.env.ENTERPRISE_SHOTS)await page.screenshot({path:join(process.env.ENTERPRISE_SHOTS,'identity.png')})
+ // Private uploads must not publish, reset bilingual edits or silently save a slot.
+ const upload=async (label,filename,size)=>{
+  const input=editor.getByLabel(label,{exact:true})
+  assert.equal(await input.count(),1)
+  await input.setInputFiles({name:filename,mimeType:'image/png',buffer:await poster(size,size)})
+  await editor.locator('fieldset:not([disabled]) input[type=file]:enabled').waitFor()
+ }
+ const logo=editor.getByRole('combobox',{name:'企业标志',exact:true})
+ await enName.fill('Test studio EN')
+ await upload('上传企业 Logo','studio.png',96)
+ await inline.locator('header img').waitFor()
+ const logoId=await logo.inputValue()
+ assert.ok(logoId)
+ assert.equal(await enName.inputValue(),'Test studio EN')
+ assert.equal((await (await site(author)).json()).draft.logo,'')
+ await enName.fill(sample.en.name)
+ await rail.locator('a[href="#case"]').click()
+ await editor.getByRole('region',{name:'客户案例',exact:true}).waitFor()
+ const caseName=editor.locator('.ecv-editor-item [data-field=name] input[lang=zh-CN]')
+ const originalCase=await caseName.inputValue()
+ assert.equal(originalCase,sample.items.find(item=>item.type==='case').zh.name)
+ await caseName.fill('')
+ const related=inline.locator('#product a[href^="#i-"]')
+ await related.locator('[data-example]').waitFor()
+ assert.match(await related.innerText(),/相关案例 · 社区阅读空间改造/)
+ assert.doesNotMatch(await inline.innerText(),/example-[a-f0-9-]{36}/)
+ await caseName.fill(originalCase)
+ await upload('上传案例图片','case.png',124)
+ await inline.locator('#case img').waitFor()
+ const caseId=await editor.getByRole('combobox',{name:'展示图片'}).inputValue()
+ assert.ok(caseId&&caseId!==logoId)
+ if(process.env.ENTERPRISE_SHOTS)await page.screenshot({path:join(process.env.ENTERPRISE_SHOTS,'case-image.png')})
+ await click('保存草稿')
+ await editor.getByText('企业草稿已保存，尚未发布。',{exact:true}).waitFor()
+ await page.reload()
+ await inline.locator('#case img').waitFor()
+ const uploaded=await (await site(author)).json()
+ assert.equal(uploaded.draft.logo,logoId)
+ assert.equal(uploaded.draft.items.find(item=>item.type==='case').image,caseId)
+ assert.equal(uploaded.published==null,true)
+ assert.deepEqual(uploaded.grants,{})
+ await editor.getByRole('combobox',{name:'展示图片'}).selectOption('')
+ await rail.locator('a[href="#identity"]').click()
+ await logo.selectOption('')
+ await click('保存草稿')
+ await editor.getByText('企业草稿已保存，尚未发布。',{exact:true}).waitFor()
+ assert.deepEqual((await (await site(author)).json()).draft,sample)
  const enEdited=sample.en.name+' Lab'
  assert.equal(await enName.inputValue(),sample.en.name)
  const edited=sample.zh.name+' 甲'
