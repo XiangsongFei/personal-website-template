@@ -136,12 +136,29 @@ export function RegistrationIntro() {
   const enterprise=useEnterpriseEntry();
   return <PageIntro title={enterprise?'企业账号注册':'创建你的账号'} description={enterprise?'注册后创建或加入企业。':'从一个账号开始，准备你的个人网站。'} />;
 }
-export function LoginIntro() {
+export function LoginIntro({ children }: { children: ReactNode }) {
   const enterprise=useEnterpriseEntry();
-  const ready=useAccountReady();
-  const personal=ready&&new URLSearchParams(location.search).get('personal')==='1';
-  if(!enterprise&&!personal)return <PageIntro title="欢迎回来" description="选择个人或企业登录，或直接继续上次的工作台。"/>;
-  return <PageIntro title={enterprise?'企业登录':'欢迎回来'} description={enterprise ? '登录以进入企业工作台。' : '登录以继续管理你的个人网站。'} />;
+  const description=enterprise?'登录以进入企业工作台。':'登录以继续管理你的个人网站。';
+  return <>
+    <div className="login-heading">
+      <div className="login-identity">
+        <span className="login-symbol" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            {enterprise ? <>
+              <rect x="3" y="7" width="18" height="13" rx="2"/>
+              <path d="M8.5 7V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v2M3 12.5a27 27 0 0 0 18 0M12 12.5v3"/>
+            </> : <>
+              <circle cx="12" cy="8" r="3.6"/>
+              <path d="M4.8 20v-1.1c0-3 3.3-4.9 7.2-4.9s7.2 1.9 7.2 4.9V20"/>
+            </>}
+          </svg>
+        </span>
+        <h1><UiText text={enterprise?'企业登录':'个人登录'}/></h1>
+      </div>
+      {children}
+    </div>
+    <p className="account-description"><UiText text={description}/></p>
+  </>;
 }
 
 const subscribeReady = () => () => undefined;
@@ -153,10 +170,12 @@ export function AccountShell({children, clearDraftOnEntry = true}: {children: Re
   const { locale, setLocale, t } = useUiLocale();
   const ready = useAccountReady();
   const enterprise=useEnterpriseEntry();
+  const path=usePathname();
+  const personalSignIn=path==='/login'||path==='/login/';
   useLayoutEffect(() => { if (clearDraftOnEntry) leaveWorkspace(); }, [clearDraftOnEntry]);
   return <main className="auth-screen"><section className="auth-content">
     <header className="auth-header">
-      <a className="auth-brand" href={enterprise?'/login/enterprise?lang='+locale:'/'}><span>EXAMPLE_CV</span><span>{t(enterprise?'企业工作台':'账户中心')}</span></a>
+      <a className="auth-brand" href={enterprise?'/login/enterprise?lang='+locale:'/'}><span>EXAMPLE_CV</span><span>{t(enterprise?'企业工作台':personalSignIn?'个人工作台':'账户中心')}</span></a>
       <div className="ui-locale-switch" role="group" aria-busy={!ready} aria-label={t('界面语言')}>
         <button type="button" disabled={!ready} aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button>
         <span aria-hidden="true">|</span>

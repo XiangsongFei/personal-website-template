@@ -1,3 +1,8 @@
-.login-destination{display:flex;gap:4px;padding:4px;margin:0 0 20px;border:1px solid #ddd;border-radius:10px}
-.login-destination a{flex:1;text-align:center;text-decoration:none;padding:7px 3px;border-radius:7px;font-size:14px}
-.login-destination a[aria-current],.login-destination a:hover{background:#f4f4f4;color:#222;font-weight:600}
+.login-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 14px;margin-bottom:10px}
+.login-heading h1{margin:0}
+.login-destination{display:flex;align-items:center;margin-inline-start:auto}
+.login-destination a{display:inline-flex;align-items:center;min-height:32px;font-size:13px;font-weight:400;line-height:1.45;color:#666;text-decoration:none}
+.login-destination a:hover,.login-destination a:focus-visible{color:#222;text-decoration:underline;text-underline-offset:3px}
+.login-identity{display:flex;align-items:center;gap:9px}
+.login-symbol{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border-radius:50%;background:#eaf3ef;color:#155642}
+@media(max-width:460px){html[lang=en] .login-heading h1{font-size:clamp(20px,5.5vw,24px)}}
