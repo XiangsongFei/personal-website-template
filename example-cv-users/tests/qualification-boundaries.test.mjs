@@ -60,3 +60,18 @@ test('negative subjects are not positive prerequisites and an exception is not a
    assert.equal(row.text,text);
  }
 });
+
+test('a negative predicate cannot consume the next qualification and compound waivers remain negative',()=>{
+ for(const source of ['Neither a degree nor experience is a prerequisite, but certification is a requirement.',
+   'No degree is a prerequisite, and written English is a requirement.']){
+  const r=groupJob(actor,source,'en','mixed').sources[0];
+  assert.equal(r.kind,'AMBIGUOUS');
+  assert.equal(r.review,true);
+  assert.equal(r.text,source);
+ }
+ for(const source of ['经验没有被视为硬性要求。','经验没有列为强制性条件。','实习经历没有作为硬性要求。']){
+  const r=groupJob(actor,source,'zh','mixed').sources[0];
+  assert.equal(r.kind,'NOT_REQUIRED');
+  assert.equal(r.negated,true);
+ }
+});
