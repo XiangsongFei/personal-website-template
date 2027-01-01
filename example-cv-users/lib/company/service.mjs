@@ -1,4 +1,3 @@
-import {protectedExhibit,recordStop} from './display-stop.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,publisherAllowed} from './virtual.mjs';
 import {nativeDirectory,addressRoom}from'./address.mjs'
@@ -11,6 +10,7 @@ import {emptyCompany,matchId,validCompany,slots,sections} from './model.ts';
 
 const uid=()=>crypto.randomUUID();
 const dig=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+import {protectedExhibit,recordStop} from './display-stop.mjs';
 function need(value,code='INVALID'){
   if(!value)throw Error(code);
 }

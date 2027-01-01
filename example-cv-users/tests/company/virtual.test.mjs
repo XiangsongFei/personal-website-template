@@ -43,6 +43,31 @@ function lab(t){
  const visit=(path=virtualPath)=>{const url=new URL(origin+path);return companyVisitor(new Request(url),url,env);};
  return {env,lease,p,owner,status,api,visit};
 }
+
+test('virtual withdrawal needs a durable stop receipt before removing the business pointer',async t=>{
+ const {env,owner,api}=lab(t)
+ await api('save',0,{draft:sampleCompany()})
+ await api('review',1)
+ assert.equal((await api('publish',2,{confirm:true})).status,200)
+ const calls=[]
+ env.ECV_EXHIBIT_STOP={async stop(org,actor){
+  calls.push([org,actor])
+  throw Error('offline')
+ }}
+ assert.equal((await api('withdraw',2,{confirm:true})).status,409)
+ assert.equal(calls.length,0)
+ assert.equal((await api('withdraw',3,{confirm:true})).status,503)
+ assert.ok((await api('load')).body.published)
+ env.ECV_EXHIBIT_STOP={async stop(org,actor){
+  calls.push([org,actor])
+  assert.ok((await api('load')).body.published)
+  return {seq:3,state:'stopped',version:9}
+ }}
+ assert.equal((await api('withdraw',3,{confirm:true})).status,200)
+ assert.deepEqual(calls,[[trialOrg,owner],[trialOrg,owner]])
+ assert.equal((await api('load')).body.published,null)
+})
+
 test('one separately approved publisher, current simulated receipt only',async t=>{
  const {env,p,owner,status,lease,api}=lab(t);
  assert.equal(configuration(env).length,0);
@@ -83,28 +108,4 @@ test('an invalid single-owner navigation appointment also closes the virtual pub
  const pin=JSON.parse(env.ECV_ENTERPRISE_PREVIEW)
  env.ECV_ENTERPRISE_PREVIEW=JSON.stringify({...pin,otherOwner:id()})
  assert.equal(virtualPlan(env),undefined)
-})
-
-test('virtual withdrawal needs a durable stop receipt before removing the business pointer',async t=>{
- const {env,owner,api}=lab(t)
- await api('save',0,{draft:sampleCompany()})
- await api('review',1)
- assert.equal((await api('publish',2,{confirm:true})).status,200)
- const calls=[]
- env.ECV_EXHIBIT_STOP={async stop(org,actor){
-  calls.push([org,actor])
-  throw Error('offline')
- }}
- assert.equal((await api('withdraw',2,{confirm:true})).status,409)
- assert.equal(calls.length,0)
- assert.equal((await api('withdraw',3,{confirm:true})).status,503)
- assert.ok((await api('load')).body.published)
- env.ECV_EXHIBIT_STOP={async stop(org,actor){
-  calls.push([org,actor])
-  assert.ok((await api('load')).body.published)
-  return {seq:3,state:'stopped',version:9}
- }}
- assert.equal((await api('withdraw',3,{confirm:true})).status,200)
- assert.deepEqual(calls,[[trialOrg,owner],[trialOrg,owner]])
- assert.equal((await api('load')).body.published,null)
 })
