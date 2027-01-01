@@ -1,3 +1,4 @@
+import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive} from '../lib/company/virtual.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {configuration,createCompanyEngine,publicOrigin,room} from '../lib/company/service.mjs';
 
@@ -9,16 +10,18 @@ export class CompanySite extends DurableObject {
     this.engine=createCompanyEngine(ctx.storage);
   }
   plan(org,epoch){
+    const p=virtualPlan(this.env);
+    if(p&&org===p.org&&epoch===p.epoch&&this.ctx.id.name===virtualSiteRoom(p))return p;
     return configuration(this.env).find(p=>p.org===org&&p.epoch===epoch&&room(org)===this.ctx.id.name);
   }
   async run(team,actor,cmd,epoch){
     const p=this.plan(team.org,epoch);
-    if(!p)return {status:403};
-    return this.engine.run(p,actor,team,cmd,publicOrigin(this.env));
+    if(!p||p.virtual&&!await virtualLive(this.env,p))return {status:403};
+    return this.engine.run(p,actor,team,cmd,publicOrigin(this.env,!!p.virtual));
   }
   async visit(org,epoch,publicationId,token){
     const p=this.plan(org,epoch);
-    if(!p||!publicOrigin(this.env))return null;
+    if(!p||p.virtual&&!await virtualLive(this.env,p)||!publicOrigin(this.env,!!p.virtual))return null;
     return this.engine.visit(p,publicationId,token);
   }
 }
@@ -31,6 +34,11 @@ export class CompanyAddress extends DurableObject{
   this.record=addressStore(ctx.storage)
  }
  async directory({org,slug,epoch},cmd){
+  const p=virtualPlan(this.env)
+  if(p&&org===p.org&&p.slug===slug&&p.epoch===epoch&&this.ctx.id.name===virtualAddressRoom(p)){
+   if(!await virtualLive(this.env,p))return null
+   return this.record({...p,active:true,jobs:[]},cmd)
+  }
   const gate=currentGate(this.env,org,slug,epoch,Date.now())
   if(!gate||this.ctx.id.name!==addressRoom(slug))return null
   return this.record(gate,cmd)

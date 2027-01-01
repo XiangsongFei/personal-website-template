@@ -9,7 +9,7 @@ import {companyHtml} from '../../../../lib/company/template';
 import {companyImage} from './media';
 import './site.css';
 
-type Props={scope:string;org:string;writable:boolean;page?:number};
+type Props={virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
 type Advice={field:Field;lang:Lang;suggestion:string;source:string};
 type State=CompanyView&{advice?:Advice};
 const groups={
@@ -28,7 +28,7 @@ export function CompanyEditor(props:Props){
   return <Workspace key={props.scope+'-'+props.org} {...props}/>;
 }
 
-function Workspace({scope,org,writable,page=0}:Props){
+function Workspace({scope,org,writable,page=0,virtual=false}:Props){
   const t=useText(),locale=useUiLocale().locale;
   const tr=(label:readonly[string,string])=>t(label[0],label[1]);
   const [state,set]=useState<State>(),[draft,edit]=useState(emptyCompany),[panel,choose]=useState<Panel>('identity');
@@ -295,13 +295,13 @@ function Workspace({scope,org,writable,page=0}:Props){
             {state.published&&<>
               <p>{t('发布回执','Published')} · v{state.published.version} · {new Date(state.published.at).toLocaleString()}</p>
               <small>{state.published.id}</small>
-              {state.publicOrigin&&<p><a target="_blank" rel="noreferrer" href={state.publicOrigin+'/company/'+state.slug+'?lang='+lang}>{t('访客入口','Visitor link')}</a></p>}
+              {state.publicOrigin&&<p><a target="_blank" rel="noreferrer" href={state.publicOrigin+(virtual?'/company/virtual/':'/company/')+state.slug+'?lang='+lang}>{t('访客入口','Visitor link')}</a></p>}
             </>}
             <p>{t('先保存并提交审核。仅所有者和管理员可确认发布。','Save and submit for review. Only owners and admins can publish.')}</p>
             <button type="button" disabled={dirty||state.review!==null} onClick={()=>void send('review')}>{state.review?t('已提交','Submitted'):t('提交审核','Submit for review')}</button>
             {canRelease&&<>
-              <label><input type="checkbox" checked={contact} onChange={e=>{acceptContact(e.target.checked);accept(false);}}/>{t('确认公开企业联系方式','Publish business contact information')}</label>
-              <label><input type="checkbox" checked={team} onChange={e=>{acceptTeam(e.target.checked);accept(false);}}/>{t('团队介绍已获同意，可公开','Team content approved for publication')}</label>
+              {!virtual&&<label><input type="checkbox" checked={contact} onChange={e=>{acceptContact(e.target.checked);accept(false);}}/>{t('确认公开企业联系方式','Publish business contact information')}</label>}
+              {!virtual&&<label><input type="checkbox" checked={team} onChange={e=>{acceptTeam(e.target.checked);accept(false);}}/>{t('团队介绍已获同意，可公开','Team content approved for publication')}</label>}
               <label><input type="checkbox" checked={approve} onChange={e=>{accept(e.target.checked);show(true);}}/>{t('已审核双语内容、素材授权与发布范围','I reviewed both languages, media rights and publication scope')}</label>
               {!state.ready&&<p>{t('访客服务未接入，暂不能发布。','The visitor service is not connected.')}</p>}
               <div className="ecv-tools">
@@ -315,7 +315,7 @@ function Workspace({scope,org,writable,page=0}:Props){
             </>}
             {state.address?.owner&&<section className="ecv-company-address">
               <h4>{t('企业网址','Company address')}</h4>
-              <code>/company/{state.slug}</code>
+              <code>{virtual?'/company/virtual/':'/company/'}{state.slug}</code>
               {state.address.state==='recovering'?<>
                 <p>{state.address.days?t('恢复期剩余天数','Days remaining')+' '+state.address.days:t('待人工核查，不能自动重新分配。','Awaiting review. No automatic reassignment.')}</p>
                 <button type="button" disabled={dirty||!state.address.days} onClick={()=>{

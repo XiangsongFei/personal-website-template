@@ -1,3 +1,4 @@
+import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive,virtualPath}from'./virtual.mjs'
 import {nativeDirectory,addressRoom}from'./address.mjs'
 import {Buffer} from 'node:buffer';
 import {configuration,room,publicOrigin} from './service.mjs';
@@ -22,17 +23,20 @@ export function openJobs(rows,org,lang,now){
  return jobs;
 }
 export async function companyVisitor(request,url,env){
- const origin=publicOrigin(env);
+ const virtual=url.pathname.startsWith(virtualPath+'/')||url.pathname===virtualPath;
+ const origin=publicOrigin(env,virtual);
  if(!origin||origin!==url.origin||!['GET','HEAD'].includes(request.method))return closed();
- const m=/^\/company\/([a-z0-9-]+)(?:\/(careers)|\/media\/([0-9a-f-]+)\/([0-9a-f-]+)\.png)?$/.exec(url.pathname);
+ const m=/^\/company\/([a-z0-9-]+)(?:\/(careers)|\/media\/([0-9a-f-]+)\/([0-9a-f-]+)\.png)?$/.exec(virtual?url.pathname.replace('/company/virtual/','/company/'):url.pathname);
  if(!m||!['','?lang=en','?lang=zh'].includes(url.search)||m[3]&&(url.search||!matchId(m[3])||!matchId(m[4])))return closed();
- const plan=configuration(env).find(row=>row.slug===m[1]);
- if(!plan)return closed();
+ const plan=virtual?virtualPlan(env):configuration(env).find(row=>row.slug===m[1]);
+ if(!plan||virtual&&m[2])return closed();
+ const internal=virtual||nativeDirectory(env);
  const {org,slug,epoch}=plan;
  const lang=url.search==='?lang=en'?'en':'zh';
  const directory=async()=>{
-   if(nativeDirectory(env)){
-     const row=await env.ECV_COMPANY_ADDRESSES.getByName(addressRoom(slug)).directory({org,slug,epoch})
+   if(internal){
+     if(virtual&&!await virtualLive(env,plan))return null;
+     const row=await env.ECV_COMPANY_ADDRESSES.getByName(virtual?virtualAddressRoom(plan):addressRoom(slug)).directory({org,slug,epoch})
      return row?.active===true&&row.org===org&&row.slug===slug&&row.epoch===epoch&&row.confirmed===true&&
       Number.isSafeInteger(row.validUntil)&&row.validUntil>Date.now()&&matchId(row.publicationId)?row:null
    }
@@ -49,25 +53,25 @@ export async function companyVisitor(request,url,env){
  try{
    const state=await directory();
    if(!state||m[3]&&m[3]!==state.publicationId)return closed();
-   const service=env.ECV_COMPANY_STORE.getByName(room(org));
+   const service=env.ECV_COMPANY_STORE.getByName(virtual?virtualSiteRoom(plan):room(org));
    const snapshot=await service.visit(org,epoch,state.publicationId,m[4]??null);
-   if(!snapshot||nativeDirectory(env)&&!(snapshot.version>=state.floor))return closed();
+   if(!snapshot||internal&&!(snapshot.version>=state.floor))return closed();
    if(m[4]){
      const current=await directory();
      if(!current||current.publicationId!==state.publicationId)return closed();
      // Re-read the exact grant after asynchronous registry checks.
      const verified=await service.visit(org,epoch,state.publicationId,m[4]);
-     if(!verified?.image||nativeDirectory(env)&&!(verified.version>=current.floor)||verified.image!==snapshot.image||current.validUntil<=Date.now())return closed();
+     if(!verified?.image||internal&&!(verified.version>=current.floor)||verified.image!==snapshot.image||current.validUntil<=Date.now())return closed();
      return new Response(request.method==='HEAD'?null:Buffer.from(verified.image,'base64'),
        {headers:{...headers,'Content-Type':'image/png'}});
    }
    if(!snapshot.draft[lang]?.name?.trim())return closed();
    const latest=await directory()
-   if(!latest||latest.publicationId!==state.publicationId||nativeDirectory(env)&&!(snapshot.version>=latest.floor))return closed()
-   const path='/company/'+slug;
+   if(!latest||latest.publicationId!==state.publicationId||internal&&!(snapshot.version>=latest.floor))return closed()
+   const path=virtual?virtualPath:'/company/'+slug;
    const images=new Map(Object.entries(snapshot.links).map(([slot,token])=>[slot,path+'/media/'+state.publicationId+'/'+token+'.png']));
    const html=companyHtml(snapshot.draft,{lang,images,path,careers:!!m[2],jobs:openJobs(latest.jobs,org,lang,Date.now()),
-     team:snapshot.receipt.team,contact:snapshot.receipt.contact});
+     team:!virtual&&snapshot.receipt.team,contact:!virtual&&snapshot.receipt.contact,virtual});
    return new Response(request.method==='HEAD'?null:html,{headers:{...headers,'Content-Type':'text/html; charset=UTF-8'}});
  }catch(error){
    console.warn('Company publication unavailable',error.name);

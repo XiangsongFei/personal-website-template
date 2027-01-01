@@ -5,6 +5,7 @@ import {rememberTitleLanguage} from '../../../../lib/page-metadata';
 import {remember,selection} from './selection';
 import {sendAccountAction} from '../../../../lib/account/client';
 import {leaveWorkspace} from '../../../_components/workspace-draft';
+import { VirtualPublisher } from '../company/virtual';
 import { MaterialPanel } from '../material-panel';
 import { AssistantRequirements } from './guidance';
 import { watchAccountSession } from '../../../../lib/account/session-change';
@@ -17,7 +18,7 @@ import { Entry } from './organization';
 import { Workspace } from './workspace';
 import './enterprise.css';
 
-type TestRoom = {org:string;name:string;state:string;version:number;synthetic:true;certified:false;
+type TestRoom = {virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
   jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
 export type EnterpriseProps = { scope: string; enabled: number[]; preview?: boolean };
 export function EnterpriseWorkspace({ scope, enabled, preview=false }: EnterpriseProps) {
@@ -180,6 +181,7 @@ function Session({
     return <section className="career-panel" key={room.org+':'+room.version}>
       <h2>{room.name}</h2>
       <p>{t('仅限虚构资料测试，不代表企业认证。请勿输入真实个人信息。','Fictional test only. No employer certification. Do not enter real personal data.')}</p>
+      {room.state==='test_only'&&<VirtualPublisher room={room} scope={scope}/>}
       {room.state!=='test_only'?<p role="status">{t('测试资格尚未生效或已停止。','Test access is pending or stopped.')}</p>:
         room.jobs?.map(job=><section key={job.id}>
           <h3>{job.title}</h3>

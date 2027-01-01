@@ -22,7 +22,10 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
     ...(nativeTrial?{
       resourcePersistencePath:nativeTrial.dir,
       durableObjects:{USERS_RECOVERY_STATE:{className:'RecoveryState',useSQLite:true},
-        ECV_REVIEW_STATE:{className:'EnterpriseMaterialTrial',useSQLite:true}}
+        ECV_REVIEW_STATE:{className:'EnterpriseMaterialTrial',useSQLite:true},
+        ...(nativeTrial.sameSchema?{ECV_GALLERY_STATE:{className:'PortfolioGrants',useSQLite:true}}:{}),
+        ...(nativeTrial.virtual||nativeTrial.sameSchema?{ECV_COMPANY_STORE:{className:'CompanySite',useSQLite:true},
+          ECV_COMPANY_ADDRESSES:{className:'CompanyAddress',useSQLite:true}}:{})}
     }:{}),
     ...(editor ? {serviceBindings:{ECV_REVIEW_SERVICE:editor.fetch}}:{}),
     ...(paired?{r2Buckets:{USERS_PRIVATE_FILE_R2:'synthetic-pause-test'}}:{}),
@@ -32,6 +35,9 @@ export async function setup(t, stages = '8,9,10,11,12,13', siteFixture, memberRe
       ...(company?{ECV_COMPANY_MODE:'editor-v1',ECV_COMPANY_SITES:JSON.stringify(company.plans),
         ...(company.gates?{ECV_COMPANY_ADDRESS_MODE:'controlled-v1',ECV_COMPANY_APPROVALS:JSON.stringify(company.gates)}:{}),
         ECV_COMPANY_ORIGIN:'https://website.example.invalid',ECV_COMPANY_PUBLIC:'visitor-v1'}:{}),
+      ...(nativeTrial?.virtual?{ECV_VIRTUAL_PUBLISHER:JSON.stringify(nativeTrial.virtual),
+        ECV_COMPANY_ORIGIN:'https://website.example.invalid',
+        ECV_ENTERPRISE_PREVIEW:JSON.stringify({mode:'synthetic-owner-v1',owner:nativeTrial.plan.owner,until:nativeTrial.plan.until})}:{}),
       ...(nativeTrial?.plan?{ECV_REVIEW_TRIAL:JSON.stringify(nativeTrial.plan),
         ECV_REVIEW_ORGS:nativeTrial.plan.org,ECV_REVIEW_MODE:'private-v1'}:{}),
       ...(editor ? {ECV_REVIEW_ORGS:editor.orgs.join(','),ECV_REVIEW_MODE:'private-v1'}:{}),
