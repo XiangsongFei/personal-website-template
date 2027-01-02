@@ -84,3 +84,100 @@ test('private service receives a fresh basis with no job lookup or old title',as
   });
  assert.equal(r.status,200);
 });
+
+const newBriefs=[
+ '招聘数据分析实习生，上海，每周至少四天，Python 必须掌握。',
+ '招聘景观设计助理，杭州，需要AutoCAD和SketchUp，不要求编程经验。',
+ '需要一名市场营销研究助理，负责问卷数据处理和消费者访谈。',
+ '品牌营销专员，深圳，英语优先。','用户研究岗位。负责消费者访谈。',
+ 'We are hiring a marketing research assistant. No experience required.',
+ 'English Operations Specialist\nLocation: London\nExperience optional.',
+ 'Position: AI Product Manager. Remote.','【诚聘】前端工程师，上海。'
+];
+test('a complete new role is not billed or combined with the previous selection in any job task',async t=>{
+ const {call,count}=await fixture(t);
+ for(const task of ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT']){
+  for(const brief of newBriefs){
+   const res=await call({...selected,task,brief});
+   assert.equal(res.status,400,brief);
+  }
+ }
+ assert.equal(count(),0);
+});
+test('six simulated tasks round-trip a human edit, adoption, undo and history without crossing the task or actor boundary',async t=>{
+ const {call,count,hr,restart}=await fixture(t);
+ const profile={card:sample.id,consent:sample.revision};
+ for(const [task,input] of Object.entries({JD_GENERATE:selected,JD_OPTIMIZE:selected,REQUIREMENTS_EXTRACT:selected,
+    AUTHORIZED_PROFILE_SUMMARY:profile,INTERVIEW_QUESTIONS:{...selected,...profile},INVITATION_DRAFT:{...selected,...profile}})){
+  const cmd={task,...input};
+  const load={...cmd,action:'load'};
+  assert.equal((await call(load)).body.version,0);
+  const gen=await call(cmd);
+  assert.equal(gen.status,200,task);
+  const {proposal,suggestion,source,mode}=gen.body;
+  assert.equal(mode,'simulated');
+  assert.ok(source.length);
+  assert.equal(source.some(s=>s.scope==='profile'),!!input.card);
+  assert.equal(source.some(s=>s.scope==='job'),!!input.job);
+  const text=suggestion+'\n';
+  const save={...cmd,action:'save',proposal,text,request:id()};
+  assert.equal((await call(save)).body.version,1);
+  assert.equal((await call(save)).body.version,1);
+  assert.equal((await call({...save,request:id()})).status,409);
+  restart();
+  assert.equal((await call(load)).body.text,text);
+  assert.equal((await call(load,hr)).body.version,0);
+  const adopt={...cmd,action:'adopt',proposal,text,expected:1};
+  assert.equal((await call(adopt)).status,422);
+  assert.equal((await call({...adopt,confirmed:true})).body.adopted,true);
+  assert.equal((await call({...cmd,action:'undo',confirmed:true,expected:2})).body.adopted,false);
+  const row=(await call(load)).body;
+  assert.equal(row.version,3);
+  assert.deepEqual(row.history.map(v=>v.version),[2,1]);
+  assert.deepEqual(row.source,source);
+ }
+ assert.equal(count(),6);
+});
+
+import {resumeDraft,rememberDraft} from '../lib/recruitment-review/draft-navigation.mjs';
+test('draft navigation restores the correct task per language, keeps only handles and accepts legacy UUIDs',()=>{
+ const rows=new Map();
+ const store={getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v)};
+ const ptr='virtual',first=id(),second=id();
+ rememberDraft(store,ptr,'zh','JD_OPTIMIZE',first);
+ rememberDraft(store,ptr,'en','REQUIREMENTS_EXTRACT',second);
+ assert.deepEqual([...rows.values()],['JD_OPTIMIZE:'+first,'REQUIREMENTS_EXTRACT:'+second]);
+ assert.deepEqual(resumeDraft(store,ptr,'zh','JD_GENERATE'),{task:'JD_OPTIMIZE',id:first});
+ assert.deepEqual(resumeDraft(store,ptr,'en','JD_GENERATE'),{task:'REQUIREMENTS_EXTRACT',id:second});
+ assert.equal(resumeDraft(store,'other','zh','JD_GENERATE'),null);
+ store.setItem('legacy',first);
+ assert.deepEqual(resumeDraft(store,'legacy','zh','JD_GENERATE'),{task:'JD_GENERATE',id:first});
+ store.setItem(ptr+':v2:zh','INVITATION_DRAFT:'+first);
+ assert.equal(resumeDraft(store,ptr,'zh','JD_GENERATE'),null);
+ assert.throws(()=>rememberDraft(store,ptr,'zh','JD_GENERATE','not an id'));
+});
+test('ordinary duty notes remain supplements; each independent job uses the supplied text only',async t=>{
+ const {call}=await fixture(t);
+ for(const brief of ['协助市场分析师。','招聘经验优先。','Work with a data analyst.','Python 为加分项。']){
+  const r=await call({...selected,brief});
+  assert.equal(r.status,200,brief);
+  assert.match(r.body.suggestion,/SQL/);
+ }
+ for(const brief of newBriefs){
+  const r=await call({draftJob:id(),brief});
+  assert.equal(r.status,200,brief);
+  assert.doesNotMatch(r.body.suggestion,/SQL|数据记录员|React/);
+  assert.equal(r.body.source.map(v=>v.text).join('').replace(/\s/gu,''),brief.replace(/\s/gu,''));
+ }
+});
+import {jobTitle,alteredTitle} from '../lib/recruitment-review/job-claims.mjs';
+test('an English sentence after the role does not become the title or allow a role change',()=>{
+ const title=brief=>jobTitle({task:'JD_GENERATE',basis:{draftJob:id()},brief});
+ const result=title('Position: AI Product Manager. Remote. No prior experience required.');
+ assert.equal(result,'AI Product Manager');
+ assert.equal(alteredTitle(result,'Position: AI Product Manager.'),false);
+ assert.equal(alteredTitle(result,'Position: Product Analyst.'),true);
+ assert.equal(title('Job title: Sr. Manager'),'Sr. Manager');
+ assert.equal(title('Role: U.S. Operations Specialist'),'U.S. Operations Specialist');
+ assert.equal(title('Role: .NET Engineer. No experience required.'),'.NET Engineer');
+});

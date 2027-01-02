@@ -77,11 +77,13 @@ export async function decide(api,p,action,confirmation){
   assert(receipt?.id&&receipt.mode==='simulated'&&receipt.action===action&&
    receipt.state===intended[action]&&receipt.org===trialOrg&&receipt.certified===false&&
    receipt.stamp===current.stamp&&receipt.version===next.version&&receipt.id!==current.receipt?.id,'CHECK_SIMULATED_RECEIPT')
-  // Never resend a decision after an ambiguous result. Read the durable receipt.
-  const latest=await api({op:'trialReview',org:trialOrg,action:'status'})
-  assert(latest.stamp===next.stamp&&latest.version===next.version&&latest.state===next.state&&
-   latest.receipt?.id===receipt.id&&latest.certified===false,'CHECK_DECISION_READBACK')
  }
+ // Never resend a decision after an ambiguous result. Both provider and
+ // simulated plans need an independent read of the persisted decision.
+ const latest=await api({op:'trialReview',org:trialOrg,action:'status'})
+ assert(latest.stamp===next.stamp&&latest.version===next.version&&latest.state===next.state&&
+   latest.org===trialOrg&&latest.role===role&&latest.mode===p.mode&&latest.synthetic===true&&latest.certified===false&&
+   (!p.simulatedReviewer||latest.receipt?.id===next.receipt?.id),'CHECK_DECISION_READBACK')
  return next
 }
 async function main(){

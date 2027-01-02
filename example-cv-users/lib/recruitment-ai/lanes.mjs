@@ -1,4 +1,4 @@
-import {explicitModals,qualificationMarkers,unresolvedPredicate} from './qualification.mjs';
+import {explicitModals,qualificationMarkers,unresolvedPredicate,qualifiedException} from './qualification.mjs';
 import {request}from '../recruitment-prompts/instructions.mjs';
 import {checkedJob,readContext}from './contract.ts';
 import {extract}from './extract.ts';
@@ -179,7 +179,8 @@ export function groupJob(authority,source,language,revision){
    else if(/^(?:工作地点|地点|location|work location)\s*[:：]/iu.test(text)||overlaps.some(x=>x.category==='location'))target='location';
    else if(overlaps.some(x=>x.category==='type'||x.category==='mode'))target='type';
    const meta=classify(text);
-   if(unresolved&&(unresolvedPredicate(text)||explicitModals(text)!==text)){
+   if(unresolved&&(unresolvedPredicate(text)||explicitModals(text)!==text||
+    ((qualifiedException(s.text)||/[?？]|是否/u.test(s.text))&&meta.kind!=='UNSPECIFIED'))){
     unresolvedSources.add(start);
     meta.kind='AMBIGUOUS';
     meta.review=true;

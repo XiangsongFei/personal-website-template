@@ -9,6 +9,8 @@ import {jobSpec,comparisonInput,type Line} from '../../../lib/matching/job-text'
 import {readMyComparison,type API} from './use-api';
 import {describeClauses} from '../../../lib/matching/clause-notes';
 import {PrivateComparison} from './private-comparison';
+import {MultiJobGuidance} from './personal-guidance';
+import type {Criteria} from '../../../lib/matching/model';
 import './compare-targets.css';
 
 type Outcome={status:string;myQuotes:string[];jobQuote:string;basis:string};
@@ -26,10 +28,11 @@ function ScopedComparison({api}:{api:API}){
  const [prefs,choose]=useState<Record<string,string>>({});
  const [results,show]=useState<RecordSet[]>([]),[note,say]=useState('');
  const [busy,wait]=useState(false);
+ const [guide,guideWith]=useState<Criteria>();
  const current=useRef<AbortController|null>(null);
  const slot='self-jobs-v1:'+api.scope;
  function reset(){
-   current.current?.abort();current.current=null;wait(false);show([]);say('');
+   current.current?.abort();current.current=null;wait(false);show([]);say('');guideWith(undefined);
  }
  useEffect(()=>{
    const hide=()=>{if(document.hidden)reset();};
@@ -40,7 +43,7 @@ function ScopedComparison({api}:{api:API}){
  },[]);
  const stamp=[api.scope,api.version,api.paused,lang].join('/');
  const [before,seen]=useState(stamp);
- if(stamp!==before){seen(stamp);show([]);wait(false);say('');}
+ if(stamp!==before){seen(stamp);show([]);wait(false);say('');guideWith(undefined);}
  useEffect(()=>()=>current.current?.abort(),[stamp]);
 
  function history(action:'save'|'open'|'remove'){
@@ -109,6 +112,7 @@ function ScopedComparison({api}:{api:API}){
    const ctrl=new AbortController();current.current=ctrl;
    wait(true);
    try{
+     let guideFacts:Criteria|undefined;
      const result=await compareJobs({action:'compare-my-selected-jobs',authorizedFields:selected,
        preferences:choices.flatMap(field=>prefs[field]?[{field,only:prefs[field]}]:[]),jobs},
        async ({spec}:{spec:unknown})=>{
@@ -117,11 +121,12 @@ function ScopedComparison({api}:{api:API}){
          const facts=reply?.current;
          if(!valid(facts))throw Error('BAD_CARD');
          if(!selected.some(field=>field==='years'?facts.years!==null:facts[field].length>0))throw Error('EMPTY_FIELDS');
+         if((reply as {personalGuidance?:boolean}).personalGuidance===true)guideFacts=facts;
          return reply;
        });
      if(ctrl.signal.aborted||current.current!==ctrl)return;
      let k=0;
-     show(plans.map(p=>p.spec?{...p,outcomes:result[k++]}:p));
+     show(plans.map(p=>p.spec?{...p,outcomes:result[k++]}:p));guideWith(guideFacts);
    }catch(error){
      if(!ctrl.signal.aborted&&current.current===ctrl)say(issueText(error));
    }finally{if(current.current===ctrl){current.current=null;wait(false);}}
@@ -167,6 +172,7 @@ function ScopedComparison({api}:{api:API}){
   </div>
   <p role="status">{note}</p>
   {!api.paused&&<PrivateComparison key={stamp} scope={api.scope} jobs={texts} lang={lang}/>}
+  {guide&&<MultiJobGuidance scope={api.scope} facts={guide} jobs={results.map(p=>p.lines.filter(l=>!p.unparsed.includes(l.quote)))} authorizedFields={selected}/>}
   {results.length>0&&<div className="self-results" role="region" aria-label={t('逐项对照','Comparison evidence')}>
    {results.map((job,j)=>{const {notes,manual}=describeClauses(job.unparsed,lang);return <article key={j}><h3>{t('目标岗位','Target job')} {j+1}</h3>
     {job.message&&<p role="note">{job.message}</p>}

@@ -29,7 +29,8 @@ export class CompanySite extends DurableObject {
     const result=this.engine.run(p,actor,team,cmd,publicOrigin(this.env,!!p.virtual));
     if(result.body?.draft&&result.body.allowed){
       const gate=translationPlan(this.env,p,actor);
-      if(gate)result.body.translation={mode:gate.mode,epoch:gate.epoch};
+      if(gate)result.body.translation={mode:gate.mode,epoch:gate.epoch,
+        ...(gate.mode==='provider'&&this.env.ECV_AI_PURPOSE_ROUTES!==undefined?{sampleOnly:true}:{})};
     }
     if(scoped&&result.status===200&&result.body?.draft){
       result.body.ready=false;

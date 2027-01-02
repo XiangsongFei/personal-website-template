@@ -17,7 +17,7 @@ import './site.css';
 export const PreviewTarget=createContext<HTMLElement|null>(null);
 type Props={initialPanel?:Panel;workspaceNavigation?:boolean;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
 type Advice={field:Field;lang:Lang;suggestion:string;source:string};
-type State=CompanyView&{advice?:Advice;translation?:{mode:'provider'|'synthetic';epoch:number}};
+type State=CompanyView&{advice?:Advice;translation?:{mode:'provider'|'synthetic';epoch:number;sampleOnly?:boolean}};
 export const companyGroups={
   identity:['企业名片','Identity'],intro:['企业简介','About'],business:['业务与优势','Business'],
   product:['产品与服务','Products'],case:['客户案例','Case studies'],team:['团队与文化','Culture'],

@@ -1,3 +1,4 @@
+import {routeName} from '../ai/purpose-routes.mjs';
 // A fixed virtual room, never a row in the employer or talent database.
 // Its identity must not change on config edits, version switches or restarts.
 import {uuid} from '../business/protocol.mjs'
@@ -71,8 +72,11 @@ export function available(env,p){
   (p.mode==='simulated'?env.ECV_TRIAL_PROVIDER===undefined:
     p.providerBatch?validBatch(p)&&env.ECV_TRIAL_PROVIDER===p.providerBatch.batchId&&
       (separateApproval(p.providerBatch)?env.ECV_TRIAL_ALLOCATION_DIGEST===p.providerBatch.approvalDigest:
-       env.ECV_TRIAL_ACCOUNTED_DIGEST===p.providerBatch.accountedDigest)&&!!env.ECV_TRIAL_ENTERPRISE_KEY:
-    env.USERS_MODE!=='production'&&env.ECV_TRIAL_PROVIDER===p.funding.ticket&&!!env.ECV_TRIAL_ENTERPRISE_KEY)
+       env.ECV_TRIAL_ACCOUNTED_DIGEST===p.providerBatch.accountedDigest)&&
+      (env.ECV_AI_PURPOSE_ROUTES===undefined||(separateApproval(p.providerBatch)&&
+       ![p.org,p.owner,p.hr,p.reviewer].includes(p.providerBatch.batchId)))&&
+      !!routeName(env,'enterprise',p.providerBatch.batchId):
+    env.ECV_AI_PURPOSE_ROUTES===undefined&&env.USERS_MODE!=='production'&&env.ECV_TRIAL_PROVIDER===p.funding.ticket&&!!routeName(env,'enterprise'))
 }
 export const roomName='synthetic-enterprise/v1/'+trialOrg
 export const planStamp=p=>JSON.stringify([p.org,p.owner,p.hr??null,p.reviewer,p.until,p.mode,p.requests,p.cap,p.hold,p.funding??null,p.rate??null,

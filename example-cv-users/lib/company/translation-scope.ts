@@ -35,3 +35,16 @@ export function place(doc:CompanyDoc,key:Pick<Selection,'item'|'field'|'text'>,s
  if(item)return {...doc,items:doc.items.map(row=>row.id===item?{...row,[target]:{...row[target],[field]:value}}:row)};
  return {...doc,[target]:{...doc[target],[field]:value}};
 }
+
+// Snapshot the exact source, not its position in a reorderable list.
+// A field edited after selection has to be explicitly selected again.
+export const choiceKey=(r:Selection)=>JSON.stringify([r.item,r.field,r.text,r.before]);
+export function chosenFields(rows:Selection[],keys:readonly string[]){
+ const allowed=new Set(keys);
+ return rows.filter(row=>allowed.has(choiceKey(row)));
+}
+export function explicitSource(doc:CompanyDoc,saved:CompanyDoc,field:string,item:string|null,lang:Lang){
+ const target=lang==='zh'?'en':'zh';
+ const live=translationPair(doc,item,field),base=translationPair(saved,item,field);
+ if(live&&base&&live[target]===''&&base[target]===''&&eligibleText(live[lang],field))return live[lang];
+}

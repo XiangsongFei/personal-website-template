@@ -1,3 +1,4 @@
+import {routeName} from '../ai/purpose-routes.mjs';
 import {uuid} from '../business/protocol.mjs';
 import {ceiling,receive} from '../recruitment-review/responses-wire.mjs';
 import {selectedEvidence,evidenceDigest} from './guidance.ts';
@@ -5,8 +6,7 @@ import {valid} from './model.ts';
 
 export function personalPlan(env,actor){
   const raw=env.ECV_SEEKER_GUIDE;
-  if(typeof raw!=='string'||raw.length>1600||!uuid(actor)||typeof env.ECV_SEEKER_METER?.getByName!=='function'||
-    typeof env.ECV_SEEKER_KEY!=='string'||!env.ECV_SEEKER_KEY.trim())return;
+  if(typeof raw!=='string'||raw.length>1600||!uuid(actor)||typeof env.ECV_SEEKER_METER?.getByName!=='function')return;
   let p;
   try{p=JSON.parse(raw);}catch(error){if(error instanceof SyntaxError)return;throw error;}
   if(p?.mode!=='personal-guide-v1'||p.actor!==actor||!uuid(p.ticket)||p.ticket===actor||
@@ -14,7 +14,7 @@ export function personalPlan(env,actor){
     !Number.isSafeInteger(p.budgetNanoUSD)||p.budgetNanoUSD<=0||!p.rate)return;
   try{
     const hold=ceiling(p.rate);
-    if(hold<=p.budgetNanoUSD)return {...p,hold};
+    if(hold<=p.budgetNanoUSD&&routeName(env,'seeker',p.ticket))return {...p,hold};
   }catch(error){
     if(!['RATE_CARD_REQUIRED','PROVIDER_EVIDENCE'].includes(error.message))throw error;
   }

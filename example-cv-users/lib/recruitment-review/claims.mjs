@@ -15,8 +15,8 @@ const normalize=s=>s.normalize('NFKC').toLowerCase().trim()
 // Benefits can be promises even without money or numbers. Compare whole
 // clauses so a reference to housing cannot establish price or eligibility.
 const perks=[
- /食宿|膳宿|住宿|宿舍|住处|住房|公寓|餐食|工作餐|餐饮|供餐|三餐|[早午晚]餐|包[食吃住餐]|管[吃住饭]|食堂|包饭|包伙|伙食|餐补|房补|车补|班车|接送|报销|带薪|年假|双休|调休|五险|社保|公积金|保险|津贴|补助|分红|股票|期权|团建|健身|体检|免费|零费用|无偿|全额承担|享有|享受/u,
- /\b(?:perks?|accommodations?|accomodations?|housing|lodging|dorm(?:itor(?:y|ies))?s?|room (?:and|&) board|meals?|lunch(?:es)?|breakfasts?|dinners?|catering|shuttles?|transportation|insurance|pension|pto|paid (?:time off|leave|vacation|holidays?|training)|vacation|leave allowance|allowances?|reimburse\w*|subsid(?:y|ies|i[zs]ed)|stock options?|gym|complimentary|free|at no (?:cost|charge)|company[- ]paid|employer[- ]paid)\b/u
+ /弹性工时|弹性工作|弹性办公|落户支持|落户协助|签约奖励|签约金|入职奖励|搬迁补助|搬迁支持|食宿|膳宿|住宿|宿舍|住处|住房|公寓|餐食|工作餐|餐饮|供餐|三餐|[早午晚]餐|包[食吃住餐]|管[吃住饭]|食堂|包饭|包伙|伙食|餐补|房补|车补|班车|接送|报销|带薪|年假|双休|调休|五险|社保|公积金|保险|津贴|补助|分红|股票|期权|团建|健身|体检|免费|零费用|无偿|全额承担|享有|享受/u,
+ /\b(?:flexible (?:working )?(?:hours|schedule|working arrangements)|signing (?:incentive|bonus)|relocation (?:assistance|support|package|expenses)|perks?|accommodations?|accomodations?|housing|lodging|dorm(?:itor(?:y|ies))?s?|room (?:and|&) board|meals?|lunch(?:es)?|breakfasts?|dinners?|catering|shuttles?|transportation|insurance|pension|pto|paid (?:time off|leave|vacation|holidays?|training)|vacation|leave allowance|allowances?|reimburse\w*|subsid(?:y|ies|i[zs]ed)|stock options?|gym|complimentary|free|at no (?:cost|charge)|company[- ]paid|employer[- ]paid)\b/u
 ]
 function benefitClauses(text){
  return text.split(/[\n。；;!?！？]|\.(?:\s+|$)/u).map(normalize)

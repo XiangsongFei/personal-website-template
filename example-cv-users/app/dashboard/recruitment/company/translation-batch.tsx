@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {FileDialog} from '../../../_components/local-file-dialog';
 import {useText} from '../../talent/shared';
 import {digestText,eligibleText} from '../../../../lib/company/translation-fields';
-import {selection,place,type TranslationRange,type Selection} from '../../../../lib/company/translation-scope';
+import {selection,place,choiceKey,chosenFields,type TranslationRange,type Selection} from '../../../../lib/company/translation-scope';
 import type {Lang,CompanyDoc} from '../../../../lib/company/model';
 
 type Offer={row:Selection;cmd:Record<string,unknown>;value:string;notes:string[]};
@@ -18,7 +18,9 @@ export function TranslationBatch(p:Props){
  const [busy,lock]=useState(false),[checked,pick]=useState<string[]>([]);
  const active=useRef<AbortController|null>(null);
  useEffect(()=>()=>active.current?.abort(),[]);
- const rows=selection(p.draft,p.saved,p.panel,source,range);
+ const [keys,choose]=useState<string[]>([]);
+ const candidates=selection(p.draft,p.saved,p.panel,source,range);
+ const rows=p.mode==='provider'?chosenFields(candidates,keys):candidates;
  const target=source==='zh'?'en':'zh';
  const selected=offers.filter(o=>checked.includes(String(o.cmd.request)));
  async function process(adopt:boolean){
@@ -58,9 +60,9 @@ export function TranslationBatch(p:Props){
  function close(){active.current?.abort();p.cancel();}
  return <FileDialog title={t('批量翻译','Translate multiple fields')} close={close} className="s412-ai-dialog">
    <fieldset disabled={started}>
-    <label>{t('方向','Direction')}<select value={source} onChange={e=>from(e.target.value as Lang)}>
+    <label>{t('方向','Direction')}<select value={source} onChange={e=>{choose([]);from(e.target.value as Lang);}}>
       <option value="zh">中文 → English</option><option value="en">English → 中文</option></select></label>
-    <label>{t('范围','Scope')}<select value={range} onChange={e=>scope(e.target.value as TranslationRange)}>
+    <label>{t('范围','Scope')}<select value={range} onChange={e=>{choose([]);scope(e.target.value as TranslationRange);}}>
       <option value="section">{t('当前栏目','Current section')}</option>
       <option value="page">{t('官网主页面文字','Main page text')}</option>
       <option value="site">{t('整站含已展示产品和案例','Website including visible products and cases')}</option></select></label>
@@ -68,7 +70,14 @@ export function TranslationBatch(p:Props){
    <p>{p.mode==='provider'?t('真实模型，最多调用次数','Live model, maximum calls'):t('模拟请求上限','Maximum simulated requests')} · {rows.length}</p>
    {!started&&<>
      <p>{t('只翻译目标为空的已关联字段。请先排除私人信息。已有译文、联系方式和团队资料不发送。','Check for private content. Only empty targets in saved fields qualify. Existing translations, contacts and team information are excluded.')}</p>
-     {rows.map(r=><p key={(r.item??'')+r.field}><strong>{r.title}</strong> · {r.text}</p>)}
+     {p.mode==='provider'?<>
+       <button type="button" onClick={()=>choose(candidates.map(choiceKey))}>{t('全选本范围','Select all in scope')}</button>
+       <button type="button" onClick={()=>choose([])}>{t('清空选择','Clear selection')}</button>
+       {candidates.map(r=><p key={choiceKey(r)}><label>
+         <input type="checkbox" checked={keys.includes(choiceKey(r))}
+           onChange={e=>choose(e.target.checked?[...keys,choiceKey(r)]:keys.filter(k=>k!==choiceKey(r)))}/>
+         <strong>{r.title}</strong> · {r.text}</label></p>)}
+     </>:rows.map(r=><p key={(r.item??'')+r.field}><strong>{r.title}</strong> · {r.text}</p>)}
      <button type="button" disabled={!rows.length} onClick={()=>void process(false)}>{t('确认并开始翻译','Confirm and translate')}</button>
    </>}
    <p role="status">{note}</p>
