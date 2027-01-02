@@ -8,6 +8,7 @@ import {compareJobs} from '../../../lib/matching/self-compare.mjs';
 import {jobSpec,comparisonInput,type Line} from '../../../lib/matching/job-text';
 import {readMyComparison,type API} from './use-api';
 import {describeClauses} from '../../../lib/matching/clause-notes';
+import {contrast,question} from '../../../lib/matching/job-contrast';
 import {PrivateComparison} from './private-comparison';
 import {MultiJobGuidance} from './personal-guidance';
 import type {Criteria} from '../../../lib/matching/model';
@@ -137,6 +138,11 @@ function ScopedComparison({api}:{api:API}){
    if(r.status==='conflict')return t('与明确偏好或已列年限不符。','Conflicts with a stated preference or documented years.');
    return t('需核实。未列出不能说明不具备，请按实际经历补充。','Verify this item. Unlisted information is unknown. Add examples only if accurate.');
  }
+ const groups=contrast(results,lang);
+ const strength={
+  required:t('必需','Required'),preferred:t('加分','Preferred'),optional:t('可选','Optional'),
+  waived:t('不要求','Waived'),unknown:t('未标明','Unspecified'),offered:t('岗位提供','Offered')
+ };
  return <section className="career-guide self-targets">
   <h2>{t('比较目标岗位','Compare target jobs')}</h2>
   <p>{t('粘贴公开岗位说明，不含个人或内部资料。仅分析岗位无需简历，也不用公开网站。本人对照仅使用所选的已授权字段。规则分析不会投递或修改资料。','Paste public job descriptions without private details. Job analysis needs no résumé or published site. Profile comparison uses only selected authorized fields. Neither action applies or edits your profile.')}</p>
@@ -173,6 +179,14 @@ function ScopedComparison({api}:{api:API}){
   <p role="status">{note}</p>
   {!api.paused&&<PrivateComparison key={stamp} scope={api.scope} jobs={texts} lang={lang}/>}
   {guide&&<MultiJobGuidance scope={api.scope} facts={guide} jobs={results.map(p=>p.lines.filter(l=>!p.unparsed.includes(l.quote)))} authorizedFields={selected}/>}
+  {!!groups.length&&<details data-job-contrast="">
+   <summary>{t('对比各岗位的技能要求','Compare skill requirements across jobs')}</summary>
+   <p>{t('只列可解析的技能原文。没列出不代表不要求，组合条件请看各岗位的人工核对项。','Only recognized skills appear here. An omission is not a waiver. Review complex wording under each job.')}</p>
+   {groups.map(({title,mentions,common})=><div key={title}>
+    <strong>{title}</strong>{common&&<small> · {t('各栏标注相同','Same label in every job')}</small>}
+    <ul>{mentions.map(({job,quote,kind},i)=><li key={i}>{t('岗位','Job')} {job} · {strength[kind]} · {quote}</li>)}</ul>
+   </div>)}
+  </details>}
   {results.length>0&&<div className="self-results" role="region" aria-label={t('逐项对照','Comparison evidence')}>
    {results.map((job,j)=>{const {notes,manual}=describeClauses(job.unparsed,lang);return <article key={j}><h3>{t('目标岗位','Target job')} {j+1}</h3>
     {job.message&&<p role="note">{job.message}</p>}
@@ -186,7 +200,8 @@ function ScopedComparison({api}:{api:API}){
     </div>)}
     {notes.map((v,i)=><p key={i} data-job-note={v.tag}><strong>{v.label}</strong> · {v.quote}</p>)}
     {!!manual.length&&<details open><summary>{t('请人工核对','Review manually')} ({manual.length})</summary>
-      {manual.map((v,i)=><p key={i}><strong>{v.label}</strong> · {v.quote}</p>)}</details>}
+      {manual.map((v,i)=>{const hint=question(v.quote,lang,texts[j]);return <p key={i}><strong>{v.label}</strong> · {v.quote}
+       {hint&&<small data-check-group=""><br/>{hint}</small>}</p>})}</details>}
    </article>})}
   </div>}
  </section>;

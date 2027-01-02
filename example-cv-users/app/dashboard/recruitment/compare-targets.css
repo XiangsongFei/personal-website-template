@@ -3,3 +3,4 @@
 .self-targets article{min-width:0;overflow-wrap:anywhere}
 .self-targets [data-comparison]{padding-block:.8rem;border-top:1px solid var(--dashboard-line,#ddd)}
 .self-targets blockquote{margin:.4em 0;color:var(--dashboard-muted,#52635c)}
+.self-targets :is([data-preparation],[data-job-contrast]){overflow-wrap:anywhere;margin-block:.75rem}

@@ -1,6 +1,6 @@
 // The only values forwarded to the private service are verified projections.
 // Never forward cookies, the user's token, a browser-supplied identity or a card snapshot.
-import { fieldsToReplace, needsChoice } from './source-mode.mjs';
+import { fieldsToReplace, selectedSourceNeedsChoice } from './source-mode.mjs';
 import { uuid } from '../business/protocol.mjs';
 import { valid } from '../matching/model.ts';
 
@@ -45,7 +45,7 @@ export function validateMaterial(actor,cmd){
   const fresh=cmd.draftJob!==undefined, replacing=cmd.replaceField!==undefined;
   if(fresh&&(profile||!uuid(cmd.draftJob)||replacing||(action==='generate'&&!cmd.brief)))return 400;
   if(replacing&&(profile||action!=='generate'||!cmd.brief||!fieldsToReplace.includes(cmd.replaceField)))return 400;
-  if(!fresh&&!replacing&&needsChoice(cmd.brief))return 400;
+  if(!fresh&&selectedSourceNeedsChoice(cmd.brief,cmd.replaceField))return 400;
   if(summary||fresh?(job!==undefined||version!==undefined):(!uuid(job)||!revision(version)))return 400;
   if(['save','adopt'].includes(action)&&(!uuid(proposal)||typeof text!=='string'||!text.trim()||text.length>4000))return 400;
   if(['adopt','undo'].includes(action)&&confirmed!==true)return 422;

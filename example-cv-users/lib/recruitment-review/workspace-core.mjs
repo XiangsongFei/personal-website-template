@@ -1,5 +1,5 @@
 import {alteredTitle,changedChoices,contradictsJob,jobTitle} from './job-claims.mjs';
-import {fieldsToReplace} from './source-mode.mjs';
+import {fieldsToReplace,replacementTitle} from './source-mode.mjs';
 import {editChangedClaim,unsupportedAmounts} from './claims.mjs'
 import { professionalRequest, trialRequest } from '../recruitment-prompts/professional.mjs';
 import { check, compareText } from '../recruitment-prompts/review.mjs';
@@ -25,7 +25,7 @@ function context({basis,task,language,brief,action,replaceField},pin,current=fal
   if(job){
     if(replaceField!==undefined)requireValue(fieldsToReplace.includes(replaceField)&&brief&&!profile,'SOURCE');
     const {title,spec}=job;
-    rows.push({scope:'job',text:replaceField==='title'?brief:title});
+    rows.push({scope:'job',text:replaceField==='title'?replacementTitle(brief):title});
     for(const field of dimensions){
       if(replaceField===field)continue;
       const values=spec[field].map(code=>terms[field][code][col]);
