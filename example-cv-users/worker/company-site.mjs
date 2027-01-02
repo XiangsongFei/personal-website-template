@@ -1,3 +1,4 @@
+import {refinementAction,refinementPlan} from '../lib/company/refinement.mjs';
 import {translationAction,translationPlan} from '../lib/company/translation.mjs';
 import {storageExhibition,textOnly,published} from '../lib/company/exhibit.mjs';
 import {virtualPlan,virtualSiteRoom,virtualAddressRoom,virtualLive} from '../lib/company/virtual.mjs';
@@ -25,9 +26,12 @@ export class CompanySite extends DurableObject {
     if(!p||p.virtual&&!await virtualLive(this.env,p))return {status:403};
     const scoped=p.virtual&&(this.env.ECV_VIRTUAL_STORAGE_STAGE!==undefined||this.env.ECV_VIRTUAL_EXHIBIT!==undefined);
     if(scoped&&cmd.action==='publish')return {status:409};
+    if(refinementAction(cmd.action))return this.engine.refine(this.env,p,actor,team,cmd);
     if(translationAction(cmd.action))return this.engine.translate(this.env,p,actor,team,cmd);
     const result=this.engine.run(p,actor,team,cmd,publicOrigin(this.env,!!p.virtual));
     if(result.body?.draft&&result.body.allowed){
+      const copy=refinementPlan(this.env,p,actor);
+      if(copy)result.body.refinement={mode:'provider',epoch:copy.epoch,sampleOnly:true,...this.engine.refinementUsage(copy)};
       const gate=translationPlan(this.env,p,actor);
       if(gate)result.body.translation={mode:gate.mode,epoch:gate.epoch,
         ...(gate.mode==='provider'&&this.env.ECV_AI_PURPOSE_ROUTES!==undefined?{sampleOnly:true}:{})};

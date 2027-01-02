@@ -179,3 +179,12 @@ test('independent staged hiring allocation; no activation of translation or auto
  input.routes.translation=routes.translation;assert.equal(check(input).state,'BLOCKED');
  input.routes.translation=null;projection.formalReviewSeatRecorded=false;assert.equal(check(input).state,'BLOCKED');
 });
+
+test('active copy grant never appears as all-off in three-lane preflight',()=>{
+ const cfg={layout:'by-purpose-v1',enterprise:null,translation:null,seeker:null,copy:id()};
+ const payload={routes:cfg,bindings:[],translation:null,enterprise:null,seeker:null};
+ assert.equal(check(payload).state,'BLOCKED');
+ assert.equal(check(payload).copy,'SEPARATE_COPY_REVIEW_REQUIRED');
+ cfg.copy=null;
+ assert.equal(check(payload).state,'ALL_OFF');
+});

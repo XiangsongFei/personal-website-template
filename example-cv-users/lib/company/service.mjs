@@ -1,3 +1,4 @@
+import {refineCompany,refinementAction,refinementUsage} from './refinement.mjs';
 import {translateCompany,translationAction} from './translation.mjs';
 import {deriveAuthorizedPNG} from '../assets/private-derivatives.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
@@ -89,7 +90,7 @@ export async function companyApi(env,actor,cmd,read,trialStatus=null){
   const result=await env.ECV_COMPANY_STORE.getByName(virtual?virtualSiteRoom(plan):room(org)).run(
     {org,role,expires,state,...(virtual?{approval:plan.approval}:{})},actor,cmd,plan.epoch)
   if(virtual&&!await virtualLive(env,plan))return {status:403}
-  if(translationAction(cmd.action)&&!virtual&&result.status===200){
+  if((translationAction(cmd.action)||refinementAction(cmd.action))&&!virtual&&result.status===200){
     const current=await read({op:'organizations',page});
     if(!Array.isArray(current)||!rights(plan,actor,current.find(o=>o.org===org))?.companyWritable)return {status:403};
   }
@@ -265,6 +266,10 @@ export function createCompanyEngine(storage){
     return view();
   }
   return {
+    refinementUsage(p){return refinementUsage(sql,p);},
+    refine(env,plan,actor,team,cmd){
+      return refineCompany(env,plan,actor,cmd,sql,state,()=>rights(plan,actor,team)?.companyWritable);
+    },
     translate(env,plan,actor,team,cmd){
       return translateCompany(env,plan,actor,cmd,sql,state,()=>rights(plan,actor,team)?.companyWritable);
     },

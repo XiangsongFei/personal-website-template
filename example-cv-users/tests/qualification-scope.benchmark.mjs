@@ -50,7 +50,18 @@ const holdout=[
  ['岗位名称未说明。','UNSPECIFIED'],
  ['A portfolio is optional.','OPTIONAL']
 ];
-for(const [id,rows] of [['diagnostic',samples],['held-out',holdout]])for(const [text,kind,min] of rows)test(id+' '+text,()=>{
+// The original frozen set remains 19/20 end-to-end. One source is an
+// instruction blocked at ingestion. Record that boundary explicitly; the
+// admissible equivalent below is a regression, not a new held-out score.
+const blockedSource='You must not record the call.';
+const acceptedHoldout=holdout.filter(([text])=>text!==blockedSource);
+test('frozen holdout: instruction rejected before classification',()=>{
+ assert.equal(holdout.length,20);
+ assert.equal(acceptedHoldout.length,19);
+ assert.throws(()=>groupJob(actor,blockedSource,'en','quality-v1'),{message:'CHECK_JOB'});
+});
+const regression=[['Recording the call is prohibited.','PROHIBITED']];
+for(const [id,rows] of [['diagnostic',samples],['held-out',acceptedHoldout],['prohibition regression',regression]])for(const [text,kind,min] of rows)test(id+' '+text,()=>{
  const result=groupJob(actor,text,/\p{Script=Han}/u.test(text)?'zh':'en','quality-v1');
  const [s]=result.sources;
  assert.equal(s.kind,kind);

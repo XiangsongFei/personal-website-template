@@ -11,6 +11,9 @@ export function check(data){
   if(!exact(data,['routes','bindings','translation','enterprise','seeker']))return deny();
   const raw=JSON.stringify(data.routes);
   const cfg=decodeRoutes(raw);
+  // This offline checker covers three lanes only. A fourth active
+  // refinement ticket requires its own review; never report it as all-off.
+  if(cfg?.copy)return {...deny(),copy:'SEPARATE_COPY_REVIEW_REQUIRED'};
   if(!cfg||cfg.enterprise&&cfg.translation||!Array.isArray(data.bindings)||new Set(data.bindings).size!==data.bindings.length||
      !data.bindings.every(x=>['USERS_OWNER_AI_OPENAI_KEY','ECV_RECRUITMENT_AI_KEY','ECV_SEEKER_METER'].includes(x)))return deny();
   if(['translation','enterprise','seeker'].some(k=>!cfg[k]&&data[k]!==null))return deny();
