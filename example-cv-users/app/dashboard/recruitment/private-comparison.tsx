@@ -77,7 +77,8 @@ export function PrivateComparison({scope,jobs,lang}:Props){
     {r.status==='reference'&&r.kind!=='offered'&&<p>{t('面试准备：你在哪个项目使用过它？说明自己的做法、可验证的结果和局限。','Interview: where did you use it? Explain your own actions, verifiable outcomes and limitations.')}</p>}
     {r.status==='unknown'&&r.kind==='required'&&<p>{t('优先核对必需条件。若确有经历，再在简历中补充对应项目和职责。','Review this requirement first. Only add a project and responsibilities to your résumé if accurate.')}</p>}
    </div>)}
-   {job.unparsed.map((v,n)=><p key={n}>{t('需人工核对：','Review manually: ')}{v}</p>)}
+   {job.annotations?.notes.map((v,n)=><p key={n} data-job-note={v.tag}><strong>{v.label}</strong> · {v.quote}</p>)}
+   {job.annotations?.manual.map((v,n)=><p key={n}>{t('需人工核对：','Review manually: ')}{v.quote}</p>)}
   </article>)}</div>}
  </details>;
 }

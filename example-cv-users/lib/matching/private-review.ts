@@ -1,6 +1,7 @@
 import type {LocalDraft,ContentLocale} from '../editor/draft.ts';
 import {skillCategory} from '../editor/records.ts';
 import {parseJob,jobSpec,type Line} from './job-text.ts';
+import {describeClauses,scopeLines} from './clause-notes.ts';
 import {terms} from './model.ts';
 
 export const sources={
@@ -43,15 +44,29 @@ export function previewField(scope:string, workspace:string|undefined,
  return value;
 }
 
-type Ref={field:Source;line:number;term:string};
+type Ref={field:Source;line:number;term:string;held?:boolean};
+// A comma does not end the scope of a negation or a sentence.
+// Only accept explicit lists, never the tail of a narrative. A product not
+// in the evidence vocabulary can appear in a list but cannot prove a match.
+const positive=new Set(Object.values(terms).flatMap(d=>Object.values(d).flat()).map(x=>x.toLowerCase()));
+function namedList(parts:string[]){
+ return parts.every(s=>positive.has(s.toLowerCase())||
+  /^(?:R|Power BI|Tableau|SketchUp|AutoCAD|Lumion|AWS|Oracle|SAS|SPSS|JavaScript|PowerPoint|Photoshop|MATLAB|C#|HTML|Linux|[A-Z][A-Z0-9]{1,16}(?:-[A-Z0-9]{1,20})*-\d{1,8})$/u.test(s)&&
+  !/(?:^|-)(?:NO|NOT|NEVER|WITHOUT|EXCEPT|EXCLUDE|UNUSED|NONE|NEITHER|MISSING|UNKNOWN|PLAN|LACK|DESIRED|WANT|LEARN|NEED)(?:-|$)/iu.test(s));
+}
 function references(fragments:Fragments,selected:Source[]){
  if(!selected.length||new Set(selected).size!==selected.length)throw Error('SELECT');
  return selected.flatMap(field=>{
   checkSource(field);
   const text=Object.hasOwn(fragments,field)?fragments[field]:null;
   if(typeof text!=='string'||!text.trim()||text.length>limit)throw Error('FIELD');
-  return text.split(/\r?\n/).flatMap((v,i)=>v.split(/[,，、;；]/u)
-   .map(term=>({field,line:i+1,term:term.trim()})).filter(r=>r.term));
+  return scopeLines(text).flatMap<Ref>(({raw:v,hold},i)=>{
+   if(hold)return v.trim()?[{field,line:i+1,term:v.trim(),held:true}]:[];
+   const parts=v.split(/[,，、;；]/u).map(t=>t.trim()).filter(Boolean);
+   if(!parts.length)return [];
+   // Keep nonempty free text available to review, not as an individual term.
+   return (namedList(parts)?parts:[v.trim()]).map(term=>({field,line:i+1,term}));
+  });
  });
 }
 
@@ -60,7 +75,7 @@ function match(line:Line,refs:Ref[]){
  const field=line.field;
  const aliases=line.values.flatMap(code=>terms[field][code]).map(s=>s.toLowerCase());
  // Exact named entries only. Prose, negation and imprecise evidence are never skill claims.
- return refs.filter(r=>(field==='skills'?['skills','projects','experience','education','custom'].includes(r.field):r.field==='preferences')
+ return refs.filter(r=>!r.held&&(field==='skills'?['skills','projects','experience','education','custom'].includes(r.field):r.field==='preferences')
    &&aliases.includes(r.term.toLowerCase())).slice(0,3);
 }
 export function privateReview(jobs:string[],fragments:Fragments,selected:Source[],consent:boolean,lang:ContentLocale){
@@ -78,7 +93,7 @@ export function privateReview(jobs:string[],fragments:Fragments,selected:Source[
     const status=manual?'manual':line.strength==='waived'?'waived':evidence.length?'reference':'unknown';
     return {status,kind:line.strength,quote:line.quote,label:spec.conditions[i].quote,evidence};
    });
-   return {rows,unparsed,error:!rows.length&&!unparsed.length?'empty':''};
+   return {rows,unparsed,annotations:describeClauses(unparsed,lang),error:!rows.length&&!unparsed.length?'empty':''};
   }catch{
    return {rows:[],unparsed:[],error:job.trim()?'limit':'empty'};
   }

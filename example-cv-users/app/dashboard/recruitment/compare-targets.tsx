@@ -5,8 +5,9 @@ import {useUiLocale} from '../../_components/ui-locale';
 import {useText} from '../talent/shared';
 import {labels,terms,valid,type Criterion} from '../../../lib/matching/model';
 import {compareJobs} from '../../../lib/matching/self-compare.mjs';
-import {jobSpec,parseJob,type Line} from '../../../lib/matching/job-text';
+import {jobSpec,comparisonInput,type Line} from '../../../lib/matching/job-text';
 import {readMyComparison,type API} from './use-api';
+import {describeClauses} from '../../../lib/matching/clause-notes';
 import {PrivateComparison} from './private-comparison';
 import './compare-targets.css';
 
@@ -67,7 +68,7 @@ function ScopedComparison({api}:{api:API}){
 
  function issueText(reason:unknown){
    const code=reason instanceof Error?reason.message:'';
-   if(code==='NO_CARD')return t('当前没有可用的本人有效授权版本。可继续看岗位；如需匹配，请核对本人资料和授权，无需发布网站。','No current authorized profile. Review the jobs below or check your profile and consent. No public site is needed for job analysis.');
+   if(code==='NO_CARD')return t('当前没有可用的本人有效授权版本。岗位分析已保留。可展开下方「使用私人简历片段对照」，只填这次想用的技能，无需公开网站。','No current authorized profile. Your jobs are still visible. Open the private résumé section below and enter just the skills you want to compare. No public site required.');
    if(code==='EMPTY_FIELDS')return t('所选字段没有可用内容。请换选字段或补充资料，岗位分析已保留。','No evidence in the selected fields. Select other fields or update your profile. Job analysis is retained.');
    if(code==='BAD_CARD')return t('暂时无法核实本人资料版本，请刷新后重新选择。以下仅为岗位分析。','Could not verify the profile version. Refresh and select again. Only job analysis is shown.');
    if(code==='401')return t('登录已失效，请重新登录后再做本人对照。','Sign in again before comparing with your profile.');
@@ -82,7 +83,7 @@ function ScopedComparison({api}:{api:API}){
    const failure=(message:string):RecordSet=>({lines:[],unparsed:[],outcomes:[],message});
    if(!value.trim())return failure(t('此栏为空，已跳过。可补充或移除。','Empty job skipped. Fill it in or remove it.'));
    try{
-     const parsed=parseJob(value);
+     const parsed=comparisonInput(value);
      if(!parsed.lines.length&&!parsed.unparsed.length)return failure(t('没有可读的条件，请补充岗位说明。','Add a job description with readable requirements.'));
      const spec=parsed.lines.length?jobSpec(parsed.lines,lang):undefined;
      return {...parsed,spec,outcomes:[]};
@@ -124,17 +125,6 @@ function ScopedComparison({api}:{api:API}){
    }catch(error){
      if(!ctrl.signal.aborted&&current.current===ctrl)say(issueText(error));
    }finally{if(current.current===ctrl){current.current=null;wait(false);}}
- }
- // Descriptive labels for the original quote only. Do not turn unrecognized
- // conditions into profile evidence, equivalences or inferred requirements.
- function reviewLabel(raw:string){
-   if(/[()（）]/.test(raw))return t('组合条件','Grouped clause');
-   if(/[，、,]|(?:^|\s)(?:not only|neither|nor)\b|并非|不是不|不得不/iu.test(raw))return t('待核对','Check wording');
-   if(/^(?:无需|不要求|无须)[^。；]{0,24}经验$|^no [a-z -]{0,40}experience (?:required|needed)$/iu.test(raw))return t('经验豁免','Experience waived');
-   if(/^(?:年薪|月薪|时薪|薪资|薪酬|工资|salary\b|(?:GBP|USD|RMB|EUR|HKD)\s*\d)/iu.test(raw))return t('薪资原文','Pay as written');
-   if(/或|\bor\b/iu.test(raw))return t('备选关系','Alternatives');
-   if(!/不|无|\bnot\b/iu.test(raw)&&/(?:优先|加分|\bpreferred)$/iu.test(raw))return t('加分描述','Preference');
-   return t('待核对','Check wording');
  }
  function reason(r:Outcome){
    if(r.status==='not-required')return t('明确不要求，不计作缺失。','Explicitly waived. No gap inferred.');
@@ -178,7 +168,7 @@ function ScopedComparison({api}:{api:API}){
   <p role="status">{note}</p>
   {!api.paused&&<PrivateComparison key={stamp} scope={api.scope} jobs={texts} lang={lang}/>}
   {results.length>0&&<div className="self-results" role="region" aria-label={t('逐项对照','Comparison evidence')}>
-   {results.map((job,j)=><article key={j}><h3>{t('目标岗位','Target job')} {j+1}</h3>
+   {results.map((job,j)=>{const {notes,manual}=describeClauses(job.unparsed,lang);return <article key={j}><h3>{t('目标岗位','Target job')} {j+1}</h3>
     {job.message&&<p role="note">{job.message}</p>}
     {!job.outcomes.length&&job.lines.map((line,i)=><div key={i} data-job-only={line.strength}>
       <strong>{job.spec?.conditions[i].quote}</strong><blockquote>{line.quote}</blockquote>
@@ -188,9 +178,10 @@ function ScopedComparison({api}:{api:API}){
       <p>{reason(row)}</p>
       {!!row.myQuotes.length&&<small>{row.basis==='my-exclusive-preference'?t('本人限定','My preference'):t('本人授权依据','My profile')} · {row.myQuotes.join(' / ')}</small>}
     </div>)}
-    {!!job.unparsed.length&&<details open><summary>{t('请人工核对','Review manually')} ({job.unparsed.length})</summary>
-      {job.unparsed.map((s,i)=><p key={i}><strong>{reviewLabel(s)}</strong> · {s}</p>)}</details>}
-   </article>)}
+    {notes.map((v,i)=><p key={i} data-job-note={v.tag}><strong>{v.label}</strong> · {v.quote}</p>)}
+    {!!manual.length&&<details open><summary>{t('请人工核对','Review manually')} ({manual.length})</summary>
+      {manual.map((v,i)=><p key={i}><strong>{v.label}</strong> · {v.quote}</p>)}</details>}
+   </article>})}
   </div>}
  </section>;
 }

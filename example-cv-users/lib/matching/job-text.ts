@@ -1,4 +1,5 @@
 import {terms, type Dimension, type Criterion} from './model.ts';
+import {scopeLines} from './clause-notes.ts';
 import {manual} from './self-compare.mjs';
 
 export type Strength='required'|'preferred'|'optional'|'waived'|'offered'|'unknown';
@@ -67,9 +68,16 @@ export function parseJob(text:string){
   if(!text.trim()||text.length>6000)throw Error('SIZE');
   const lines:Line[]=[],unparsed:string[]=[];
   // Preserve each pasted clause. Mixed logical scopes stay visible for manual review.
-  for(const raw of text.split(/[\n。！？；;!?]|\.(?=\s|$)/u)){
+  for(const section of scopeLines(text)){
+   if(section.hold){if(section.raw.trim())unparsed.push(section.raw.trim());continue;}
+   for(const raw of section.raw.split(/[。！？；;!?]|\.(?=\s|$)/u)){
     const quote=raw.trim();
     if(!quote)continue;
+    // Exceptions can govern an entire coordinated list. Never flatten
+    // them into mandatory skills, even when a second cue follows.
+    if(/\b(?:unless|if|except|excepting|depending|conditional|provided that|only when|only for|subject to)\b|除非|如若|如果|视情况|仅当|仅限|例外|以.+为准|并非|不(?:作|做|设|作为|列为|属于|算|是)(?:硬性|强制|必要|必需|必备)?要求/iu.test(quote)){
+      unparsed.push(quote);continue;
+    }
     // Separate a self-contained qualification note before interpreting OR or
     // negation. Parentheses in logic trees cannot safely be flattened.
     if(/[()（）]/u.test(quote)){
@@ -167,8 +175,17 @@ export function parseJob(text:string){
     if(rest||count===lines.length)unparsed.push(quote);
     if(lines.length>30)throw Error('LIMIT');
   }
+  }
   return {lines,unparsed};
 }
 export function jobSpec(lines:Line[],lang:'en'|'zh'){
   return {source:'manual',conditions:lines.map(l=>manual(l.strength,l.field,l.values,lang))};
+}
+
+// Parsing preserves partial vocabulary for diagnostics. Only a fully
+// understood clause may enter the authorized comparison or its AI preview.
+export function comparisonInput(value:string){
+ const parsed=parseJob(value);
+ const uncertain=new Set(parsed.unparsed);
+ return {...parsed,lines:parsed.lines.filter(row=>!uncertain.has(row.quote))};
 }
