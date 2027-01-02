@@ -43,6 +43,12 @@ test('Rev302 • same two JDs • no card, private evidence, opt-in, revoke and 
  const capture=async label=>{if(shots)await panel.screenshot({path:join(shots,'rc-'+label+'.png')});};
  const noMatches=async()=>{assert.equal(await results.locator('article').count(),2);assert.equal(await results.locator('[data-comparison]').count(),0);};
  assert.equal(await compare.isDisabled(),true);await local.click();await results.waitFor();await noMatches();
+ const breakdown=async scope=>{
+   assert.deepEqual(await scope.locator('[data-job-note]').evaluateAll(ns=>ns.map(n=>[n.getAttribute('data-job-note'),n.textContent.split(' · ').at(-1)])),[
+     ['either','Tableau 或 Power BI 至少一种'],['preferred','英语优先'],['title','品牌营销专员'],['either','R 或 Python 必须'],['waived','不要求工作经验']]);
+   assert.ok((await scope.innerText()).includes('SQL AND (Python OR Go)'));
+ };
+ await breakdown(results);
  assert.equal(requests.length,0);await capture('local');
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await capture('mobile');await page.setViewportSize({width:1280,height:900});
@@ -52,12 +58,12 @@ test('Rev302 • same two JDs • no card, private evidence, opt-in, revoke and 
  await btn('仅授权本次并在本页对照').click();
  await panel.getByText(/本次对照已完成/).waitFor();
  assert.equal(await panel.locator('[data-comparison=reference]').count()>=2,true);
- assert.equal(requests.length,0);await capture('private');
+ assert.equal(requests.length,0);await breakdown(panel.locator('details').filter({hasText:'本次对照已完成'}));await capture('private');
  await btn('撤销并清空私人对照').click();await panel.getByText(/已撤销并清空/).waitFor();
  assert.equal(await panel.locator('[data-comparison=reference]').count(),0);
  assert.equal(await panel.getByRole('textbox',{name:'技能',exact:true}).count(),0);
  await panel.getByRole('checkbox',{name:'工作技能',exact:true}).check();await compare.click();
- await panel.getByText(/当前没有可用的本人有效授权版本/).waitFor();await noMatches();await capture('none');
+ await panel.getByText(/当前没有可用的本人有效授权版本/).waitFor();await noMatches();await breakdown(results);assert.ok((await panel.innerText()).includes('只填这次想用的技能'));await capture('none');
  assert.equal(requests.length,1);
  down=true;await compare.click();await panel.getByText(/资料服务暂不可用/).waitFor();await noMatches();await capture('service');down=false;
  await worker.change('a','saveDraft',{spec:facts,revision:0});
