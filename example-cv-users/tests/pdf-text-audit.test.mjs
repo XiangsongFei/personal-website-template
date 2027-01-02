@@ -26,3 +26,13 @@ test('does not normalize a decomposed accent into an ordered pass',()=>{
  assert.equal(result.ordered,false);
  assert.deepEqual(result.first,{index:1,expected:'U+00E9',received:'U+0065'});
 });
+
+import {searchTrace} from '../scripts/pdf/keyword.mjs';
+test('synthetic keywords distinguish run breaks, inserted whitespace and mapping changes',()=>{
+ for(const [runs,signal] of [
+  [['工作经历'],'exact'],[['工作','经历'],'split-run'],[['工作 经历'],'spacing'],
+  [['工作经验'],'different'],[['工作经历工作经历'],'different']
+ ])assert.equal(searchTrace('工作经历',runs)[0].signal,signal);
+ assert.equal(searchTrace('Résumé',['Re\u0301sume\u0301'])[0].signal,'mapping');
+ assert.deepEqual(searchTrace('a private term',['a private term']),[]);
+});

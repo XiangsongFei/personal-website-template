@@ -1,3 +1,4 @@
+import {searchTrace} from './keyword.mjs';
 // Offline, synthetic fixture only. Never log document contents, names or file paths.
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
@@ -30,7 +31,7 @@ export async function auditPdf(expected,bytes){
    const runs=text.items.filter(item=>typeof item.str==='string');
    const fonts=new Set(runs.map(item=>item.fontName));
    const audit=auditText(expected.pages[i-1]??'',runs.map(x=>x.str).join(''));
-   pages.push({page:i,fonts:fonts.size,...audit});
+   pages.push({page:i,fonts:fonts.size,keywords:searchTrace(expected.pages[i-1]??"",runs.map(x=>x.str)),...audit});
   }
   return {expectedPages:expected.pages.length,pages,
    ok:pages.length===expected.pages.length&&pages.every(p=>p.ordered&&p.received>0)};

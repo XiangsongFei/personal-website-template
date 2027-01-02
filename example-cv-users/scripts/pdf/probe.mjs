@@ -17,7 +17,7 @@ const bundle=await build({entryPoints:['lib/editor/print/paper.ts'],bundle:true,
  platform:'browser',format:'iife',globalName:'Paper',target:'es2022'});
 await mkdir(dir,{recursive:false});
 const fixture=JSON.stringify(snapshot).replace(/</g,'\\u003c');
-for(const variant of ['control','pingfang','latin']){
+for(const variant of ['control','pingfang','latin','no-ligatures']){
  const html=`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>Example CV</title></head><body><script>
 ${bundle.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')}
 const variant="${variant}";
@@ -26,7 +26,7 @@ const lang=location.search.includes('en')?'en':'zh';
 const sheet=new CSSStyleSheet();
 sheet.replaceSync('@media print{.fixture-controls{display:none}}'+
  (variant==='pingfang'?'html[lang=zh-CN] .paper{font-family:"PingFang SC","Microsoft YaHei",Arial,sans-serif}':
- variant==='latin'?'html[lang=en] .foot span:first-child{font-family:"Liberation Sans","DejaVu Sans",Arial,sans-serif}':''));
+ variant==='no-ligatures'?'html[lang=zh-CN] .paper{font-variant-ligatures:none;font-kerning:none}': variant==='latin'?'html[lang=en] .foot span:first-child{font-family:"Liberation Sans","DejaVu Sans",Arial,sans-serif}':''));
 
 document.adoptedStyleSheets=[sheet];
 Paper.renderPaper(document,snapshot,{language:lang,contacts:[],hidden:[]});
