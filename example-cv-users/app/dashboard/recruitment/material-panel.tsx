@@ -3,7 +3,7 @@ import {useEffect, useEffectEvent, useRef, useState} from 'react';
 import {useText} from '../talent/shared';
 import {useUnsaved} from '../talent/unsaved';
 import {rememberDraft,resumeDraft} from '../../../lib/recruitment-review/draft-navigation.mjs';
-import {needsChoice} from '../../../lib/recruitment-review/source-mode.mjs';
+import {selectedSourceNeedsChoice} from '../../../lib/recruitment-review/source-mode.mjs';
 import {useUiLocale} from '../../_components/ui-locale';
 
 const operations = {
@@ -113,7 +113,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
   const originalBrief=row?.brief??'';
   const [replaceField,replace]=useState('');
   const sourceChanged=brief!==originalBrief||replaceField!==(row?.replaceField??'');
-  const clarify=!card&&!draftJob&&!replaceField&&needsChoice(brief);
+  const clarify=!card&&!draftJob&&selectedSourceNeedsChoice(brief,replaceField);
   const noSource=!!(draftJob||replaceField)&&!brief.trim();
   function editNotice(nextBrief:string,nextText:string,nextField=replaceField){
     confirm(false);report(false);
@@ -254,6 +254,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
           <option value="type">{t('只替换工作类型','Replace work type only')}</option>
           <option value="years">{t('只替换经验年限','Replace years of experience only')}</option>
         </select></label>}
+      {!card&&!draftJob&&replaceField&&<p>{t('其他已选岗位条件保持不变。若更换整份岗位，请新建独立私稿。','Other selected job criteria remain unchanged. Start a separate draft for a different job.')}</p>}
       {!card&&<label>{draftJob?t('新岗位完整原文','Full text for the new job'):replaceField?
           t('替换字段的完整内容','Complete replacement text'):t('补充岗位原文（可选）','Additional job notes (optional)')}
         <textarea maxLength={1800} rows={3} value={brief} onChange={e=>{
@@ -263,7 +264,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       {!card&&!draftJob&&brief.trim()&&<button type="button" onClick={()=>newFromNotes(brief)}>
         {t('只用这一段新建','Start with only these notes')}
       </button>}
-      {clarify&&<p role="alert">{t('这是一个新岗位，还是只修改当前岗位的一项条件？请先选择。','New job or a change to one criterion? Choose a source first.')}</p>}
+      {clarify&&<p role="alert">{t('原文看起来包含新岗位。请选择“只用这一段新建”，或仅填写所选字段的内容。','These notes look like a new job. Start with only these notes, or enter just the selected field.')}</p>}
       {noSource&&<p>{t('请先提供明确的岗位原文。','Enter the job text first.')}</p>}
       {!dirty&&!!row.history?.length&&<details>
         <summary>{t('最近的私人版本','Recent private versions')}</summary>
@@ -282,9 +283,12 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       </button>
       {row.proposal&&<>
         {sourceChanged?<p>{t('以下为上次原文的私人草稿，可继续编辑。恢复原文或重新生成后才能保存。','This private draft uses the previous source. Restore that source or regenerate before saving.')}</p>:<>
+        {!!row.review?.length&&<section aria-label={t('待人工核对','Needs human review')}>
+          <p>{t('以下问题需要人工确认。需要补充时请修改原文再生成，不要猜测。','Confirm these issues manually. If information is missing, update the source and regenerate instead of guessing.')}</p>
+          <ul>{row.review.map((hint,i)=><li key={i}>{hint}</li>)}</ul>
+        </section>}
         <details><summary>{t('原始建议与来源','Suggestion and sources')}</summary>
           {row.facts?.map((f,i)=><p key={'fact-'+i}>{f.source} · {f.kind} · {f.span}</p>)}
-          {row.review?.map((hint,i)=><p key={'review-'+i}>{hint}</p>)}
           {row.lines?.map((v,i)=><p key={i}>{v.sources.join(', ')} · {v.text}</p>)}
         </details>
         <p>{t('原文与改写均需人工核实。','Verify all sources and edits manually.')} {row.issues?.length?t('系统未独立验证全部事实。','Not all facts could be independently verified.'):null}</p>

@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {watchAccountSession} from '../../../lib/account/session-change';
-import {keys,limit,previewField,privateReview,sources,type Fragments,type Source} from '../../../lib/matching/private-review';
+import {keys,limit,previewField,privateReview,prepNotes,question,sources,type Fragments,type Source} from '../../../lib/matching/private-review';
 import {readWorkspaceSnapshot,useWorkspaceScope} from '../../_components/workspace-draft';
 import {useText} from '../talent/shared';
 
@@ -64,9 +64,17 @@ export function PrivateComparison({scope,jobs,lang}:Props){
    <button type="button" disabled={!selected.length} onClick={()=>{clear();say(t('已撤销并清空片段和私人结果。','Revoked. Excerpts and private results cleared.'));}}>{t('撤销并清空私人对照','Revoke and clear private comparison')}</button>
   </div>
   <p role="status">{message}</p>
-  {result&&<div className="self-results">{result.map((job,i)=><article key={i}>
+  {result&&<div className="self-results">{result.map((job,i)=>{const {keywords,needed,plus}=prepNotes(job);return <article key={i}>
    <h3>{t('私人对照 · 岗位','Private comparison · Job')} {i+1}</h3>
    {job.error&&<p>{job.error==='empty'?t('岗位为空或无可读文字。','No readable job text.'):t('请拆分条件后重试。','Split these conditions and retry.')}</p>}
+   {(keywords.length+needed.length+plus.length>0)&&<details data-preparation="">
+    <summary>{t('简历与面试准备','Résumé and interview preparation')}</summary>
+    <p>{t('仅按本次选中的文字整理，不是 AI 评分。缺少依据不等于不会。','Based only on the excerpts selected this time. No AI score. Missing evidence is not a skill gap.')}</p>
+    {!!keywords.length&&<p><strong>{t('有同名依据的关键词','Keywords with matching evidence')}</strong> · {keywords.join(' / ')}</p>}
+    {!!needed.length&&<p><strong>{t('先核实必需项','Check these requirements first')}</strong> · {needed.join(' · ')}</p>}
+    {!!plus.length&&<p><strong>{t('加分项，按实际情况补充','Preferred, add only if accurate')}</strong> · {plus.join(' · ')}</p>}
+    {!!keywords.length&&<p>{t('选一个能核实的项目，说明你用什么方法解决了什么问题、如何验证结果。若只是课程接触，请注明。','Choose a verifiable example. Explain the problem, your method and how you checked the result. Label coursework as such.')}</p>}
+   </details>}
    {job.rows.map((r,n)=><div key={n} data-comparison={r.status}>
     <strong>{r.label}</strong><blockquote>{r.quote}</blockquote>
     {r.evidence.map((a,j)=><small key={j}>{label(a.field)} · {t('第','Line ')}{a.line}{t('行','')} · {a.term}<br/></small>)}
@@ -78,7 +86,8 @@ export function PrivateComparison({scope,jobs,lang}:Props){
     {r.status==='unknown'&&r.kind==='required'&&<p>{t('优先核对必需条件。若确有经历，再在简历中补充对应项目和职责。','Review this requirement first. Only add a project and responsibilities to your résumé if accurate.')}</p>}
    </div>)}
    {job.annotations?.notes.map((v,n)=><p key={n} data-job-note={v.tag}><strong>{v.label}</strong> · {v.quote}</p>)}
-   {job.annotations?.manual.map((v,n)=><p key={n}>{t('需人工核对：','Review manually: ')}{v.quote}</p>)}
-  </article>)}</div>}
+   {job.annotations?.manual.map((v,n)=>{const hint=question(v.quote,lang,jobs[i]);return <p key={n}>{t('需人工核对：','Review manually: ')}{v.quote}
+    {hint&&<small data-check-group=""><br/>{hint}</small>}</p>})}
+  </article>})}</div>}
  </details>;
 }

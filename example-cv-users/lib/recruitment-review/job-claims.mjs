@@ -1,4 +1,5 @@
 import {qualificationMarkers,unresolvedPredicate} from '../recruitment-ai/qualification.mjs';
+import {replacementTitle} from './source-mode.mjs';
 // Only protect explicit claims in job material. No scoring or candidate analysis.
 // This is a contradiction guard, not a proof that the free text is true.
 const jobTasks=new Set(['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT']);
@@ -50,7 +51,7 @@ export function jobTitle(cmd){
   if(first!==raw&&/(?:^|[\s.])(?:[a-z]|sr|jr|dr|asst|assoc|mgr|vp|exec|prof|dept|tech|eng|co|int|intl)\.$/iu.test(first))return raw;
   return first.replace(/\.$/u,'')||raw;
  }
- return cmd.replaceField==='title'?cmd.brief:cmd.basis?.job?.title;
+ return cmd.replaceField==='title'?replacementTitle(cmd.brief):cmd.basis?.job?.title;
 }
 export function changedChoices(task,original,text){
  if(!jobTasks.has(task))return false;

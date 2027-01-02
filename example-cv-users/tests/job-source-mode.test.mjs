@@ -181,3 +181,90 @@ test('an English sentence after the role does not become the title or allow a ro
  assert.equal(title('Role: U.S. Operations Specialist'),'U.S. Operations Specialist');
  assert.equal(title('Role: .NET Engineer. No experience required.'),'.NET Engineer');
 });
+
+test('a field replacement cannot be used to mix a pasted complete vacancy with a previous role',async t=>{
+ const {call,count}=await fixture(t);
+ for(const task of ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT']){
+  for(const replaceField of ['title','roles','skills','cities','type','years']){
+   for(const brief of newBriefs){
+    assert.equal((await call({...selected,task,brief,replaceField})).status,400,replaceField+': '+brief);
+   }
+  }
+ }
+ assert.equal(count(),0);
+});
+test('a bare title and explicit isolated single-field edits still work',async t=>{
+ const {call}=await fixture(t);
+ for(const [replaceField,brief] of [['title','市场营销研究助理'],['roles','景观设计助理'],['skills','Python 必须掌握。'],['cities','改成深圳。'],['type','远程'],['years','不要求经验。']]){
+  const res=await call({...selected,replaceField,brief});
+  assert.equal(res.status,200,replaceField+': '+brief);
+  if(replaceField==='skills')assert.doesNotMatch(res.body.suggestion,/SQL/);
+  if(replaceField==='title')assert.doesNotMatch(res.body.suggestion,/数据记录员/);
+ }
+});
+
+test('independent review: full headings, inline hiring and multiple replacement fields stop before dispatch',async t=>{
+ const {call,count}=await fixture(t);
+ const invalid=[
+ ['skills','Software Developer\nResponsibilities: Build APIs\nRequirements: Python'],
+ ['title','Hiring Data Analyst requires Python'],
+ ['skills','技能：SQL\n工作地点：上海'],
+ ['skills','技能：SQL；工作地点：上海'],
+ ['skills','Data Scientist\nJob responsibilities: Build models\nRequirements: Python'],
+ ['skills','市场运营\n工作职责：负责推广活动\n任职要求：本科'],
+ ['skills','JAVA开发\n岗位职责：开发系统\n任职要求：熟悉Spring'],
+ ['skills','Could you update the role to Software Developer? Responsibilities: Python'],
+ ['title','岗位名称：数据分析师\n任职要求：Python'],
+ ['title','Job: Graphic Designer; Skills: Figma'],
+ ['title','Position: Engineer requires Python'],
+ ['cities','Location: Shanghai\nSkills: Python'],
+ ];
+ for(const task of ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT']){
+  for(const [replaceField,brief] of invalid)assert.equal((await call({...selected,task,brief,replaceField})).status,400,task+': '+brief);
+ }
+ assert.equal(count(),0);
+});
+test('independent review: matching title labels do not become part of the replacement title',async t=>{
+ const {call}=await fixture(t);
+ for(const [brief,name] of [['岗位名称：数据分析师','数据分析师'],['Job: Graphic Designer','Graphic Designer'],
+  ['Position: Software Developer','Software Developer'],['Role title: Product Manager','Product Manager'],['产品经理 / Product Manager','产品经理 / Product Manager']]){
+  const gen=await call({...selected,brief,replaceField:'title'});
+  assert.equal(gen.status,200,brief);assert.equal(gen.body.source[0].text,name);
+  assert.equal(gen.body.sourceTitle,name);
+  assert.doesNotMatch(gen.body.suggestion,/数据记录员/);
+ }
+});
+
+test('structured vacancy headings are rejected in selected supplement mode, but specific supplemental notes stay valid',async t=>{
+ const {call,count}=await fixture(t);
+ for(const brief of ['Software Developer\nResponsibilities: Build APIs\nRequirements: Python','市场运营\n工作职责：负责推广活动\n任职要求：本科',
+ 'Could you update the role to Software Developer? Responsibilities: Python']){
+  assert.equal((await call({...selected,brief})).status,400,brief);
+ }
+ assert.equal(count(),0);
+ const result=await call({...selected,brief:'技能：Python；工作地点：上海'});
+ assert.equal(result.status,200);assert.match(result.body.suggestion,/SQL/);assert.match(result.body.suggestion,/Python/);
+});
+
+test('independent second review: explicit Role label and one-line new-role claims require choice',async t=>{
+ const {call,count}=await fixture(t);
+ for(const task of ['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT']){
+  for(const brief of ['Role: Data Scientist','Data Analyst requires Python','高级数据分析师需要Python和SQL',
+   'Software Developer must know SQL','数据科学家必须掌握Python','AI产品经理需要了解用户研究']){
+   assert.equal((await call({...selected,task,brief,replaceField:'skills'})).status,400,brief);
+  }
+ }
+ assert.equal(count(),0);
+});
+test('common hiring titles and ordinary skills remain accepted',async t=>{
+ const {call}=await fixture(t);
+ for(const brief of ['Hiring Manager','Hiring Coordinator','招聘经理','Role: Hiring Manager']){
+  const r=await call({...selected,brief,replaceField:'title'});
+  assert.equal(r.status,200,brief);
+  assert.equal(r.body.source[0].text,brief.replace(/^Role:\s*/,''));
+ }
+ for(const brief of ['Python 必须掌握。','SQL is required.','熟悉数据库开发需要掌握的知识。','Work with a data analyst.']){
+  const r=await call({...selected,brief,replaceField:'skills'});
+  assert.equal(r.status,200,brief);
+ }
+});

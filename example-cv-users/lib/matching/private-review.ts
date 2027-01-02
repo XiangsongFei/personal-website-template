@@ -2,6 +2,7 @@ import type {LocalDraft,ContentLocale} from '../editor/draft.ts';
 import {skillCategory} from '../editor/records.ts';
 import {parseJob,jobSpec,type Line} from './job-text.ts';
 import {describeClauses,scopeLines} from './clause-notes.ts';
+export {question} from './job-contrast.ts';
 import {terms} from './model.ts';
 
 export const sources={
@@ -91,11 +92,21 @@ export function privateReview(jobs:string[],fragments:Fragments,selected:Source[
     const manual=unparsed.includes(line.quote);
     const evidence=manual?[]:match(line,refs);
     const status=manual?'manual':line.strength==='waived'?'waived':evidence.length?'reference':'unknown';
-    return {status,kind:line.strength,quote:line.quote,label:spec.conditions[i].quote,evidence};
+    return {status,kind:line.strength,field:line.field,quote:line.quote,label:spec.conditions[i].quote,evidence};
    });
    return {rows,unparsed,annotations:describeClauses(unparsed,lang),error:!rows.length&&!unparsed.length?'empty':''};
   }catch{
    return {rows:[],unparsed:[],error:job.trim()?'limit':'empty'};
   }
  });
+}
+
+// Show exact skills only; no implicit claims about ability. Keep OR groups intact.
+export function prepNotes(job:ReturnType<typeof privateReview>[number]){
+ const rows=job.rows.filter(x=>x.field==='skills'&&x.status!=='manual');
+ const collect=(values:string[])=>[...new Set(values)];
+ const keywords=collect(rows.filter(x=>x.status==='reference').flatMap(x=>x.evidence.map(r=>r.term)));
+ const needed=collect(rows.filter(x=>x.status==='unknown'&&x.kind==='required').map(x=>x.quote));
+ const plus=collect(rows.filter(x=>x.status==='unknown'&&x.kind==='preferred').map(x=>x.quote));
+ return {keywords,needed,plus};
 }
