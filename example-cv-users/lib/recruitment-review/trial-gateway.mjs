@@ -1,3 +1,4 @@
+import {protectedExhibit,recordStop} from '../company/display-stop.mjs'
 import {available,roleOf,configuredTrial,trialOrg,roomName,planStamp} from './trial.mjs'
 
 // Called only after the existing session, origin, workspace scope and signed
@@ -42,6 +43,15 @@ export async function trialGateway(env,actor,input,read){
  if(!m)return deny(403)
  const stub=()=>env.ECV_REVIEW_STATE.getByName(roomName)
  const cmd=modules?{op:'trialReview',org:trialOrg,action:'status'}:input
+ // Do not record a stop on an unconfirmed or stale request. Once the
+ // external stop commits it is deliberately never undone by an app failure.
+ if(p.simulatedReviewer&&protectedExhibit(env)&&cmd.op==='trialReview'&&
+   (cmd.action==='stop'||cmd.action==='revokeReviewer')){
+  if(cmd.confirmed!==true||role!==(cmd.action==='stop'?'simulation_review':'owner'))return deny(403)
+  const prior=await stub().run(actor,planStamp(p),{op:'trialReview',org:trialOrg,action:'status'},m.stages)
+  if(prior.status!==200||prior.body.stamp!==cmd.stamp||prior.body.version!==cmd.expected)return deny(409)
+  if(prior.body.receipt?.action==='grant'&&!await recordStop(env,p.owner))return deny(503)
+ }
  const result=await stub().run(actor,planStamp(p),cmd,m.stages)
  if(result.status===422&&input.op==='reviewMaterial'&&input.action==='generate'&&['OUTPUT_TRUNCATED','NO_USABLE_OUTPUT'].includes(result.body?.code))
   return {status:422,body:{unavailable:true,code:result.body.code,retry:false}}
