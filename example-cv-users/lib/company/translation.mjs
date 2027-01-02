@@ -1,3 +1,5 @@
+import {configuredTrial} from '../recruitment-review/trial.mjs';
+import {routeName} from '../ai/purpose-routes.mjs';
 /* global __ECV_TEST_COMPOSITION__:readonly */
 import {createHash} from 'node:crypto';
 import {parseAiCommand,selectedAiInput} from '../ai/contract.ts';
@@ -11,7 +13,7 @@ const fixtureBuild=!productionBuild||(typeof __ECV_TEST_COMPOSITION__!=='undefin
 const digest=s=>createHash('sha256').update(s).digest('hex');
 export const translationAction=action=>action==='suggestTranslation'||action==='checkTranslation';
 
-// Explicit, expiring permission in addition to the editor role. No personal or hiring fallback.
+// Explicit lease and ticket required for grouped keys. No automatic fallback.
 export function translationPlan(env,plan,actor){
   const raw=env.ECV_COMPANY_TRANSLATION;
   if(typeof raw!=='string'||raw.length>6144)return;
@@ -22,12 +24,22 @@ export function translationPlan(env,plan,actor){
     !Number.isSafeInteger(p.until)||p.until<=Date.now()||plan.validUntil<=Date.now()||
     !Number.isSafeInteger(p.cap)||p.cap<1||p.cap>1000||p.model!=='gpt-6.2-sol')return;
   if(p.mode==='synthetic'&&fixtureBuild&&typeof env.ECV_COMPANY_TRANSLATION_FIXTURE?.fetch==='function')return p;
-  if(p.mode==='provider'&&typeof env.ECV_COMPANY_TRANSLATION_KEY==='string'&&
-     env.ECV_COMPANY_TRANSLATION_KEY.trim()){
-    if(!plan.virtual)return p;
-    const ticket=trialTranslationApproval(env.ECV_COMPANY_TRANSLATION_APPROVAL,plan,p);
-    if(ticket)return {...p,ticket};
+  if(p.mode!=='provider')return;
+  const grouped=env.ECV_AI_PURPOSE_ROUTES!==undefined;
+  if(!plan.virtual)return !grouped&&routeName(env,'translation')?p:undefined;
+  const ticket=trialTranslationApproval(env.ECV_COMPANY_TRANSLATION_APPROVAL,plan,p);
+  if(!ticket)return;
+  if(!grouped&&Object.hasOwn(JSON.parse(env.ECV_COMPANY_TRANSLATION_APPROVAL),'credentialPurpose'))return;
+  if(grouped){
+    const trial=configuredTrial(env);
+    if(trial?.mode!=='simulated'||!trial.simulatedReviewer||trial.org!==plan.org||
+       trial.owner!==actor||trial.simulatedReviewer.expiresAt<p.until||trial.until<p.until||
+       [trial.hr,trial.simulatedReviewer.id,trial.simulatedReviewer.appointment].includes(ticket))return;
+    const grant=JSON.parse(env.ECV_COMPANY_TRANSLATION_APPROVAL);
+    if(p.glossary?.length||plan.owner!==actor||grant.credentialPurpose!=='text-v1'||grant.state!=='active'||
+       !Number.isSafeInteger(grant.issuedAt)||p.cap!==1||env.ECV_COMPANY_TRANSLATION_FIXTURE!==undefined)return;
   }
+  if(routeName(env,'translation',ticket))return {...p,ticket};
 }
 
 function prepare(cmd,s){
@@ -60,6 +72,10 @@ export async function translateCompany(env,plan,actor,cmd,sql,state,canEdit){
   if(cmd.expected!==s.version||s.epoch!==plan.epoch)return {status:409};
   const input=prepare(cmd,s);
   if(!input)return {status:400};
+  if(p.mode==='provider'&&env.ECV_AI_PURPOSE_ROUTES!==undefined&&
+     (cmd.item!==null||cmd.field!=='introduction'||cmd.source!=='zh'||cmd.target!=='en'||
+       cmd.text!=='虚构花园有 2 条步道。'||cmd.regenerate!==undefined||p.glossary?.length))
+    return {status:403};
   const terms=p.glossary?.filter(term=>cmd.text.includes(term[cmd.source]));
   if(terms?.length)input.glossary=terms;
   let fingerprint=digest(JSON.stringify([plan.org,plan.epoch,actor,p.mode,cmd.expected,cmd.field,cmd.item,
@@ -87,7 +103,10 @@ export async function translateCompany(env,plan,actor,cmd,sql,state,canEdit){
   sql("INSERT INTO company_translations VALUES (?,?,?,?,?,'pending',NULL,NULL,NULL)",
     cmd.request,fingerprint,Date.now(),p.mode,p.model);
   const synthetic=p.mode==='synthetic';
-  const provider=responsesProvider({model:p.model,apiKey:synthetic?'synthetic':env.ECV_COMPANY_TRANSLATION_KEY,
+  const name=synthetic?null:routeName(env,'translation',p.ticket);
+  if(!synthetic&&!name)return {status:403};
+  const provider=responsesProvider({model:p.model,apiKey:synthetic?'synthetic':env[name],
+    requireDefaultTier:!synthetic&&env.ECV_AI_PURPOSE_ROUTES!==undefined,
     transport:translationTransport(synthetic?(_url,init)=>env.ECV_COMPANY_TRANSLATION_FIXTURE.fetch('https://fixture.invalid/translate',
       {method:'POST',body:init.body,signal:init.signal}):fetch,cmd.request)});
   const result=await provider(input);

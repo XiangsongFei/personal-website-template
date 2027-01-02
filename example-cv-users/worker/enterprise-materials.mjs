@@ -1,3 +1,4 @@
+import {routeName} from '../lib/ai/purpose-routes.mjs';
 import {storageExhibition,confirmed} from '../lib/company/exhibit.mjs';
 import {DurableObject} from 'cloudflare:workers'
 import {available,configuredTrial,planStamp,roomName} from '../lib/recruitment-review/trial.mjs'
@@ -21,10 +22,12 @@ export class EnterpriseMaterialTrial extends DurableObject{
    return {status:403,body:{unavailable:true}}
   return this.#handle(p,actor,cmd,stages,(body,attempt)=>{
    if(p.mode!=='provider'||!p.providerBatch||!available(this.env,p))throw Error('OFFLINE')
+   const keyName=routeName(this.env,'enterprise',p.providerBatch.batchId)
+   if(!keyName)throw Error('OFFLINE')
    return fetch('https://api.openai.com/v1/responses',{
     method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),body,
     headers:{'Content-Type':'application/json','X-Client-Request-Id':attempt,
-     Authorization:'Bearer '+this.env.ECV_TRIAL_ENTERPRISE_KEY}
+     Authorization:'Bearer '+this.env[keyName]}
    })
   })
  }

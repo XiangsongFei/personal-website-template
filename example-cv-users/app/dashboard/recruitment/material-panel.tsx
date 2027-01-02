@@ -2,6 +2,7 @@
 import {useEffect, useEffectEvent, useRef, useState} from 'react';
 import {useText} from '../talent/shared';
 import {useUnsaved} from '../talent/unsaved';
+import {rememberDraft,resumeDraft} from '../../../lib/recruitment-review/draft-navigation.mjs';
 import {needsChoice} from '../../../lib/recruitment-review/source-mode.mjs';
 import {useUiLocale} from '../../_components/ui-locale';
 
@@ -46,21 +47,27 @@ export function MaterialPanel(props:Props) {
   // Session-only navigation handle. Store no source, company name, response or instruction.
   const pointer=['company-new-draft',scope,org,job?.id].join(':');
   function switchSource(mode:'new'|'selected'|'resume',source=''){
+    let next=mode==='new'?crypto.randomUUID():'';
+    let nextTask=task;
+    if(mode==='resume'){
+      try{
+        const match=resumeDraft(sessionStorage,pointer,locale,task);
+        if(!match){warn(true);return;}
+        next=match.id;nextTask=match.task as Task;
+      }catch{warn(true);return;}
+    }
+    // Same React key means no remount. Do not silently clear the dirty flag.
+    if(next===draftJob&&nextTask===task){warn(false);return;}
     if(source){
       if(mode!=='new'||card||!window.confirm(t('仅复制刚填写的原文，不带入已选岗位、建议或未保存的草稿。继续吗？','Use only these notes, discarding any unsaved draft and excluding the selected job?')))return;
     }else if(!discard())return;
-    let next=mode==='new'?crypto.randomUUID():'';
-    if(mode==='resume'){
-      try{next=sessionStorage.getItem(pointer)??'';}
-      catch{warn(true);return;}
-      if(!next){warn(true);return;}
-    }
+    choose(nextTask);
     setTransfer(source?{key:[pointer,job?.revision,task,locale,next].join(':'),source}:undefined);
     dirty.current=false;warn(false);start(next);
   }
   function remember(){
     if(!draftJob)return;
-    try{sessionStorage.setItem(pointer,draftJob);}
+    try{rememberDraft(sessionStorage,pointer,locale,task,draftJob);warn(false);}
     catch{warn(true);}
   }
   return <section className="career-guide">
@@ -74,7 +81,7 @@ export function MaterialPanel(props:Props) {
         <button type="button" aria-pressed={!draftJob} onClick={()=>switchSource('selected')}>{t('沿用已选岗位','Use selected job')}</button>
         <button type="button" onClick={()=>switchSource('resume')}>{t('继续本标签最近的新岗位私稿','Resume last new draft in this tab')}</button>
       </div>}
-      {pointerLost&&<p role="alert">{t('本标签没有可用的草稿记录，请保留当前输入。','No draft link is available in this tab. Keep your current input.')}</p>}
+      {pointerLost&&<p role="alert">{t('本标签当前语言没有可用的草稿链接，请保留当前输入。','No draft link is available in this tab for this language. Keep your current input.')}</p>}
       <select aria-label={t('辅助任务','Assistant task')} value={task} onChange={e=>{
         if(!discard())return;
         dirty.current=false;choose(e.target.value as Task);
@@ -108,9 +115,9 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
   const sourceChanged=brief!==originalBrief||replaceField!==(row?.replaceField??'');
   const clarify=!card&&!draftJob&&!replaceField&&needsChoice(brief);
   const noSource=!!(draftJob||replaceField)&&!brief.trim();
-  function editNotice(nextBrief:string,nextText:string){
+  function editNotice(nextBrief:string,nextText:string,nextField=replaceField){
     confirm(false);report(false);
-    if(nextBrief!==originalBrief||replaceField!==(row?.replaceField??'')){
+    if(nextBrief!==originalBrief||nextField!==(row?.replaceField??'')){
       notify(t('原文已修改，请重新生成并核对。','Source changed. Generate again and review.'));
     }else if(row?.action==='generate'||nextText!==saved){
       notify(t('已修改，尚未保存。','Edited, not saved.'));
@@ -127,7 +134,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
   useUnsaved(protectChanges);
   useEffect(()=>{onDirty(protectChanges);},[protectChanges,onDirty]);
   async function perform(action:Action){
-    if(active.current)return;
+    if(active.current||(action==='generate'&&(clarify||noSource)))return;
     if(((action==='load'&&dirty)||(action==='generate'&&draftChanged))&&
        !window.confirm(t('放弃当前未保存的文字？','Discard the unsaved text?')))return;
     const liveDraft=action==='generate'&&row?.mode==='provider'&&row.interactive===true&&!!draftJob;
@@ -237,8 +244,7 @@ function MaterialDraft({scope,org,job,card,language,task,onDirty,draftJob,onSave
       </>}
       {!card&&!draftJob&&<label>{t('如何处理已选岗位','How to use the selected job')}
         <select value={replaceField} onChange={e=>{
-          replace(e.target.value);confirm(false);report(false);
-          notify(t('请核对条件，重新生成后才能保存。','Check the criteria and generate again before saving.'));
+          replace(e.target.value);editNotice(brief,text,e.target.value);
         }}>
           <option value="">{t('补充原文，保留已有条件','Add notes and keep existing criteria')}</option>
           <option value="title">{t('只替换岗位名称','Replace job title only')}</option>

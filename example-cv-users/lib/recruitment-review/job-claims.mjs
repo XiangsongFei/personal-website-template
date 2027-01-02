@@ -1,4 +1,4 @@
-import {qualificationMarkers} from '../recruitment-ai/qualification.mjs';
+import {qualificationMarkers,unresolvedPredicate} from '../recruitment-ai/qualification.mjs';
 // Only protect explicit claims in job material. No scoring or candidate analysis.
 // This is a contradiction guard, not a proof that the free text is true.
 const jobTasks=new Set(['JD_GENERATE','JD_OPTIMIZE','REQUIREMENTS_EXTRACT']);
@@ -40,7 +40,16 @@ export function alteredTitle(title,text){
 }
 export function jobTitle(cmd){
  if(!jobTasks.has(cmd.task))return undefined;
- if(cmd.basis?.draftJob)return cmd.brief?.match(/^(?:job title|position|role|岗位名称|岗位|职位名称|职位)\s*[:：]\s*([^\n。！？;；]+)/iu)?.[1]?.trim();
+ if(cmd.basis?.draftJob){
+  const raw=cmd.brief?.trimStart().match(/^(?:job title|position|role|岗位名称|岗位|职位名称|职位)\s*[:：]\s*([^\n。！？!?;；]+)/iu)?.[1]?.trim();
+  if(!raw)return undefined;
+  // The prompt splits ". Uppercase" into separate sources. An additional
+  // sentence is not part of the title. Do not truncate an abbreviated
+  // title to a level or initial: keep the full claim for manual review.
+  const first=raw.split(/(?<=\.)\s+(?=[A-Z])/u,1)[0];
+  if(first!==raw&&/(?:^|[\s.])(?:[a-z]|sr|jr|dr|asst|assoc|mgr|vp|exec|prof|dept|tech|eng|co|int|intl)\.$/iu.test(first))return raw;
+  return first.replace(/\.$/u,'')||raw;
+ }
  return cmd.replaceField==='title'?cmd.brief:cmd.basis?.job?.title;
 }
 export function changedChoices(task,original,text){
@@ -85,12 +94,16 @@ export function contradictsJob(ctx,output,title){
   const quote=rows.get(fact.source);
   if(fact.kind==='REQUIRED'&&alternatives.test(quote)&&!alternatives.test(fact.span)&&
      !/\band\b|并且|同时|及|且|和/iu.test(quote)&&!grouped(output,i))return true;
+  if(unresolvedPredicate(quote)&&['REQUIRED','PREFERRED','OPTIONAL','NOT_REQUIRED','PROHIBITED'].includes(fact.kind))return true;
   const kind=force(quote);
   if(kind&&kind!=='REVIEW'&&strength.some(([type])=>type===fact.kind)&&kind!==fact.kind)return true;
   if(fact.field==='DUTY'&&['REQUIRED','PREFERRED'].includes(fact.kind))return true;
  }
  for(const line of output.draft){
   const evidence=line.sources.map(k=>rows.get(k)).join(' ');
+  // An uncertain source can be quoted for review, but must not be
+  // silently asserted or replaced by a new unconditional obligation.
+  if((line.sources.some(k=>unresolvedPredicate(rows.get(k)))||unresolvedPredicate(line.text))&&norm(evidence)!==norm(line.text))return true;
   const prior=force(evidence),next=force(line.text);
   if(next&&next!=='REVIEW'&&prior!=='REVIEW'&&prior!==next)return true;
   if(prior&&prior!=='REVIEW'&&!next&&line.sources.length===1)return true;

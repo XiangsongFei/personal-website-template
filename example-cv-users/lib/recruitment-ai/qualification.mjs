@@ -18,16 +18,28 @@ function chineseModal(value){
  if(!qualificationNoun.test(subject))return value;
  return match[1]+'必须';
 }
+// Limit promotion to complete, explicit clauses; the matching string is
+// never persisted as source text. A question or exception is not a rule.
+const zhWaiver=/^(?:无(?:相关)?(?:工作年限|学历|工龄|(?:实习|工作|行业|项目)?(?:经验|经历))要求|(?:不限制|不限)(?:相关)?(?:工作年限|学历|工龄|(?:实习|工作|行业|项目)?(?:经验|经历))|(?:相关)?(?:工作年限|学历|工龄|(?:实习|工作|行业|项目)?(?:经验|经历))不限)[。.!！]?$/u;
+const choiceWithMinimum=/^[A-Za-z][A-Za-z0-9+#-]{0,25}(?: [A-Z][A-Za-z0-9+#-]{0,12})?\s*或(?:者)?\s*[A-Za-z][A-Za-z0-9+#-]{0,25}(?: [A-Z][A-Za-z0-9+#-]{0,12})?\s*至少\s*(?:1|2|一|两|二)(?:种|门|项|个)[。.!！]?$/u;
 function question(value){
- return /[?？]/u.test(value)&&(/\b(?:prerequisites?|requirements?|required|mandatory|essential|optional|preferred|must)\b/iu.test(value)||zhPredicate.test(value));
+ const zhModal=zhPredicate.test(value)||/必须|必需|必备|需要|要求|无需|不必|优先|加分|可选|禁止|不得|须具备|需掌握|不限|至少/u.test(value);
+ return (zhModal&&/是否|[?？]|吗[。.]?$/u.test(value))||
+  (/[?？]/u.test(value)&&/\b(?:prerequisites?|requirements?|required|mandatory|essential|optional|preferred|must|necessary|needed|compulsory|obligatory|requires?|needs?|prohibited|forbidden|desirable)\b/iu.test(value));
+}
+export function qualifiedException(value){
+ return /\bnot\s+(?:always|necessarily|universally|normally|usually|generally|typically)\s+(?:mandatory|required|essential|necessary|obligatory|compulsory|needed)\b/iu.test(value)||
+  (/\b(?:mandatory|required|essential|necessary|obligatory|compulsory|needed|must)\b/iu.test(value)&&/\b(?:unless|except for|except when|except where)\b/iu.test(value));
 }
 export function unresolvedPredicate(text){
- if(question(text))return true;
+ if(question(text)||qualifiedException(text))return true;
  const normalized=explicitModals(text);
  return predicate.test(normalized)||zhPredicate.test(normalized);
 }
 export function explicitModals(value) {
  if(question(value))return value;
+ if(zhWaiver.test(value.trim()))return '不要求';
+ if(choiceWithMinimum.test(value.trim()))return '必须'+value;
  // Consume only a modal with its own head noun. Preserve a second subject.
  return chineseModal(value)
   .replace(/\bnot (?:a|an) (?:required|mandatory|essential|compulsory) (?:skill|tool|language|qualification|criterion|condition|credential|certificate|prerequisite|requirement)\b/giu,'not required')

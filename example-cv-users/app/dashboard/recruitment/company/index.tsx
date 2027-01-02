@@ -1,4 +1,5 @@
 'use client';
+import {CompanyRefinement} from './refinement';
 import {useCompanyTranslation} from './translation';
 import {createPortal} from 'react-dom';
 import {DashboardIcon,WorkspacePreviewAction} from '../../../_components/workspace-frame';
@@ -17,7 +18,7 @@ import './site.css';
 export const PreviewTarget=createContext<HTMLElement|null>(null);
 type Props={initialPanel?:Panel;workspaceNavigation?:boolean;virtual?:boolean;scope:string;org:string;writable:boolean;page?:number};
 type Advice={field:Field;lang:Lang;suggestion:string;source:string};
-type State=CompanyView&{advice?:Advice;translation?:{mode:'provider'|'synthetic';epoch:number}};
+type State=CompanyView&{advice?:Advice;translation?:{mode:'provider'|'synthetic';epoch:number;sampleOnly?:boolean};refinement?:{mode:'provider';epoch:number;sampleOnly:true;used:number;cap:number;status?:string}};
 export const companyGroups={
   identity:['企业名片','Identity'],intro:['企业简介','About'],business:['业务与优势','Business'],
   product:['产品与服务','Products'],case:['客户案例','Case studies'],team:['团队与文化','Culture'],
@@ -460,6 +461,11 @@ function Workspace({scope,org,writable,page=0,virtual=false,initialPanel='identi
               </select></label>
             <div className="ecv-tools">{(Object.keys(tasks)as(keyof typeof tasks)[]).map(k=><button type="button" disabled={dirty} key={k}
               onClick={()=>void send('assist',{task:k,lang,field})}>{tr(tasks[k])}</button>)}</div>
+            {state.refinement&&canEdit&&!dirty&&!busy&&<CompanyRefinement
+              key={JSON.stringify([state.version,state.refinement.epoch,state.refinement.used,lang,scope])}
+              lang={lang} used={state.refinement.used} epoch={state.refinement.epoch} version={state.version}
+              source={state.draft[lang].introduction} api={api}
+              apply={text=>change({...draft,[lang]:{...draft[lang],introduction:text}})}/>}
             {advice&&<>
               <p>{t('原文','Source')} · {advice.source}</p><p>{t('建议','Suggestion')} · {advice.suggestion}</p>
               <button type="button" onClick={()=>{select(advice.lang);change({...draft,[advice.lang]:{...draft[advice.lang],[advice.field]:advice.suggestion}});}}>

@@ -77,8 +77,8 @@ export function serializeResponseRequest(model:Model,input:AiInput,outputLimit=m
     text:{format:{type:'json_schema',name:'resume_suggestion',strict:true,schema:suggestionSchema}}});
 }
 
-export function responsesProvider(options:{model:Model;apiKey:string;transport:typeof fetch;outputLimit?:number;meter?:OwnerAiMeter;diagnostic?:(event:AiProviderDiagnostic)=>void}):AiProvider{
-  const {model,apiKey,transport,outputLimit=maxOutputTokens,meter,diagnostic}=options;
+export function responsesProvider(options:{model:Model;apiKey:string;transport:typeof fetch;outputLimit?:number;meter?:OwnerAiMeter;requireDefaultTier?:boolean;diagnostic?:(event:AiProviderDiagnostic)=>void}):AiProvider{
+  const {model,apiKey,transport,outputLimit=maxOutputTokens,meter,requireDefaultTier,diagnostic}=options;
   const result=(state:AiFailure,reason:ProviderReason,extra?:Pick<AiProviderDiagnostic,'httpStatus'|'providerCode'|'forbidden'>):AiResult=>{
     // A logging failure must never change the actual outcome or settlement.
     try{diagnostic?.({reason,...extra});}catch{}
@@ -131,7 +131,7 @@ export function responsesProvider(options:{model:Model;apiKey:string;transport:t
       if(parts?.some(part=>part.type==='refusal'))return result('provider-error','refusal');
       const out=parts?.filter(part=>part.type==='output_text');
       const usage=reply.usage;
-      if(meter&&!(meter===ownerAiFastMeter?(reply.service_tier==='fast'||reply.service_tier==='priority'):reply.service_tier==='default'))
+      if(requireDefaultTier&&reply.service_tier!=='default'||meter&&!(meter===ownerAiFastMeter?(reply.service_tier==='fast'||reply.service_tier==='priority'):reply.service_tier==='default'))
         return result('output-invalid','tier-mismatch');
       if(!usage)return result('output-invalid','usage-missing');
       if(meter&&(usage.input_tokens<1||usage.output_tokens<1)||!safeUsage(usage.input_tokens,maxInputTokens)||

@@ -10,6 +10,12 @@ export function trialTranslationApproval(raw,plan,p){
   if(grant?.purpose!=='company-translation-v1'||grant.approval!==plan.approval||
      !matchId(grant.ticket)||[plan.approval,p.actor,p.org,plan.receipt].includes(grant.ticket)||
      p.until>plan.validUntil||!['actor','org','mode','model','until','epoch','cap'].every(k=>grant[k]===p[k]))return;
+  // Legacy tickets omit both fields. An explicit stop, revocation or
+  // future issuance must invalidate a ticket before and after dispatch.
+  if(Object.hasOwn(grant,'state')&&grant.state!=='active')return;
+  if(Object.hasOwn(grant,'issuedAt')&&(!Number.isSafeInteger(grant.issuedAt)||
+    !Number.isSafeInteger(plan.issuedAt)||grant.issuedAt<plan.issuedAt||
+    grant.issuedAt>Date.now()||grant.issuedAt>=p.until))return;
   return grant.ticket;
 }
 
