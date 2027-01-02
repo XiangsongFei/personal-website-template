@@ -1,4 +1,5 @@
 'use client';
+import {ExhibitArt} from '../../enterprise/exhibit-art';
 import {PreviewTarget} from '../company';
 import {EnterprisePreview} from './preview';
 import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -23,7 +24,7 @@ import './enterprise.css';
 export type TestRoom = {mode?:string;role?:string;virtualPublisher?:boolean;org:string;name:string;state:string;version:number;synthetic:true;certified:false;
   jobs?:{id:string;revision:number;title:string}[];card?:{id:string;revision:number;contact:boolean}};
 export type EnterpriseProps = { scope: string; enabled: number[]; preview?: boolean };
-export function EnterpriseWorkspace({ scope, enabled, preview=false }: EnterpriseProps) {
+export function EnterpriseWorkspace({ scope, enabled, preview=false, art=false }: EnterpriseProps & {art?:boolean}) {
   const t = useText(),
     { locale, setLocale } = useUiLocale();
   const [rail,mount]=useState<HTMLDivElement|null>(null);
@@ -109,6 +110,7 @@ export function EnterpriseWorkspace({ scope, enabled, preview=false }: Enterpris
         <PreviewTarget.Provider value={tools}><MobileRail.Provider value={mobile}><LocationLabel.Provider value={crumb}>
         <div id="dashboard-main">
         {logoutError&&<p role="alert">{t('退出未确认，请重试。','Sign-out was not confirmed. Please retry.')}</p>}
+        {art&&!switched&&scope&&enabled.includes(9)&&<ExhibitArt scope={scope}/>}
 
         {switched ? (
           <p role="alert">

@@ -1,3 +1,4 @@
+import {Buffer} from 'node:buffer';
 import {publisherAllowed,virtualPlan} from '../company/virtual.mjs';
 import {trialOrg} from '../recruitment-review/trial.mjs';
 import {configuredTrial,roleOf} from '../recruitment-review/trial.mjs';
@@ -315,6 +316,13 @@ async function profilePanel(env: RecruitEnv, token: string) {
   return Response.json({ ...data, personalProfile: await own.json() }, { headers });
 }
 
+type ArtService={run:(actor:string,input:unknown)=>Promise<{thumb?:Uint8Array}>};
+export function artService(env:RecruitEnv,actor:string){
+  const p=configuredTrial(env)
+  const service=(env as RecruitEnv & {ECV_EXHIBIT_MEDIA?:ArtService}).ECV_EXHIBIT_MEDIA
+  return p?.mode==='simulated'&&p.owner===actor&&p.simulatedReviewer&&env.ECV_REVIEW_MODE==='private-v1'&&
+    env.ECV_REVIEW_ORGS===trialOrg&&typeof service?.run==='function'?service:null
+}
 export async function recruitApi(req: Request, env: RecruitEnv) {
   const enabled = enabledStages(env);
   const exchange=req.url===env.USERS_APP_ORIGIN+'/api/contact-exchange'&&exchangeEnabled(env);
@@ -357,6 +365,25 @@ export async function recruitApi(req: Request, env: RecruitEnv) {
       }
     } finally {
       await reader.cancel();
+    }
+    if(req.headers.has('X-Exhibit-Art')){
+      const media=artService(env,uid),plan=configuredTrial(env)
+      if(companyRequest||exchange||req.headers.get('X-Exhibit-Art')!=='v1'||!media||!plan||!enabled.includes(9))return deny(403)
+      const cmd=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,size)))
+      if(!cmd||!['list','preview','publish','revoke'].includes(cmd.action)||size>1200)return deny(400)
+      return withCredential(handle,async(token:string)=>{
+        // The old trial confers no picture authority. The signed projection proves
+        // the account is still separate; the media service checks the new grant.
+        const reply=await send(env,token,{op:'simReviewerScope',reviewer:plan.simulatedReviewer.id},false)
+        if(!reply.ok||!(await reply.json<{actorClear:boolean}>()).actorClear)return deny(403)
+        try{
+          const out=await media.run(uid,cmd)
+          return Response.json(out.thumb?{...out,thumb:Buffer.from(out.thumb).toString('base64')}:out,{headers})
+        }catch(error){
+          if(error instanceof Error&&error.message.includes('MEDIA_CONFLICT'))return deny(409)
+          return deny(503)
+        }
+      })
     }
     if(companyRequest){
 

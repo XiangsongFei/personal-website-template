@@ -1,0 +1,5 @@
+.enterprise-shell .ecv-exhibit-art {margin-block:16px;overflow-wrap:anywhere}
+.enterprise-shell .ecv-exhibit-art summary {cursor:pointer;color:var(--dashboard-brand-dark);font-weight:600}
+.enterprise-shell .ecv-exhibit-art section {border-top:1px solid var(--dashboard-line);padding-block:12px}
+.enterprise-shell .ecv-exhibit-art picture {display:block;margin-top:12px}
+.enterprise-shell .ecv-exhibit-art button {margin:4px 8px 4px 0}

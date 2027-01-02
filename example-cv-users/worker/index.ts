@@ -1,9 +1,10 @@
+import {edgeOnly} from '../lib/company/display-stop.mjs';
 import {configuredTrial,roleOf} from '../lib/recruitment-review/trial.mjs';
 import {enterprisePreview} from '../lib/account/enterprise-preview';
 import {titleLanguage} from '../lib/page-metadata';
 import {creationQuery,continueAt} from '../lib/account/creation';
 import {workspaceDenial} from '../lib/recruitment/workspace-denial';
-import {enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
+import {artService,enabledStages,readWorkspaceAccess,recruitApi} from '../lib/recruitment/server';
 import {enabled as talentEnabled,talentAPI,enterpriseEnabled,inboxEnabled,matchEnabled,agentEnabled,platformEnabled} from '../lib/talent/server';
 import {productionBuild} from '../lib/production-build.ts';
 import {previewRoute} from '../lib/workspace-origin';
@@ -85,6 +86,8 @@ export default {
             &&!managedPublishing(env))return closedFileRoute(503);
         // Direct share handlers run before authentication or page admission.
         // A conflicting binding cannot enable them under either private profile.
+        // Only the independent display worker may serve the official v9 path.
+        if(edgeOnly(url))return closedFileRoute();
         if(url.pathname.startsWith('/company/'))return companyVisitor(request,url,env);
         const workspaceRoute=previewRoute(env,request);
         if(workspaceRoute)return workspaceRoute;
@@ -393,6 +396,7 @@ export default {
             ownerQualificationActivity:textAudience&&pagePath==='/dashboard/editor'&&!!user?.passwordPurpose&&ownerQualificationActivityEnabled(env),
             productText:!!product&&textAudience, introduction:textAudience&&introduction, resumeText:textAudience&&resumeText, draftMetadata:fullMetadata, privateAssets, fileExperience:fileExperience&&!ownerReview, pdfShareOwner, ai:await aiMode(env,user?.passwordPurpose?user.id:undefined), historyRead, ownerFileHistory, privateTextHistory, historyPublication:historyPublicationEnabled(env), committedPublicationHistory:ownerReview&&!!privateOwner(env)?.selfPublish, publicationCandidate, textRehearsal,
             fullPublication:fullMetadata&&j6OwnerEnabled(env), publicationExample: !ownerReview&&env.USERS_MODE==='production', historyExample: env.USERS_MODE==='production', previewPanel, readSite, metadataPath:pagePath,titleLanguage:titleLanguage(request,url),workspacePath: dashboard || accountWorkspace ? pagePath : undefined,
+            exhibitArt:!!(managedEnterprise&&user&&workspace?.enterprise&&!managementDuty&&artService(env,user.id)),
             user: user ? { id: user.id, email: user.email } : undefined }, () => handler.fetch(request, env, ctx));
         const response = new Response(rendered.body, {headers: rendered.headers, status: failure ? failure === 'limited' ? 429 : 503 : rendered.status});
         response.headers.set('Cache-Control', 'private, no-store');
