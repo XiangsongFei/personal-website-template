@@ -8,6 +8,7 @@ import type {Line} from '../../../lib/matching/job-text';
 import {watchAccountSession} from '../../../lib/account/session-change';
 
 type Action=keyof typeof guidanceActions;
+type Phase='idle'|'waiting'|'problem'|'done';
 type GuidanceProps={spec:Criteria;facts:Criteria;scope:string;authorizedFields?:Criterion[]};
 export function PersonalGuidance(props:GuidanceProps){
  return <GuidancePanel key={JSON.stringify([props.scope,props.spec,props.facts,props.authorizedFields])} {...props}/>;
@@ -16,26 +17,39 @@ function GuidancePanel({spec,facts,scope,authorizedFields}:GuidanceProps){
  const {locale}=useUiLocale(),t=useText();
  const [keys,set]=useState<Criterion[]>([]);
  const [steps,show]=useState<Action[]>([]);
- const [phase,mark]=useState<'idle'|'waiting'|'problem'|'done'>('idle');
+ const [phase,setPhase]=useState<Phase>('idle');
+ const status=useRef<Phase>('idle');
  const active=useRef<AbortController|null>(null);
+ const dispatched=useRef(false);
+ function mark(next:Phase){status.current=next;setPhase(next);}
  const fields=(Object.keys(labels) as Criterion[]).filter(k=>(!authorizedFields||authorizedFields.includes(k))&&(k==='years'?spec.years!==null:spec[k].length));
  const rows=selectedEvidence(spec,facts,keys);
  useEffect(()=>{
-   const clear=()=>{active.current?.abort();mark('problem');set([]);show([]);};
+   const clear=()=>{
+     // An abort cannot prove the remote request did not run. Only a request
+     // still in local preparation can return to idle without a receipt.
+     const prior=status.current;
+     const inFlight=dispatched.current;
+     active.current?.abort();active.current=null;
+     dispatched.current=false;
+     mark(prior==='waiting'?(inFlight?'problem':'idle'):prior);
+     set([]);show([]);
+   };
    const hidden=()=>{if(document.hidden)clear();};
-   const off=watchAccountSession(clear,true);
+   const off=watchAccountSession(()=>{clear();mark('problem');},true);
    document.addEventListener('visibilitychange',hidden);window.addEventListener('pagehide',clear);
    return ()=>{active.current?.abort();off();document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',clear);};
  },[]);
  async function explain(){
-   if(!rows.length||phase!=='idle'||active.current||!window.confirm(t(
+   if(!rows.length||status.current!=='idle'||active.current||!window.confirm(t(
     '仅发送所选条件和已授权的对应依据，使用个人 AI 额度。继续吗？',
     'Use personal AI quota to send only the chosen criteria and matching authorized evidence?')))return;
    mark('waiting');
-   const ctrl=new AbortController();active.current=ctrl;
+   const ctrl=new AbortController();active.current=ctrl;dispatched.current=false;
    try{
      const digest=await evidenceDigest(rows),request=crypto.randomUUID();
-     if(ctrl.signal.aborted)return;
+     if(ctrl.signal.aborted||active.current!==ctrl)return;
+     dispatched.current=true;
      const reply=await fetch('/api/recruitment',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
       signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(18000)]),
       headers:{'Content-Type':'application/json','X-Workspace-Draft-Scope':scope},
@@ -46,7 +60,7 @@ function GuidancePanel({spec,facts,scope,authorizedFields}:GuidanceProps){
        !data.steps.every((s,i)=>s.id===rows[i].id&&rows[i].options.includes(s.action)))throw Error('INVALID');
      if(!ctrl.signal.aborted){show(data.steps.map(s=>s.action));mark('done');}
    }catch{if(!ctrl.signal.aborted)mark('problem');}
-   finally{if(active.current===ctrl)active.current=null;}
+   finally{if(active.current===ctrl){active.current=null;dispatched.current=false;}}
  }
  return <section className="career-guide">
   <h3>{t('AI 求职准备建议','AI preparation tips')}</h3>
@@ -65,6 +79,7 @@ function GuidancePanel({spec,facts,scope,authorizedFields}:GuidanceProps){
     <button type="button" disabled={!rows.length} onClick={()=>void explain()}>{t('获取准备建议','Get preparation tips')}</button>
   </fieldset>
   {phase==='waiting'&&<p role="status">{t('正在生成…','Generating…')}</p>}
+  {phase==='done'&&!steps.length&&<p role="status">{t('本次已完成，建议显示已清空，不会重复发送。','This request completed. Its display was cleared; it will not be sent again.')}</p>}
   {phase==='problem'&&<p role="alert">{t('未确认结果，请核对授权和用量。不会自动重试。','Result unconfirmed. Check authorization and usage. No automatic retry.')}</p>}
   {steps.map((step,i)=>{
     const {field,requested}=rows[i];
